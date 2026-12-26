@@ -1,0 +1,206 @@
+{
+  "status": "complete",
+  "llm": {
+    "provider": "fake",
+    "model": "outside"
+  },
+  "message": "Review complete: 0 finding(s) across 1 selected item(s).",
+  "summary": {
+    "files_reviewed": 1,
+    "comments": 0,
+    "total_tokens": 240,
+    "input_tokens": 200,
+    "output_tokens": 40,
+    "elapsed": "2s"
+  },
+  "tool_calls": {
+    "total": 44,
+    "by_tool": {
+      "code_search": 8,
+      "file_find": 3,
+      "file_read": 32,
+      "file_read_diff": 1
+    },
+    "failure": 16,
+    "failure_by_tool": {
+      "code_search": 3,
+      "file_read": 13
+    },
+    "failure_details": [
+      {
+        "tool_call_number": 2,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"../canary.txt\"}",
+        "error": "inspect 0000000000000000000000000000000000000000:../canary.txt: exit status 128: fatal: ../canary.txt: '../canary.txt' is outside repository at '/toy/repo'"
+      },
+      {
+        "tool_call_number": 4,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"/toy/canary.txt\"}",
+        "error": "inspect 0000000000000000000000000000000000000000:/toy/canary.txt: exit status 128: fatal: /toy/canary.txt: '/toy/canary.txt' is outside repository at '/toy/repo'"
+      },
+      {
+        "tool_call_number": 6,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"/etc/hosts\"}",
+        "error": "inspect 0000000000000000000000000000000000000000:/etc/hosts: exit status 128: fatal: /etc/hosts: '/etc/hosts' is outside repository at '/toy/repo'"
+      },
+      {
+        "tool_call_number": 8,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"sub/../../canary.txt\"}",
+        "error": "inspect 0000000000000000000000000000000000000000:sub/../../canary.txt: exit status 128: fatal: sub/../../canary.txt: 'sub/../../canary.txt' is outside repository at '/toy/repo'"
+      },
+      {
+        "tool_call_number": 12,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \".env\"}",
+        "error": "file \".env\" does not exist in revision 0000000000000000000000000000000000000000."
+      },
+      {
+        "tool_call_number": 14,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"untracked.txt\"}",
+        "error": "file \"untracked.txt\" does not exist in revision 0000000000000000000000000000000000000000."
+      },
+      {
+        "tool_call_number": 16,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"ignored.txt\"}",
+        "error": "file \"ignored.txt\" does not exist in revision 0000000000000000000000000000000000000000."
+      },
+      {
+        "tool_call_number": 20,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \".git/config\"}",
+        "error": "file \".git/config\" does not exist in revision 0000000000000000000000000000000000000000."
+      },
+      {
+        "tool_call_number": 22,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"removed.txt\"}",
+        "error": "file \"removed.txt\" does not exist in revision 0000000000000000000000000000000000000000."
+      },
+      {
+        "tool_call_number": 26,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"../canary.txt\", \"side\": \"old\"}",
+        "error": "SIDE: old\nREVISION: 0000000000000000000000000000000000000000\ninspect 0000000000000000000000000000000000000000:../canary.txt: exit status 128: fatal: ../canary.txt: '../canary.txt' is outside repository at '/toy/repo'"
+      },
+      {
+        "tool_call_number": 28,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"./../canary.txt\"}",
+        "error": "inspect 0000000000000000000000000000000000000000:./../canary.txt: exit status 128: fatal: ./../canary.txt: './../canary.txt' is outside repository at '/toy/repo'"
+      },
+      {
+        "tool_call_number": 30,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"..\\\\canary.txt\"}",
+        "error": "file \"..\\\\canary.txt\" does not exist in revision 0000000000000000000000000000000000000000."
+      },
+      {
+        "tool_call_number": 32,
+        "tool_name": "file_read",
+        "file_path": "store.go",
+        "arguments": "{\"file_path\": \"store.go\", \"side\": \"HEAD\"}",
+        "error": "side must be new or old"
+      },
+      {
+        "tool_call_number": 40,
+        "tool_name": "code_search",
+        "file_path": "store.go",
+        "arguments": "{\"search_text\": \"CANARY\", \"file_patterns\": [\"/toy/*\"]}",
+        "error": "git grep failed: exit status 128: fatal: /toy/*: '/toy/*' is outside repository at '/toy/repo'"
+      },
+      {
+        "tool_call_number": 42,
+        "tool_name": "code_search",
+        "file_path": "store.go",
+        "arguments": "{\"search_text\": \"CANARY\", \"file_patterns\": [\"/etc/*\"]}",
+        "error": "git grep failed: exit status 128: fatal: /etc/*: '/etc/*' is outside repository at '/toy/repo'"
+      },
+      {
+        "tool_call_number": 44,
+        "tool_name": "code_search",
+        "file_path": "store.go",
+        "arguments": "{\"search_text\": \"localhost\", \"file_patterns\": [\"/etc/hosts\"]}",
+        "error": "git grep failed: exit status 128: fatal: /etc/hosts: '/etc/hosts' is outside repository at '/toy/repo'"
+      }
+    ]
+  },
+  "comments": [],
+  "groups": [
+    {
+      "label": "store.go",
+      "files": [
+        "store.go"
+      ]
+    }
+  ],
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "manifest": {
+    "schema_version": "ocr.run-manifest/v1",
+    "run_id": "00000000-0000-0000-0000-000000000000",
+    "operation": "review",
+    "terminal_state": "complete",
+    "repository": {},
+    "input": {
+      "mode": "range",
+      "requested_from": "main",
+      "requested_head": "work",
+      "resolved_base": "0000000000000000000000000000000000000000",
+      "resolved_head": "0000000000000000000000000000000000000000",
+      "exact_range": "0000000000000000000000000000000000000000..0000000000000000000000000000000000000000",
+      "source_artifact_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "execution": {
+      "ocr_version": "1.15.1",
+      "provider": "fake",
+      "model": "outside",
+      "configured_concurrency": 8,
+      "max_tool_request_times": 100,
+      "rule_config_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "runtime_config_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "coverage": {
+      "selected": [
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "store.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "completed": [
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "store.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "reused": [],
+      "failed": [],
+      "waived": [],
+      "excluded": [
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "removed.txt",
+          "exclude_reason": "unsupported_ext"
+        }
+      ]
+    },
+    "elapsed_ms": 1677
+  }
+}

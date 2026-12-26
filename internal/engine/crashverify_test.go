@@ -24,10 +24,11 @@ import (
 // leaves there and the next one finds.
 type crashFixture struct {
 	*reapFixture
-	db     *state.SQLite
-	tasks  []model.Task
-	remote string
-	runID  string // the next run's
+	pollsCI bool // runPR's runs read pull requests' CI
+	db      *state.SQLite
+	tasks   []model.Task
+	remote  string
+	runID   string // the next run's
 }
 
 func newCrashFixture(t *testing.T, v Verifier) *crashFixture {

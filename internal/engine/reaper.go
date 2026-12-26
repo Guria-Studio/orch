@@ -131,6 +131,12 @@ func (s *Scheduler) silentExitOutcome(d Dispatch, out *Outcome) {
 	if !s.taskStatusIs(ctx, d.Req.TaskID, model.StatusInProgress) {
 		return
 	}
+	// One with a git operation open is failOpenOperation's: nothing commits it.
+	if wt, ok := s.Worktree.(operationWorktree); ok {
+		if op, err := wt.OpenOperation(ctx, d.Req.TaskID); err == nil && op != "" {
+			return
+		}
+	}
 	if out.NotCommitted = s.commitWork(ctx, d.Req.TaskID, d.Cwd); out.NotCommitted != "" {
 		return
 	}
@@ -245,6 +251,12 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// Work the local verify failed is not published either. While the agent
 	// has send-backs left its worktree is kept as it is, for the retry.
 	verifyFailed := !stopped && !agentBlocked && out.Result.Success && out.VerifyFailure != ""
+	// An E2E test changed after it failed is a person's to judge.
+	var needsPerson, notRun []string
+	var e2eFailed bool
+	if out.Verify != nil {
+		needsPerson, e2eFailed, notRun = out.Verify.NeedsPerson, out.Verify.E2EFailed, out.Verify.NotRun
+	}
 	// Work the pre-PR guard refused is blocked, not sent back: a secret the
 	// agent already committed stays in the branch's history.
 	guardBlocked := !stopped && !agentBlocked && !verifyFailed && out.Result.Success && out.GuardBlock != ""
@@ -264,15 +276,17 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	s.noteExhausted(entry.Route.Backend, out)
 	failover, failingOver := s.failoverFor(ctx, entry, out)
 	var handover string
-	if !stopped && !agentBlocked && !failingOver && !serverDown {
+	if !stopped && !agentBlocked && !failingOver && !serverDown && len(needsPerson) == 0 {
 		handover = s.handoverCause(ctx, entry, out, verifyFailed)
 	}
 	// A cut attempt is handed over at once, whatever else its log says.
 	if cut {
 		handover, failingOver = entry.cut.cause, false
 	}
-	sendBack := verifyFailed && handover == "" && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
-	if !stopped && !agentBlocked && out.Result.Success {
+	sendBack := verifyFailed && handover == "" && len(needsPerson) == 0 && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
+	// An E2E failure is recorded also when the agent blocked itself: it is
+	// what marks the task.
+	if !stopped && (!agentBlocked || e2eFailed) && out.Result.Success {
 		sentOn := sendBack
 		if verifyFailed && handover != "" {
 			_, _, sentOn = s.handoverTarget(ctx, entry.Route, entry.Task.Model)
@@ -322,9 +336,9 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 			s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
 			break
 		}
-		// Removed with its commits unpushed, the next worktree starts clean
-		// and keeps them on a salvage branch.
-		s.removeWorktree(ctx, entry.Task.ID)
+		// The next worktree starts clean, from what was pushed, and the work
+		// stays on a salvage branch.
+		s.setWorkAside(ctx, entry.Task.ID)
 		s.setAside[entry.Task.ID] = true
 		out.Result.ErrorMessage = withSetAside(out.Result.ErrorMessage)
 		if out.VerifyFailure != "" {
@@ -342,6 +356,16 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	s.slots.Release(entry.Task.ID)
 	entry.Lock.Release()
 
+	if land.landed {
+		s.notePublished(ctx, entry.Task.ID)
+	}
+
+	// Before the verdict: a block of the engine's own is written over an
+	// agent's question.
+	if w, ok := s.Notify.(attemptWatcher); ok {
+		w.AttemptEnded(ctx, entry.Task.ID, !stopped && !agentBlocked && !out.Result.Success)
+	}
+
 	switch {
 	case stopped:
 		return s.finishStopped(ctx, entry, hold)
@@ -357,6 +381,8 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.handOver(ctx, entry, out, handover)
 	case sendBack:
 		return s.sendBack(ctx, entry, out)
+	case verifyFailed && len(needsPerson) > 0:
+		return s.blockTask(ctx, entry, s.needsPersonReason(entry.Task.ID, needsPerson, notRun), out)
 	case verifyFailed:
 		return s.blockTask(ctx, entry, verifyBlockReason(out.VerifyFailure), out)
 	case guardBlocked:
@@ -389,6 +415,12 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	return s.markDone(ctx, entry)
 }
 
+// attemptWatcher is a Notifier that also looks at a task as its attempt ends
+// (hooks.Notifier).
+type attemptWatcher interface {
+	AttemptEnded(ctx context.Context, taskID string, failed bool)
+}
+
 // keepAgentBlock honours a block the sub-agent recorded before exiting
 // cleanly. The database already says blocked, with the agent's own note, so
 // only the queue and the operator are told.
@@ -417,10 +449,13 @@ func (s *Scheduler) keepAgentBlock(ctx context.Context, entry *InFlight) error {
 // finished, so the caller must not mark it done yet — and, when a PR was
 // expected (auto_pr on) but none was opened, why not.
 func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outcome) (prOpened bool, noPR string) {
+	id := entry.Task.ID
 	if s.Worktree == nil {
+		if out.Result.Success {
+			s.notePublished(ctx, id) // the work is where the person reads it
+		}
 		return false, ""
 	}
-	id := entry.Task.ID
 
 	// Commit first: without it the branch is empty and Remove then discards
 	// whatever the agent wrote (Sprint F-6, issue #60). When it fails, nothing
@@ -441,20 +476,44 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 		if why := s.unresolvedMarkers(ctx, id); why != "" {
 			return false, why
 		}
+		// A CI retry's PR is kept until a push reaches it, so a retry whose
+		// agent failed first still finds it on the next attempt.
+		existing := s.ciRetryPR[id]
+		if existing == "" {
+			existing = s.commentsPR(ctx, id)
+		}
+		w, asks := s.Worktree.(interface{ Pushes() bool })
+		pushes := !asks || w.Pushes()
 		if err := s.push(ctx, s.Worktree, id, string(entry.Route.Backend)); err != nil {
 			s.logger().Error("worktree: push failed", "task", id, "err", err)
 			if s.prExpected() {
-				noPR = "the agent exited cleanly but its work was not pushed, so no PR was opened: " + err.Error()
+				lost := "no PR was opened"
+				if existing != "" {
+					lost = "its PR does not have it"
+				}
+				noPR = "the agent exited cleanly but its work was not pushed, so " + lost + ": " + err.Error()
 			}
 		} else {
 			s.promoteEvidence(entry)
-			if s.prExpected() {
-				// A CI retry's PR is kept until a push reaches it, so a retry
-				// whose agent failed first still finds it on the next attempt.
-				noPR = s.openPR(ctx, entry, s.ciRetryPR[id])
+			// --no-push: what the line comments asked for has not left this
+			// machine, so their PR must not be polled or merged without it.
+			if !pushes && existing != "" && s.commentsWaiting(ctx, id) {
+				if s.prExpected() {
+					noPR = "the work over the line comments is committed on the task's branch here and was not pushed " +
+						"(--no-push), so its PR does not have it"
+				}
+			} else if s.prExpected() {
+				noPR = s.openPR(ctx, entry, existing)
 				delete(s.ciRetryPR, id)
 				prOpened = noPR == ""
 			}
+			if noPR == "" && pushes {
+				s.notePublished(ctx, id)
+			}
+		}
+		// Where nothing is published, work that ended well is all there is.
+		if s.publishesNothing() {
+			s.notePublished(ctx, id)
 		}
 	}
 

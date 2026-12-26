@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useTicker } from "@/hooks/useNow"
 import { useTestReport, useTestRuns } from "@/hooks/useTests"
 import { describeLoadError } from "@/lib/errors"
-import { attachment, attachmentUrl, byAttention, runKey, type E2ERun, type E2EStatus, type E2ETest } from "@/lib/tests"
+import { attachment, attachmentUrl, byAttention, runKey, type E2ERun, type E2EStatus, type E2ETest, suiteKey } from "@/lib/tests"
 import { formatRelative } from "@/lib/time"
 import { t } from "@/i18n"
 import { cn } from "@/lib/utils"
@@ -85,6 +85,7 @@ export function TestsPage() {
 const dot = (cls: string) => <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", cls)} aria-hidden />
 
 function RunRow({ run, now, active, onPick }: { run: E2ERun; now: number; active: boolean; onPick: () => void }) {
+  const suite = suiteKey(run.suite)
   return (
     <button
       type="button"
@@ -105,6 +106,7 @@ function RunRow({ run, now, active, onPick }: { run: E2ERun; now: number; active
       <span className="text-xs">
         <span>{counts(run.passed, run.failed)}</span>
         {run.flaky > 0 ? <span> · {t("tests.flaky_count", { count: run.flaky })}</span> : null}
+        {suite ? <span className="text-muted-foreground"> · {t(suite)}</span> : null}
       </span>
     </button>
   )
@@ -112,6 +114,7 @@ function RunRow({ run, now, active, onPick }: { run: E2ERun; now: number; active
 
 function RunReport({ run }: { run: E2ERun }) {
   const report = useTestReport(run)
+  const suite = suiteKey(run.suite)
   const body = (children: ReactNode) => (
     <section className="flex min-w-0 flex-[999_1_480px] flex-col gap-4 p-5" aria-label={`${run.task_id} — ${t("tests.attempt", { n: run.attempt })}`}>
       {children}
@@ -136,6 +139,7 @@ function RunReport({ run }: { run: E2ERun }) {
         <h2 className="text-[15px] font-semibold">
           <span className="font-mono">{run.task_id}</span> · {t("tests.attempt", { n: run.attempt })}
         </h2>
+        {suite ? <span className="text-xs text-muted-foreground">{t(suite)}</span> : null}
         <span className="text-xs text-status-done">{t("tests.passed_count", { count: rep.stats.passed })}</span>
         <span className="text-xs text-status-blocked">{t("tests.failed_count", { count: rep.stats.failed })}</span>
         <span className="text-xs text-status-running">{t("tests.flaky_count", { count: rep.stats.flaky })}</span>

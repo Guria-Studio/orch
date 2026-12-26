@@ -6,11 +6,14 @@ import type { ProjectRef, ProjectTasks, Task } from "../api";
 import { tokenLines } from "../gitHighlight";
 import { langFor } from "../highlight";
 import { useT } from "../i18n";
-import { placeFindings, verdicts, type Finding, type Verdict } from "../delivery";
+import { UnreadFiles } from "./UnreadFiles";
+import { needsPerson, placeFindings, verdicts, type Finding, type Verdict } from "../delivery";
 import { foldRuns, highlightPlan, splitPath, type Fold } from "../scm";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
 import { diffProblem, diffTotals, parsePatch, type DiffProblem, type TaskDiff, type TaskDiffFile } from "../taskDiff";
 import { IconButton } from "./bits";
+import { anchor, anchorId, draftsKey, openBox, useDrafts, type Anchor } from "../taskComments";
+import { CommentBox, CommentDrafts, focusBox } from "./DiffComments";
 import { toast, toastError } from "../toasts";
 import { useEvents } from "./TaskActivity";
 
@@ -67,6 +70,7 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
   // Go side lifts that if a busy project hits it.
   const events = useEvents(project, task.id, task.status === "in-progress", task.last_updated, 1000);
   const verify = useMemo(() => verdicts(events), [events]);
+  const check = needsPerson(verify, task.status);
   const placed = useMemo(() => placeFindings(verify, (diff?.files ?? []).map((f) => f.path)), [verify, diff]);
 
   const body = (() => {
@@ -116,7 +120,7 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
                   <span className="text-emerald-400">+{f.additions}</span> <span className="text-red-400">−{f.deletions}</span>
                 </span>
               </button>
-              {open && <FileDiff file={f} findings={found} />}
+              {open && <FileDiff file={f} findings={found} comments={draftsKey(project, task.id)} />}
             </li>
           );
         })}
@@ -146,9 +150,10 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
           <RefreshCw className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       </div>
-      <Review project={project} task={task} canAccept={!!diff && !task.merged_locally} onChanged={onChanged} />
-      <Verify verify={verify} loose={placed.loose} />
+      <Review project={project} task={task} canAccept={!!diff && !task.merged_locally} check={check} onChanged={onChanged} />
+      <Verify verify={verify} loose={placed.loose} check={check} />
       {body}
+      <CommentDrafts project={project} task={task} diff={diff} onChanged={onChanged} />
     </div>
   );
 }
@@ -161,6 +166,8 @@ function FindingNote({ f, withFile }: { f: Finding; withFile?: boolean }) {
     <div role="note" className="flex gap-1.5 border-y border-amber-500/30 bg-amber-500/10 px-2 py-1.5 font-sans text-xs leading-snug whitespace-normal select-text">
       <MessageSquareWarning className="mt-0.5 size-3.5 shrink-0 text-amber-300" strokeWidth={1.75} />
       <span className="min-w-0 break-words">
+        {f.level && <span className="mr-1 rounded border border-amber-500/40 px-1 text-3xs text-amber-300">{t(`delivery.level_${f.level}`)}</span>}
+        {f.category && <span className="mr-1 rounded border border-line-strong px-1 text-3xs break-all text-muted-fg">{f.category}</span>}
         {where && <span className="font-mono text-2xs text-muted-fg">{where} · </span>}
         <span className="text-fg/90">{f.title}</span>
         {f.detail && <span className="block text-muted-fg">{f.detail}</span>}
@@ -172,12 +179,15 @@ function FindingNote({ f, withFile }: { f: Finding; withFile?: boolean }) {
 // What the local verify said of each attempt, oldest first, and the latest
 // review's findings that are about no changed file. Nothing when the verify
 // never ran on the task.
-function Verify({ verify, loose }: { verify: Verdict[]; loose: Finding[] }) {
+function Verify({ verify, loose, check }: { verify: Verdict[]; loose: Finding[]; check: string[] }) {
   const t = useT();
   if (verify.length === 0) return null;
   return (
     <section aria-label={t("delivery.verify.title")} className="flex flex-col gap-1.5 border-b border-line px-3 py-2.5">
       <h3 className="text-2xs font-medium text-muted-fg">{t("delivery.verify.title")}</h3>
+      {check.length > 0 && (
+        <p className="max-h-32 overflow-y-auto rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 break-all text-amber-300 select-text">{t("tasks.needs_person", { files: check.join(", ") })}</p>
+      )}
       {verify.map((v, i) => {
         const attempt = String(v.attempt ?? "?");
         return (
@@ -188,8 +198,10 @@ function Verify({ verify, loose }: { verify: Verdict[]; loose: Finding[] }) {
                 {v.reviewer && <span className="text-muted-fg"> · {t("delivery.verify.reviewer", { reviewer: v.reviewer })}</span>}
               </p>
             ) : (
-              <p className={v.sentBack ? "text-amber-300" : "text-red-400"}>{t(v.sentBack ? "delivery.verify.sent_back" : "delivery.verify.blocked", { attempt })}</p>
+              <p className={v.sentBack ? "text-amber-300" : "text-red-400"}>{t(v.needsPerson.length > 0 ? "delivery.verify.needs_person" : v.sentBack ? "delivery.verify.sent_back" : "delivery.verify.blocked", { attempt })}</p>
             )}
+            {v.fallback && <p className="text-2xs break-words text-muted-fg select-text">{t("delivery.fallback", { reason: v.fallback })}</p>}
+            <UnreadFiles notRead={v.notRead} second={v.second} />
             {v.commands.length > 0 && (
               <ul className="font-mono text-2xs text-muted-fg">
                 {v.commands.map((c, j) => (
@@ -223,9 +235,11 @@ type Action = "accept" | "send_back" | "block";
 
 // Accept, Send back, Block: the dashboard's operator writes, which refuse a
 // window that is not the local operator. Each opens its confirmation first;
+// on a task stopped over its tests (check), Accept approves the change and
+// merges nothing, and both its words say so;
 // Send back and Block take the note the agent or the next person reads. How
 // it went is a toast.
-function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks; task: Task; canAccept: boolean; onChanged: () => void }) {
+function Review({ project, task, canAccept, check, onChanged }: { project: ProjectTasks; task: Task; canAccept: boolean; check: string[]; onChanged: () => void }) {
   const t = useT();
   const [pending, setPending] = useState<Action | null>(null);
   const [note, setNote] = useState("");
@@ -243,7 +257,10 @@ function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks
     setBusy(true);
     try {
       const reply =
-        pending === "accept"
+        pending === "accept" && check.length > 0
+          ? // Our words, not the server's: they are in the person's language.
+            (await postJSON(`${url}/accept`, {}), t("shell.changes.accept_checks_done"))
+          : pending === "accept"
           ? replyMessage(await postJSON(`${url}/accept`, {}), t("shell.changes.accepted"))
           : pending === "send_back"
             ? replyMessage(await postJSON(`${url}/note`, { note: note.trim(), retry: true }), t("shell.changes.sent_back"))
@@ -279,7 +296,11 @@ function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks
       {task.merged_locally && <p className="text-muted-fg">{t("shell.changes.landed")}</p>}
       {pending && (
         <div role="dialog" aria-label={t(`shell.changes.${pending}`)} className="flex flex-col gap-2 rounded-md border border-line-strong bg-bg p-2.5">
-          <p className="text-fg/90">{t(`shell.changes.${pending}_confirm`)}</p>
+          {pending === "accept" && check.length > 0 ? (
+            <p className="max-h-32 overflow-y-auto break-all text-fg/90 select-text">{t("shell.changes.accept_checks_confirm", { files: check.join(", ") })}</p>
+          ) : (
+            <p className="text-fg/90">{t(`shell.changes.${pending}_confirm`)}</p>
+          )}
           {needsNote && (
             <textarea
               autoFocus
@@ -326,8 +347,11 @@ const PAGE = 1500; // lines drawn before "show more"
 const bg = (k: string) => (k === "add" ? "bg-emerald-500/10" : k === "del" ? "bg-red-500/10" : "");
 const gutter = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/50");
 
-function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Finding[] }) {
+// comments names the task's drafts; with none the lines take no comments.
+export function FileDiff({ file, findings, comments }: { file: TaskDiffFile; findings: Finding[]; comments?: string }) {
   const t = useT();
+  const { entries } = useDrafts(comments ?? "");
+  const drafts = useMemo(() => new Map(entries.filter((e) => e.path === file.path).map((e) => [e.id, e])), [entries, file.path]);
   const hunks = useMemo(() => parsePatch(file.patch ?? ""), [file.patch]);
   // A finding sits under its line when the diff has that line on the new
   // side; the rest (no line, or a line outside the hunks) head the file.
@@ -342,7 +366,11 @@ function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Finding[] 
     return { at, rest };
   }, [hunks, findings]);
   // A line with a finding stays out of the folds, like a changed one.
-  const isChange = (i: Item) => i.line.kind !== "context" || at.has(i.line.newNo);
+  const isChange = (i: Item) => {
+    if (i.line.kind !== "context" || at.has(i.line.newNo)) return true;
+    const a = drafts.size ? anchor(file.path, i.line) : null;
+    return !!a && drafts.has(anchorId(a));
+  };
   const plan = useMemo(() => highlightPlan(hunks), [hunks]);
   const [tokens, setTokens] = useState<Tokens>({ old: null, new: null });
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -373,6 +401,10 @@ function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Finding[] 
   let total = 0;
   let cut = false;
   const rows: React.ReactNode[] = [];
+  // The lines drawn, by side and number: one click and one key handler serve
+  // them all.
+  const anchors = new Map<string, Anchor>();
+  const addLabel = comments ? t("tasks.comment_add") : "";
   const text = (hi: number, li: number, line: GitLine) => {
     const ref = plan.refs[hi]?.[li];
     const toks = ref ? tokens[ref.side]?.[ref.i] : undefined;
@@ -397,14 +429,34 @@ function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Finding[] 
         cut = true;
         return;
       }
+      const a = comments ? anchor(file.path, line) : null;
+      const spot = a ? `${a.side}:${a.line}` : "";
+      const draft = a ? drafts.get(anchorId(a)) : undefined;
+      const no = line.newNo || line.oldNo || "";
+      const numbers = `w-9 shrink-0 px-1 text-right select-none ${gutter(line.kind)}`;
+      // One line in the Tab order; the arrows move between the rest.
+      const first = anchors.size === 0;
+      if (a) anchors.set(spot, a);
       rows.push(
         <div key={`${hi}:${li}`} className={`flex ${bg(line.kind)}`}>
-          <span className={`w-9 shrink-0 px-1 text-right select-none ${gutter(line.kind)}`}>{line.newNo || line.oldNo || ""}</span>
+          {a ? (
+            <button type="button" data-row={spot} tabIndex={first ? 0 : -1} title={addLabel} aria-label={`${addLabel} (${a.side === "old" ? "−" : ""}${a.line})`} className={`${numbers} cursor-pointer hover:bg-accent/30 focus-visible:bg-accent/40 ${draft?.text ? "font-bold underline" : ""}`}>
+              {no}
+            </button>
+          ) : (
+            <span className={numbers}>{no}</span>
+          )}
           <span className={`w-3.5 shrink-0 text-center select-none ${line.kind === "add" ? "text-emerald-300" : "text-red-300"}`}>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}</span>
           <span className={`pr-3 whitespace-pre ${line.kind === "meta" ? "text-muted-fg/70 italic" : ""}`}>{text(hi, li, line)}</span>
         </div>,
       );
       // Pinned to the panel's width (100cqw), not the widest line's.
+      if (comments && draft && draft.typing !== undefined)
+        rows.push(
+          <div key={`c${draft.id}`} className="sticky left-0 w-[100cqw]">
+            <CommentBox owner={comments} entry={draft} done={(el) => el.closest("[data-rows]")?.querySelector<HTMLElement>(`[data-row="${spot}"]`)?.focus()} />
+          </div>,
+        );
       if (line.kind !== "del")
         (at.get(line.newNo) ?? []).forEach((f, k) =>
           rows.push(
@@ -437,7 +489,25 @@ function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Finding[] 
       {file.truncated && <p className="border-b border-line px-2 py-1 text-2xs text-amber-300">{t("shell.changes.truncated")}</p>}
       {heading}
       <div className="@container overflow-x-auto py-1 font-mono text-2xs leading-4 select-text">
-        <div className="w-max min-w-full">{rows}</div>
+        <div
+          data-rows
+          className="w-max min-w-full"
+          onClick={(e) => {
+            const a = anchors.get((e.target as HTMLElement).closest<HTMLElement>("[data-row]")?.dataset.row ?? "");
+            if (!a || !comments) return;
+            focusBox(anchorId(a));
+            openBox(comments, a);
+          }}
+          onKeyDown={(e) => {
+            const from = e.target as HTMLElement;
+            if (!from.dataset.row || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+            e.preventDefault();
+            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-row]")];
+            all[all.indexOf(from) + (e.key === "ArrowUp" ? -1 : 1)]?.focus();
+          }}
+        >
+          {rows}
+        </div>
         {cut && (
           <button type="button" onClick={() => setLimit(limit + PAGE)} className="sticky left-0 mx-2 my-1 rounded border border-line-strong px-2 py-0.5 text-2xs text-muted-fg hover:bg-white/8">
             {t("shell.changes.show_more", { count: Math.max(total - limit, 1) })}

@@ -61,6 +61,13 @@ describe("task diff view", () => {
     expect(headerOf(lst({ kind: "remote", root: "", ref: "origin/orch/T1", worktreeGone: false })).mode).toBe("remote");
   });
 
+  it("says a merged task is merged, with its 7-character commit", () => {
+    const h = headerOf(lst({ kind: "branch", root: "", ref: "", worktreeGone: true, commit: "89abcdef0123456789" }));
+    expect(h.mode).toBe("merged");
+    expect(h.commit).toBe("89abcde");
+    expect(h.canOpenInEditor).toBe(false);
+  });
+
   it("names the base ref and a 7-character merge-base", () => {
     const h = headerOf(lst({}));
     expect(h.baseRef).toBe("origin/main");

@@ -28,6 +28,10 @@ type Dispatch struct {
 	Timeout time.Duration
 	// Env, when non-nil, replaces the inherited environment.
 	Env Env
+	// BaseCommit is the base orch read for this attempt's review, and
+	// StartCommit where the agent's own work starts; "" without a worktree.
+	// Both go in the dispatch event: a later run takes them from there.
+	BaseCommit, StartCommit string
 }
 
 // Outcome is everything one completed dispatch produced.
@@ -112,6 +116,15 @@ func (e *OverBudgetError) Error() string {
 
 // VerifyResult is the verdict on one attempt's work.
 type VerifyResult struct {
+	// E2EFailed: an E2E command failed. E2ERan: every E2E command of the
+	// moment ran and passed. NeedsPerson are the E2E test files changed after a
+	// failure: the work is not sent back. All zero without verify.e2e_smoke.
+	E2EFailed, E2ERan bool
+	NeedsPerson       []string
+	// E2EFailedTests are the failing tests the report names, "file › title".
+	// NotRun are the ones that failed before and a pass did not show as passed;
+	// NeedsPerson then holds their files.
+	E2EFailedTests, NotRun []string
 	// Failure is what failed, written for the agent's next attempt; empty
 	// when the work passes.
 	Failure string
@@ -129,6 +142,16 @@ type VerifyResult struct {
 	// is not failed for it, and not counted as reviewed either (#539).
 	// DescribeReviewGaps words it; ShortReviewReason leaves the details out.
 	ReviewUnavailable string
+	// ReviewFallback says why Open Code Review did not run when another
+	// provider reviewed in its place.
+	ReviewFallback string
+	// NotRead are the files of the change Open Code Review did not read, and
+	// SecondReviewer who else read the change because of them.
+	NotRead        []UnreadFile
+	SecondReviewer string
+	// BriefLeftOut are the files Open Code Review's background would have held
+	// and does not, with why.
+	BriefLeftOut []UnreadFile
 	// ReviewDurationS is how long the review took, every try included and
 	// completed or not; 0 when none was asked for.
 	ReviewDurationS float64
@@ -140,6 +163,12 @@ type VerifyResult struct {
 	// Probes are verify.app.probes' results, in order, up to the first
 	// that failed (#520).
 	Probes []VerifyProbe
+}
+
+// UnreadFile is a file Open Code Review did not read, and why.
+type UnreadFile struct {
+	File   string `json:"file"`
+	Reason string `json:"reason"`
 }
 
 // ReviewGap is why one provider gave no review.
@@ -215,6 +244,11 @@ type VerifyFinding struct {
 	Line     int    `json:"line,omitempty"`
 	Title    string `json:"title"`
 	Detail   string `json:"detail,omitempty"`
+	// Level and Category are Open Code Review's own words for a finding
+	// (critical, high, medium, low; security, bug, …), "" from another
+	// reviewer or when it gave none.
+	Level    string `json:"level,omitempty"`
+	Category string `json:"category,omitempty"`
 }
 
 // E2ESummary is an E2E run in counts, and where its full report is.
@@ -222,7 +256,19 @@ type E2ESummary struct {
 	Passed, Failed, Flaky, Skipped int
 	// Report is the report file, under ArtifactsDir.
 	Report string
+	// Suite is which of the two ran: SuiteSmoke or SuiteFull, "" in a project
+	// without verify.e2e_smoke.
+	Suite string
 }
+
+// MaxFailedTests is how many failed E2E tests are recorded of a run.
+const MaxFailedTests = 50
+
+// The suites an E2E run can be of (verify.e2e_smoke).
+const (
+	SuiteSmoke = "smoke"
+	SuiteFull  = "full"
+)
 
 // VerifyRequest is one clean exit's work to verify.
 type VerifyRequest struct {
@@ -232,11 +278,35 @@ type VerifyRequest struct {
 	Attempt int
 	// Writer is the backend that did the work; the review picks another.
 	Writer model.Backend
+	// WriterModel is the route's cli_model, "" for the CLI's default: the
+	// model that wrote the work does not review it either.
+	WriterModel string
+	// ClosesPackage and ClosesPhase choose the E2E commands in a project with
+	// verify.e2e_smoke, and are false without it. A package's closer runs the
+	// smoke flows; ClosesPhase is the full suite, which a task also takes when
+	// its phase lacks a closing task or its id says no package.
+	ClosesPackage, ClosesPhase bool
+	// E2EMarked: an E2E run of the task failed and none has passed since, so a
+	// changed E2E test stops the verify. E2EFailedHead is the commit it failed
+	// at, "" when unknown. Both are zero without verify.e2e_smoke.
+	E2EMarked     bool
+	E2EFailedHead string
+	// E2EApproved are the changed test files a person let through, by path:
+	// the blob they saw, "" for a removed file. Only those contents pass.
+	E2EApproved map[string]string
+	// E2EFailedSmoke and E2EFailedFull are the tests that failed since the last
+	// good pass, by the suite they failed in: the mark ends only with a pass
+	// that shows them as passed.
+	E2EFailedSmoke, E2EFailedFull []string
 	// Title, Description and SpecRef are the task's, for the reviewer to
 	// check the change against (#539).
 	Title, Description, SpecRef string
 	// Dir is the task's worktree, with the work committed.
 	Dir string
+	// BaseCommit is the base as orch read it itself: the change is what the
+	// branch adds since merge-base(BaseCommit, HEAD). No ref stands for it,
+	// as the agent can move them all. "" compares against the base by name.
+	BaseCommit string
 	// Env is the agent's own environment: the task's ORCH_TASK_SLOT and
 	// COMPOSE_PROJECT_NAME, so the checks and the app run as the task's.
 	Env Env

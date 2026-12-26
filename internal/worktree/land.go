@@ -132,6 +132,7 @@ func (m *Manager) land(taskID, baseBranch, branch, message string, drop func() (
 	} else if _, err := m.run(taskID, "git", "update-ref", "refs/heads/"+baseBranch, commit, base); err != nil {
 		return Landing{}, fmt.Errorf("worktree: moving %s to %s's work: %w", baseBranch, taskID, err)
 	}
+	m.landed(base, commit)
 	kept, err := drop()
 	if err != nil {
 		slog.Warn("worktree: the task landed, but removing its branch failed", "task_id", taskID, "error", err)

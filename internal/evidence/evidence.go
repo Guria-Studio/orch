@@ -99,7 +99,15 @@ type Review struct {
 	Blocking    int       `json:"blocking"`
 	Findings    []Finding `json:"findings"`
 	Unavailable string    `json:"unavailable,omitempty"`
-	DurationS   float64   `json:"duration_s,omitempty"`
+	// Fallback says why Open Code Review did not run when Reviewer did.
+	Fallback string `json:"review_fallback,omitempty"`
+	// NotRead are the files Open Code Review did not read, and Second who else
+	// read the change because of them.
+	NotRead []contract.UnreadFile `json:"not_read,omitempty"`
+	Second  string                `json:"second_reviewer,omitempty"`
+	// BriefLeftOut are the files left out of Open Code Review's background.
+	BriefLeftOut []contract.UnreadFile `json:"brief_left_out,omitempty"`
+	DurationS    float64               `json:"duration_s,omitempty"`
 }
 
 // Finding is a review finding without its detail: the detail is for the
@@ -109,6 +117,9 @@ type Finding struct {
 	File     string `json:"file,omitempty"`
 	Line     int    `json:"line,omitempty"`
 	Title    string `json:"title"`
+	// Level and Category are Open Code Review's, "" from another reviewer.
+	Level    string `json:"level,omitempty"`
+	Category string `json:"category,omitempty"`
 }
 
 // Diff is the change in numbers.
@@ -123,12 +134,14 @@ type Diff struct {
 // are in (relative to the state directory), every file a test left, and the
 // walk-throughs of the tests tagged @evidence.
 type E2E struct {
-	Passed  int     `json:"passed"`
-	Failed  int     `json:"failed"`
-	Flaky   int     `json:"flaky"`
-	Skipped int     `json:"skipped"`
-	Dir     string  `json:"dir,omitempty"`
-	Media   []Media `json:"media,omitempty"`
+	Passed  int `json:"passed"`
+	Failed  int `json:"failed"`
+	Flaky   int `json:"flaky"`
+	Skipped int `json:"skipped"`
+	// Suite is "smoke" or "full" in a project that runs E2E by moment.
+	Suite string  `json:"suite,omitempty"`
+	Dir   string  `json:"dir,omitempty"`
+	Media []Media `json:"media,omitempty"`
 	// Walkthroughs are the tests tagged @evidence, in the report's order:
 	// what a client is shown as "this is how it was tested".
 	Walkthroughs []Walkthrough `json:"walkthroughs,omitempty"`
@@ -180,12 +193,12 @@ func Build(stateDir string, a Attempt, res contract.VerifyResult) Manifest {
 		m.Probes = append(m.Probes, Probe(p))
 	}
 	if res.Reviewer != "" || res.ReviewUnavailable != "" {
-		r := &Review{Reviewer: res.Reviewer, Model: res.ReviewModel, Findings: []Finding{}, Unavailable: res.ReviewUnavailable, DurationS: res.ReviewDurationS}
+		r := &Review{Reviewer: res.Reviewer, Model: res.ReviewModel, Findings: []Finding{}, Unavailable: res.ReviewUnavailable, Fallback: res.ReviewFallback, NotRead: res.NotRead, Second: res.SecondReviewer, BriefLeftOut: res.BriefLeftOut, DurationS: res.ReviewDurationS}
 		for _, f := range res.Findings {
 			if f.Severity == "blocking" {
 				r.Blocking++
 			}
-			r.Findings = append(r.Findings, Finding{Severity: f.Severity, File: f.File, Line: f.Line, Title: f.Title})
+			r.Findings = append(r.Findings, Finding{Severity: f.Severity, File: f.File, Line: f.Line, Title: f.Title, Level: f.Level, Category: f.Category})
 		}
 		m.Review = r
 	}
@@ -193,7 +206,7 @@ func Build(stateDir string, a Attempt, res contract.VerifyResult) Manifest {
 		m.Diff = &Diff{Files: d.Files, Insertions: d.Insertions, Deletions: d.Deletions, Top: d.Top}
 	}
 	if e := res.E2E; e != nil {
-		m.E2E = &E2E{Passed: e.Passed, Failed: e.Failed, Flaky: e.Flaky, Skipped: e.Skipped}
+		m.E2E = &E2E{Passed: e.Passed, Failed: e.Failed, Flaky: e.Flaky, Skipped: e.Skipped, Suite: e.Suite}
 		if a.ArtifactsDir != "" {
 			if rel, err := filepath.Rel(stateDir, a.ArtifactsDir); err == nil && !strings.HasPrefix(rel, "..") {
 				m.E2E.Dir = filepath.ToSlash(rel)

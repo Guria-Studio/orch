@@ -538,6 +538,195 @@ lista os merges. `orch doctor` não pede remote nem `gh`.
 `gh auth login`). A partir do próximo `orch run`, cada tarefa abre um PR como
 sempre.
 
+### Revisão, testes E2E e os seus próprios hooks
+
+As duas primeiras fazem parte da verificação local, a checagem que o orch faz do
+trabalho de uma tarefa antes de publicá-lo. Precisa de `verify.enabled: true` (o
+que o `orch init` escreve) e `dispatch.worktree_mode: true`. Cada chave está
+descrita em [`CONFIG.md`](CONFIG.md#verify--new).
+
+#### Revisão com o Open Code Review (opcional)
+
+Cada tarefa já é revisada por uma IA diferente da que a escreveu. Se preferir,
+essa revisão pode ser feita pelo [Open Code Review](https://github.com/alibaba/open-code-review),
+um programa livre (`ocr`) que chama um modelo da sua escolha pelo OpenRouter.
+Se você não o usar, não perde nada.
+
+**O que sai do seu computador.** Para o provedor (por padrão o OpenRouter),
+com a **sua** chave, vão:
+
+- a mudança: os seus arquivos antes e depois da tarefa;
+- o título e a descrição da tarefa, a seção dela na spec, o checklist da revisão
+  e as regras do seu projeto (os três últimos como estavam antes de a tarefa
+  começar, para que uma mudança não escreva as próprias instruções; um caminho
+  que você escreveu e que sai do projeto é lido da sua própria pasta, como está
+  agora);
+- qualquer outro arquivo do projeto que o revisor decida abrir enquanto lê,
+  alterado ou não.
+
+**Ficam de fora** da cópia em que ele trabalha: os arquivos de
+`guard.protected_paths`, os `.env`, chaves privadas e arquivos de credenciais,
+`.gitignore`, `.gitattributes`, a pasta `.opencodereview/` e tudo o que o git
+não acompanha. Uma mudança que parece conter um segredo conhecido, ou que toca
+um arquivo protegido ou com cara de segredo, não é enviada a ninguém, nem a este
+nem a outro revisor, e a tarefa fica marcada como não revisada.
+
+O OpenRouter cobra na sua conta, e esse dinheiro **não** entra no gasto nem nos
+orçamentos do orch. Coloque um limite de crédito na chave no OpenRouter antes de
+usá-la.
+
+**Para ativar**, nesta ordem:
+
+1. Instale o `ocr` 1.15.1 ou mais novo. No aplicativo de desktop, abra *Ajustes
+   > Revisão e hooks* e clique em *Configurar*: com o Homebrew há um botão
+   *Instalar*; sem ele, um link para a página de download. À mão: `brew install
+   open-code-review`, ou um binário da página de releases do projeto.
+2. Dê a ele a sua chave. A mesma tela tem *Configurar a chave*, que abre um
+   terminal onde você a digita (o orch nunca a vê), e *Testar a conexão*, que
+   envia uma mensagem curta e pode custar uma fração de centavo. À mão:
+
+   ```sh
+   mkdir -p -m 700 "$HOME/.orch/ocr"
+   OCR_HOME="$HOME/.orch/ocr" ocr config provider
+   ```
+
+   É uma configuração do `ocr` que só o orch usa. A chave que você definiu para
+   o seu próprio uso do `ocr` não é lida.
+3. Diga ao projeto para usá-lo. Nessa mesma tela clique em *Usar neste
+   projeto*, digite o *Modelo do OpenRouter* e clique em *Salvar* (*Parar de
+   usar* desfaz; nenhum dos dois aprova nada). Ou edite o
+   `.orchestrator/config.yaml` do projeto:
+
+   ```yaml
+   verify:
+     reviewer: ocr
+     review_model: deepseek/deepseek-v3.2   # um id de modelo do OpenRouter
+   ```
+
+4. Aprove: *Aprovar* nessa tela, ou `orch approve ocr` na pasta do projeto
+   (digite `yes`). Até lá nada é enviado. A aprovação é sua e só para aquela
+   pasta; outro modelo, provedor ou `origin` pede de novo. Para um projeto em um
+   servidor, execute o comando lá.
+
+**O que acontece com o resultado.** Achados críticos ou altos devolvem a
+tarefa ao agente. O restante aparece como menor. O OCR não lê todos os arquivos
+(os de teste e os tipos que não conhece, por exemplo): o dashboard e o
+aplicativo de desktop dizem quantos não leu e os nomeiam. Quando ele pula um
+arquivo que alguém precisa ler, como um muito grande, outra IA também revisa a
+mudança, e a tela diz qual.
+
+**Quando ele não pode rodar** (não instalado, não aprovado, sem chave, serviço
+fora do ar, ou o modelo é o mesmo que escreveu a tarefa), outra IA instalada
+entre claude, gemini, codex e opencode, que não seja a que escreveu, revisa no
+lugar, e a tarefa diz por que o OCR não rodou. **Isso gasta a sua cota com esse
+provedor em cada tarefa** até o OCR voltar a funcionar. Se ninguém puder
+revisar, a tarefa não falha, mas fica marcada como não revisada.
+
+O `orch run` e o `orch doctor` avisam antes de gastar qualquer coisa, em
+inglês. Uma execução começa com uma destas duas linhas:
+
+```
+note: Open Code Review will send this project's code to OpenRouter (model <id>).
+note: Open Code Review is not approved for this project on this machine, so it is sent nothing: run `orch approve ocr`.
+```
+
+O `orch doctor` avisa em `verify.reviewer` o que falta
+e como resolver: sem aprovação, `ocr is not installed`, outro programa chamado
+`ocr`, versão antiga ou `no key is set`. Ele não testa se a chave funciona.
+
+#### Testes de ponta a ponta
+
+Um teste de ponta a ponta (E2E) usa o seu aplicativo pronto, como uma pessoa
+faria. Sem mais configuração, cada tarefa roda os comandos de `verify.e2e`. Com
+`verify.e2e_smoke`, eles rodam conforme o momento:
+
+```yaml
+verify:
+  e2e_smoke: ["npx playwright test --grep @smoke"]   # alguns testes rápidos
+  e2e: ["npx playwright test"]                       # a suíte completa
+  e2e_report: e2e-report.json                        # o relatório JSON do Playwright
+```
+
+- Ao fechar um **pacote** (o `F1.2` de uma tarefa `F1.2.T3`): os testes smoke.
+- Ao fechar uma **fase**: a suíte completa.
+- Nas demais tarefas: sem E2E.
+
+Um pacote ou uma fase se fecha com uma *tarefa de fechamento*, que depende de
+todas as outras. O `orch validate` avisa sobre cada um que não tem a sua, e
+**enquanto faltar alguma numa fase, todas as tarefas dela continuam rodando a
+suíte `e2e` completa**. Custa tempo e, quando um teste falha, mais uma
+tentativa do agente.
+
+Antes de o código chegar à `main`, rodar a suíte completa é trabalho da **CI do
+seu projeto**. O orch não verifica se essa CI existe nem se roda testes E2E.
+
+Se um comando não está instalado, o orch o pula com um aviso, e a tarefa pode
+passar sem ele: veja o `orch doctor`. A página Testes do dashboard diz em cada
+execução se foram os fluxos smoke ou a suíte completa.
+
+**Quando um agente muda um teste que tinha acabado de falhar** (com
+`e2e_smoke` definido), a tarefa para e espera por você, porque um teste editado para passar não prova nada. O motivo
+na tarefa nomeia os arquivos. Veja a mudança e então:
+
+- **Aceitar** (no dashboard, no aplicativo de desktop ou com `orch task accept
+  --id ID`) se a mudança no teste está certa. Isso não faz merge de nada: a
+  tarefa volta para a fila, e o próximo `orch run` verifica o mesmo trabalho sem
+  rodar nenhum agente e o publica se passar. O seu sim vale só para o conteúdo
+  desses arquivos como você o viu, uma vez.
+- **Devolver** se está errada, com uma nota dizendo isso. O agente trabalha de
+  novo. Se o teste continuar mudado, a tarefa para outra vez.
+
+O orch não vê tudo: um arquivo auxiliar fora das suas pastas de testes, ou uma
+mudança no script que um comando executa, passam despercebidos. Sem
+`e2e_report` ele também não sabe quais testes rodaram.
+
+#### Comentários em linhas de uma mudança
+
+No aplicativo de desktop, abra as alterações de uma tarefa, clique em *Comentar
+esta linha* nas linhas que quiser e depois em *Enviar comentários*. A **mesma
+tarefa** é reaberta e o agente recebe os seus comentários no próximo `orch run`.
+Vale também para trabalho já mergeado:
+
+- Ainda sem merge: a próxima tentativa continua sobre a branch da tarefa e o PR
+  aberto. Aceitar espera esse trabalho ser publicado.
+- Já mergeado: a próxima tentativa parte da branch base e adiciona um commit
+  novo. Os testes smoke e o veredito final do pacote eram sobre o código antigo:
+  **devolva você a tarefa de fechamento dele**.
+
+Um envio aceita até 30 comentários de 1000 caracteres. Uma tarefa em execução
+não aceita nenhum (pare-a primeiro), e um comentário com um segredo é recusado.
+A aba *Entrega* da página *Qualidade* mostra o que cada pacote entregou:
+achados, E2E, custo e o veredito do agente de fechamento.
+
+#### Os seus próprios hooks
+
+Um hook executa um comando seu quando algo acontece, por exemplo para avisar que
+uma tarefa precisa de você. Os hooks ficam só no **seu**
+`~/.orch/hooks.yaml`; um projeto não pode trazer os dele.
+
+```yaml
+hooks:
+  - events: [needs_attention, run_ended]
+    command: ["/usr/local/bin/my-notify", "--quiet"]
+```
+
+O comando leva o caminho completo e roda sem shell. Os eventos são
+`needs_attention`, `agent_cut`, `task_handed_over`, `server_down`,
+`server_back` e `run_ended`.
+
+Um hook novo ou alterado **não roda até você aprovar**: `orch approve hooks`
+(digite `yes`), ou *Ajustes > Revisão e hooks* no aplicativo de desktop. Leia o
+que aparece: o comando roda como você, com o seu ambiente, segredos incluídos.
+O orch não envia código, títulos nem notas para ele, só qual evento aconteceu e
+sobre o quê. Se ele não puder rodar, o `orch run` diz quantos hooks estão
+esperando, e o último resultado de cada um aparece nessa tela e fica em
+`~/.orch/hooks-status.json`. Um arquivo de hooks que outros possam escrever, ou
+que não seja um YAML válido, é ignorado com um aviso. Veja
+[`CONFIG.md`](CONFIG.md#hooksyaml).
+
+Essas aprovações evitam acidentes e a configuração de um projeto clonado. Não
+impedem um agente hostil rodando com o seu próprio usuário.
+
 ---
 
 ## 6. Abrir o dashboard

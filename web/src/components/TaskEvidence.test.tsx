@@ -68,6 +68,22 @@ describe("TaskEvidence", () => {
     expect(screen.getByRole("region", { name: "Evidence" })).toHaveTextContent("Not reviewed: no other provider")
   })
 
+  it("says which files Open Code Review did not read, and who also read the change", () => {
+    const not_read = [{ file: "a.png", reason: "binary" }, { file: "b.go", reason: "too_large" }]
+    state.data = { ...manifest, review: { reviewer: "ocr", blocking: 0, findings: [], not_read, second_reviewer: "claude" } }
+    for (const [lang, words] of [
+      ["en", "2 files were not read by Open Code Review. claude also reviewed the change."],
+      ["es", "Open Code Review no leyó 2 archivos. claude también revisó el cambio."],
+      ["pt", "O Open Code Review não leu 2 arquivos. claude também revisou a mudança."],
+    ] as const) {
+      setLanguage(lang)
+      const view = render(<TaskEvidence taskId="F2.T3" />)
+      expect(view.container).toHaveTextContent(words)
+      expect(view.container).toHaveTextContent("a.png, b.go")
+      view.unmount()
+    }
+  })
+
   it("renders nothing for a task without evidence", () => {
     const { container } = render(<TaskEvidence taskId="F2.T3" />)
     expect(container).toBeEmptyDOMElement()
@@ -78,5 +94,15 @@ describe("TaskEvidence", () => {
     state.data = manifest
     const { container } = render(<TaskEvidence taskId="F2.T3" />)
     expect(englishLeaks(visibleText(container), lang)).toEqual([])
+  })
+
+  it("says which E2E suite ran, and nothing for an old manifest", () => {
+    state.data = { ...manifest, e2e: { ...manifest.e2e!, suite: "smoke" } }
+    const { unmount } = render(<TaskEvidence taskId="F2.T3" />)
+    expect(screen.getByText(/Smoke flows/)).toBeInTheDocument()
+    unmount()
+    state.data = manifest
+    render(<TaskEvidence taskId="F2.T3" />)
+    expect(screen.queryByText(/Smoke flows|Full suite/)).not.toBeInTheDocument()
   })
 })

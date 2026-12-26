@@ -122,6 +122,13 @@ func RecordStart(ctx context.Context, b state.Backend, runID string, d Dispatch,
 	if t := d.Req.Route.ServiceTier; t != nil && *t != "" {
 		extra["service_tier"] = *t
 	}
+	// What the work is reviewed against, for a run that takes it over.
+	if d.BaseCommit != "" {
+		extra["base_commit"] = d.BaseCommit
+	}
+	if d.StartCommit != "" {
+		extra["start_commit"] = d.StartCommit
+	}
 	if err := b.AppendEvent(ctx, runID, state.Event{
 		RunID:     runID,
 		EventType: EventDispatch,
@@ -414,6 +421,16 @@ func (r StateRecorder) TaskStatus(ctx context.Context, taskID string) (model.Sta
 	return t.Status, nil
 }
 
+// HoldDispatch records a task as at work with no agent: the in-flight row and
+// the status, and no dispatch event, since no agent was dispatched.
+func (r StateRecorder) HoldDispatch(ctx context.Context, row state.Dispatch) error {
+	if err := r.Backend.RecordDispatch(ctx, row); err != nil {
+		return err
+	}
+	return r.Backend.Transition(ctx, row.TaskID, model.StatusInProgress,
+		state.Note{Author: "orch", Body: "checking the approved test change", KeepPR: true})
+}
+
 // TaskComments reads a task's comment trail, for the prompt's dependency
 // block. The rows are passed through as the JSON they already are: Python
 // types a comment `list[dict]` with no fixed shape, and the renderer only
@@ -426,7 +443,8 @@ func (r StateRecorder) TaskComments(ctx context.Context, taskID string) ([]json.
 	return t.Comments, nil
 }
 
-// TaskEvents reads a task's events, oldest first, for its hand-over.
+// TaskEvents reads a task's events, oldest first, for its hand-over and for
+// the mark a failed E2E test leaves.
 func (r StateRecorder) TaskEvents(ctx context.Context, taskID string) ([]project.Event, error) {
 	return r.Backend.Events(ctx, taskID, 0)
 }

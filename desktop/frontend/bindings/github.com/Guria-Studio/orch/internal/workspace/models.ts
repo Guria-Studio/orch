@@ -782,6 +782,12 @@ export interface TaskSource {
      */
     "ref": string;
     "worktreeGone": boolean;
+
+    /**
+     * Commit is the full sha of a merged task's commit on the base: the task
+     * has no branch left, so Ref is empty.
+     */
+    "commit"?: string;
     "error"?: string;
     "errorCode"?: string;
     "params"?: { [_ in string]?: string } | null;

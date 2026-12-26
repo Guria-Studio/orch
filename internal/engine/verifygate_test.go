@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/contract"
 	bundle "github.com/Guria-Studio/orch/internal/evidence"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -778,5 +779,59 @@ func TestAFailedAttemptKeepsWorkThatCannotBeCommitted(t *testing.T) {
 	f.runOnce(t)
 	if _, err := os.Stat(filepath.Join(f.s.Opts.Cwd+".worktrees", "C-1", "feature.txt")); err != nil {
 		t.Errorf("the work is gone: %v", err)
+	}
+}
+
+// TestTheVerifyIsToldWhatTheTaskCloses: on a first run, and on the re-verify
+// after the base moved, a task with an id of another form takes the full
+// suite; without verify.e2e_smoke the flags stay off.
+func TestTheVerifyIsToldWhatTheTaskCloses(t *testing.T) {
+	for _, smoke := range [][]string{nil, {"smoke"}} {
+		v := &cmdVerifier{cmd: "sh check.sh"}
+		var moveBase func()
+		v.before = func(call int) {
+			if call == 1 {
+				moveBase()
+			}
+		}
+		f, _, mb := landFixture(t, v, false)
+		moveBase = mb
+		f.s.Opts.Cfg.Verify.E2ESmoke = smoke
+
+		f.runOnce(t)
+
+		reqs := v.requests()
+		if len(reqs) != 2 {
+			t.Fatalf("e2e_smoke %v: verified %d times, want the verify and the re-verify", smoke, len(reqs))
+		}
+		for i, r := range reqs {
+			if r.ClosesPackage || r.ClosesPhase != (smoke != nil) {
+				t.Errorf("e2e_smoke %v, verify %d: flags = %v, %v", smoke, i+1, r.ClosesPackage, r.ClosesPhase)
+			}
+		}
+	}
+}
+
+// The model that wrote the task reaches the verify, and what it says of Open
+// Code Review reaches the event (F30).
+func TestVerifyEventKeepsWhatOCRDidNotDo(t *testing.T) {
+	f, _, _, _ := prFixture(t)
+	v := &resultVerifier{results: []VerifyResult{{
+		Reviewer: "ocr", ReviewFallback: "ocr is not installed", SecondReviewer: "codex",
+		NotRead:      []contract.UnreadFile{{File: "big.go", Reason: "too_large"}},
+		BriefLeftOut: []contract.UnreadFile{{File: "../notes.md", Reason: "outside the repository"}},
+	}}}
+	f.s.Verifier = v
+
+	f.runOnce(t)
+
+	if len(v.reqs) != 1 || v.reqs[0].WriterModel != "opus" {
+		t.Errorf("requests %+v, want the writer's model", v.reqs)
+	}
+	event := f.backend.extraOf("C-1", EventVerifyPassed)
+	for _, want := range []string{"review_fallback", "ocr is not installed", "second_reviewer", "codex", "not_read", "big.go", "brief_left_out", "../notes.md"} {
+		if !strings.Contains(event, want) {
+			t.Errorf("the verify_passed event lacks %q: %s", want, event)
+		}
 	}
 }

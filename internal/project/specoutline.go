@@ -1,10 +1,12 @@
 package project
 
 import (
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/Guria-Studio/orch/internal/graph"
 	"github.com/Guria-Studio/orch/internal/model"
 )
 
@@ -21,19 +23,20 @@ type Outline struct {
 var (
 	phaseHeader   = regexp.MustCompile(`^#\s+F(\d+)\s*[—–:-]\s*(.+?)\s*$`)
 	packageHeader = regexp.MustCompile(`^##\s+F(\d+)\.(\d+)\s*[—–:-]\s*(?:Package:\s*)?(.+?)\s*$`)
-	packageID     = regexp.MustCompile(`^F(\d+)\.(\d+)\.T\d+$`)
 )
 
 // SpecOutline reads phase and package titles from the specs the tasks point
 // at. A task with no specRef, or a spec that is not there, contributes
 // nothing; a spec that exists and cannot be read is an error, because that is
-// a broken project rather than an absent spec.
+// a broken project rather than an absent spec. The error comes with the titles
+// of the specs that could be read, for a caller that only shows them.
 //
 // A specRef is tried under spec_root first and then as written, because
 // specs from before bug 12 carry the `specs/` prefix themselves.
 func SpecOutline(projectRoot, specRoot string, tasks []model.Task) (Outline, error) {
 	out := Outline{Phases: map[int]string{}, Packages: map[string]string{}}
 	seen := map[string]bool{}
+	var unread []error
 	for _, t := range tasks {
 		file, _, _ := strings.Cut(t.SpecRef, "#")
 		if file == "" || seen[file] {
@@ -42,7 +45,8 @@ func SpecOutline(projectRoot, specRoot string, tasks []model.Task) (Outline, err
 		seen[file] = true
 		data, _, found, err := readSpec(projectRoot, specRoot, file)
 		if err != nil {
-			return Outline{}, err
+			unread = append(unread, err)
+			continue
 		}
 		if !found {
 			continue
@@ -71,16 +75,8 @@ func SpecOutline(projectRoot, specRoot string, tasks []model.Task) (Outline, err
 			}
 		}
 	}
-	return out, nil
+	return out, errors.Join(unread...)
 }
 
-// PackageKey is the "<phase>.<package>" a task id like F6.1.T3 belongs to, or
-// "" for an id outside the atomizer's scheme (a synced issue, a hand-added
-// task).
-func PackageKey(taskID string) string {
-	m := packageID.FindStringSubmatch(taskID)
-	if m == nil {
-		return ""
-	}
-	return m[1] + "." + m[2]
-}
+// PackageKey is graph.PackageKey: the "<phase>.<package>" of a task id, or "".
+func PackageKey(taskID string) string { return graph.PackageKey(taskID) }

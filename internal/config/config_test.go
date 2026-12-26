@@ -999,3 +999,18 @@ func TestSupervision(t *testing.T) {
 		})
 	}
 }
+
+// verify.reviewer: ocr has no model of its own to fall back to (F30).
+func TestOCRReviewerNeedsAReviewModel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	write(t, path, "verify:\n  reviewer: ocr\n")
+	_, err := Load(path, dir)
+	if err == nil || !strings.Contains(err.Error(), "verify.reviewer") || !strings.Contains(err.Error(), "verify.review_model") {
+		t.Fatalf("Load = %v, want an error naming both keys", err)
+	}
+	write(t, path, "verify:\n  reviewer: ocr\n  review_model: deepseek/deepseek-v3.2\n")
+	if _, err := Load(path, dir); err != nil {
+		t.Fatalf("Load with a model = %v", err)
+	}
+}

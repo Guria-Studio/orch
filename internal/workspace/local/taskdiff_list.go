@@ -30,14 +30,80 @@ const taskDiffShaMaxOut = 4 << 10
 func localRef(branch string) string  { return "refs/heads/" + branch }
 func originRef(branch string) string { return "refs/remotes/origin/" + branch }
 
+// maxMergedCandidates and mergedLogMaxOut bound the search for a task's
+// merged commit: the commits that mention the task, newest first.
+const (
+	maxMergedCandidates = "50"
+	mergedLogMaxOut     = 1 << 20
+)
+
+// merged is whether src is a task already merged: its branch is gone and
+// Commit is its commit on the base (mergedSource).
+func merged(src workspace.TaskSource) bool { return src.Commit != "" }
+
+// mergedSource is a task with neither a worktree nor a branch: the newest
+// commit on the base, local or origin's (a local merge is only on the first
+// until pushed, a forge's only on the second until pulled), whose message has
+// the line Task: `<id>` (project.PRText writes it). Only the first parents are
+// read: a commit of a merged branch holds a part of the task's change, not
+// all of it. A zero source says there is no such commit; one that is there
+// but whose parent is not (a shallow clone) cannot be shown, and says so.
+func (g *GitService) mergedSource(ctx context.Context, projectRoot, taskID, base string) workspace.TaskSource {
+	var refs []string
+	for _, ref := range []string{originRef(base), localRef(base)} {
+		sha, err := g.resolveCommit(ctx, projectRoot, ref)
+		if err != nil {
+			return noSourceErr(err)
+		}
+		if sha != "" {
+			refs = append(refs, sha)
+		}
+	}
+	if len(refs) == 0 {
+		return workspace.TaskSource{}
+	}
+	line := "Task: `" + taskID + "`"
+	// --no-show-signature: log.showSignature would run gpg.program, which the
+	// repository's config names.
+	args := append([]string{"log", "--first-parent", "--date-order", "--no-show-signature", "--no-ext-diff", "--no-textconv",
+		"--no-color", "--fixed-strings", "--grep=" + line, "--max-count=" + maxMergedCandidates, "--format=%x00%H%x00%B"}, refs...)
+	out, err := g.git(ctx, projectRoot, true, gitReadTimeout, mergedLogMaxOut, nil, append(args, "--")...)
+	if err != nil {
+		return noSourceErr(err)
+	}
+	if !out.Capped && out.Code != 0 {
+		return noSourceErr(errGitFailed("log", out))
+	}
+	fields := bytes.Split(out.Stdout, []byte{0})
+	for i := 1; i+1 < len(fields); i += 2 {
+		sha := string(fields[i])
+		// --grep also finds the line quoted inside a longer one.
+		if !slices.ContainsFunc(strings.Split(string(fields[i+1]), "\n"), func(l string) bool { return strings.TrimRight(l, " \r") == line }) {
+			continue
+		}
+		parent, err := g.resolveCommit(ctx, projectRoot, sha+"^1")
+		if err != nil {
+			return noSourceErr(err)
+		}
+		if parent == "" {
+			return noSource("git.task_commit_no_parent", "the parent of the commit that merged task "+taskID+" is not in this repository (a shallow clone?)", "task", taskID)
+		}
+		return workspace.TaskSource{Kind: "branch", Commit: sha, WorktreeGone: true}
+	}
+	return workspace.TaskSource{}
+}
+
 // headRef is the ref src's changes end at: the worktree's HEAD for a live
-// source, else the qualified ref of its branch.
+// source, the commit of a merged task, else the qualified ref of its branch.
 func headRef(src workspace.TaskSource) string {
 	switch src.Kind {
 	case "worktree":
 		return "HEAD"
 	case "remote":
 		return "refs/remotes/" + src.Ref // src.Ref is origin/orch/<id>
+	}
+	if merged(src) {
+		return src.Commit
 	}
 	return localRef(src.Ref)
 }
@@ -137,6 +203,17 @@ func (g *GitService) taskDiffList(ctx context.Context, projectRoot string, src w
 		if err != nil {
 			return fail(err)
 		}
+		// A merged task's base is the one that holds its commit: a local
+		// merge is not on origin until pushed.
+		if sha != "" && merged(src) {
+			mb, err := g.git(ctx, dir, true, gitReadTimeout, taskDiffShaMaxOut, nil, "merge-base", sha, src.Commit)
+			if err != nil {
+				return fail(err)
+			}
+			if strings.TrimSpace(string(mb.Stdout)) != src.Commit {
+				continue
+			}
+		}
 		if sha != "" {
 			list.BaseRef, baseSha = c.name, sha
 			break
@@ -150,6 +227,9 @@ func (g *GitService) taskDiffList(ctx context.Context, projectRoot string, src w
 	if err != nil {
 		return fail(err)
 	}
+	if headSha == "" && merged(src) {
+		return fail(errListFailed("rev-parse"))
+	}
 	if headSha == "" { // the branch went away since branchSource saw it
 		task := strings.TrimPrefix(strings.TrimPrefix(src.Ref, "origin/"), "orch/")
 		return fail(codedErr("git.task_no_source", "task "+task+" has no worktree or branch to compare", "task", task))
@@ -160,16 +240,27 @@ func (g *GitService) taskDiffList(ctx context.Context, projectRoot string, src w
 
 	// Both shas resolved: from here a failing git is a step that failed, not
 	// a folder that is no repository.
-	mb, err := g.git(ctx, dir, true, gitReadTimeout, taskDiffShaMaxOut, nil, "merge-base", baseSha, headSha)
-	if err != nil {
-		return fail(err)
-	}
-	mergeBase := strings.TrimSpace(string(mb.Stdout))
-	switch {
-	case mb.Code == 1: // no common ancestor
-		return fail(codedErr("git.no_merge_base", "the task has no commit in common with "+base, "base", base))
-	case mb.Code != 0 || !fullSha.MatchString(mergeBase):
-		return fail(errListFailed("merge-base"))
+	var mergeBase string
+	if merged(src) {
+		// The commit is on the base: what it changed is against its parent.
+		if mergeBase, err = g.resolveCommit(ctx, dir, headSha+"^1"); err != nil {
+			return fail(err)
+		}
+		if mergeBase == "" {
+			return fail(errListFailed("rev-parse"))
+		}
+	} else {
+		mb, err := g.git(ctx, dir, true, gitReadTimeout, taskDiffShaMaxOut, nil, "merge-base", baseSha, headSha)
+		if err != nil {
+			return fail(err)
+		}
+		mergeBase = strings.TrimSpace(string(mb.Stdout))
+		switch {
+		case mb.Code == 1: // no common ancestor
+			return fail(codedErr("git.no_merge_base", "the task has no commit in common with "+base, "base", base))
+		case mb.Code != 0 || !fullSha.MatchString(mergeBase):
+			return fail(errListFailed("merge-base"))
+		}
 	}
 	list.MergeBase = mergeBase
 

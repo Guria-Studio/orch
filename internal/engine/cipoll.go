@@ -206,6 +206,9 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 	// calm are the PRs read as neither red nor conflicting.
 	var calm []string
 	for _, row := range pending {
+		if s.commentsWaiting(ctx, row.ID) {
+			continue // line comments came after this row was read
+		}
 		if row.PRURL == "" {
 			// Defensive: a row with no PR has no CI to ask about, and
 			// asking `gh` about an empty URL is an error per tick forever.
@@ -556,6 +559,10 @@ func (p *CIPoller) mergeGreen(ctx context.Context, s *Scheduler, row state.TaskR
 		return false, false
 	}
 	if p.semanticBlocked(ctx, s, row) {
+		delete(p.merges, row.ID)
+		return true, false
+	}
+	if s.commentsWaiting(ctx, row.ID) {
 		delete(p.merges, row.ID)
 		return true, false
 	}
@@ -1073,7 +1080,10 @@ func (p *CIPoller) startReverify(ctx context.Context, s *Scheduler, row state.Ta
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, row.ID, attempt),
 		SkipReview:   true,
+		BaseCommit:   s.reviewBase(ctx, row.ID),
 	}
+	req.ClosesPackage, req.ClosesPhase = s.e2eMoment(row.ID)
+	s.fillE2EMark(&req, row.ID)
 	pending := &pendingReverify{result: make(chan VerifyResult, 1), wtPath: wtPath, base: base}
 	if p.reverifying == nil {
 		p.reverifying = map[string]*pendingReverify{}
@@ -1101,9 +1111,15 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 		return false
 	}
 	if res.Failure == "" {
+		if res.E2ERan {
+			p.emit(ctx, s, EventVerifyPassed, row, map[string]any{"attempt": p.conflictAttempts[row.ID] + 1, "commands": res.Commands, "e2e_ran": true})
+		}
 		return p.pushMerged(ctx, s, row, pending.base, true, pending.queue)
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(res.Failure), "\n")
+	if p.reverifyE2E(ctx, s, row, res) {
+		return true
+	}
 	if p.conflictAttempts[row.ID] >= p.ConflictRetries {
 		p.dropWorktree(ctx, s, row.ID)
 		p.block(ctx, s, row, truncateReason("merging "+pending.base+" into the PR broke the local verify: "+first), false)

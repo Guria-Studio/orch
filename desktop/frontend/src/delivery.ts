@@ -11,7 +11,10 @@ import { t } from "./i18n";
 
 // ---- the local verify and its review ----
 
-export type Finding = { file?: string; line?: number; severity?: string; title: string; detail?: string };
+const LEVELS = ["critical", "high", "medium", "low"] as const;
+export type Level = (typeof LEVELS)[number];
+
+export type Finding = { file?: string; line?: number; severity?: string; level?: Level; category?: string; title: string; detail?: string };
 
 export type Verdict = {
   at: string;
@@ -24,6 +27,13 @@ export type Verdict = {
   structured: boolean;
   findings: Finding[];
   reviewer?: string;
+  // Why the configured reviewer did not run, when another one reviewed.
+  fallback?: string;
+  // Files Open Code Review did not read, and who else read the change.
+  notRead?: unknown;
+  second?: unknown;
+  // The E2E test files a person has to look at before the work goes on.
+  needsPerson: string[];
   commands: { command: string; duration_s: number }[];
 };
 
@@ -46,6 +56,8 @@ export function verdicts(events: VerifyEvent[]): Verdict[] {
             file: str(f.file),
             line: Number(f.line) || undefined,
             severity: str(f.severity),
+            level: LEVELS.find((l) => l === f.level),
+            category: str(f.category),
             title: str(f.title) ?? "",
             detail: str(f.detail),
           }))
@@ -65,9 +77,19 @@ export function verdicts(events: VerifyEvent[]): Verdict[] {
         structured,
         findings,
         reviewer: str(extra.reviewer),
+        fallback: str(extra.review_fallback),
+        notRead: extra.not_read,
+        second: extra.second_reviewer,
+        needsPerson: Array.isArray(extra.needs_person) ? extra.needs_person.filter((f): f is string => !!str(f)) : [],
         commands: Array.isArray(extra.commands) ? (extra.commands as Verdict["commands"]) : [],
       };
     });
+}
+
+// The files the task is waiting on a person for: the newest verdict's, while
+// the task is still blocked. Accepting or retrying it moves it on.
+export function needsPerson(all: Verdict[], status: string): string[] {
+  return status === "blocked" ? (all[all.length - 1]?.needsPerson ?? []) : [];
 }
 
 // The findings about the diff on screen: the latest verdict's (the diff is the

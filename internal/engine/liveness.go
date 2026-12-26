@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // EventAgentWaiting is an agent whose log is silent past watch.stall_after_s
@@ -133,7 +135,7 @@ func walkFiles(dir, stateDir string, skip ...string) fileStats {
 			if path != dir && (d.Name() == ".git" || d.Name() == ".orchestrator" || (stateDir != "" && path == stateDir) || slices.Contains(skip, d.Name())) {
 				return fs.SkipDir
 			}
-		} else if d.Name() == CIFeedbackFile || strings.HasPrefix(d.Name(), "orch.db") {
+		} else if d.Name() == CIFeedbackFile || d.Name() == worktree.PackageDiffFile || strings.HasPrefix(d.Name(), "orch.db") {
 			return nil
 		}
 		if !d.Type().IsRegular() {

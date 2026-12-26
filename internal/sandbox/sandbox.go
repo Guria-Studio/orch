@@ -18,6 +18,7 @@
 package sandbox
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -139,10 +140,13 @@ func For(o Options) Policy {
 // privateHome are $HOME paths no policy may open, whatever asked for them
 // (a PATH entry, sandbox_allow): ~/.orch/run holds the token that lets a
 // process drive the remote workspace daemon, which runs unconfined
-// (internal/workspace/daemon, TokenPath). A rule on it, on anything inside
-// it or on a directory above it (~/.orch) is dropped; Landlock has no deny
-// rule, so it must never be covered at all.
-var privateHome = []string{".orch/run"}
+// (internal/workspace/daemon, TokenPath), and the two personal files say what
+// may be sent or run in the person's name (internal/approvals). ~/.orch/ocr is
+// orch's own OCR_HOME: its key, or the command that gives it, and the code of a
+// review under way. A rule on one,
+// on anything inside it or on a directory above it (~/.orch) is dropped;
+// Landlock has no deny rule, so it must never be covered at all.
+var privateHome = []string{".orch/run", ".orch/approvals.json", ".orch/hooks.yaml", ".orch/ocr"}
 
 // clean drops empty, relative and too-wide paths and duplicates, keeping the
 // first occurrence's order so the argv is stable.
@@ -154,7 +158,9 @@ func clean(paths []string, home string) []string {
 			continue
 		}
 		p = filepath.Clean(p)
-		if p == "/" || (home != "" && home != "/" && isWithin(home, p)) || seen[p] || private(p, home) {
+		// The launcher follows a symlink when it opens a rule's path, so
+		// where it leads counts as much as its name.
+		if seen[p] || forbidden(p, home) || forbidden(resolve(p), resolve(home)) {
 			continue
 		}
 		seen[p] = true
@@ -163,16 +169,45 @@ func clean(paths []string, home string) []string {
 	return out
 }
 
+// forbidden reports whether no policy may hold a rule on p.
+func forbidden(p, home string) bool {
+	return p == "/" || (home != "" && home != "/" && isWithin(home, p)) || private(p, home)
+}
+
+// resolve follows the symlinks of p, including those of the folders above a
+// part that does not exist yet and a symlink that leads nowhere yet.
+func resolve(p string) string { return follow(p, 40) }
+
+func follow(p string, links int) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	parent := filepath.Dir(p)
+	if parent == p || links == 0 {
+		return p
+	}
+	if to, err := os.Readlink(p); err == nil {
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(follow(parent, links-1), to)
+		}
+		return follow(to, links-1)
+	}
+	return filepath.Join(follow(parent, links-1), filepath.Base(p))
+}
+
 // private reports whether a rule on p would reach one of privateHome: p is
-// one of them, inside one, or above one.
+// one of them, inside one, or above one, by the name they have under home or
+// by where that leads (a dotfiles folder behind ~/.orch).
 func private(p, home string) bool {
 	if home == "" || home == "/" {
 		return false
 	}
 	for _, rel := range privateHome {
-		dir := filepath.Join(home, rel)
-		if isWithin(p, dir) || isWithin(dir, p) {
-			return true
+		named := filepath.Join(home, rel)
+		for _, dir := range []string{named, resolve(named)} {
+			if isWithin(p, dir) || isWithin(dir, p) {
+				return true
+			}
 		}
 	}
 	return false

@@ -1,5 +1,6 @@
+import type { ProjectTasks } from "../api";
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
-import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SlidersHorizontal, SquareTerminal, PanelBottom } from "lucide-react";
+import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, ShieldCheck, SlidersHorizontal, SquareTerminal, PanelBottom } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { CLISpend, CLIUsage, Prefs } from "../models";
 import type { Workspace } from "../api";
@@ -7,6 +8,8 @@ import { Kbd } from "./bits";
 import { ProjectsSetup, SHORTCUTS } from "./Main";
 import { ServersSection } from "./Servers";
 import { AgentsSettings } from "./SettingsAgents";
+import { PersonalSettings } from "./SettingsPersonal";
+import "../i18n/personal";
 import { GeneralSettings } from "./SettingsGeneral";
 import { StatusBarSettings } from "./SettingsStatusBar";
 import { useAbout } from "./useAbout";
@@ -40,6 +43,7 @@ const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "servers", label: "settings.section.servers", icon: Server },
   { id: "language", label: "settings.language.title", icon: Languages },
   { id: "agents", label: "settings.section.agents", icon: Bot },
+  { id: "personal", label: "personal.nav", icon: ShieldCheck },
   { id: "usage", label: "settings.section.usage", icon: Gauge },
   { id: "statusbar", label: "statusbar.settings.title", icon: PanelBottom },
   { id: "terminal", label: "settings.section.terminal", icon: SquareTerminal },
@@ -59,6 +63,9 @@ export function SettingsPage({
   onChanged,
   workspaces,
   servers,
+  folders = [],
+  root = "",
+  onTerminal,
 }: {
   section: Section;
   onSection: (s: Section) => void;
@@ -68,6 +75,11 @@ export function SettingsPage({
   workspaces: Workspace[];
   /** What the Servers section shows and reports to (the window's list of servers). */
   servers: ComponentProps<typeof ServersSection>;
+  /** The projects Review and hooks can show, here and on servers, and the one in use. */
+  folders?: { root: string; name: string; project?: ProjectTasks | null }[];
+  root?: string;
+  /** Runs command in a new terminal tab of root. */
+  onTerminal?: (root: string, command: string) => void;
 }) {
   const t = useT();
   const save = async (patch: Partial<Prefs>) => {
@@ -112,6 +124,7 @@ export function SettingsPage({
           )}
           {section === "language" && <LanguageSettings />}
           {section === "agents" && <AgentsSettings prefs={prefs} workspaces={workspaces} save={save} />}
+          {section === "personal" && <PersonalSettings folders={folders} root={root} onTerminal={onTerminal} />}
           {section === "usage" && <UsageSettings prefs={prefs} save={save} />}
           {section === "statusbar" && <StatusBarSettings prefs={prefs} save={save} />}
           {section === "terminal" && (

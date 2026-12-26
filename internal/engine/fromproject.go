@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/knowledge"
@@ -73,6 +74,9 @@ type ProjectRun struct {
 	// Notifier posts to the configured webhooks: a no-op without any, and
 	// always on an isolated run.
 	Notifier *notify.Notifier
+	// Wrap, when set before Start, gives what the scheduler announces to in
+	// place of the Notifier it is given.
+	Wrap func(Notifier) Notifier
 
 	opts         RunOptions
 	stderr       io.Writer
@@ -225,6 +229,9 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 		scheduler.Knowledge = kr
 	}
 	scheduler.Notify = r.Notifier
+	if r.Wrap != nil {
+		scheduler.Notify = r.Wrap(r.Notifier)
+	}
 	if opts.Mode == ModeSemi {
 		scheduler.Gate = TerminalGate{In: opts.In, Out: opts.Out}
 	}
@@ -245,8 +252,9 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 		if opts.Verifier != nil {
 			scheduler.Verifier = opts.Verifier
 		} else if cfg.Verify.Enabled {
-			scheduler.Verifier = verify.Verifier{Cfg: cfg.Verify, Base: cfg.Dispatch.BaseBranch, E2EVideo: cfg.Evidence.Video, RequireTests: cfg.Dispatch.TDD, Rules: cfg.Knowledge.Enabled, SpecRoot: cfg.SpecRoot,
-				Once: OneShot{State: backend, Gate: budgetGate}, Off: providerTurnedOff(backend)}
+			scheduler.Verifier = verify.Verifier{Root: paths.Root, Cfg: cfg.Verify, Base: cfg.Dispatch.BaseBranch, E2EVideo: cfg.Evidence.Video, RequireTests: cfg.Dispatch.TDD, Rules: cfg.Knowledge.Enabled, SpecRoot: cfg.SpecRoot,
+				Once: OneShot{State: backend, Gate: budgetGate}, Off: providerTurnedOff(backend),
+				Protected: cfg.Guard.ProtectedPaths, Approved: ocrApproval(paths.Root, r.stderr)}
 		}
 	} else if cfg.Verify.Enabled {
 		_, _ = fmt.Fprintln(r.stderr, "note: verify.enabled needs dispatch.worktree_mode; the work is not verified before it is published")
@@ -468,4 +476,16 @@ func fileModTime(path string) time.Time {
 // agents unasked; `orch init` and `orch start` write 1 into a new project.
 func conflictRetries(cfg config.Config) int {
 	return cfg.Retry.Conflict.Attempts(0)
+}
+
+// ocrApproval answers the verify whether this person approved Open Code Review
+// for the project at root, read at every question. nil, which approves
+// nothing, when there is no home to hold the answer.
+func ocrApproval(root string, warnings io.Writer) func(context.Context, string, string) bool {
+	path, err := approvals.Path()
+	if err != nil {
+		_, _ = fmt.Fprintln(warnings, "note:", err)
+		return nil
+	}
+	return approvals.NewReader(path, root, func(msg string) { _, _ = fmt.Fprintln(warnings, "note:", msg) }).OCR
 }

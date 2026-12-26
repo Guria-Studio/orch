@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/Guria-Studio/orch/internal/atomize"
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // SpecRefCheck is what a task's specRef resolves to inside one directory: a
@@ -68,9 +69,9 @@ func CheckSpecRef(dir, specRoot, specRef string) (SpecRefCheck, error) {
 	return c, nil
 }
 
-// specCandidates are the paths a specRef's file is looked for at, relative to
+// SpecCandidates are the paths a specRef's file is looked for at, relative to
 // a project root, in order.
-func specCandidates(specRoot, file string) []string {
+func SpecCandidates(specRoot, file string) []string {
 	if specRoot == "" {
 		return []string{filepath.ToSlash(filepath.Clean(file))}
 	}
@@ -82,21 +83,36 @@ func specCandidates(specRoot, file string) []string {
 
 // readSpec reads the first candidate for file that exists under dir, and
 // returns its path relative to dir. Not found is (nil, spec_root/file, false,
-// nil).
+// nil). Its callers send what it reads to no provider.
 func readSpec(dir, specRoot, file string) ([]byte, string, bool, error) {
-	candidates := specCandidates(specRoot, file)
+	return readSpecWith(dir, specRoot, file, func(rel string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel))) // #nosec G304 -- a spec path inside the operator's own project or a task worktree.
+	})
+}
+
+// readSpecWith is readSpec through read. A candidate that may not be read
+// (guard.ReadRepoFile) is passed over, and is the error when no other one is
+// found.
+func readSpecWith(dir, specRoot, file string, read func(rel string) ([]byte, error)) ([]byte, string, bool, error) {
+	candidates := SpecCandidates(specRoot, file)
+	var refused error
 	for _, rel := range candidates {
-		path := filepath.Join(dir, filepath.FromSlash(rel))
-		data, err := os.ReadFile(path) // #nosec G304 -- a spec path inside the operator's own project or a task worktree.
-		if errors.Is(err, os.ErrNotExist) {
+		data, err := read(rel)
+		var no *guard.Refused
+		switch {
+		case errors.Is(err, os.ErrNotExist):
 			continue
-		}
-		if err != nil {
-			return nil, rel, false, fmt.Errorf("reading spec %s: %w", path, err)
+		case errors.As(err, &no):
+			if refused == nil {
+				refused = fmt.Errorf("reading spec: %w", no)
+			}
+			continue
+		case err != nil:
+			return nil, rel, false, fmt.Errorf("reading spec %s: %w", filepath.Join(dir, filepath.FromSlash(rel)), err)
 		}
 		return data, rel, true, nil
 	}
-	return nil, candidates[0], false, nil
+	return nil, candidates[0], false, refused
 }
 
 var (
@@ -166,20 +182,27 @@ func HasAnchor(markdown, anchor string) bool {
 // would run a task into the next ones, and any other heading only when both do,
 // or a comment in a script would cut the task. An anchor that is not a task has
 // the first reading alone.
-func SpecSection(dir, specRoot, specRef string) (string, error) {
+func SpecSection(dir, specRoot, specRef string, from guard.Checkout) (string, error) {
 	file, anchor, _ := strings.Cut(specRef, "#")
 	if file == "" {
 		return "", nil
 	}
-	data, _, found, err := readSpec(dir, specRoot, file)
+	data, _, found, err := readSpecWith(dir, specRoot, file, func(rel string) ([]byte, error) {
+		return guard.ReadRepoFile(dir, rel, from)
+	})
 	if err != nil || !found {
 		return "", err
 	}
+	return SectionOf(string(data), anchor), nil
+}
+
+// SectionOf is SpecSection of a spec already read.
+func SectionOf(markdown, anchor string) string {
 	if strings.TrimSpace(anchor) == "" {
-		return string(data), nil
+		return markdown
 	}
 	var (
-		lines        = strings.Split(string(data), "\n")
+		lines        = strings.Split(markdown, "\n")
 		start, level int
 		isTask       bool
 		inFence      bool      // as atomize reads it
@@ -203,7 +226,7 @@ func SpecSection(dir, specRoot, specRef string) (string, error) {
 		if level == 0 {
 			if n > 0 && HasAnchor(line, anchor) {
 				start, level = i, n
-				isTask = packageID.MatchString(strings.TrimSpace(anchor)) && atomize.EndsTask(line)
+				isTask = PackageKey(strings.TrimSpace(anchor)) != "" && atomize.EndsTask(line)
 			}
 			continue
 		}
@@ -217,13 +240,13 @@ func SpecSection(dir, specRoot, specRef string) (string, error) {
 			field = field || !inFence && !inCode && !quoted && atomize.IsField(line)
 		}
 		if ends {
-			return strings.Join(lines[start:i], "\n"), nil
+			return strings.Join(lines[start:i], "\n")
 		}
 	}
 	if level == 0 {
-		return "", nil
+		return ""
 	}
-	return strings.Join(lines[start:], "\n"), nil
+	return strings.Join(lines[start:], "\n")
 }
 
 // codeFence follows the fenced code blocks of a Markdown file: its value is

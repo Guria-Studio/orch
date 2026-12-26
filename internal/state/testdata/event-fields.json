@@ -149,6 +149,15 @@
     ],
     "written": true
   },
+  "e2e_approved": {
+    "fields": [
+      "accepted_by",
+      "files",
+      "head_sha",
+      "pid"
+    ],
+    "written": true
+  },
   "e2e_report": {
     "fields": [
       "attempt",
@@ -156,7 +165,8 @@
       "flaky",
       "passed",
       "report",
-      "skipped"
+      "skipped",
+      "suite"
     ],
     "written": true
   },
@@ -478,12 +488,21 @@
     "fields": [
       "attempt",
       "base_moved",
+      "brief_left_out",
+      "e2e_failed",
+      "e2e_failed_tests",
       "evidence",
       "findings",
+      "head_sha",
+      "needs_person",
+      "not_read",
       "reason",
       "review_duration_s",
+      "review_fallback",
       "review_unavailable",
-      "sent_back"
+      "second_reviewer",
+      "sent_back",
+      "suite"
     ],
     "written": true
   },
@@ -491,13 +510,18 @@
     "fields": [
       "attempt",
       "base_moved",
+      "brief_left_out",
       "commands",
+      "e2e_ran",
       "evidence",
       "findings",
+      "not_read",
       "review_duration_s",
+      "review_fallback",
       "review_model",
       "review_unavailable",
-      "reviewer"
+      "reviewer",
+      "second_reviewer"
     ],
     "written": true
   },

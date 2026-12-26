@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/atomize"
+	"github.com/Guria-Studio/orch/internal/guard"
+	"github.com/Guria-Studio/orch/internal/model"
 )
 
 func TestHasAnchor(t *testing.T) {
@@ -120,7 +122,7 @@ func TestSpecSection(t *testing.T) {
 				// The line break before the heading that ends it is not kept.
 				want = strings.TrimSuffix(want, "\n")
 			}
-			got, err := SpecSection(dir, "", "f1.md#"+tt.anchor)
+			got, err := SpecSection(dir, "", "f1.md#"+tt.anchor, guard.Checkout{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -169,7 +171,7 @@ func TestSpecSectionOfEveryTask(t *testing.T) {
 				if i < len(sections)-1 {
 					want = strings.TrimSuffix(want, "\n")
 				}
-				if got, err := SpecSection(dir, "", task.SpecRef); err != nil || got != want {
+				if got, err := SpecSection(dir, "", task.SpecRef, guard.Checkout{}); err != nil || got != want {
 					t.Errorf("SpecSection(%s) = %q, %v\nwant %q", task.SpecRef, got, err, want)
 				}
 			}
@@ -189,7 +191,7 @@ func TestSpecSectionOfATaskInATildeFence(t *testing.T) {
 		t.Error("HasAnchor = false, want true")
 	}
 	want := strings.TrimPrefix(spec, "~~~md\n")
-	if got, err := SpecSection(dir, "", "f1.md#F1.1.T1"); err != nil || got != want {
+	if got, err := SpecSection(dir, "", "f1.md#F1.1.T1", guard.Checkout{}); err != nil || got != want {
 		t.Errorf("SpecSection = %q, %v, want %q", got, err, want)
 	}
 }
@@ -285,5 +287,67 @@ func gitIn(t *testing.T, dir string, args ...string) {
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// The task's prompt is sent to a provider: its section of the spec comes from
+// the repository, and from no secret file.
+func TestSpecSectionStaysInTheRepository(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "repo")
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(name, target string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := "## Load {#load}\nthe text\n"
+	put(filepath.Join(dir, ".git", "config"), body)
+	put(filepath.Join(dir, "specs", "f1.md"), body)
+	put(filepath.Join(dir, "docs", "spec.md"), body)
+	put(filepath.Join(dir, ".env"), body)
+	put(filepath.Join(root, "outside.md"), body)
+	link("specs/in.md", "../docs/spec.md")
+	link("specs/out.md", filepath.Join(root, "outside.md"))
+	link("specs/env.md", "../.env")
+	link("specs/git.md", "../.git/config")
+	link("shared", root)
+
+	for _, ref := range []string{"f1.md#load", "specs/f1.md#load", "f1.md", "docs/spec.md#load", "in.md#load", "../docs/spec.md"} {
+		got, err := SpecSection(dir, "specs", ref, guard.Checkout{})
+		if err != nil || !strings.Contains(got, "the text") {
+			t.Errorf("SpecSection(%q) = %q, %v", ref, got, err)
+		}
+	}
+	for _, ref := range []string{"out.md#load", "env.md", "git.md", "../../outside.md", ".env", "shared/outside.md"} {
+		got, err := SpecSection(dir, "specs", ref, guard.Checkout{})
+		if got != "" || err == nil {
+			t.Errorf("SpecSection(%q) = %q, %v, want it refused", ref, got, err)
+		}
+	}
+}
+
+// Titles for reports go to no provider: a specs folder the person keeps
+// elsewhere, through a link, is read.
+func TestSpecOutlineFollowsALinkOutOfTheRepository(t *testing.T) {
+	outside, root := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "f1.md"), []byte("# F1 — Data\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "specs")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := SpecOutline(root, "specs", []model.Task{{ID: "F1.1.T1", SpecRef: "f1.md"}})
+	if err != nil || got.Phases[1] != "Data" {
+		t.Errorf("SpecOutline = %v, %v", got.Phases, err)
 	}
 }

@@ -102,7 +102,9 @@ export function TaskDiffTab({ root, task, onOpenFile }: { root: string; task: st
   const head = headerOf(list);
   // Three items in a wrapping row, so neither a narrow pane nor a long base ref
   // clips the merge-base; the short sha carries the full one as its title.
-  const header = (
+  const header = head.mode === "merged" ? (
+    <span className="break-all text-fg" title={list.source.commit}>{t("taskdiff.header.merged", { base: head.baseRef, commit: head.commit })}</span>
+  ) : (
     <>
       <span className="text-fg">{t(`taskdiff.header.${head.mode}`)}</span>
       <span className="break-all">{t("taskdiff.header.base", { base: head.baseRef })}</span>

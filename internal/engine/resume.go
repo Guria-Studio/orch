@@ -4,19 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // unverifiedWork is an attempt whose agent finished and whose orch died before
@@ -269,6 +267,7 @@ func (s *Scheduler) adoptWork(ctx context.Context, task model.Task) (cwd string,
 	if !ok {
 		return "", 0, "its worktree cannot be taken over"
 	}
+	s.reviewBase(ctx, task.ID) // what its dispatch recorded, over the worktree's note
 	cwd, takeovers, err := ad.Adopt(ctx, task.ID, definitionOf(task), s.taskEnv(task.ID))
 	if err != nil {
 		return "", 0, "its worktree cannot be taken over: " + err.Error()
@@ -289,7 +288,7 @@ func (s *Scheduler) adoptWork(ctx context.Context, task model.Task) (cwd string,
 // cannot be verified, "" when it can. A file that is not committed would be
 // verified, not pushed, and deleted with the worktree.
 func (s *Scheduler) checkWork(ctx context.Context, ad worktreeAdopter, taskID, cwd string) string {
-	if err := os.Remove(filepath.Join(cwd, CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := worktree.RemoveAgentFiles(cwd); err != nil {
 		return "its work cannot be committed: " + err.Error()
 	}
 	if err := s.commitPending(ctx, taskID); err != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/hooks"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -1615,6 +1617,46 @@ func TestABlockedTaskIsAnnounced(t *testing.T) {
 	}
 	if !strings.Contains(got[0], "authentication_error") {
 		t.Errorf("the announcement does not carry the reason: %q", got[0])
+	}
+}
+
+// F30: a task blocked on its agent's question fires needs_attention with
+// reason question, on a clean and on a failed exit, and once.
+func TestAQuestionNotifiesTheHooks(t *testing.T) {
+	for name, exit := range map[string]fakeResponse{
+		"clean exit":  okResponse(),
+		"failed exit": failResponse("authentication_error: bad key"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReapFixture(t,
+				[]model.Task{task("C-1", 1, "claude/opus")},
+				map[string]fakeResponse{"C-1": exit},
+				SchedulerOptions{Cfg: config.Config{Retry: config.Retry{MaxAttempts: 1}}})
+			f.backend.status["C-1"] = model.StatusBlocked
+			n := &recordingNotifier{}
+			var reasons []string
+			f.s.Notify = hooks.Wrap(n,
+				func(event string, p hooks.Payload) { reasons = append(reasons, event+" "+p.Reason) },
+				hooks.Payload{},
+				// A block of the engine's own is written over the question.
+				func(context.Context, string) bool {
+					for _, tr := range f.backend.transitions {
+						if tr.to == model.StatusBlocked {
+							return false
+						}
+					}
+					return true
+				})
+
+			f.runOnce(t)
+
+			if want := []string{"needs_attention question"}; !reflect.DeepEqual(reasons, want) {
+				t.Errorf("fired %q, want %q", reasons, want)
+			}
+			if got := n.blockedList(); len(got) != 1 {
+				t.Errorf("announced %q, want the webhooks told once", got)
+			}
+		})
 	}
 }
 

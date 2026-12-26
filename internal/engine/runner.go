@@ -202,6 +202,8 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 	signals, stop := r.signalSource()
 	defer stop()
 
+	s.attempts = r.Attempts
+
 	// Resume: adopt or clear whatever a previous run left behind before
 	// dispatching anything new, or a crashed orch's rows would hold tasks
 	// in-progress forever and their slots would never come back.
@@ -465,12 +467,18 @@ func (r *Runner) pollsCI() bool {
 // CI is not settled: starting from the base would redo the work and push over
 // it. The poller moves it on: a red PR goes back with its logs, a green one
 // finishes. A person's return to todo drops the PR, so theirs is dispatched.
+// What a person asked for on the PR itself is not held: it goes on over the
+// branch, and the poller leaves it alone. An approval that nothing can check,
+// with verify off, is held: its pull request waits for the approved work.
 func (r *Runner) holdOpenPRs() {
 	if !r.pollsCI() || r.Attempts == nil {
 		return
 	}
 	s, told := r.Scheduler, map[string]bool{}
 	s.holdsPR = func(ctx context.Context, id string) bool {
+		if s.approvalOwed(ctx, id) {
+			return false
+		}
 		row, err := r.Attempts.Task(ctx, id)
 		switch {
 		case errors.Is(err, state.ErrTaskNotFound):
@@ -480,11 +488,27 @@ func (r *Runner) holdOpenPRs() {
 			return true
 		case row.PRURL == "":
 			return false
-		case row.CIStatus == CIStatusFailure && !told[id]:
+		}
+		// Before the comments: the approval is the later word on the work.
+		if _, approved := s.e2eApproval(ctx, id); approved {
+			// approvalOwed said no: this run does not verify.
+			if !told[id] {
+				told[id] = true
+				s.logger().Warn("not dispatching a task with an approved test change that nothing can check; "+
+					"turn `verify` on, or `orch task set --id "+id+" --status todo` starts it again",
+					"task", id, "pr", row.PRURL)
+			}
+			return true
+		}
+		if s.commentsOwed(ctx, id) {
+			return false
+		}
+		if row.CIStatus == CIStatusFailure && !told[id] {
 			// Not polled: only a person can say what happens to it.
 			told[id] = true
 			s.logger().Warn("not dispatching a task whose pull request is red; `orch task set --id "+id+
-				" --status todo` starts it again", "task", id, "pr", row.PRURL)
+				" --status todo` starts it again, and `--status done` "+
+				"marks it done if you merged the pull request by hand", "task", id, "pr", row.PRURL)
 		}
 		return row.CIStatus == CIStatusPending || row.CIStatus == CIStatusFailure
 	}
@@ -495,7 +519,9 @@ func (r *Runner) holdOpenPRs() {
 // wrote no more. Other waits have no dispatch row either, so a task stays when
 // its pull request is open, when its last attempt finished its work (the push,
 // the PR or the landing may be what was lost), or when a person moved it there:
-// only the move says who made it. Those are named.
+// only the move says who made it. Those are named. An open pull request does
+// not keep one whose line comments are not published yet, and nothing keeps
+// one whose approved tests are not checked yet: its own check is what moved it.
 func (r *Runner) reclaimStranded(ctx context.Context) {
 	s := r.Scheduler
 	if s.Backend == nil || r.Attempts == nil {
@@ -509,13 +535,14 @@ func (r *Runner) reclaimStranded(ctx context.Context) {
 	}
 	var left []string
 	for _, row := range stranded {
-		if row.PRURL != "" && row.CIStatus == CIStatusPending && r.pollsCI() {
+		comments, approved := s.commentsOwed(ctx, row.ID), s.approvalOwed(ctx, row.ID)
+		if row.PRURL != "" && row.CIStatus == CIStatusPending && r.pollsCI() && !comments && !approved {
 			continue // the poller's
 		}
 		a := last[row.ID]
 		// With --task-locks another orch may be waiting to retry it.
-		if s.Opts.UseTaskLocks || row.PRURL != "" || !dispatchedByOrch(row) ||
-			(a.Result == "success" && a.Verify != "fail") {
+		if s.Opts.UseTaskLocks || !approved && (row.PRURL != "" && !comments || !dispatchedByOrch(row) ||
+			(a.Result == "success" && a.Verify != "fail")) {
 			left = append(left, row.ID)
 			continue
 		}
