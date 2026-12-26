@@ -334,6 +334,56 @@ describe("RunPanel's activity feed and summary", () => {
     expect(screen.queryByTestId("run-end-detail")).toBeNull();
   });
 
+  const button = (name: string) => screen.queryByRole("button", { name });
+  const panel = (running: boolean) => <RunPanel root={root} server="ab12cd34" running={running} project={project} />;
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it("starts again after a run that died with a task in progress, and follows the new run", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const run: Record<string, unknown> = { status: "ended", end_reason: "died" };
+    vi.stubGlobal("fetch", api([], run));
+    render(panel(true));
+    await pass(100);
+    expect([state(), button("Stop run")]).toEqual(["Died", null]);
+    fireEvent.click(button("Start run")!);
+    await pass(100);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(state()).toBe("Running");
+    expect(button("Stop run")).toBeTruthy();
+    fireEvent.click(button("View log")!);
+    await output("new run\n", 0);
+    Object.assign(run, { run_id: "new-run", status: "live", end_reason: undefined });
+    await pass(5_000);
+    expect(state()).toBe("Running");
+    expect(screen.getByRole("log").textContent).toContain("new run");
+    Object.assign(run, { status: "ended", end_reason: "finished" });
+    await pass(5_000);
+    expect(state()).toBe("Finished");
+    expect(button("Start run")).toBeTruthy();
+  });
+
+  it("stops a live run with no task in progress", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const run: Record<string, unknown> = { status: "live" };
+    vi.stubGlobal("fetch", api([], run));
+    render(panel(false));
+    await output("before the first answer\n", 0);
+    await pass(100);
+    fireEvent.click(button("View log")!);
+    expect(screen.getByRole("log").textContent).toContain("before the first answer");
+    expect(button("Start run")).toBeNull();
+    fireEvent.click(button("Stop run")!);
+    await pass(10_000);
+    expect(h.projects.StopRun).toHaveBeenCalledWith(root, false);
+    expect(state()).toBe("Stopping…");
+    expect(button("Stop now")).toBeTruthy();
+    expect(screen.getByRole("log").textContent).toContain("before the first answer");
+    Object.assign(run, { status: "ended", end_reason: "stopped" });
+    await pass(5_000);
+    expect(state()).toBe("Stopped");
+    expect([button("Stop now"), button("Start run") !== null]).toEqual([null, true]);
+  });
+
   it("View log shows the raw output and hides it again", async () => {
     vi.stubGlobal("fetch", api());
     await mountFeed();
