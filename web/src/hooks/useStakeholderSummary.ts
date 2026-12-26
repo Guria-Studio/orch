@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { apiClient } from "@/lib/api"
+import { apiClient, NotJSONError } from "@/lib/api"
 import type { StakeholderSummary } from "@/lib/types"
 
 const DEFAULT_INTERVAL_MS = 10000
@@ -49,7 +49,7 @@ export async function fetchStakeholderSummary(phase = ""): Promise<StakeholderSu
  * generic "failed to load" alert every other fetch failure gets.
  */
 export function isStakeholderSummaryUnavailable(error: unknown): boolean {
-  if (error instanceof StakeholderSummaryShapeError) return true
+  if (error instanceof StakeholderSummaryShapeError || error instanceof NotJSONError) return true
   return (error as unknown as { response?: { status?: number } })?.response?.status === 404
 }
 

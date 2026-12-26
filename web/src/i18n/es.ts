@@ -525,6 +525,7 @@ export const es = {
   "errors.forbidden": "Esta página no está disponible con tu acceso. El resumen sí.",
   "errors.server": "El dashboard tuvo un error al leer el proyecto. Vuelve a intentarlo en un momento.",
   "errors.unreachable": "No se pudo conectar con el dashboard. Verifica que orch dashboard siga corriendo.",
+  "errors.not_json": "El dashboard respondió con algo que no son datos. Recarga la página; si sigue igual, reinicia orch dashboard.",
 
   "kanban.title": "Kanban",
   "kanban.done_of": "{done} de {total} hechas",

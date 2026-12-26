@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react"
 import { MemoryRouter, Route, Routes } from "react-router"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { ProtectedRoute } from "@/components/ProtectedRoute"
+import { NotJSONError } from "@/lib/api"
 
 // Bug 26: ProtectedRoute used to gate on whether *something* was saved in
 // localStorage, never on what the server actually says. These tests drive
@@ -68,6 +69,18 @@ describe("ProtectedRoute", () => {
     renderProtected()
 
     expect(screen.getByText("protected content")).toBeInTheDocument()
+  })
+
+  // A page of HTML in place of the API: a token would not change that, so the
+  // form is the wrong thing to ask for, and the content is still not shown.
+  it("says so when what answered is not the API, instead of asking for a token", () => {
+    mockUseWhoami.mockReturnValue({ data: undefined, isLoading: false, error: new NotJSONError() })
+
+    renderProtected()
+
+    expect(screen.getByRole("alert")).toHaveTextContent("something that is not data")
+    expect(screen.queryByText("login form")).not.toBeInTheDocument()
+    expect(screen.queryByText("protected content")).not.toBeInTheDocument()
   })
 
   it("redirects to /login when whoami fails (no data)", () => {

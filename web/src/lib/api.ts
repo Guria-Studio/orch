@@ -1,4 +1,6 @@
 import axios from "axios"
+import { t } from "@/i18n"
+import { PROJECT_BASE } from "@/lib/base"
 import type {
   Portfolio,
   ProjectConfig,
@@ -13,13 +15,15 @@ const TOKEN_KEY = "orch_token"
 // 1. If VITE_API_BASE_URL is set in .env.local (dev split-origin): use it
 // 2. Otherwise (production): use window.location.origin (same-origin, port-agnostic)
 // 3. Server-side fallback (for build-time or non-browser contexts): use 7420
+// A project of a portfolio is served under its own prefix, which goes after any
+// of them (lib/base.ts).
 //
 // IMPORTANT: .env.local should ONLY be used for development. The production
 // build must NOT have VITE_API_BASE_URL set to prevent hardcoding 7420 into
 // the bundle (which breaks multi-port and cross-origin scenarios).
 export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ??
-  (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:7420")
+  (import.meta.env.VITE_API_BASE_URL ??
+    (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:7420")) + PROJECT_BASE
 
 /**
  * Returns the current bearer token from localStorage (or null).
@@ -47,14 +51,33 @@ apiClient.interceptors.request.use((config) => {
   return config
 })
 
+/**
+ * A 200 whose body is not JSON: a page of HTML where data was asked for, from a
+ * proxy in between or a server with no such route. axios hands the text over as
+ * if it were the data, and the first `data.releases.some` of a component took
+ * the whole page down.
+ */
+export class NotJSONError extends Error {
+  constructor() {
+    super(t("errors.not_json"))
+    this.name = "NotJSONError"
+  }
+}
+
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    // Every route the page reads answers a JSON object; the one read as text
+    // (the receipt's SVG) asks for it with responseType.
+    if (typeof response.data === "string" && response.config.responseType !== "text") throw new NotJSONError()
+    return response
+  },
   (error) => {
     if (error?.response?.status === 401) {
       if (typeof window !== "undefined") {
         window.localStorage.removeItem(TOKEN_KEY)
-        if (window.location.pathname !== "/login") {
-          window.location.href = "/login"
+        const login = `${PROJECT_BASE}/login`
+        if (window.location.pathname !== login) {
+          window.location.href = login
         }
       }
     }

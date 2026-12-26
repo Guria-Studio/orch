@@ -5,6 +5,8 @@ import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "rea
 import { AppLayout } from "@/components/AppLayout"
 import { useLanguage } from "@/i18n"
 import { ProtectedRoute } from "@/components/ProtectedRoute"
+import { NotJSONError } from "@/lib/api"
+import { PROJECT_BASE } from "@/lib/base"
 import { DESTINATIONS, LEGACY_REDIRECTS } from "@/lib/nav"
 import { BudgetPage } from "@/pages/BudgetPage"
 import { CIPage } from "@/pages/CIPage"
@@ -38,6 +40,8 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 5_000,
       refetchOnWindowFocus: false,
+      // The default three, except for an answer that asking again will not turn into data.
+      retry: (failures, error) => failures < 3 && !(error instanceof NotJSONError),
     },
   },
 })
@@ -113,9 +117,9 @@ export function AppRoutes() {
   )
 }
 
-// Router basename is `/` (dashboard root) in both dev and prod after we
-// removed the legacy Jinja UI and moved the SPA from `/spa/` to `/`.
-// Passing no basename lets React Router use `/` implicitly.
+// The router starts at `/`, in dev and in prod, except for a project of a
+// portfolio, which starts at `/p/<id>` (lib/base.ts): the routes above are the
+// same, and every link, redirect and navigate() gets the prefix from here.
 
 // Components read strings through the plain t(), so a language switch
 // remounts the routes under a new key; the query cache above keeps its data.
@@ -127,7 +131,7 @@ function LanguageRoot({ children }: { children: ReactNode }) {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
+      <BrowserRouter basename={PROJECT_BASE || "/"}>
         <LanguageRoot>
           <AppRoutes />
         </LanguageRoot>

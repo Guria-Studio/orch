@@ -3,7 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createServer } from 'vite'
 import { describe, expect, it } from 'vitest'
-import { DASHBOARD, dashboardProxy, proxiedOrigin } from './devProxy'
+import { DASHBOARD, PROJECT_ROUTES, dashboardProxy, proxiedOrigin } from './devProxy'
 
 // The dev server proxies /api to the dashboard with changeOrigin, so the
 // dashboard sees Host 127.0.0.1:7420; the page's own Origin
@@ -37,6 +37,22 @@ describe('proxiedOrigin', () => {
 
   it('keeps the Origin when the request has no Host', () => {
     expect(proxiedOrigin('http://localhost:5173', undefined, DASHBOARD)).toBe('http://localhost:5173')
+  })
+})
+
+// Under a portfolio the page asks /p/<id>/api/…, the id as the browser spells
+// it; the project's own pages stay the dev server's.
+describe('PROJECT_ROUTES', () => {
+  it.each([
+    ['/p/demo/api/tasks', true],
+    ['/p/mi%20app/api/events/stream?task_id=T1', true],
+    ['/p/R&D/stakeholder/data.json', true],
+    ['/p/demo/', false],
+    ['/p/demo/cost/budget', false],
+    ['/p/demo/work/tasks/api/', false],
+    ['/src/p/demo/api/x.ts', false],
+  ])('%s goes to the dashboard: %s', (url, proxied) => {
+    expect(new RegExp(PROJECT_ROUTES).test(url)).toBe(proxied)
   })
 })
 
