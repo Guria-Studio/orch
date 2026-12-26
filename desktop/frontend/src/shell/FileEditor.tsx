@@ -80,17 +80,26 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
   const onDiskRef = useRef(onDisk);
   onDiskRef.current = onDisk;
   // Compare's diff: what was on disk and here when it was pressed.
-  const [compared, setCompared] = useState<{ version: string; sides: TaskDiffSides } | null>(null);
+  const [compared, setCompared] = useState<TaskDiffSides | null>(null);
+  // The disk's version the last diff showed, kept once it is closed: Keep mine
+  // accepts that one, until the text is on a version again (a save, a load).
+  const seen = useRef<string | null>(null);
   const asked = useRef(0); // only the answer to the last Compare counts, and none after closeCompare
   const closeCompare = () => {
     asked.current++;
     setCompared(null);
   };
+  const view = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const wasCompared = useRef(false);
+  // The diff takes the focus and gives it back to the editor, but never from
+  // elsewhere in the window: the answer can come after the person has moved on.
   useEffect(() => {
-    if (compared) closeButton.current?.focus();
-    else if (wasCompared.current) editor.current?.focus();
+    const at = document.activeElement;
+    if (at === document.body || view.current?.contains(at)) {
+      if (compared) closeButton.current?.focus();
+      else if (wasCompared.current) editor.current?.focus();
+    }
     wasCompared.current = !!compared;
   }, [compared]);
 
@@ -130,6 +139,7 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
       dispatch(ev);
       if (ev.type === "saved") {
         savedAlt.current = alt;
+        seen.current = null;
         check(); // still dirty when typed on while it saved, now on the new version
         onDiskRef.current(text, ev.version);
         // The tab was left while it saved: its draft must not come back as older than its own save.
@@ -159,6 +169,7 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
     }
     if (view) editor.current?.restoreViewState(view);
     savedAlt.current = m.getAlternativeVersionId();
+    seen.current = null;
     dispatch({ type: "loaded", version: c.version });
     check(); // clean: the draft goes
     setNotice(null);
@@ -188,10 +199,11 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
 
   // The text stays, unsaved, now on top of the version on disk, which the next
   // save replaces. No undo leads to that version, so none makes the tab clean.
-  // Under a diff the version accepted is the one it shows: one that arrived
+  // After a Compare the version accepted is the one it showed: one that arrived
   // since gets the banner again.
   const keepMine = () => {
-    const version = compared?.version ?? file.version;
+    const version = seen.current ?? file.version;
+    seen.current = null;
     closeCompare();
     dispatch({ type: "loaded", version });
     savedAlt.current = -1;
@@ -214,7 +226,8 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
       const c = await Files.Read(root, path);
       if (stale()) return;
       if (!editable(c)) return void toasts.push({ kind: "error", text: t("files.editor.not_editable") });
-      setCompared({ version: c.version, sides: { Base: diffSide(c.text), Head: diffSide(mine) } });
+      seen.current = c.version;
+      setCompared({ Base: diffSide(c.text), Head: diffSide(mine) });
       if (docRef.current.save.kind === "conflict") dispatch({ type: "conflict", disk: c.version });
       onDiskRef.current(c.text, c.version);
     } catch (err) {
@@ -298,6 +311,7 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
 
   return (
     <div
+      ref={view}
       className="flex h-full flex-col outline-none"
       tabIndex={-1}
       onKeyDown={(e) => {
@@ -348,8 +362,8 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
         </Banner>
       )}
       <div className="relative min-h-0 flex-1">
-        <div ref={host} data-editor-host className="h-full" inert={!!compared} />
-        {compared && <Compare path={path} scope={key} sides={compared.sides} closeRef={closeButton} onClose={closeCompare} />}
+        <div ref={host} data-editor-host className="h-full isolate" inert={!!compared} />
+        {compared && <Compare path={path} scope={key} sides={compared} closeRef={closeButton} onClose={closeCompare} />}
       </div>
     </div>
   );

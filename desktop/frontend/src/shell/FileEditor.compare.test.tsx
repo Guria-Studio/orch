@@ -270,6 +270,95 @@ describe("Compare my text with the file on disk", () => {
     expect(api.Write.mock.calls).toEqual([[ROOT, PATH, "mine", "v2"]]);
   });
 
+  // Keep mine goes by what the diff showed, also once it is closed.
+  const keepsShown = async (version: string) => {
+    await press("Keep mine");
+    expect(banners()).toEqual([CHANGED]);
+    api.Write.mockResolvedValueOnce({ conflict: true, version: "v9" });
+    await pressSave();
+    expect(api.Write.mock.calls).toEqual([[ROOT, PATH, "mine", version]]);
+  };
+
+  it.each([
+    ["Close", () => press("Close")],
+    ["Escape", () => escape(screen.getByTestId("left"))],
+  ])("accepts with Keep mine the version shown when a newer one arrived under the diff, after %s", async (_how, close) => {
+    await changed();
+    await compare(content("three", "v3"));
+    await disk(content("four", "v4"));
+    await close();
+    await keepsShown("v3");
+  });
+
+  it("accepts with Keep mine the version shown when a newer one arrives after Close", async () => {
+    await changed();
+    await compare(content("three", "v3"));
+    await press("Close");
+    await disk(content("four", "v4"));
+    await keepsShown("v3");
+  });
+
+  it("accepts the version of the last Compare", async () => {
+    await changed();
+    await compare(content("three", "v3"));
+    await press("Close");
+    await disk(content("four", "v4"));
+    await compare(content("four", "v4"));
+    await press("Close");
+    await press("Keep mine");
+    expect(banners()).toEqual([]);
+    api.Write.mockResolvedValue({ conflict: false, version: "v5" });
+    await pressSave();
+    expect(api.Write.mock.calls).toEqual([[ROOT, PATH, "mine", "v4"]]);
+  });
+
+  // What was shown stops counting once the text is on another version.
+  const keepsLatest = async () => {
+    type("more");
+    await disk(content("five", "v5"));
+    await press("Keep mine");
+    expect(banners()).toEqual([]);
+  };
+
+  it("forgets the version shown after a save", async () => {
+    await conflict();
+    await compare(content("three", "v3"));
+    api.Write.mockResolvedValue({ conflict: false, version: "v4" });
+    await press("Overwrite");
+    await keepsLatest();
+  });
+
+  it("forgets the version shown after a reload", async () => {
+    await changed();
+    await compare(content("three", "v3"));
+    api.Read.mockResolvedValueOnce(content("three", "v3"));
+    await press(RELOAD);
+    await keepsLatest();
+  });
+
+  it("keeps the editor's find box under the diff", async () => {
+    mount();
+    expect(host().classList).toContain("isolate");
+  });
+
+  it("leaves the focus where the person went while the file was read", async () => {
+    const other = document.body.appendChild(document.createElement("input"));
+    await changed();
+    const read = deferred<FileContent>();
+    api.Read.mockReturnValueOnce(read.promise);
+    await press("Compare");
+    other.focus();
+    await read.answer(content("two", "v2"));
+    await screen.findByTestId("diff");
+    expect(document.activeElement).toBe(other);
+
+    fake.focused.length = 0;
+    await press("Close");
+    expect(fake.focused).toEqual([]);
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+
   const conflict = async () => {
     mount();
     type("mine");
