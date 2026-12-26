@@ -33,6 +33,13 @@ func (h *orchHost) Init(_ context.Context, root string) (string, error) {
 	h.calls = append(h.calls, "init "+root)
 	return "initialized", nil
 }
+func (h *orchHost) RecipeModels(context.Context) (workspace.RecipeModels, error) {
+	return workspace.RecipeModels{}, nil
+}
+func (h *orchHost) InitWithRecipe(_ context.Context, root string, _ workspace.RecipeOptions) (string, error) {
+	h.calls = append(h.calls, "init "+root)
+	return "initialized", nil
+}
 func (h *orchHost) RunStart(_ context.Context, root string) (workspace.RunState, error) {
 	h.calls = append(h.calls, "start "+root)
 	return workspace.RunState{Running: true, PID: 42}, nil

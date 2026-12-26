@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -72,4 +73,52 @@ func (o orch) HTTP(ctx context.Context, r workspace.HTTPRequest) (workspace.HTTP
 	}
 	resp.Body = qualifyRootFields(o.c.server, resp.Body)
 	return resp, nil
+}
+
+// errBeforeRecipes is err, or init.recipe_unsupported when the daemon has no
+// such method.
+func errBeforeRecipes(err error) error {
+	var rerr *wire.Error
+	if errors.As(err, &rerr) && rerr.Code == wire.CodeMethodNotFound {
+		return workspace.NewCoded("init.recipe_unsupported", "the orch of this server is too old for recipes: upgrade it")
+	}
+	return err
+}
+
+func (o orch) RecipeModels(ctx context.Context) (workspace.RecipeModels, error) {
+	var got workspace.RecipeModels
+	if err := o.c.conn.Call(ctx, wire.MethodOrchRecipeModels, nil, &got); err != nil {
+		return workspace.RecipeModels{}, errBeforeRecipes(err)
+	}
+	return got, nil
+}
+
+func (o orch) InitWithRecipe(ctx context.Context, root string, opts workspace.RecipeOptions) (string, error) {
+	params := struct {
+		Root string `json:"root"`
+		workspace.RecipeOptions
+	}{root, opts}
+	var got struct {
+		Output string `json:"output"`
+	}
+	if err := o.c.conn.Call(ctx, wire.MethodOrchInitRecipe, params, &got); err != nil {
+		return "", errBeforeRecipes(err)
+	}
+	return got.Output, nil
+}
+
+func (o linkOrch) RecipeModels(ctx context.Context) (workspace.RecipeModels, error) {
+	cl, err := o.l.client()
+	if err != nil {
+		return workspace.RecipeModels{}, err
+	}
+	return newOrch(cl).RecipeModels(ctx)
+}
+
+func (o linkOrch) InitWithRecipe(ctx context.Context, root string, opts workspace.RecipeOptions) (string, error) {
+	cl, err := o.l.client()
+	if err != nil {
+		return "", err
+	}
+	return newOrch(cl).InitWithRecipe(ctx, root, opts)
 }

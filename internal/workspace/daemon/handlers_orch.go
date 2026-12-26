@@ -123,6 +123,9 @@ func (c *conn) orchHandlers() map[string]wire.Handler {
 	return map[string]wire.Handler{
 		wire.MethodOrchHTTP: c.orchHTTP,
 		wire.MethodOrchInit: c.orchInit,
+
+		wire.MethodOrchRecipeModels: c.orchRecipeModels,
+		wire.MethodOrchInitRecipe:   c.orchInitRecipe,
 	}
 }
 
@@ -153,6 +156,28 @@ func (c *conn) orchInit(ctx context.Context, params json.RawMessage) (any, error
 		return nil, err
 	}
 	out, err := c.d.host.Orch().Init(ctx, p.Root)
+	if err != nil {
+		return nil, err
+	}
+	c.d.portfolio.reload(c.d.folders.union(), true)
+	return orchInitResult{Output: out}, nil
+}
+
+// orchRecipeModels is `orch recipe models` on this host.
+func (c *conn) orchRecipeModels(ctx context.Context, _ json.RawMessage) (any, error) {
+	return c.d.host.Orch().RecipeModels(ctx)
+}
+
+// orchInitRecipe is orch.init with a recipe.
+func (c *conn) orchInitRecipe(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		orchInitParams
+		workspace.RecipeOptions
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	out, err := c.d.host.Orch().InitWithRecipe(ctx, p.Root, p.RecipeOptions)
 	if err != nil {
 		return nil, err
 	}

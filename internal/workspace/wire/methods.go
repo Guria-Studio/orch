@@ -87,6 +87,10 @@ const (
 	MethodRunStop   = "run.stop"   // {root, now} → workspace.RunState
 	MethodRunAttach = "run.attach" // {root, from} → {channel, start, gap}
 
+	// F31.1.T4; a daemon without them answers -32601.
+	MethodOrchRecipeModels = "orch.recipe_models" // → workspace.RecipeModels
+	MethodOrchInitRecipe   = "orch.init_recipe"   // {root, …workspace.RecipeOptions} → {output}
+
 	// F8.1: agents on the server (C11). The daemon holds each conversation as
 	// a registry session of kind "chat"; ids on the wire are its session ids.
 	// chat.attach answers a Bulk DATA channel whose frames are JSON lines,
