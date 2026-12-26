@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -51,6 +52,7 @@ type taskDiff struct {
 	TaskID string     `json:"task_id"`
 	Base   string     `json:"base"`
 	Branch string     `json:"branch"`
+	Commit string     `json:"commit,omitempty"`
 	Files  []diffFile `json:"files"`
 }
 
@@ -82,9 +84,41 @@ func (s *Server) handleTaskDiff(w http.ResponseWriter, r *http.Request) {
 		}
 		return ""
 	}
+	diff := func(args ...string) (string, error) {
+		return git(append([]string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}, args...)...)
+	}
 	branch := pick("orch/"+id, "origin/orch/"+id)
 	if branch == "" {
-		writeJSON(w, http.StatusNotFound, errorPayload{Detail: "the task's work is on no branch here (orch/" + id + ")"})
+		// Merged and cleaned up. Not for a stakeholder: who was given this
+		// route was given branches, not the merged code.
+		commit, merged := "", false
+		if !s.clientView(r) {
+			if commit, merged, err = s.mergedCommit(ctx, id); err != nil {
+				writeJSON(w, http.StatusInternalServerError, errorPayload{Detail: err.Error()})
+				return
+			}
+		}
+		if !merged {
+			writeJSON(w, http.StatusNotFound, errorPayload{Detail: "the task's work is on no branch here (orch/" + id + ")"})
+			return
+		}
+		if !commitHash.MatchString(commit) || pick(commit) == "" {
+			writeJSON(w, http.StatusNotFound, errorPayload{Detail: "the task was merged, but its commit is not in this repository (a shallow or not yet fetched clone?)"})
+			return
+		}
+		// A shallow clone's oldest commit reads as having no parent: a diff
+		// against nothing would show the whole project as the task's work.
+		parent := pick(commit + "^1")
+		if parent == "" {
+			writeJSON(w, http.StatusNotFound, errorPayload{Detail: "the parent of the task's merged commit " + commit[:7] + " is not in this repository (a shallow clone?)"})
+			return
+		}
+		out, err := diff(commit+"^1", commit, "--")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorPayload{Detail: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, taskDiff{TaskID: id, Base: commit[:7] + "^", Branch: commit[:7], Commit: commit, Files: parseDiff(out)})
 		return
 	}
 	baseRef := pick("origin/"+base, base)
@@ -92,12 +126,31 @@ func (s *Server) handleTaskDiff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errorPayload{Detail: "the base branch " + base + " is not in this repository"})
 		return
 	}
-	out, err := git("diff", "--no-color", "--no-ext-diff", "--merge-base", baseRef, branch, "--")
+	out, err := diff("--merge-base", baseRef, branch, "--")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorPayload{Detail: err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, taskDiff{TaskID: id, Base: baseRef, Branch: branch, Files: parseDiff(out)})
+}
+
+// commitHash is a full commit id, as a local merge records it.
+var commitHash = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+
+// mergedCommit is the commit of the task's newest merged_locally event; false
+// when it has none.
+func (s *Server) mergedCommit(ctx context.Context, id string) (string, bool, error) {
+	events, err := s.state.AllEvents(ctx, 0)
+	if err != nil {
+		return "", false, fmt.Errorf("reading the event log: %w", err)
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if e := events[i]; e.TaskID == id && e.EventType == project.EventMergedLocally {
+			commit, _ := e.Extra["commit"].(string)
+			return commit, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // runGit runs git in dir and returns its stdout.
