@@ -43,6 +43,15 @@ func (s *Scheduler) e2eApproval(ctx context.Context, taskID string) (project.E2E
 	return project.PendingE2EApproval(events, s.taskComments(ctx, taskID))
 }
 
+// approvalOwed reports an approval that this run can use.
+func (s *Scheduler) approvalOwed(ctx context.Context, taskID string) bool {
+	if !s.verifies() {
+		return false
+	}
+	_, ok := s.e2eApproval(ctx, taskID)
+	return ok
+}
+
 // lastSuccess is the attempt whose work is on the task's branch.
 func (s *Scheduler) lastSuccess(ctx context.Context, taskID string) (state.Attempt, bool) {
 	if s.attempts == nil {

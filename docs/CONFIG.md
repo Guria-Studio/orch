@@ -1282,6 +1282,13 @@ files*). Then, for each task:
 - **Findings.** `critical` and `high` send the task back; `medium`, `low` and
   no severity are kept as minor.
 
+`orch run` says where the code goes, or that `orch approve ocr` is missing.
+`orch doctor` (`verify.reviewer`) says the same, warns when `ocr` is missing,
+old or another program, and says whether a key is set: it has `ocr` review
+nothing (`--from HEAD --to HEAD`, in an empty repository), which sends nothing
+and costs nothing. It does not check that the key works; with an `api_key_cmd`
+in those settings, that command runs.
+
 A run uses `--effort low`. Its cost is not part of orch's spend or budgets. OCR
 keeps each conversation, with code, under `~/.orch/ocr/sessions`; orch removes
 its own after every run. What an orch that was killed left there, and its

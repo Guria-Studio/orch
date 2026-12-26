@@ -131,6 +131,12 @@ func (s *Scheduler) silentExitOutcome(d Dispatch, out *Outcome) {
 	if !s.taskStatusIs(ctx, d.Req.TaskID, model.StatusInProgress) {
 		return
 	}
+	// One with a git operation open is failOpenOperation's: nothing commits it.
+	if wt, ok := s.Worktree.(operationWorktree); ok {
+		if op, err := wt.OpenOperation(ctx, d.Req.TaskID); err == nil && op != "" {
+			return
+		}
+	}
 	if out.NotCommitted = s.commitWork(ctx, d.Req.TaskID, d.Cwd); out.NotCommitted != "" {
 		return
 	}
