@@ -952,9 +952,10 @@ For the maintainer, on a Mac, in a packaged build. Agents do not open the app.
    it back. Switch branches with `git switch` while tabs are open.
 5. Create, rename and delete files in an expanded folder from the terminal: the
    tree follows, and the selection and a name being typed stay.
-6. Hide the window, and then cover it with another one, for a minute. Look at
-   the app in Activity Monitor: it is idle when hidden. When the window comes
-   back, the file is current within a moment.
+6. Hide the window, and then cover it with another one, for a minute. While it
+   is hidden the file and git pollers stop; the others (the projects and their
+   runs, usage, the status bar) go on, so Activity Monitor shows little work,
+   not none. When the window comes back, the file is current within a moment.
 7. Repeat steps 2 to 5 in a folder on a server, and disconnect the server in the
    middle: no error toasts repeat.
 8. Press *Start run* in a project with a `verify` block: the question lists its

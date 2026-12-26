@@ -57,10 +57,10 @@ tooltips name each view and its shortcut, and the current view is highlighted.
 ⌘B hides only the panel beside the rail (the projects), never the rail. The
 agents row sits under the panel's search.
 
-Closing the window (the red button, or ⌘W with no tab open) hides it and orch
-keeps running: *Open orch* in the tray menu or the Dock icon brings the window
-back as you left it. Opening orch again shows that same window instead of
-starting a second copy.
+Closing the window (the red button, or ⌘W with no tab and no dialog open) hides
+it and orch keeps running: *Open orch* in the tray menu or the Dock icon brings
+the window back as you left it. Opening orch again shows that same window
+instead of starting a second copy.
 
 *Quit orch* in the tray menu or ⌘Q ends it, and orch asks first when a file has
 unsaved changes or a conversation on this Mac is in the middle of a turn:
@@ -145,9 +145,10 @@ allow them in *System Settings > Notifications > orch*.
    - The file holds that text **unencrypted**, readable only by your account
      (mode 0600). Files on servers are included.
    - Files that usually hold secrets are never copied: `.env` and `.env.*`
-     (except `.env.example`, `.env.sample` and `.env.template`), `*.pem`,
-     `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ecdsa`, `id_ed25519`, `.netrc`
-     and `.npmrc`. orch says so when you edit one: save it before you quit.
+     (except `.env.example`, `.env.sample` and `.env.template`), `.envrc`,
+     `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ecdsa`, `id_ed25519`,
+     `id_ed25519_sk`, `.netrc`, `.npmrc`, `.pgpass`, `.git-credentials` and
+     `credentials`. orch says so when you edit one: save it before you quit.
    - The limits are 2 MiB of text per file and 16 MiB for all of them. Past
      them, or when the copy cannot be written, orch says so too.
    - A file that changed on disk meanwhile is not overwritten unasked: saving
