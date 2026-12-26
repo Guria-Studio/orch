@@ -3,9 +3,10 @@
 Este documento describe el formato de specs markdown que el módulo
 `orchestrator.atomize` sabe parsear para generar / actualizar `tasks.json`.
 
-El parser vive en `atomize.py::parse_spec_file`. Regla de oro: **si algo no
-matchea el formato, se ignora silenciosamente** (excepto los campos con label
-desconocido dentro de una task, que emiten warning).
+El parser vive en `internal/atomize/parse.go`. Regla de oro: **si algo no
+matchea el formato, se ignora silenciosamente**, excepto dos casos que emiten
+warning: los campos con label desconocido dentro de una task y los headers que
+parecen de fase, paquete o task y no se pudieron leer (ver *Limitaciones*).
 
 ---
 
@@ -21,10 +22,12 @@ Tres niveles obligatorios: **fase → paquete → task**.
 
 Reglas:
 
-- El separador entre `F<n>...` y el título puede ser `—` (guión largo), `–`
-  o `-` (guión corto). Todos los espacios alrededor son tolerados.
+- El separador entre `F<n>...` y el título puede ser `—` (guión largo), `–`,
+  `-` (guión corto) o `:`. Todos los espacios alrededor son tolerados. orch
+  escribe `—`.
 - Los números son enteros (`F1`, no `F01`). Un `phase` es un `int`.
-- El `title` de una task es todo lo que va después del `—`.
+- El `title` de una task es todo lo que va después del separador (puede
+  contener `:`).
 
 ## Campos declarativos (bullets)
 
@@ -176,7 +179,24 @@ con `specRef = "<file>.md#<id>"`.
 
 - No soporta multi-unidad en estimación (`2d 4h` → toma sólo `2d`).
 - No soporta headers de nivel > 3 dentro de una task (H4 se traga como
-  parte de la description o queda ignorado según posición).
+  parte de la description o queda ignorado según posición), sin warning
+  aunque empiece con un ID.
+- Un header de 1 a 3 `#` que empieza con un ID de fase, paquete o task (`F1`,
+  `F1.2`, `F1.2.T3`, sin distinguir mayúsculas) y no matchea ninguna de las
+  tres sintaxis emite un warning con archivo, línea y la forma correcta: sin
+  separador o con otro (`F1.1.T2. Título`), nivel equivocado (una task en
+  `##`), sin espacio tras el `#` o con un espacio no separable, de 1 a 3
+  espacios antes del `#`, ID en minúsculas, mal formado (`F1.1.2`, `F1.T2`;
+  la forma correcta es entonces genérica) o sin título. No se avisa dentro de
+  bloques de código ni de comentarios HTML.
+- Ese header cierra la task anterior, así sus campos no se mezclan con ella,
+  **sólo si no puede ser otra cosa**: un ID de task o de paquete, o un ID de
+  fase seguido de un separador (`—`, `–`, `-`, `:`) o del fin de línea. Un ID
+  de fase seguido de texto (`# F1 score`) sólo emite el warning y la task
+  sigue leyendo. Sin espacio tras el `#` y sin separador (`#f87171`, `#F00`)
+  no es un header: ni warning ni corte.
+- Una task con separador pero sin título (`### F1.1.T2: `) se crea igual, con
+  el título vacío, y emite un warning.
 - No soporta parseo de fields dentro de code blocks (`triple backticks`
   con `- **Campo**` adentro se parsean igual — evitalo).
 - El parser es tolerante: labels desconocidos → warning + skip. NO falla.
