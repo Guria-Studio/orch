@@ -94,15 +94,14 @@ small route again.
   person writes in `escalation_model` or `handover_to` is respected if that route is not
   small.
 
-## Decisions for the owner
+## Decisions accepted by the owner (2026-12-26)
 
-The tasks are written on the recommendations.
-
-| # | Question | Recommendation | Why | With the other answer |
-|---|---|---|---|---|
-| 1 | The number of the cap (`supervision.max_handovers`; 0 is no cap) | 3 | If nearly every small task fails, the plan or the model is wrong | One number in F29.1.T2 |
-| 2 | The default target, with nothing written | Any Claude Sonnet route, then Codex; with none, block and say what to set | Works with no config | Explicit only: F29.3.T2 drops the last step, and most projects block until they set it |
-| 3 | Read a pi route's server address (`baseUrl`) from pi's `models.json` | Yes | The address is written in one place; tunnel URLs change | No: each route needs `server:` or gets no pause |
+- D13. The cap (`supervision.max_handovers`) is 3; 0 is no cap. If nearly every small
+  task fails, the plan or the model is wrong.
+- D14. With nothing written, the hand-over goes to a Claude Sonnet route, else a Codex
+  one; with neither, the task is blocked and orch says what to set.
+- D15. A pi route's server address (`baseUrl`) is read from pi's `models.json`, never
+  the key: the address is written in one place, and tunnel URLs change.
 
 ## Contracts
 
