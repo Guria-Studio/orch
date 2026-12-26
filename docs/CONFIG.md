@@ -1601,7 +1601,8 @@ It records these events, which `orch events` and the task page show:
   sent.
   Only the current attempt's part of the log is read.
   It reads the CLIs that stream their steps (claude, codex, opencode, muse, pi); gemini
-  and agy write one object at the end and are covered by the stall check only.
+  and agy write one object at the end, and an ACP agent's calls are not read: the
+  stall check alone covers them.
 
 `agent_stalled` and `agent_looping` are also sent to the webhooks of
 [`notifications`](#notifications), once per episode, with what the agent was
