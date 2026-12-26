@@ -211,6 +211,118 @@ export interface FolderOverview {
 }
 
 /**
+ * FreshDir is a folder whose listing is shown; its Stamp is as FreshFile's.
+ */
+export interface FreshDir {
+    /**
+     * relative to the folder; "" is the folder itself
+     */
+    "path": string;
+    "stamp": string;
+}
+
+/**
+ * FreshDirChange is a folder whose stamp is not the one sent.
+ */
+export interface FreshDirChange {
+    /**
+     * as it was sent
+     */
+    "path": string;
+
+    /**
+     * Stamp is a hash of the listing List gives: the names, and which are
+     * folders. A folder too large to list at every call has its modification
+     * time instead, with the "~" of FreshFileChange.
+     */
+    "stamp": string;
+
+    /**
+     * there is no such folder now (or it is a file); Stamp is ""
+     */
+    "gone": boolean;
+}
+
+/**
+ * FreshFile is a file that is shown. The caller keeps the Stamp an answer gave
+ * and sends it back without reading it, except for a trailing "~" (see
+ * FreshFileChange); "" is no stamp yet, and always gets an answer.
+ */
+export interface FreshFile {
+    /**
+     * relative to the folder
+     */
+    "path": string;
+
+    /**
+     * Version is the version the caller shows. It does not change the answer,
+     * which goes by Stamp alone.
+     */
+    "version": string;
+    "stamp": string;
+}
+
+/**
+ * FreshFileChange is a file whose stamp is not the one sent.
+ */
+export interface FreshFileChange {
+    /**
+     * as it was sent
+     */
+    "path": string;
+
+    /**
+     * Stamp is the file's modification time and size. It ends in "~" while the
+     * file was modified too recently for them to tell two edits apart; the
+     * settled stamp differs from it, so the file is answered once more.
+     */
+    "stamp": string;
+
+    /**
+     * Version is the one Read gives; "" when the file is larger than a read
+     * returns. A file that was only touched keeps its version.
+     */
+    "version": string;
+
+    /**
+     * Gone: there is no such file now (or it is a folder). Stamp and Version
+     * are then "", so it is answered at every call until it is back.
+     */
+    "gone": boolean;
+}
+
+/**
+ * FreshRequest is what the window shows of a folder and what it knows of each
+ * item, for Files.Fresh to say which of them changed.
+ */
+export interface FreshRequest {
+    /**
+     * at most local.MaxFreshFiles are looked at
+     */
+    "files": FreshFile[] | null;
+
+    /**
+     * at most local.MaxFreshDirs are looked at
+     */
+    "dirs": FreshDir[] | null;
+}
+
+/**
+ * FreshResult holds only the items whose stamp differs from the one sent. Both
+ * lists are never null.
+ */
+export interface FreshResult {
+    "files": FreshFileChange[] | null;
+    "dirs": FreshDirChange[] | null;
+
+    /**
+     * Truncated: some items were not looked at, being past a cap or past the
+     * call's time. They are not in the answer, changed or not.
+     */
+    "truncated": boolean;
+}
+
+/**
  * GitChange is one changed path. A file with both staged and unstaged edits is
  * listed once in Staged and once in Changes.
  */

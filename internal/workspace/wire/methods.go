@@ -41,6 +41,10 @@ const (
 	MethodFilesTrash   = "files.Trash"   // {root, rel}
 	MethodFilesTrashed = "files.Trashed" // → TrashItem[]
 
+	// F27.2: which of the shown files and folders changed. The daemon keeps
+	// nothing between calls: the caller sends back the stamps it got.
+	MethodFilesFresh = "files.Fresh" // {root, req} → FreshResult
+
 	MethodGitStatus    = "git.Status"    // {root} → GitStatus
 	MethodSearchPaths  = "search.paths"  // {root} → PathList; one bulk, deflated message
 	MethodUploadBegin  = "upload.begin"  // {root, rel, size} → {channel, upload}; DATA up on channel
