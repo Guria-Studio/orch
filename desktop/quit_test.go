@@ -278,6 +278,7 @@ func TestOnlyTheCurrentRoundCounts(t *testing.T) {
 		a.want(t, "answers to no question")
 
 		ask(t, q)
+		q.ack(1)
 		ask(t, q)
 		if !a.timers[0].stopped || a.timers[1].stopped {
 			t.Errorf("round 1's timer stopped = %v and round 2's %v, want only round 1's", a.timers[0].stopped, a.timers[1].stopped)
@@ -312,22 +313,63 @@ func TestAskingAgainAfterAnAckStartsATimerAgain(t *testing.T) {
 	})
 }
 
-// The window took so long to show that the person asked again: the page gets
-// the last question only, or it would answer one that does not count.
-func TestAnOvertakenQuestionIsNotAsked(t *testing.T) {
+// The person presses ⌘Q over and over at a page that does not answer: the 3
+// seconds count from the first time.
+func TestAskingAgainBeforeTheAckDoesNotStartOver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := oneFile()
 		q := a.quitter(t)
-		hold := make(chan struct{})
-		q.show = func() { <-hold }
-		ask(t, q)
-		ask(t, q)
-		close(hold)
-		a.want(t, "the window shows", "emit")
-		if got := a.asked[0].Round; got != 2 {
-			t.Errorf("the page was asked round %d, want 2", got)
+		for range 3 {
+			ask(t, q)
 		}
+		a.want(t, "asked three times", "show", "emit")
+		if len(a.timers) != 1 || a.running() != 1 {
+			t.Fatalf("%d timers, %d running; want the first one only", len(a.timers), a.running())
+		}
+		a.timers[0].fire()
+		a.want(t, "the time is up", "show", "emit", "quit")
 	})
+}
+
+// The page saves what it holds while the window shows.
+func TestTheQuestionSaysWhatIsPendingOnceTheWindowShows(t *testing.T) {
+	for name, tt := range map[string]struct {
+		files []UnsavedFile
+		chats []QuitChat
+		did   []string
+	}{
+		"the draft is on disk":  {files: []UnsavedFile{{Root: "/r", Path: "a.txt", Kept: true}}, did: []string{"show", "emit"}},
+		"a turn began":          {files: []UnsavedFile{}, chats: []QuitChat{{Agent: "claude", Folder: "/r"}}, did: []string{"show", "emit"}},
+		"nothing is left to do": {did: []string{"show", "quit"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := oneFile()
+				q := a.quitter(t)
+				hold := make(chan struct{})
+				q.show = func() { <-hold; a.note("show") }
+				ask(t, q)
+				a.files, a.chats = tt.files, tt.chats
+				close(hold)
+				a.want(t, "the window shows", tt.did...)
+				if tt.did[1] == "quit" {
+					if a.running() != 0 {
+						t.Error("the timer runs on while the app quits")
+					}
+					if !q.shouldQuit() {
+						t.Error("shouldQuit() = false with nothing pending")
+					}
+					// Nobody approved anything: work that begins now is asked about.
+					a.files = oneFile().files
+					ask(t, q)
+					return
+				}
+				if got := a.asked[0]; !slices.Equal(got.Files, tt.files) || !slices.Equal(got.Chats, tt.chats) {
+					t.Errorf("the page was asked about %+v, want %+v and %+v", got, tt.files, tt.chats)
+				}
+			})
+		})
+	}
 }
 
 // The person saved the file with the question on screen and quit again.
@@ -431,18 +473,22 @@ func TestMainWiresTheQuitter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]string{}
+	got, at := map[string]string{}, map[string]token.Pos{}
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.KeyValueExpr:
 			got[types.ExprString(n.Key)] = types.ExprString(n.Value)
 		case *ast.AssignStmt:
 			if len(n.Lhs) == 1 {
-				got[types.ExprString(n.Lhs[0])] = types.ExprString(n.Rhs[0])
+				name := types.ExprString(n.Lhs[0])
+				got[name], at[name] = types.ExprString(n.Rhs[0]), n.Pos()
 			}
 		case *ast.CallExpr:
-			if types.ExprString(n.Fun) == "application.NewService" {
+			switch name := types.ExprString(n.Fun); name {
+			case "application.NewService":
 				got["service "+types.ExprString(n.Args[0])] = "bound"
+			case "app.Run":
+				at[name] = n.Pos()
 			}
 		}
 		return true
@@ -459,6 +505,16 @@ func TestMainWiresTheQuitter(t *testing.T) {
 	} {
 		if got[name] != want {
 			t.Errorf("main() has %s = %q, want %q", name, got[name], want)
+		}
+	}
+	// chat.emit is nil until main() sets it, and the copy would stay nil.
+	for _, order := range [][2]string{
+		{"chat.emit", "quitting.emit"},
+		{"quitting.show", "app.Run"}, {"quitting.emit", "app.Run"}, {"quitting.quit", "app.Run"},
+	} {
+		first, then := at[order[0]], at[order[1]]
+		if !first.IsValid() || !then.IsValid() || first >= then {
+			t.Errorf("main() must have %s before %s", order[0], order[1])
 		}
 	}
 }
