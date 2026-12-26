@@ -53,7 +53,7 @@ func init() { application.RegisterEvent[QuitAsk]("quit-asked") }
 
 // quitter decides whether the app may quit. show, emit and quit wait for the
 // main thread: they are called with mu released and never by shouldQuit, which
-// runs on it. files and turns run on it and must not wait.
+// runs on it. files and turns run on it too and must not wait.
 type quitter struct {
 	files func() []UnsavedFile
 	turns func() []QuitChat
@@ -78,40 +78,56 @@ func newQuitter(files func() []UnsavedFile, turns func() []QuitChat) *quitter {
 	}}
 }
 
-// shouldQuit is Options.ShouldQuit. Asked again with the question on screen it
-// starts a new round, with its own timer: a page that died after its ack does
-// not hold the app.
+// shouldQuit is Options.ShouldQuit. Asked again before the page shows the
+// question, it lets the timer that is running go on: with a new one, pressing
+// ⌘Q over and over would keep a dead page alive. Asked again with the question
+// on screen it starts a new round: a page that died after its ack does not hold
+// the app.
 func (q *quitter) shouldQuit() bool {
 	files, chats := q.files(), q.turns()
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	pending := q.pending(files, chats)
+	if pending && q.open && !q.acked {
+		return false
+	}
 	if q.open {
 		q.end()
 	}
-	if !shouldAsk(quitState{Approved: q.approved, Files: len(files), Turns: len(chats)}) {
+	if !pending {
 		return true
 	}
 	q.round++
 	q.open, q.acked = true, false
 	round := q.round
 	q.stop = q.after(quitAckTimeout, func() { q.expire(round) })
-	go q.ask(QuitAsk{
-		Round: round,
-		Files: append([]UnsavedFile{}, files...),
-		Chats: append([]QuitChat{}, chats...),
-	})
+	go q.ask(round)
 	return false
 }
 
-// ask shows the window, since a hidden page may be throttled, and then asks. A
-// question that was overtaken while the window showed is not sent.
-func (q *quitter) ask(a QuitAsk) {
+// ask shows the window, since a hidden page may be throttled, and then asks
+// about what is pending by then: a draft may have reached the disk meanwhile.
+// With nothing left to ask about it quits. If the time was up first, it does
+// neither.
+func (q *quitter) ask(round int) {
 	q.show()
+	files, chats := q.files(), q.turns()
 	q.mu.Lock()
-	current := q.isOpen(a.Round)
+	current, pending := q.isOpen(round), q.pending(files, chats)
+	if current && !pending {
+		q.end()
+	}
 	q.mu.Unlock()
-	if current {
-		q.emit("quit-asked", a)
+	switch {
+	case !current:
+	case pending:
+		q.emit("quit-asked", QuitAsk{
+			Round: round,
+			Files: append([]UnsavedFile{}, files...),
+			Chats: append([]QuitChat{}, chats...),
+		})
+	default:
+		q.quit() // it asks shouldQuit again: nobody approved work that begins now
 	}
 }
 
@@ -165,8 +181,12 @@ func (q *quitter) approve() {
 	q.approved = true
 }
 
-// isOpen says whether round is the current question and has no answer. q.mu is
-// held, as in end.
+// pending is shouldAsk of now. q.mu is held, as in isOpen and end.
+func (q *quitter) pending(files []UnsavedFile, chats []QuitChat) bool {
+	return shouldAsk(quitState{Approved: q.approved, Files: len(files), Turns: len(chats)})
+}
+
+// isOpen says whether round is the current question and has no answer.
 func (q *quitter) isOpen(round int) bool { return q.open && q.round == round }
 
 func (q *quitter) end() {
