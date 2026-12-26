@@ -3,6 +3,7 @@ package graph
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/Guria-Studio/orch/internal/model"
 )
@@ -69,17 +70,24 @@ func (a Advice) Problem() Problem {
 		p.Remediation = ref(fmt.Sprintf("Split the task in its spec. `orch atomize` keeps the files of a task that is "+
 			"already in tasks.json: change those with `orch task edit --id %s --files a,b`.", a.TaskID))
 	case KindSizeEstimate:
+		if value == limit {
+			// 1.001 is over the limit, so it does not read as the limit.
+			value = number(a.Limit + 0.01)
+		}
 		p.Field = "estimateHours"
 		p.Message = fmt.Sprintf("is estimated at %sh; a task for a small route takes up to %sh", value, limit)
 		p.Remediation = ref("Split the task in its spec.")
 	case KindEstimateMissing:
 		p.Field = "estimateHours"
 		p.Message = "has no estimate; its agent gets the default time limit"
-		p.Remediation = ref(fmt.Sprintf("Write `- **Estimate**: 1h` in the task's spec, or run "+
-			"`orch task edit --id %s --estimate 1`.", a.TaskID))
+		p.Remediation = ref(fmt.Sprintf("Write `- **Estimate**: 1h` in the task's spec or, for a task with no spec, "+
+			"run `orch task edit --id %s --estimate 1`.", a.TaskID))
 	}
 	return p
 }
 
-// number writes 2 as "2" and 1.5 as "1.5".
-func number(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+// number writes v with two decimals at most: "2", "1.5", and "1.33" for the
+// 80 minutes that are 1.3333333333333333 hours.
+func number(v float64) string {
+	return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(v, 'f', 2, 64), "0"), ".")
+}

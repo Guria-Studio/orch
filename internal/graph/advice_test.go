@@ -35,6 +35,11 @@ func TestAdvise(t *testing.T) {
 			want:  []Advice{{TaskID: "A", Kind: KindSizeEstimate, Value: 1.5, Limit: 1}},
 		},
 		{
+			name:  "small route: the value is the exact one, and only its text is rounded",
+			tasks: []model.Task{{ID: "A", Model: "small", EstimateHours: 80.0 / 60}},
+			want:  []Advice{{TaskID: "A", Kind: KindSizeEstimate, Value: 80.0 / 60, Limit: 1}},
+		},
+		{
 			name:  "small route: too many files and too many hours",
 			tasks: []model.Task{{ID: "A", Model: "small", Files: four, EstimateHours: 1.5}},
 			want: []Advice{
@@ -127,10 +132,32 @@ func TestAdviceProblem(t *testing.T) {
 			"Split the task in its spec.",
 		},
 		{
+			// 80m in a spec.
+			Advice{TaskID: "F1.T1", Kind: KindSizeEstimate, Value: 80.0 / 60, Limit: 1},
+			"estimateHours", "size.estimate",
+			"is estimated at 1.33h; a task for a small route takes up to 1h",
+			"Split the task in its spec.",
+		},
+		{
+			// "1h, up to 1h" would not say what is wrong.
+			Advice{TaskID: "F1.T1", Kind: KindSizeEstimate, Value: 1.001, Limit: 1},
+			"estimateHours", "size.estimate",
+			"is estimated at 1.01h; a task for a small route takes up to 1h",
+			"Split the task in its spec.",
+		},
+		{
+			Advice{TaskID: "F1.T1", Kind: KindSizeEstimate, Value: 100, Limit: 1},
+			"estimateHours", "size.estimate",
+			"is estimated at 100h; a task for a small route takes up to 1h",
+			"Split the task in its spec.",
+		},
+		{
+			// The next `orch atomize --apply` takes the spec's estimate again.
 			Advice{TaskID: "F1.T1", Kind: KindEstimateMissing},
 			"estimateHours", "estimate.missing",
 			"has no estimate; its agent gets the default time limit",
-			"Write `- **Estimate**: 1h` in the task's spec, or run `orch task edit --id F1.T1 --estimate 1`.",
+			"Write `- **Estimate**: 1h` in the task's spec or, for a task with no spec, " +
+				"run `orch task edit --id F1.T1 --estimate 1`.",
 		},
 	}
 	for _, c := range cases {
