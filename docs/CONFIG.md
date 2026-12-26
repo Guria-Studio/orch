@@ -443,10 +443,14 @@ The classes are `transient`, `timeout`, `rate_limit`, `version_drift`,
 | `ci_failed` | `max_attempts`, the dispatches after a red CI, instead of `vcs.ci_max_retries` when written, and `backoff_seconds`, the wait before each (0 unwritten). The two zeros differ: `ci_failed.max_attempts: 0` sends nothing back, `vcs.ci_max_retries: 0` still means one |
 
 A red or conflicting PR whose task cannot go back to its agent is blocked, so
-the run can end: at once with no route for it or with worktree mode off; after
-three polls when its worktree cannot be rebuilt, the task cannot be reopened or
-a merge cannot be pushed; after ten when the forge keeps reporting a conflict
-the branch no longer has.
+the run can end. What no later poll could better blocks at once: no route for
+the task, the task gone from `tasks.json`, worktree mode off. A worktree that
+cannot be rebuilt, a task that cannot be reopened or a merge that cannot be
+pushed blocks only after 5 polls in a row and 15 minutes since the first; a
+conflict the forge keeps reporting though the branch holds its base, after 10
+polls in a row and the same 15 minutes. A poll that no longer shows the problem
+starts the count over. The reason says what failed and ends with the `orch task
+set` command that runs the task again.
 
 A task on a `task_size: small` route that is still red after its limit is not
 blocked but handed over, to the same pull request with the CI logs, and the

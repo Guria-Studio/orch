@@ -1410,6 +1410,18 @@ func redFixture(t *testing.T, attempts int) *ciFixture {
 	return f
 }
 
+// pollAfter runs one sweep, d later by the scheduler's clock.
+func (f *ciFixture) pollAfter(t *testing.T, d time.Duration) {
+	t.Helper()
+	at := f.s.now().Add(d)
+	f.s.now = func() time.Time { return at }
+	f.poll(t)
+}
+
+// every is how far apart the polls of a test that waits for a block are: the
+// fifth is past the 15 minutes.
+const every = 4 * time.Minute
+
 // blockedWith fails unless C-1 was blocked with a reason holding every part,
 // and no PR is left for the run to wait on.
 func blockedWith(t *testing.T, f *ciFixture, parts ...string) {
@@ -1445,23 +1457,23 @@ func TestARedPRThatCannotGoBackIsBlocked(t *testing.T) {
 				panic(err)
 			}
 		}, 1, "tasks.json"},
-		"the worktree cannot be rebuilt": {func(f *ciFixture) { f.wt.recreateErr = errors.New("disk full") }, 3, "disk full"},
+		"the worktree cannot be rebuilt": {func(f *ciFixture) { f.wt.recreateErr = errors.New("disk full") }, 5, "disk full"},
 		"the task cannot be reopened": {func(f *ciFixture) {
 			strict := newStrictBackend(map[string]model.Status{"C-1": model.StatusDone})
 			strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
 			f.s.Backend = eventsBackend{strict, f.backend}
-		}, 3, "database is locked"},
+		}, 5, "database is locked"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := redFixture(t, 0)
 			tt.arrange(f)
 			for i := 1; i < tt.polls; i++ {
-				f.poll(t)
+				f.pollAfter(t, every)
 				if rows, _ := f.ci.TasksWithPendingCI(context.Background()); len(rows) != 1 {
 					t.Fatalf("poll %d gave up, want to try again", i)
 				}
 			}
-			f.poll(t)
+			f.pollAfter(t, every)
 			blockedWith(t, f, unsentCI, tt.why)
 			if got := f.ci.incremented(); len(got) != 0 {
 				t.Errorf("counted %v CI attempts, none was dispatched", got)
@@ -1487,25 +1499,26 @@ func TestTheCountOfFailedSendBacks(t *testing.T) {
 	f.poller.CIMaxAttempts = intp(5)
 	broken := errors.New("disk full")
 	f.wt.recreateErr = broken
-	f.poll(t)
+	f.pollAfter(t, every)
 	f.vcs.status[redPR] = vcs.CIPending
-	f.poll(t)
+	f.pollAfter(t, every)
 	f.vcs.status[redPR] = vcs.CIFailure
-	f.poll(t)
+	f.pollAfter(t, every)
 	f.wt.recreateErr = nil
-	f.poll(t)
+	f.pollAfter(t, every)
 	if len(f.s.RetryQueue()) != 1 || len(f.ci.incremented()) != 1 {
 		t.Fatalf("queued %d, counted %v; want the task sent back", len(f.s.RetryQueue()), f.ci.incremented())
 	}
 
 	f.s.retryQueue = nil // the agent ran, and CI is red again
 	f.wt.recreateErr = broken
-	f.poll(t)
-	f.poll(t)
+	for range 4 {
+		f.pollAfter(t, every)
+	}
 	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
 		t.Fatal("the earlier failures were still counted after a success")
 	}
-	f.poll(t)
+	f.pollAfter(t, every)
 	blockedWith(t, f, unsentCI)
 }
 
@@ -1617,11 +1630,11 @@ func TestAConflictThatCannotBeResolvedIsBlocked(t *testing.T) {
 		polls   int
 		why     string
 	}{
-		"the worktree cannot be rebuilt": {func(f *ciFixture) { f.wt.recreateErr = errors.New("disk full") }, 3, "disk full"},
-		"the base cannot be merged":      {func(f *ciFixture) { f.wt.mergeErr = errors.New("bad object") }, 3, "bad object"},
+		"the worktree cannot be rebuilt": {func(f *ciFixture) { f.wt.recreateErr = errors.New("disk full") }, 5, "disk full"},
+		"the base cannot be merged":      {func(f *ciFixture) { f.wt.mergeErr = errors.New("bad object") }, 5, "bad object"},
 		"the push is refused": {func(f *ciFixture) {
 			f.wt.merge, f.wt.pushErr = worktree.MergeResult{Moved: true}, errors.New("protected branch")
-		}, 3, "protected branch"},
+		}, 5, "protected branch"},
 		"the forge keeps saying conflict": {func(*ciFixture) {}, 10, "still reports a conflict"},
 		"no route": {func(f *ciFixture) {
 			f.wt.merge = worktree.MergeResult{Moved: true, Conflicts: []string{"a.go"}}
@@ -1632,7 +1645,7 @@ func TestAConflictThatCannotBeResolvedIsBlocked(t *testing.T) {
 			strict := newStrictBackend(map[string]model.Status{"C-1": model.StatusDone})
 			strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
 			f.s.Backend = eventsBackend{strict, f.backend}
-		}, 3, "database is locked"},
+		}, 5, "database is locked"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := redFixture(t, 0)
@@ -1640,12 +1653,12 @@ func TestAConflictThatCannotBeResolvedIsBlocked(t *testing.T) {
 			f.poller.ConflictRetries = 1
 			tt.arrange(f)
 			for i := 1; i < tt.polls; i++ {
-				f.poll(t)
+				f.pollAfter(t, every)
 				if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
 					t.Fatalf("blocked at poll %d, want %d", i, tt.polls)
 				}
 			}
-			f.poll(t)
+			f.pollAfter(t, every)
 			blockedWith(t, f, conflictBlockReason, tt.why)
 		})
 	}
@@ -1656,8 +1669,8 @@ func TestAConflictThatCannotBeResolvedIsBlocked(t *testing.T) {
 func TestAQueueHeadThatCannotBeUpdatedIsBlockedAndEjected(t *testing.T) {
 	f, q := queueFixture(t, []model.Task{task("Q-1", 1, "claude/opus")}, "Q-1")
 	f.wt.recreateErr = errors.New("disk full")
-	for range 3 {
-		f.poll(t)
+	for range 5 {
+		f.pollAfter(t, every)
 	}
 	if got, _ := f.s.Queue.Status("Q-1"); got != model.StatusBlocked {
 		t.Errorf("status = %q, want blocked", got)
@@ -1673,8 +1686,8 @@ func TestASemanticCollisionThatCannotGoBackIsBlocked(t *testing.T) {
 	strict := newStrictBackend(map[string]model.Status{"C-2": model.StatusDone})
 	strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
 	f.s.Backend = eventsBackend{strict, f.backend}
-	for range 3 {
-		f.poll(t)
+	for range 5 {
+		f.pollAfter(t, every)
 	}
 	if merged := f.vcs.mergedPRs(); len(merged) != 0 {
 		t.Errorf("merged %v over the collision", merged)
@@ -1682,8 +1695,10 @@ func TestASemanticCollisionThatCannotGoBackIsBlocked(t *testing.T) {
 	if got, _ := f.s.Queue.Status("C-2"); got != model.StatusBlocked {
 		t.Errorf("status = %q, want blocked", got)
 	}
+	// The last poll's cause: the reopening, or git refusing a second salvage
+	// branch within one second.
 	reason, _ := f.backend.eventExtra("C-2", EventCIBlocked)["reason"].(string)
-	if !strings.Contains(reason, "database is locked") {
+	if !strings.Contains(reason, "orch task set --id C-2") {
 		t.Errorf("reason = %q", reason)
 	}
 }
@@ -1828,5 +1843,89 @@ func TestACIThatCannotBeHandedOverBlocks(t *testing.T) {
 				t.Errorf("escalate = %v, want none", got)
 			}
 		})
+	}
+}
+
+// Five failed polls are not enough before 15 minutes, nor 15 minutes before
+// five polls; and only polls in a row count.
+func TestASendBackIsGivenTimeAndPolls(t *testing.T) {
+	status := func(f *ciFixture) model.Status { st, _ := f.s.Queue.Status("C-1"); return st }
+	broken := errors.New("could not resolve host")
+
+	f := redFixture(t, 0)
+	f.wt.recreateErr = broken
+	for range 30 {
+		f.pollAfter(t, 10*time.Second)
+	}
+	if status(f) == model.StatusBlocked {
+		t.Fatal("blocked after five minutes")
+	}
+	f.pollAfter(t, 15*time.Minute)
+	blockedWith(t, f, unsentCI, "orch task set --id C-1 --status todo")
+
+	f = redFixture(t, 0)
+	f.wt.recreateErr = broken
+	for range 4 {
+		f.pollAfter(t, time.Hour)
+	}
+	if status(f) == model.StatusBlocked {
+		t.Fatal("blocked by four polls")
+	}
+	// A poll that shows the PR pending starts the count over.
+	f.vcs.status[redPR] = vcs.CIPending
+	f.pollAfter(t, time.Hour)
+	f.vcs.status[redPR] = vcs.CIFailure
+	for range 4 {
+		f.pollAfter(t, time.Hour)
+	}
+	if status(f) == model.StatusBlocked {
+		t.Fatal("the failures before the healthy poll were still counted")
+	}
+	f.pollAfter(t, time.Hour)
+	blockedWith(t, f, unsentCI)
+}
+
+func TestAStaleConflictIsGivenTimeAndPollsInARow(t *testing.T) {
+	f := redFixture(t, 0)
+	f.poller.ConflictRetries = 1
+	for _, state := range []vcs.CIState{vcs.CIConflict, vcs.CIPending, vcs.CIConflict} {
+		f.vcs.status[redPR] = state
+		for range 6 {
+			f.pollAfter(t, time.Hour)
+		}
+	}
+	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
+		t.Fatal("two runs of six were added up")
+	}
+	f = redFixture(t, 0)
+	f.vcs.status[redPR], f.poller.ConflictRetries = vcs.CIConflict, 1
+	for range 20 {
+		f.pollAfter(t, 30*time.Second)
+	}
+	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
+		t.Fatal("blocked within ten minutes")
+	}
+	f.pollAfter(t, 15*time.Minute)
+	blockedWith(t, f, conflictBlockReason, "still reports a conflict", "orch task set --id C-1 --status todo")
+}
+
+// A green queue head whose merge of the base is being verified is still the
+// one that could not be pushed: those polls do not start its count over.
+func TestAQueueHeadWhosePushIsRefusedIsBlocked(t *testing.T) {
+	f, _ := queueFixture(t, []model.Task{task("Q-1", 1, "claude/opus")}, "Q-1")
+	var verifies []func()
+	f.s.Verifier, f.s.Opts.WorktreeMode = &scriptedVerifier{answers: []string{""}}, true
+	f.s.Worktree = NewWorktreeManager(worktree.NewManager(t.TempDir(), false))
+	f.poller.spawn = func(run func()) { verifies = append(verifies, run) }
+	f.wt.merge, f.wt.pushErr = worktree.MergeResult{Moved: true}, errors.New("protected branch")
+	for range 12 {
+		f.pollAfter(t, every)
+		for _, run := range verifies {
+			run()
+		}
+		verifies = nil
+	}
+	if got, _ := f.s.Queue.Status("Q-1"); got != model.StatusBlocked {
+		t.Errorf("status = %q, want blocked", got)
 	}
 }

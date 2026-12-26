@@ -154,11 +154,13 @@ type CIPoller struct {
 	// ponytail: in memory, so a restarted run grants retry.conflict again;
 	// a tasks_runtime column if that ever matters.
 	conflictAttempts map[string]int
-	// sendFails counts the polls that could not send each task back to its
-	// agent, or publish its merge (unsent); staleConflicts, those on which
-	// the forge still called a conflict what the branch already holds. In
-	// memory: a restarted run counts afresh, and ends at the same place.
-	sendFails, staleConflicts map[string]int
+	// sendFails is, per task, the polls in a row that could not send it back
+	// to its agent or publish its merge (unsent); staleConflicts, those on
+	// which the forge still called a conflict what the branch already holds.
+	// In memory: a restarted run counts afresh, and ends at the same place.
+	sendFails, staleConflicts map[string]*failRun
+	// polls numbers the sweeps, so that a failRun knows it is still going.
+	polls int
 	// semanticWarned is the tasks whose warn-mode semantic collisions were
 	// recorded at the merge already, so a merge retry does not repeat them.
 	semanticWarned map[string]bool
@@ -188,6 +190,7 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 		return 0, nil
 	}
 	p.lastPoll = now
+	p.polls++
 
 	pending, err := p.Backend.TasksWithPendingCI(ctx)
 	if err != nil {
@@ -196,6 +199,8 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 
 	acted := 0
 	green := map[string]state.TaskRuntime{}
+	// calm are the PRs read as neither red nor conflicting.
+	var calm []string
 	for _, row := range pending {
 		if row.PRURL == "" {
 			// Defensive: a row with no PR has no CI to ask about, and
@@ -219,6 +224,9 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 			s.logger().Warn("reading CI status failed; will retry next poll",
 				"task", row.ID, "pr", row.PRURL, "err", err)
 			continue
+		}
+		if state != vcs.CIFailure && state != vcs.CIConflict {
+			calm = append(calm, row.ID)
 		}
 		if state != vcs.CINone {
 			delete(p.noChecksSince, row.ID)
@@ -257,6 +265,7 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 	if p.queueOn() {
 		acted += p.processQueue(ctx, s, pending, green)
 	}
+	p.forget(calm)
 	return acted, nil
 }
 
@@ -438,31 +447,70 @@ func (p *CIPoller) ciSpent(ctx context.Context, s *Scheduler, row state.TaskRunt
 	p.block(ctx, s, row, "CI failed", row.CIAttempts > 0)
 }
 
-// How many polls may fail to send a task back, or see a conflict that is no
-// longer there, before the task is blocked. GitHub takes seconds to
-// recompute a PR after a push; ten polls are about five minutes.
+// A PR that cannot be sent back or published, or that the forge keeps calling
+// a conflict it no longer has, blocks its task only after this many polls in a
+// row AND this long since the first: a locked key after sleep is not for good,
+// and GitHub takes seconds to recompute a PR after a push.
 const (
-	sendBackTries      = 3
+	sendBackPolls      = 5
 	staleConflictPolls = 10
+	failingFor         = 15 * time.Minute
 )
 
-// unsent counts a poll that could not do what row's PR needs, and blocks the
-// task at the last try: a red PR must not hold the run for ever. Reports
-// whether it blocked.
-func (p *CIPoller) unsent(ctx context.Context, s *Scheduler, row state.TaskRuntime, what, why string) bool {
-	if p.sendFails == nil {
-		p.sendFails = map[string]int{}
+// failRun is a run of polls that met the same problem.
+type failRun struct {
+	polls, last int // how many, and the sweep that met it last
+	since       time.Time
+}
+
+// failing counts this sweep in the task's run of m, and reports whether it has
+// had both the polls and the time.
+func (p *CIPoller) failing(m *map[string]*failRun, taskID string, polls int, now time.Time) (*failRun, bool) {
+	if *m == nil {
+		*m = map[string]*failRun{}
 	}
-	p.sendFails[row.ID]++
-	s.logger().Warn(what, "task", row.ID, "why", why, "try", p.sendFails[row.ID])
-	if p.sendFails[row.ID] < sendBackTries {
+	r := (*m)[taskID]
+	if r == nil {
+		r = &failRun{since: now}
+		(*m)[taskID] = r
+	}
+	r.polls, r.last = r.polls+1, p.polls
+	return r, r.polls >= polls && now.Sub(r.since) >= failingFor
+}
+
+// forget ends the runs of the calm PRs: their problem is no longer there. One
+// this sweep met anyway, or whose merge is being verified, goes on.
+func (p *CIPoller) forget(calm []string) {
+	for _, id := range calm {
+		delete(p.staleConflicts, id)
+		if _, verifying := p.reverifying[id]; verifying {
+			continue
+		}
+		if r := p.sendFails[id]; r != nil && r.last != p.polls {
+			delete(p.sendFails, id)
+		}
+	}
+}
+
+// unblockHint is how the person goes on from a task the poller gave up on.
+func unblockHint(taskID string) string {
+	return "; fix that, then run it again with `orch task set --id " + taskID + " --status todo`"
+}
+
+// unsent counts a poll that could not do what row's PR needs, and blocks the
+// task once it has had its polls and its time: a red PR must not hold the run
+// for ever. Reports whether it blocked.
+func (p *CIPoller) unsent(ctx context.Context, s *Scheduler, row state.TaskRuntime, what, why string) bool {
+	r, spent := p.failing(&p.sendFails, row.ID, sendBackPolls, s.now())
+	s.logger().Warn(what, "task", row.ID, "why", why, "polls", r.polls)
+	if !spent {
 		return false
 	}
-	p.block(ctx, s, row, truncateReason(what+": "+why), false)
+	p.block(ctx, s, row, keepTail(what+": "+why, unblockHint(row.ID)), false)
 	return true
 }
 
-// sent forgets row's failed tries: it went back, was pushed or is settled.
+// sent forgets row's failed polls: it went back, was pushed or is settled.
 func (p *CIPoller) sent(taskID string) {
 	delete(p.sendFails, taskID)
 	delete(p.staleConflicts, taskID)
@@ -896,6 +944,7 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 		merge, err = p.Worktree.MergeBase(ctx, row.ID, base)
 	}
 	if err != nil {
+		delete(p.staleConflicts, row.ID)
 		p.dropWorktree(ctx, s, row.ID)
 		return p.unsent(ctx, s, row, conflictBlockReason, "merging the base into its worktree failed: "+err.Error())
 	}
@@ -911,14 +960,12 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 			// The branch already holds the base: the forge has not yet
 			// recomputed the PR since the last push. Ask again next poll.
 			p.dropWorktree(ctx, s, row.ID)
-			if p.staleConflicts == nil {
-				p.staleConflicts = map[string]int{}
-			}
-			p.staleConflicts[row.ID]++
-			if p.staleConflicts[row.ID] < staleConflictPolls {
+			delete(p.sendFails, row.ID) // the merge went through
+			if _, spent := p.failing(&p.staleConflicts, row.ID, staleConflictPolls, s.now()); !spent {
 				return false
 			}
-			p.block(ctx, s, row, conflictBlockReason+": the forge still reports a conflict, though the branch holds "+base, false)
+			p.block(ctx, s, row, keepTail(conflictBlockReason+": the forge still reports a conflict, though the branch holds "+base,
+				unblockHint(row.ID)), false)
 			return true
 		}
 		delete(p.staleConflicts, row.ID)
@@ -930,6 +977,7 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 		}
 		return p.pushMerged(ctx, s, row, base, false, false)
 	}
+	delete(p.staleConflicts, row.ID)
 
 	files := strings.Join(merge.Conflicts, ", ")
 	if p.conflictAttempts[row.ID] >= p.ConflictRetries {
