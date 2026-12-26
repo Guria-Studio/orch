@@ -238,6 +238,9 @@ func (m *Manager) keepLeftWork(taskID string) (string, error) {
 	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
 		return "", nil // not a worktree any more: git has nothing to commit it to
 	}
+	if err := m.settle(taskID, wt); err != nil {
+		return "", err
+	}
 	if err := m.keepUncommitted(taskID, wt); err != nil {
 		return "", err
 	}
@@ -279,6 +282,13 @@ func (m *Manager) headBranch(taskID, wt string) string {
 // that gets published: the agent committed on a detached HEAD or on a branch
 // of its own, or left changes there.
 func (m *Manager) onItsBranch(taskID, wt string) error {
+	// A person accepting the work is told, rather than have it undone.
+	if op, err := m.openOperation(taskID, wt); err != nil || op != "" {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("worktree: a %s is open in %s; finish or abort it", op, wt)
+	}
 	branch := m.BranchName(taskID)
 	at := m.headBranch(taskID, wt)
 	if at == branch {
@@ -606,6 +616,9 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 	if err := m.verifyWorktree(taskID, wt); err != nil {
 		return false, err
 	}
+	if err := m.settle(taskID, wt); err != nil {
+		return false, err
+	}
 	if err := m.onItsBranch(taskID, wt); err != nil {
 		return false, err
 	}
@@ -687,18 +700,18 @@ func conflictMarked(content string) bool {
 	return strings.Contains(content, "\n<<<<<<< ") && strings.Contains(content, "\n>>>>>>> ")
 }
 
-// AbortMerge undoes a merge left in progress in taskID's worktree, and does
-// nothing when there is none.
-func (m *Manager) AbortMerge(taskID string) error {
+// AbortMerge undoes a merge left in progress in taskID's worktree, and
+// reports whether there was one.
+func (m *Manager) AbortMerge(taskID string) (bool, error) {
 	wt := m.WorktreePath(taskID)
 	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
-		return nil
+		return false, nil
 	}
 	if _, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); err != nil {
-		return nil
+		return false, nil
 	}
 	_, err := m.run(taskID, "git", "-C", wt, "merge", "--abort")
-	return err
+	return err == nil, err
 }
 
 // Marked names the files to which taskID's branch adds a conflict between it
