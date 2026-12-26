@@ -629,11 +629,13 @@ func TestOrchSkillSupervisionDoesNotReportAnotherRunAsDone(t *testing.T) {
 func TestTheSkillsHoldTheClosingAndSmokeRules(t *testing.T) {
 	for name, wants := range map[string][]string{
 		"orch-spec": {
-			"Only when `.orchestrator/config.yaml` has a `verify.e2e_smoke` command; without it, plan as if this section were not here.",
+			"## Closing tasks",
+			"Only when `.orchestrator/model_router.yaml` has a route with `task_size: small`, or `.orchestrator/config.yaml` has a `verify.e2e_smoke` command; with neither, plan as if this section were not here.",
 			"End every package with a closing task: it depends, directly or through others, on every other task of its package.",
 			"The last one of a phase depends on every other task of the phase too.",
 			"Give it a Claude Sonnet or Codex route without `task_size`, also when it is the only task of its package.",
-			"something of its own to write (an integration or smoke test), to read the package's changes, to end its done note with a line starting `Verdict:` and to block its task when it would not accept them.",
+			"to put the package's pieces together, to write an integration test of its own, to review the package's changes, to end its done note with a line starting `Verdict:` and to block its task when it would not accept them.",
+			"Only with `verify.e2e_smoke` does it write smoke tests too, and `orch validate` check its dependencies and route.",
 		},
 		"orch-e2e": {
 			"In a project with `verify.e2e_smoke`, tag 1 to 3 tests per package `@smoke`",

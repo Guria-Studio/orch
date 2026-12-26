@@ -389,11 +389,14 @@ runs `verify.e2e`, no file is written into a worktree, and with no hooks file th
 gets the same notifier. Each engine task has a test that says so. New event and evidence
 fields are left out when empty. No database migration.
 
-**What a new plan gets.** After F30.2.T4, in a project that sets `verify.e2e_smoke`,
-`orch-spec` ends every package of a **new** plan with a closing task on Claude Sonnet or
-Codex, and `orch-e2e` tags 1 to 3 tests per package `@smoke`: one more task per package,
-which costs tokens. Without the key a plan is the one it was. Existing specs and
-`tasks.json` files stay as they are.
+**What a new plan gets.** After F30.2.T4, in a project that uses the flow with
+open-weight models (`model_router.yaml` has a route with `task_size: small`) or sets
+`verify.e2e_smoke`, `orch-spec` ends every package of a **new** plan with a closing task
+on Claude Sonnet or Codex, screens or not: one more task per package, which costs tokens.
+It integrates, writes its own integration test, reviews and gives its verdict. Smoke
+tests, their `@smoke` tags and the checks of `orch validate` depend on `e2e_smoke` alone.
+With neither, a plan is the one it was. Existing specs and `tasks.json` files stay as
+they are.
 
 ## Out of this phase
 
@@ -731,7 +734,8 @@ Verify: `go test ./internal/project ./internal/worktree ./internal/engine ./inte
 
 ### F30.2.T4 — The skills write closing tasks and smoke tests
 
-`orch-spec`: every package ends in a closing task that depends on the others, on a
+`orch-spec`, in the projects *What a new plan gets* names: every package ends in a closing
+task that depends on the others, on a
 Claude Sonnet or Codex route; it has something of its own to write (an integration or smoke
 test), reads the package's changes, ends its report with `Verdict:` and blocks when it
 would not accept them. `orch-e2e`: 1 to 3 tests per package tagged `@smoke`; never edit,
