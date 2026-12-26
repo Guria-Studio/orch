@@ -75,12 +75,15 @@ func TestThePortfolioRefusesAForeignHost(t *testing.T) {
 		return rec.Code
 	}
 	own := map[string]int{
-		"/api/portfolio":    http.StatusOK,
-		"/p/demo":           http.StatusMovedPermanently,
-		"/p/ghost/":         http.StatusNotFound,
-		"/p/ghost":          http.StatusNotFound,
-		"/":                 http.StatusOK,
-		"/p/demo/api/tasks": http.StatusOK, // the project's, which has its own gate
+		"/api/portfolio":      http.StatusOK,
+		"/p/demo":             http.StatusMovedPermanently,
+		"/p/demo/stakeholder": http.StatusMovedPermanently,
+		"/p/ghost/":           http.StatusNotFound,
+		"/p/ghost":            http.StatusNotFound,
+		"/":                   http.StatusOK,
+		"/login":              http.StatusFound,
+		"/welcome":            http.StatusFound,
+		"/p/demo/api/tasks":   http.StatusOK, // the project's, which has its own gate
 	}
 
 	for _, bind := range []string{"", "127.0.0.1", "localhost", "::1"} {
