@@ -15,7 +15,7 @@ import (
 // nonRetryable are the failure classes a retry cannot help with.
 //
 // TIMEOUT: the task outran its estimate; running it again just burns the same
-// wall clock. PERMISSION: credentials do not fix themselves. BUDGET: retrying
+// wall clock, unless the project wrote retry.timeout.max_attempts. PERMISSION: credentials do not fix themselves. BUDGET: retrying
 // spends more of the thing that ran out. ID_SPOOF: the agent called
 // task-finish.sh with someone else's id, and a retry invites it to try again.
 var nonRetryable = map[providers.Failure]bool{
@@ -81,7 +81,8 @@ type RetryInput struct {
 func DecideRetry(in RetryInput) RetryDecision {
 	no := RetryDecision{Route: in.Route, Attempt: in.Attempt}
 
-	if nonRetryable[in.Failure] || in.Failure == "" {
+	timeoutAsked := in.Failure == providers.FailureTimeout && in.Cfg.Retry.Timeout.MaxAttempts != nil
+	if nonRetryable[in.Failure] && !timeoutAsked || in.Failure == "" {
 		return no
 	}
 
@@ -97,7 +98,7 @@ func DecideRetry(in RetryInput) RetryDecision {
 	}
 	_, escalationResolves := in.Routes[escalationKey]
 	hasEscalation := escalationKey != "" && escalationResolves &&
-		in.Failure != providers.FailureVersionDrift
+		in.Failure != providers.FailureVersionDrift && !timeoutAsked
 
 	// The third attempt still counts against budget.per_dispatch_usd. A task
 	// that has already spent its cap does not get promoted to a pricier

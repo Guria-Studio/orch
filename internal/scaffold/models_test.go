@@ -252,7 +252,7 @@ func TestUnservedCLIsGetNoModelUnlessChosen(t *testing.T) {
 }
 
 func TestParseModelChoices(t *testing.T) {
-	got, err := ParseModelChoices([]string{"opencode=opencode/big-pickle"}, opencodeFreeListed)
+	got, err := ParseModelChoices([]string{"opencode=opencode/big-pickle"}, opencodeFreeListed, nil)
 	if err != nil || got[model.BackendOpencode] != "opencode/big-pickle" {
 		t.Fatalf("got %v, %v", got, err)
 	}
@@ -262,11 +262,11 @@ func TestParseModelChoices(t *testing.T) {
 		{"claude=opus"},
 		{"opencode=opencode/big-pickle", "opencode=opencode/beam-free"},
 	} {
-		if _, err := ParseModelChoices(bad, opencodeFreeListed); err == nil {
+		if _, err := ParseModelChoices(bad, opencodeFreeListed, nil); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	_, err = ParseModelChoices([]string{"opencode=opencode/not-listed"}, opencodeFreeListed)
+	_, err = ParseModelChoices([]string{"opencode=opencode/not-listed"}, opencodeFreeListed, nil)
 	if err == nil || !strings.Contains(err.Error(), "opencode/big-pickle") {
 		t.Errorf("err = %v, want the models it lists", err)
 	}

@@ -351,7 +351,7 @@ vcs:
   provider: github       # github | gitlab | local
   host: github.com
   auto_pr: true          # open a PR per finished task
-  ci_max_retries: 1      # CI-triggered re-dispatches before blocking
+  ci_max_retries: 1      # CI re-dispatches before blocking; 0 means 1 (retry.ci_failed.max_attempts: 0 means none)
   ci_poll_interval_s: 30
 ```
 
@@ -439,8 +439,19 @@ The classes are `transient`, `timeout`, `rate_limit`, `version_drift`,
 | `transient`, `rate_limit` | `max_attempts` and `backoff_seconds`. A route's `failover` moves a task whose provider is out of quota whatever `max_attempts` says |
 | `version_drift` | `max_attempts`; its retry never waits |
 | `conflict` | `max_attempts` only (below) |
-| `timeout` | Nothing. A timeout is not retried, except that an agent still working when it was killed gets one more attempt with twice the time, once per task and run |
-| `ci_failed` | Nothing; `vcs.ci_max_retries` caps CI retries |
+| `timeout` | `max_attempts`, the dispatches of a task whose attempt timed out, the first included (0 and 1 retry nothing), and `backoff_seconds`, by default `retry.backoff_seconds`. Unwritten, a timeout is not retried. Either way an agent still working when it was killed first gets one more attempt with twice the time, once per task and run; that attempt counts. A small route hands its task over instead |
+| `ci_failed` | `max_attempts`, the dispatches after a red CI, instead of `vcs.ci_max_retries` when written, and `backoff_seconds`, the wait before each (0 unwritten). The two zeros differ: `ci_failed.max_attempts: 0` sends nothing back, `vcs.ci_max_retries: 0` still means one |
+
+A red or conflicting PR whose task cannot go back to its agent is blocked, so
+the run can end: at once with no route for it or with worktree mode off; after
+three polls when its worktree cannot be rebuilt, the task cannot be reopened or
+a merge cannot be pushed; after ten when the forge keeps reporting a conflict
+the branch no longer has.
+
+A task on a `task_size: small` route that is still red after its limit is not
+blocked but handed over, to the same pull request with the CI logs, and the
+target gets the limit again. A limit of 0 blocks. A conflicting PR is not a
+cause: it stays on its route.
 
 A failure with no class of its own (output orch cannot read, or an unknown
 error) takes the scalars. Permission, budget and id-spoof failures are not
@@ -1467,8 +1478,8 @@ guard:
 The pre-PR guard reads the diff of a task's own work (not what its dependency
 merges brought in) after its agent exits cleanly, after the local
 [`verify`](#verify--new) passes, and before orch pushes it. Worktree mode only. Where the branch is
-pushed, it also reads every commit no remote has yet for secrets: one a later
-commit deletes is still published by the push.
+pushed, it also reads for secrets the commits the task adds to its base that no
+remote has: one a later commit deletes is still published by the push.
 
 - **`secrets`**: private keys, known token formats (GitHub, AWS, Slack,
   Anthropic, OpenAI, Google, Stripe live) on added lines, and any `.env` /

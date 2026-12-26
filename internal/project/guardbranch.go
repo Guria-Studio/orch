@@ -22,7 +22,7 @@ const guardGitTimeout = time.Minute
 // a run's own check it reads each commit for secrets too, since a push
 // publishes them all. `orch task salvage --accept` and Accept are its callers.
 func GuardBranch(ctx context.Context, root, base, branch string, g config.Guard) (blocked, warned []string, err error) {
-	diff, err := guardRead(ctx, root, branch, "diff", "--no-color", "--no-ext-diff", base+"..."+branch)
+	diff, err := guardRead(ctx, root, branch, "diff", "--no-color", "--no-ext-diff", "--no-textconv", base+"..."+branch)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -38,10 +38,10 @@ func GuardBranch(ctx context.Context, root, base, branch string, g config.Guard)
 // one a later commit deletes is out of the diff and still published by a push.
 func ScanWithHistory(ctx context.Context, dir, diff string, g config.Guard, revs ...string) ([]guard.Finding, error) {
 	found := guard.Scan(diff, g.ProtectedPaths...)
-	if len(revs) == 0 {
+	if mode := g.Mode(guard.RuleSecrets); len(revs) == 0 || mode != "block" && mode != "warn" {
 		return found, nil
 	}
-	args := append([]string{"log", "--patch", "--cc", "--format=", "--no-color", "--no-ext-diff"}, revs...)
+	args := append([]string{"log", "--patch", "--cc", "--format=", "--no-color", "--no-ext-diff", "--no-textconv"}, revs...)
 	history, err := guardRead(ctx, dir, revs[0], args...)
 	if err != nil {
 		return nil, err

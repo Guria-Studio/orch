@@ -366,6 +366,7 @@ export const en = {
   "task.ev.budget_pause": "paused it for the budget",
   "task.ev.task_added": "added the task",
   "task.ev.task_edited": "edited the task",
+  "task.ev.branch_salvaged": "kept the commits a push replaced",
   "task.ev.salvage_accepted": "accepted the earlier attempt's work",
   "task.ev.issue_closed": "closed the GitHub issue",
   "task.ev.issue_close_failed": "could not close the GitHub issue",

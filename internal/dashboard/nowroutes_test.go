@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -681,5 +683,58 @@ func TestNowListsAPausedServer(t *testing.T) {
 		Detail: "http://127.0.0.1:8080 (down): pi/a"}
 	if got == nil || !slices.Contains(got.Items, want) {
 		t.Errorf("needs_attention = %+v, want %+v in it", got, want)
+	}
+}
+
+// working[] says who has the task now, beside the model tasks.json names.
+func TestNowSaysWhoHasTheTaskNow(t *testing.T) {
+	for _, tt := range handoverCases {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newReadServer(t, &fakeState{
+				events:   tt.events,
+				inFlight: []state.Dispatch{{RunID: "run-1", TaskID: "T-1", Backend: "claude", StartedAt: runStart, Attempt: 1}},
+			})
+			var got struct {
+				Working []map[string]any `json:"working"`
+			}
+			decode(t, get(t, s, "/api/now"), &got)
+			if len(got.Working) != 1 {
+				t.Fatalf("working = %v, want T-1", got.Working)
+			}
+			checkHandover(t, "working", got.Working[0], tt.want)
+			if got.Working[0]["model"] != "claude/sonnet" {
+				t.Errorf("model = %v, want the one in tasks.json", got.Working[0]["model"])
+			}
+		})
+	}
+}
+
+// Who orch hands a task to is the operator's plan, like its size: a client on
+// the portal gets no route from it.
+func TestAClientGetsNoHandover(t *testing.T) {
+	s := newReadServer(t, &fakeState{
+		events:   []state.Event{handedOver()},
+		inFlight: []state.Dispatch{{RunID: "run-1", TaskID: "T-1", Backend: "claude", StartedAt: runStart, Attempt: 1}},
+	})
+	for name, call := range map[string]struct {
+		path    string
+		handler http.HandlerFunc
+	}{
+		"list":   {"/api/tasks", s.handleTasks},
+		"detail": {"/api/task/T-1", s.handleTaskDetail},
+		"now":    {"/api/now", s.handleNow},
+	} {
+		req := httptest.NewRequest(http.MethodGet, call.path, nil)
+		req.SetPathValue("task_id", "T-1")
+		req = req.WithContext(context.WithValue(req.Context(), portalViewKey{}, true))
+		rec := httptest.NewRecorder()
+		call.handler(rec, req)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, `"T-1"`) {
+			t.Fatalf("%s = %d %s", name, rec.Code, body)
+		}
+		if strings.Contains(body, `"handover"`) || strings.Contains(body, "claude/opus") {
+			t.Errorf("%s: the client got the hand-over: %s", name, body)
+		}
 	}
 }

@@ -717,16 +717,95 @@ func (m *Manager) verifyWorktree(taskID, wt string) error {
 	return nil
 }
 
-// Push pushes taskID's branch to origin with --force-with-lease, so a
-// retried task overwrites its own previous attempt's branch without
-// clobbering unrelated remote changes. A no-op when the Manager was built
-// with pushEnabled=false (no remote configured).
+// Push is PushKeeping for a caller with nobody to tell what was kept.
 func (m *Manager) Push(taskID string) error {
-	if !m.pushEnabled {
-		return nil
-	}
-	_, err := m.run(taskID, "git", "push", "--force-with-lease", "-u", "origin", m.BranchName(taskID))
+	_, err := m.PushKeeping(taskID)
 	return err
+}
+
+// Replaced is a tip of a task's branch on origin that a push took off it:
+// Commits of its commits are not in what was pushed, and Branch keeps them
+// here. The zero value is a push that replaced nothing.
+type Replaced struct {
+	Branch, Commit string
+	Commits        int
+}
+
+// PushKeeping pushes taskID's branch to origin, over whatever is there: a
+// retried task overwrites its own previous attempt. Commits on origin that
+// the branch does not have, an earlier attempt's or a person's, are first
+// kept on a salvage branch; when that fails nothing is pushed. The push is
+// forced only over the tip read here, and refused if it has moved. A no-op
+// when the Manager was built with pushEnabled=false (no remote configured).
+func (m *Manager) PushKeeping(taskID string) (Replaced, error) {
+	if !m.pushEnabled {
+		return Replaced{}, nil
+	}
+	branch := m.BranchName(taskID)
+	ref := "refs/heads/" + branch
+	// Where the push goes, which a fork's setup makes another repository
+	// than the one fetched from.
+	url, err := m.run(taskID, "git", "remote", "get-url", "--push", "origin")
+	if err != nil {
+		return Replaced{}, err
+	}
+	url = strings.TrimSpace(url)
+	heads, err := m.run(taskID, "git", "ls-remote", "--heads", url, ref)
+	if err != nil {
+		return Replaced{}, fmt.Errorf("worktree: %s was not pushed: what origin holds there could not be read: %w", branch, err)
+	}
+	tip := ""
+	for _, line := range strings.Split(heads, "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[1] == ref {
+			tip = f[0]
+		}
+	}
+	var replaced Replaced
+	if tip != "" {
+		if replaced, err = m.keepReplaced(taskID, url, tip); err != nil {
+			return Replaced{}, fmt.Errorf("worktree: %s was not pushed: the commits origin holds there could not be kept: %w", branch, err)
+		}
+	}
+	if _, err := m.run(taskID, "git", "push", "--force-with-lease="+ref+":"+tip, "-u", "origin", ref+":"+ref); err != nil {
+		return Replaced{}, err
+	}
+	return replaced, nil
+}
+
+// keepReplaced keeps tip, the branch's tip at url, on a salvage branch when
+// pushing orch/<taskID> would take commits of it off origin. A salvage branch
+// that has it already is the one.
+func (m *Manager) keepReplaced(taskID, url, tip string) (Replaced, error) {
+	ref := "refs/heads/" + m.BranchName(taskID)
+	if _, err := m.run(taskID, "git", "cat-file", "-e", tip+"^{commit}"); err != nil {
+		// Somebody else's: it has to be here to be kept.
+		if _, err := m.run(taskID, "git", "fetch", url, ref); err != nil {
+			return Replaced{}, err
+		}
+	}
+	n, err := m.run(taskID, "git", "rev-list", "--count", tip, "^"+ref)
+	if err != nil {
+		return Replaced{}, err
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(n))
+	if err != nil || count == 0 {
+		return Replaced{}, err
+	}
+	have, err := m.run(taskID, "git", "for-each-ref", "--contains", tip, "--format=%(refname:short)", ref+SalvageMarker+"*")
+	if err != nil {
+		return Replaced{}, err
+	}
+	if names := strings.Fields(have); len(names) > 0 {
+		return Replaced{Branch: names[0], Commit: tip, Commits: count}, nil
+	}
+	// Not the name Create may take within the same second.
+	name := m.salvageName(taskID) + "-remote"
+	if _, err := m.run(taskID, "git", "branch", "--no-track", name, tip); err != nil {
+		return Replaced{}, err
+	}
+	slog.Warn("worktree: kept the commits a push replaces on origin; review them with `orch task salvage`",
+		"task_id", taskID, "commits", count, "branch", name)
+	return Replaced{Branch: name, Commit: tip, Commits: count}, nil
 }
 
 // Remove deletes taskID's worktree directory, and the one an orch from
@@ -788,7 +867,7 @@ func (m *Manager) Diff(taskID string) (string, error) {
 	if wtPath == "" || start == "" {
 		return "", nil
 	}
-	return m.run(taskID, "git", "-C", wtPath, "diff", "--no-color", "--no-ext-diff", start, "HEAD")
+	return m.run(taskID, "git", "-C", wtPath, "diff", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")
 }
 
 // Recreate checks out the already-pushed branch orch/<taskID> into a fresh
@@ -970,11 +1049,11 @@ func (m *Manager) runSetup(taskID, wtPath string, env []string) error {
 	if err == nil {
 		return nil
 	}
-	tail := strings.TrimSpace(string(out))
+	tail := shown(strings.TrimSpace(string(out)))
 	if len(tail) > 500 {
 		tail = "…" + tail[len(tail)-500:]
 	}
-	return fmt.Errorf("worktree: dispatch.worktree_setup %q failed for %s: %w: %s", m.Setup, taskID, err, tail)
+	return fmt.Errorf("worktree: dispatch.worktree_setup %q failed for %s: %w: %s", shown(m.Setup), taskID, err, tail)
 }
 
 // lockfiles are the installers' lockfiles: a merge that changes one brings

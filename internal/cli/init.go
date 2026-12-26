@@ -78,9 +78,10 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 			// Each installed CLI's current models, before the wizard shows a
 			// tier default: a packaged route its CLI no longer lists is not
 			// one (#397). Bounded per CLI; a failure keeps the packaged routes.
-			var failed []model.Backend
-			opts.Models, failed = scaffold.DiscoverModels(cmd.Context(), router.OnPath)
-			chosen, err := scaffold.ParseModelChoices(models, opts.Models)
+			var why scaffold.ListFailures
+			opts.Models, why = scaffold.DiscoverModelsForChoice(cmd.Context(), router.OnPath)
+			failed := why.Backends()
+			chosen, err := scaffold.ParseModelChoices(models, opts.Models, why)
 			if err != nil {
 				return withExitCode(2, err)
 			}

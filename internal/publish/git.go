@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/vcs"
 )
 
 // DefaultGitBranch is where a static host looks by default.
@@ -71,7 +73,9 @@ func PublishToGit(ctx context.Context, dir string, o GitOptions) (GitResult, err
 				"the export to a branch of the project's own repository: %w",
 			o.RepoDir, o.Remote, err)
 	}
-	res.URL = strings.TrimSpace(url)
+	url = strings.TrimSpace(url)
+	// The result is printed; only git gets the credentials.
+	res.URL = vcs.HideUserinfo(url, "")
 
 	tmp, err := os.MkdirTemp("", "orch-publish-")
 	if err != nil {
@@ -80,7 +84,7 @@ func PublishToGit(ctx context.Context, dir string, o GitOptions) (GitResult, err
 	defer func() { _ = os.RemoveAll(tmp) }()
 	checkout := filepath.Join(tmp, "repo")
 
-	if err := cloneBranch(ctx, res.URL, o.Branch, checkout); err != nil {
+	if err := cloneBranch(ctx, url, o.Branch, checkout); err != nil {
 		return res, err
 	}
 
@@ -159,7 +163,7 @@ func cloneBranch(ctx context.Context, url, branch, dst string) error {
 		return fmt.Errorf("cleaning a failed checkout: %w", err)
 	}
 	if _, err := git(ctx, "", "clone", "--quiet", url, dst); err != nil {
-		return fmt.Errorf("cloning %s: %w", url, err)
+		return fmt.Errorf("cloning %s: %w", vcs.HideUserinfo(url, ""), err)
 	}
 	if _, err := git(ctx, dst, "switch", "--orphan", branch); err != nil {
 		return fmt.Errorf("creating the %s branch: %w", branch, err)
@@ -220,7 +224,7 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		return "", fmt.Errorf("git %s: %s", vcs.HideUserinfo(strings.Join(args, " "), ""), vcs.HideUserinfo(msg, ""))
 	}
 	return stdout.String(), nil
 }

@@ -21,6 +21,7 @@ const (
 	causeVerify  = "verify"
 	causeFailed  = "failed"
 	causeTimeout = "timeout"
+	causeCI      = "ci"
 )
 
 // defaultSmallAttempts is supervision.small_attempts in a Config built in code.
@@ -148,11 +149,17 @@ func (s *Scheduler) capDetail() string {
 // capRun blocks the task that would be one hand-over too many, and stops the
 // run from starting anything more.
 func (s *Scheduler) capRun(ctx context.Context, entry *InFlight, out Outcome, to string, backend model.Backend, cause string) error {
-	id, count := entry.Task.ID, len(s.handedOver)
+	s.recordCap(ctx, entry.Task, to, backend, cause, int(out.Duration.Seconds()))
+	return s.blockTask(ctx, entry, s.capDetail(), out)
+}
+
+// recordCap is capRun without the block, for a task with no attempt running.
+func (s *Scheduler) recordCap(ctx context.Context, task model.Task, to string, backend model.Backend, cause string, afterS int) {
+	id, count := task.ID, len(s.handedOver)
 	if s.Backend != nil {
 		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventHandoverCapped, id, string(backend), map[string]any{
-			"from_route": entry.Task.Model, "route": to, "cause": cause,
-			"count": count, "after_s": int(out.Duration.Seconds()),
+			"from_route": task.Model, "route": to, "cause": cause,
+			"count": count, "after_s": afterS,
 		}); err != nil {
 			s.logger().Error("recording the hand-over cap failed", "task", id, "err", err)
 		}
@@ -165,7 +172,15 @@ func (s *Scheduler) capRun(ctx context.Context, entry *InFlight, out Outcome, to
 			s.Notify.HandoverCapped(ctx, id, count, slices.Clone(s.handedOver))
 		}
 	}
-	return s.blockTask(ctx, entry, s.capDetail(), out)
+}
+
+// startAfresh forgets what id spent on the route it left: the target starts
+// with its own tries, send-backs and time.
+func (s *Scheduler) startAfresh(id string) {
+	s.handedOver = append(s.handedOver, id)
+	delete(s.tries, id)
+	delete(s.verifyAttempts, id)
+	delete(s.timeoutScale, id)
 }
 
 // noRoute is why a task with nowhere to go is blocked. reason is cut so that
@@ -189,8 +204,12 @@ func (s *Scheduler) recordHandover(ctx context.Context, task model.Task, backend
 			return err
 		}
 	}
+	// Only a red CI's writes these two.
+	prURL, _ := extra["pr_url"].(string)
+	ciAttempts, _ := extra["ci_attempts"].(int)
 	s.rememberHandover(task.ID, &project.Handover{
 		From: task.Model, To: to, Cause: cause, At: state.FormatTS(s.now()), AfterS: afterS,
+		PRURL: prURL, CIAttempts: ciAttempts,
 	})
 	return nil
 }
@@ -222,14 +241,10 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	})); err != nil {
 		return s.blockTask(ctx, entry, truncateReason("the hand-over could not be recorded: "+err.Error()), out)
 	}
-	s.handedOver = append(s.handedOver, id)
+	s.startAfresh(id)
 	s.logger().Warn("handing the task over", "task", id, "from", entry.Task.Model, "to", key, "cause", cause)
 
-	// The target starts from nothing: its own tries, send-backs, time and
-	// attempts. The recorded attempt number goes on.
-	delete(s.tries, id)
-	delete(s.verifyAttempts, id)
-	delete(s.timeoutScale, id)
+	// The target's attempts count from here; the recorded number goes on.
 	if s.attemptBase == nil {
 		s.attemptBase = map[string]int{}
 	}
