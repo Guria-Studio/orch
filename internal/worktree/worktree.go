@@ -100,6 +100,9 @@ type Manager struct {
 	mu     sync.Mutex
 	active map[string]string // task id -> worktree path
 	start  map[string]string // task id -> the commit Create handed the agent
+	// base is each task's review base, a commit orch read; trusted the last
+	// one of each base branch.
+	base, trusted map[string]string
 	// merged is the last clean merge MergeBase committed for a task.
 	merged map[string]baseMerge
 	// setupEnv is the environment each task's setup ran with, for the
@@ -123,6 +126,8 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		timeout:     defaultTimeout,
 		active:      map[string]string{},
 		start:       map[string]string{},
+		base:        map[string]string{},
+		trusted:     map[string]string{},
 		setupEnv:    map[string][]string{},
 		merged:      map[string]baseMerge{},
 	}

@@ -221,6 +221,7 @@ func (m *Manager) Continue(taskID, baseBranch string, setupEnv []string) (string
 		return "", false, err
 	}
 	start := m.startPoint(taskID, baseBranch)
+	m.noteBase(taskID, baseBranch, true)
 	remote := ""
 	if m.pushEnabled {
 		tracking := "refs/remotes/origin/" + branch
@@ -250,6 +251,9 @@ func (m *Manager) Continue(taskID, baseBranch string, setupEnv []string) (string
 	case remote != "" && !m.isAncestor(taskID, remote, local):
 		return "", false, fmt.Errorf("worktree: %s here and on origin have diverged, each with commits the other lacks: "+
 			"both are kept as they are; merge one into the other, then unblock %s", branch, taskID)
+	}
+	if base, _ := m.Commits(taskID); base != "" {
+		start = base
 	}
 	if err := m.checkOut(taskID, wtPath, start, setupEnv); err != nil {
 		return "", false, err
@@ -319,6 +323,9 @@ func (m *Manager) Reopen(taskID, baseBranch string, setupEnv []string) (string, 
 	start := baseBranch
 	if m.pushEnabled && m.refExists(taskID, "refs/remotes/origin/"+baseBranch) {
 		start = "origin/" + baseBranch
+	}
+	if base, _ := m.Commits(taskID); base != "" {
+		start = base
 	}
 	wtPath := m.WorktreePath(taskID)
 	return wtPath, m.checkOut(taskID, wtPath, start, setupEnv)
@@ -395,6 +402,7 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 	}
 
 	start := m.startPoint(taskID, baseBranch)
+	m.noteBase(taskID, baseBranch, true)
 	salvage, err := m.clearLeftoverBranch(taskID, start)
 	if err != nil {
 		return "", "", errors.Join(err, cleanupErr)
@@ -704,7 +712,11 @@ func (m *Manager) Adopt(taskID, definition string, setupEnv []string) (string, i
 	}
 	m.mu.Lock()
 	m.active[taskID] = wt
-	m.start[taskID] = start
+	// What the dispatch recorded wins over the note in the worktree, which the
+	// agent can write.
+	if m.start[taskID] == "" {
+		m.start[taskID] = start
+	}
 	m.setupEnv[taskID] = setupEnv
 	m.mu.Unlock()
 	return wt, n, nil
@@ -1447,6 +1459,7 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 			m.merged[taskID] = baseMerge{strings.TrimSpace(before), strings.TrimSpace(after)}
 			m.mu.Unlock()
 		}
+		m.noteBase(taskID, baseBranch, false)
 		return MergeResult{Moved: after != before}, nil
 	}
 	out, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only", "-z", "--diff-filter=U")
@@ -1458,6 +1471,7 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 		}
 		return MergeResult{}, fmt.Errorf("worktree: merging %s into %s: %w", ref, taskID, errors.Join(mergeErr, err))
 	}
+	m.noteBase(taskID, baseBranch, false)
 	logArgs := append([]string{"git", "-C", wt, "log", "--format=%h %s", "HEAD..MERGE_HEAD", "--"}, files...)
 	log, err := m.run(taskID, logArgs...)
 	if err != nil {

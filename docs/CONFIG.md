@@ -1158,6 +1158,15 @@ changed against the base, one per line, so a project's own verify script can
 check only the areas the change touches:
 `case "$ORCH_CHANGED_FILES" in *fw/*) idf.py build ;; esac`.
 
+**The base** of a task's change is a commit orch reads itself, not a ref: every
+worktree shares one repository, so an agent can point `main` or `origin/main` at
+its own work. It is what `origin` answers when orch fetches or merges the base;
+with no push (`vcs.provider: local`), the work branch as orch first read it in
+the run, moved by orch's own lands. Commits someone else puts on that branch
+during a run are reviewed with later tasks, until the next run. The guard reads
+the commits that are neither in that base nor on `origin`. A task whose commits
+change nothing against the base is **review unavailable**, not a pass.
+
 **The task's app and E2E.** After the commands pass, `app.start` brings up
 the app of the task's worktree, and verify waits up to `ready_timeout_s` for
 `app.url` to answer below 500 (a 404 counts as up). The shell expands
