@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The app's shortcuts while a modal is open: they do nothing behind it. The
@@ -47,6 +47,7 @@ import { trustPrompt } from "./agentTrust";
 import { quitStore } from "./quit";
 import { Root } from "./Root";
 import { askConflicts } from "./shell/files/ConflictDialog";
+import { RunTrustPrompt } from "./shell/RunTrustPrompt";
 
 beforeEach(() => {
   localStorage.clear();
@@ -150,13 +151,21 @@ describe("the app's shortcuts behind a modal", () => {
     expect(await answer).toEqual({ "a.txt": "skip" });
   });
 
-  it("goes on working beside the agent-trust question", async () => {
+  it("⌘W leaves the tab under the agent-trust question", async () => {
     await startWithTerminal();
     let answer!: Promise<boolean>;
     await act(async () => void (answer = trustPrompt.ask({ folder: "/w/a", agent: "x", command: "x --acp", files: [], shadows: "" })));
-    await press("w");
-    await waitFor(() => expect(tabs()).toBe(0));
-    await act(async () => trustPrompt.answer(false));
+    const taken = await press("w");
+    const left = tabs();
+    await act(async () => trustPrompt.answer(false)); // before the checks: the store outlives the window
     expect(await answer).toBe(false);
+    expect([taken, left]).toEqual([true, 1]);
+  });
+
+  it("⌘W leaves the tab under the question about a run's commands", async () => {
+    await startWithTerminal();
+    render(<RunTrustPrompt question={{ folder: "/w/a", hash: "h", commands: [{ key: "verify.test", command: "make test" }] }} where="on this Mac" onAnswer={() => {}} />);
+    expect(await press("w")).toBe(true);
+    expect(tabs()).toBe(1);
   });
 });
