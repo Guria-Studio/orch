@@ -13,8 +13,8 @@ import (
 // The Orch part of a remote server (arch 002, C10, D16): HTTP carries one
 // dashboard request to the server's daemon over orch.http, where the
 // portfolio handler serves it in process with orch.db opened there (NFR-6).
-// No port is opened on either side (NFR-2). Init and the runs answer
-// remote.protocol from the embedded unfilled until F7.2 and F7.3 fill them.
+// No port is opened on either side (NFR-2). A method the client does not fill
+// answers remote.protocol from the embedded unfilled.
 
 // orchHTTPDeadline bounds one orch.http call (C10): past it the client sends
 // $/cancel and the call fails with remote.timeout.
@@ -121,4 +121,31 @@ func (o linkOrch) InitWithRecipe(ctx context.Context, root string, opts workspac
 		return "", err
 	}
 	return newOrch(cl).InitWithRecipe(ctx, root, opts)
+}
+
+// Init is `orch init` by the server's orch (orch.init). A daemon without the
+// method answers remote.protocol.
+func (o orch) Init(ctx context.Context, root string) (string, error) {
+	params := struct {
+		Root string `json:"root"`
+	}{root}
+	var got struct {
+		Output string `json:"output"`
+	}
+	if err := o.c.conn.Call(ctx, wire.MethodOrchInit, params, &got); err != nil {
+		var rerr *wire.Error
+		if errors.As(err, &rerr) && rerr.Code == wire.CodeMethodNotFound {
+			return "", o.unfilled.Err()
+		}
+		return "", err
+	}
+	return got.Output, nil
+}
+
+func (o linkOrch) Init(ctx context.Context, root string) (string, error) {
+	cl, err := o.l.client()
+	if err != nil {
+		return "", err
+	}
+	return newOrch(cl).Init(ctx, root)
 }
