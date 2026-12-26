@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { AlertTriangle, LoaderCircle } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { FileContent } from "../models";
+import type { FileContent, TaskDiffSides } from "../models";
+import { onceLoader } from "../chunkLoad";
 import { diskEvent, docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, keepViewState, languageFor, openingText, viewStateOf, watchViewState, writeOutcome, type Doc, type DocEvent } from "../editor";
 import { tabKey } from "../tabs";
 import { hostOf, modelUri } from "../hosts";
@@ -11,6 +12,21 @@ import { codedToast, errorToast, toasts, type ToastInput } from "../toasts";
 import { remoteGuard, type ServersState } from "../servers";
 import { isGone, reportGone } from "../worktrees";
 import { monaco, THEME } from "./monacoSetup";
+import { ErrorBoundary } from "./ErrorBoundary";
+
+// The diff that Compare shows, a chunk of its own as for a task's diff
+// (TaskDiffTab); a failed load is swapped for a new one, so the next Compare
+// tries again.
+const loadDiff = onceLoader(() => import("./TaskDiffEditor"));
+const diffLazy = () =>
+  lazy(() =>
+    loadDiff().catch((err: unknown) => {
+      TaskDiffEditor = diffLazy();
+      throw err;
+    }),
+  );
+let TaskDiffEditor = diffLazy();
+const diffSide = (text: string) => ({ text, missing: false, binary: false, tooLarge: false });
 
 // A binding error as a toast, in the person's language; a worktree that is gone is also reported, so its list refreshes (FR-6).
 const failure = (err: unknown, root: string): ToastInput => {
@@ -31,6 +47,8 @@ const saveFailed = (t: ToastInput): ToastInput => ({ ...t, text: tr("files.edito
 // deleted: a clean tab takes a new text in place, and unsaved text is left
 // alone, under a banner that says what happened (diskEvent). Only Reload ever
 // replaces unsaved text.
+// Compare, on a banner with a file on disk behind it, reads that file again and
+// lays a read-only diff over the editor, which stays mounted and takes no keys.
 // onDisk: the text and version now on disk, after a save or a reload.
 // Loaded lazily (Files.tsx), so Monaco is its own chunk.
 // ponytail: the model (and its undo history) is disposed when another tab is
@@ -61,6 +79,20 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
   const allowed = useRef(false);
   const onDiskRef = useRef(onDisk);
   onDiskRef.current = onDisk;
+  // Compare's diff: what was on disk and here when it was pressed.
+  const [compared, setCompared] = useState<{ version: string; sides: TaskDiffSides } | null>(null);
+  const asked = useRef(0); // only the answer to the last Compare counts, and none after closeCompare
+  const closeCompare = () => {
+    asked.current++;
+    setCompared(null);
+  };
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const wasCompared = useRef(false);
+  useEffect(() => {
+    if (compared) closeButton.current?.focus();
+    else if (wasCompared.current) editor.current?.focus();
+    wasCompared.current = !!compared;
+  }, [compared]);
 
   // Whether the model differs from what was last on disk (undoing back to it
   // is clean again); the draft keeps the text current, for the markdown
@@ -84,6 +116,7 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
   const save = async (expected?: string) => {
     const m = model.current;
     if (!m || docRef.current.save.kind === "saving") return;
+    closeCompare();
     const refused = offlineRef.current;
     if (refused && !refused.ok) return fail(saveFailed(codedToast("warning", refused.code, refused.params, `${refused.params.server} is offline`)));
     if (worktree && !allowed.current) return setGuard({ expected });
@@ -137,6 +170,7 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
   const reload = async () => {
     const m = model.current;
     if (!m) return;
+    closeCompare();
     const alt = m.getAlternativeVersionId();
     const { version } = docRef.current;
     const saving = () => docRef.current.save.kind === "saving";
@@ -154,11 +188,38 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
 
   // The text stays, unsaved, now on top of the version on disk, which the next
   // save replaces. No undo leads to that version, so none makes the tab clean.
+  // Under a diff the version accepted is the one it shows: one that arrived
+  // since gets the banner again.
   const keepMine = () => {
-    dispatch({ type: "loaded", version: file.version });
+    const version = compared?.version ?? file.version;
+    closeCompare();
+    dispatch({ type: "loaded", version });
     savedAlt.current = -1;
     check();
-    setNotice(null);
+    setNotice(file.version && file.version !== version ? "changed" : null);
+  };
+
+  // Reads the disk now and shows it beside the text of this moment. What was
+  // read is also what the tab knows of the disk (onDisk), so a conflict's
+  // Overwrite replaces the version shown. An answer that a save, another button
+  // or another file got ahead of is dropped; a failure changes nothing.
+  const compare = async () => {
+    const m = model.current;
+    if (!m) return;
+    const n = ++asked.current;
+    const mine = m.getValue();
+    const { version } = docRef.current;
+    const stale = () => n !== asked.current || model.current !== m || docRef.current.save.kind === "saving" || docRef.current.version !== version;
+    try {
+      const c = await Files.Read(root, path);
+      if (stale()) return;
+      if (!editable(c)) return void toasts.push({ kind: "error", text: t("files.editor.not_editable") });
+      setCompared({ version: c.version, sides: { Base: diffSide(c.text), Head: diffSide(mine) } });
+      if (docRef.current.save.kind === "conflict") dispatch({ type: "conflict", disk: c.version });
+      onDiskRef.current(c.text, c.version);
+    } catch (err) {
+      if (!stale()) toasts.push(failure(err, root));
+    }
   };
 
   useEffect(() => {
@@ -196,6 +257,7 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
     // A search result: select the match and centre its line. The same tab
     // moves to a second result while mounted; the text and draft stay as they are.
     const reveal = (r: Reveal) => {
+      closeCompare(); // the line asked for is in the editor, not in the diff
       const c = clampReveal(r, m.getLineCount(), (l) => m.getLineLength(l));
       ed.setSelection({ startLineNumber: c.line, startColumn: c.column!, endLineNumber: c.line, endColumn: c.column! + (c.length ?? 0) });
       ed.revealLineInCenter(c.line);
@@ -235,7 +297,16 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
   }, [file, gone, s.kind]);
 
   return (
-    <div className="flex h-full flex-col">
+    <div
+      className="flex h-full flex-col outline-none"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (!compared || e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        closeCompare();
+      }}
+    >
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3 text-2xs text-muted-fg">
         <span className="min-w-0 truncate" title={path}>{path}</span>
         {dirty && <span className="size-1.5 shrink-0 rounded-full bg-fg/80" aria-label={t("files.editor.unsaved")} title={t("files.editor.unsaved")} />}
@@ -258,6 +329,7 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
       )}
       {s.kind === "conflict" && (
         <Banner tone="warn" text={s.disk ? t("files.editor.conflict") : t("files.editor.conflict_gone")}>
+          {s.disk && !compared && <BannerButton onClick={() => void compare()}>{t("files.editor.compare")}</BannerButton>}
           <BannerButton onClick={() => void reload()} disabled={!s.disk}>{t("files.editor.reload")}</BannerButton>
           <BannerButton onClick={() => void save(s.disk)}>{s.disk ? t("files.editor.overwrite") : t("files.editor.recreate")}</BannerButton>
         </Banner>
@@ -268,13 +340,43 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
             <BannerButton onClick={() => void save("")}>{t("files.editor.recreate")}</BannerButton>
           ) : (
             <>
+              {!compared && <BannerButton onClick={() => void compare()}>{t("files.editor.compare")}</BannerButton>}
               <BannerButton onClick={() => void reload()}>{t("files.editor.reload")}</BannerButton>
               <BannerButton onClick={keepMine}>{t("files.editor.keep_mine")}</BannerButton>
             </>
           )}
         </Banner>
       )}
-      <div ref={host} className="min-h-0 flex-1" />
+      <div className="relative min-h-0 flex-1">
+        <div ref={host} data-editor-host className="h-full" inert={!!compared} />
+        {compared && <Compare path={path} scope={key} sides={compared.sides} closeRef={closeButton} onClose={closeCompare} />}
+      </div>
+    </div>
+  );
+}
+
+// The disk on the left, the unsaved text on the right, over the editor.
+function Compare({ path, scope, sides, closeRef, onClose }: { path: string; scope: string; sides: TaskDiffSides; closeRef: Ref<HTMLButtonElement>; onClose: () => void }) {
+  const t = useT();
+  const labels = [t("files.editor.compare_disk"), t("files.editor.compare_mine")] as const;
+  const message = (text: string, role: "status" | "alert") => <p role={role} className="p-6 text-center text-sm text-muted-fg">{text}</p>;
+  return (
+    <div role="group" aria-label={t("files.editor.compare")} className="absolute inset-0 z-10 flex flex-col bg-bg">
+      <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-1 text-2xs text-muted-fg">
+        {labels.map((label) => (
+          <span key={label} className="min-w-0 flex-1 truncate">{label}</span>
+        ))}
+        <button ref={closeRef} type="button" onClick={onClose} className="shrink-0 rounded-md border border-line-strong px-2 py-0.5 text-xs text-fg hover:bg-white/10">
+          {t("files.editor.compare_close")}
+        </button>
+      </div>
+      <div className="min-h-0 flex-1">
+        <ErrorBoundary fallback={() => message(t("taskdiff.editor_failed"), "alert")}>
+          <Suspense fallback={message(t("taskdiff.loading"), "status")}>
+            <TaskDiffEditor path={path} scope={scope} sides={sides} labels={labels} />
+          </Suspense>
+        </ErrorBoundary>
+      </div>
     </div>
   );
 }

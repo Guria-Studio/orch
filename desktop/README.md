@@ -115,7 +115,8 @@ starting a second copy. *Quit orch* in the tray menu or ⌘Q ends it.
      file changed. *Reload* drops your changes and takes the file's; *Keep
      mine* leaves your text, still unsaved, and the next ⌘S replaces the version
      that was on disk when you chose. If the file changes again, the banner
-     comes back.
+     comes back. *Compare*, there and when a save is refused, reads the file
+     again and shows it, read-only, beside your text of that moment.
    - A file that was deleted or moved keeps its text on screen and says so;
      *Save it again* writes it back.
    - A PDF does not follow the disk, since the viewer would lose your page:

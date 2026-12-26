@@ -174,7 +174,7 @@ describe("FileEditor over a file that changes", () => {
     expect(model().text).toBe("mine");
     expect(model().sets).toEqual([]);
     expect(banners()).toEqual([CHANGED]);
-    expect(buttons()).toEqual([RELOAD, "Keep mine"]);
+    expect(buttons()).toEqual(["Compare", RELOAD, "Keep mine"]);
     expect(draftOf(KEY)).toMatchObject({ text: "mine", base: "v1" });
   });
 
