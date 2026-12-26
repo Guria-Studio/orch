@@ -4,6 +4,7 @@
 package recipe
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -128,8 +129,7 @@ type target struct {
 
 // Apply writes req's recipe into the project at req.Root. Nothing is written
 // when the recipe is refused.
-func Apply(req Request) (Report, error) {
-	var rep Report
+func Apply(req Request) (rep Report, err error) {
 	want, provider, review, err := resolve(req)
 	if err != nil || want.executor == "" {
 		return rep, err
@@ -151,10 +151,22 @@ func Apply(req Request) (Report, error) {
 	configYAML := filepath.Join(p.dir, "config.yaml")
 	// Planned before the first write: a budgets.yaml orch cannot edit
 	// refuses the whole recipe.
-	budgets, err := planBudgets(&rep, req, want, budget.ResolvePath(p.root, configYAML, p.config.BudgetsConfig))
+	budgetsPath := budget.ResolvePath(p.root, configYAML, p.config.BudgetsConfig)
+	budgets, err := planBudgets(&rep, req, want, budgetsPath)
 	if err != nil {
 		return rep, err
 	}
+
+	// Everything was planned; a write that still fails puts the others back.
+	restore, err := keep(p.routerPath, configYAML, budgetsPath, filepath.Join(p.root, "tasks.json"))
+	if err != nil {
+		return rep, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, restore())
+		}
+	}()
 
 	if routerText != nil {
 		if err := os.WriteFile(p.routerPath, routerText, 0o600); err != nil {
@@ -190,6 +202,34 @@ func Apply(req Request) (Report, error) {
 	}
 	rep.Notes = append(rep.Notes, want.notes...)
 	return rep, nil
+}
+
+// keep remembers the files at paths as they are; restore writes back those
+// that changed since. One that is not there is left alone.
+func keep(paths ...string) (restore func() error, err error) {
+	was := map[string][]byte{}
+	for _, path := range paths {
+		body, err := os.ReadFile(path) // #nosec G304 -- the project's own files
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return nil, fmt.Errorf("read %s: %w", path, err)
+		default:
+			was[path] = body
+		}
+	}
+	return func() error {
+		var failed error
+		for path, body := range was {
+			if now, err := os.ReadFile(path); err == nil && bytes.Equal(now, body) { // #nosec G304 -- as above
+				continue
+			}
+			if err := os.WriteFile(path, body, 0o600); err != nil {
+				failed = errors.Join(failed, fmt.Errorf("put %s back as it was: %w", path, err))
+			}
+		}
+		return failed
+	}, nil
 }
 
 // resolve is the recipe's plan and its reviewer, or why it is refused.

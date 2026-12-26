@@ -2219,8 +2219,9 @@ files whose name says they are tests (`_test.go`, `.test.`, `.spec.`,
 and what orch itself leaves in the worktree (`.orch-ci-feedback.md`,
 `.orch-package.diff`, `.orch/knowledge/`, `.orchestrator/`). Only the task's own
 commits count, from where its work started: not what a merge of the base or of a
-dependency brought. Where orch does not know that start, as without a worktree,
-the list is not checked and a warning is logged. A task with no `files`, and an
+dependency brought, nor what the local base or `origin`'s already has. Where orch
+does not know that start (no worktree) or a squash or rebase left it out of the
+branch's history, the list is not checked and a warning is logged. A task with no `files`, and an
 attempt on any other route, are not held to a list.
 
 **`server` (F29).** Where the model server of the route answers, so that orch can

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -97,6 +98,10 @@ func (o *Orch) HTTP(ctx context.Context, r workspace.HTTPRequest) (workspace.HTT
 		return finish(r, method, rec)
 	}
 
+	// What the handler looks up is for the host's runs.
+	if o.env != nil {
+		ctx = router.WithEnv(ctx, o.env)
+	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://"+stampedHost+r.Path, bytes.NewReader(r.Body))
 	if err != nil {
 		return workspace.HTTPResponse{}, workspace.NewCoded("remote.protocol", "orch.http: "+err.Error(), "detail", "request")

@@ -477,6 +477,28 @@ func TestBudgetsOrchCannotEditWriteNothing(t *testing.T) {
 	}
 }
 
+// config.yaml cannot be replaced after the routes were written: they go back.
+func TestAFailedSecondWriteLeavesNothingWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a read-only folder")
+	}
+	root := project(t)
+	before := files(t, root)
+	dir := filepath.Join(root, ".orchestrator")
+	if err := os.Chmod(dir, 0o500); err != nil { // #nosec G302 -- a folder of this test's own
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302
+	if _, err := Apply(existing(economic(root))); err == nil {
+		t.Fatal("applied into a read-only .orchestrator")
+	}
+	for f, was := range files(t, root) {
+		if was != before[f] {
+			t.Errorf("%s was left written", f)
+		}
+	}
+}
+
 // A second run leaves every file as it was and says it changed nothing.
 func TestApplyingTwiceChangesNothing(t *testing.T) {
 	simple := func(root string) Request {

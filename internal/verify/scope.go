@@ -41,11 +41,29 @@ func (v Verifier) outsideScope(ctx context.Context, req contract.VerifyRequest) 
 		return ""
 	}
 	git := func(dir, args string) (string, error) { return run(ctx, dir, nil, "git "+args, time.Minute) }
+	// A squash or a rebase leaves the start off the branch, and then nothing
+	// says which commits are the task's own.
+	if _, err := git(req.Dir, "merge-base --is-ancestor "+shellQuote(req.StartCommit)+" HEAD"); err != nil {
+		slog.Warn("verify: the commit the task started from is not in its history; not checking its file list", "task", req.TaskID, "err", err)
+		return ""
+	}
+	// Nor is what the base has, under either of its names, the task's: a
+	// rebase puts landed commits between the start and HEAD.
+	exclude := ""
+	base := cmp.Or(v.Base, "main")
+	for _, ref := range []string{"refs/heads/" + base, "refs/remotes/origin/" + base} {
+		if _, err := git(req.Dir, "rev-parse --verify --quiet "+shellQuote(ref)); err == nil {
+			exclude += " " + shellQuote(ref)
+		}
+	}
+	if exclude != "" {
+		exclude = " --not" + exclude
+	}
 	// -z keeps a name as it is written; --no-renames lists a rename's two.
 	out, err := git(req.Dir, "diff --name-status --no-renames -z --merge-base "+shellQuote(v.baseRef(ctx, req.Dir))+" --")
 	// The commits on the branch's own line since the start: a merge of the
 	// base or of a dependency is not the task's.
-	own, oerr := git(req.Dir, "log --first-parent --no-merges --no-renames --name-only -z --format= "+shellQuote(req.StartCommit)+"..HEAD --")
+	own, oerr := git(req.Dir, "log --first-parent --no-merges --no-renames --name-only -z --format= "+shellQuote(req.StartCommit)+"..HEAD"+exclude+" --")
 	// "" unless the project is below the repository. A worktree is checked at
 	// its top, so the person's own checkout says where the project is.
 	prefix, perr := git(cmp.Or(v.Root, req.Dir), "rev-parse --show-prefix")

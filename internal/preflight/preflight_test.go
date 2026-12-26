@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
@@ -85,6 +86,8 @@ func TestCheckRoutes(t *testing.T) {
 			source(todo("T-1", "opencode/gone")), []string{}},
 		"a list with nothing to read reports nothing": {map[string]string{"opencode": "echo log in first"},
 			source(todo("T-1", "opencode/gone")), []string{}},
+		"a list that hides models reports nothing": {map[string]string{"codex": `echo '{"models":[{"slug":"other","visibility":"list"}]}'`},
+			source(todo("T-1", "codex/unused")), []string{}},
 		"a route with no ready task": {map[string]string{"opencode": lists, "claude": "exit 0"},
 			source(blocked, todo("T-1", "claude/sonnet")), []string{}},
 		"no ready task asks nothing": {nil, source(blocked), []string{}},
@@ -267,5 +270,64 @@ func TestCheckOCRNotReady(t *testing.T) {
 	src.Config.Verify.Reviewer = "claude"
 	if g := got(Check(context.Background(), src)); len(g) != 0 {
 		t.Errorf("another reviewer: %q", g)
+	}
+}
+
+// A server's daemon has a short PATH and its runs the login one: what is
+// looked up and started is the run's.
+func TestCheckLooksWhereTheRunWould(t *testing.T) {
+	fakeCLIs(t, map[string]string{"claude": "exit 0", "opencode": lists, "ocr": "echo open-code-review v99.0.0"})
+	login := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	fakeCLIs(t, nil) // this process's own: git alone
+	ctx := router.WithEnv(context.Background(), login)
+
+	src := source(todo("T-1", "claude/sonnet"), todo("T-2", "opencode/gone"))
+	src.Root = t.TempDir()
+	src.Config.Verify.Enabled, src.Config.Verify.Review = true, true
+	src.Config.Verify.Reviewer, src.Config.Verify.ReviewModel = "ocr", "vendor/model-1"
+	problems := Check(ctx, src)
+	if g, want := got(problems), []string{"model_not_listed opencode/gone", "ocr_not_ready "}; !slices.Equal(g, want) {
+		t.Fatalf("problems = %q, want %q", g, want)
+	}
+	if strings.Contains(problems[1].Detail, "not installed") {
+		t.Errorf("ocr is on the run's PATH: %s", problems[1].Detail)
+	}
+}
+
+// Everything asked before a run is asked at once and given up on together:
+// what did not answer is not a problem to show.
+func TestCheckIsQuick(t *testing.T) {
+	const hang = "exec /bin/sleep 60"
+	for name, ocr := range map[string]string{
+		"ocr's version": hang,
+		"ocr's key":     `[ "$1" = version ] && echo open-code-review v99.0.0 && exit 0; ` + hang,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeCLIs(t, map[string]string{"opencode": hang, "ocr": ocr})
+			home := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(home, ".orch", "ocr"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			src := source(todo("T-1", "opencode/gone"))
+			src.Root = t.TempDir()
+			src.Config.Verify.Enabled, src.Config.Verify.Review = true, true
+			src.Config.Verify.Reviewer, src.Config.Verify.ReviewModel = "ocr", "vendor/model-1"
+
+			start := time.Now()
+			problems := Check(context.Background(), src)
+			if took := time.Since(start); took > 6*time.Second {
+				t.Errorf("took %s", took)
+			}
+			// Not approved is known without asking anyone.
+			if g := got(problems); !slices.Equal(g, []string{"ocr_not_ready "}) {
+				t.Fatalf("problems = %q", g)
+			}
+			for _, no := range []string{"did not answer", "could not", "failed"} {
+				if strings.Contains(problems[0].Detail, no) {
+					t.Errorf("detail says %q: %s", no, problems[0].Detail)
+				}
+			}
+		})
 	}
 }

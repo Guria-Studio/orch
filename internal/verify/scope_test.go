@@ -222,6 +222,50 @@ func TestSmallTaskCountsOnlyItsOwnCommits(t *testing.T) {
 	})
 }
 
+// A history rewritten under the task no longer says which commits are its own.
+func TestSmallTaskWithARewrittenHistory(t *testing.T) {
+	v := verify.Verifier{Base: "main"}
+	commit := func(t *testing.T, dir, file string) {
+		t.Helper()
+		edit(file)(t, dir)
+		gitIn(t, dir, "add", "-A")
+		gitIn(t, dir, "commit", "-qm", file)
+	}
+
+	t.Run("a dependency squashed into the work", func(t *testing.T) {
+		dir := scopeRepo(t)
+		gitIn(t, dir, "checkout", "-q", "-b", "orch/T-0", "main")
+		commit(t, dir, "other.go")
+		gitIn(t, dir, "checkout", "-q", "orch/T-1")
+		gitIn(t, dir, "merge", "-q", "--no-ff", "--no-edit", "orch/T-0")
+		start := rev(t, dir, "HEAD")
+		commit(t, dir, "app.go")
+		gitIn(t, dir, "reset", "-q", "--soft", "main")
+		gitIn(t, dir, "commit", "-qm", "squashed")
+		if got := smallTask(t, v, dir, start, "app.go"); got != "" {
+			t.Errorf("failed: %s", got)
+		}
+	})
+
+	t.Run("rebased on a local base ahead of origin", func(t *testing.T) {
+		dir := scopeRepo(t)
+		start := rev(t, dir, "HEAD")
+		commit(t, dir, "app.go")
+		gitIn(t, dir, "update-ref", "refs/remotes/origin/main", "main")
+		gitIn(t, dir, "checkout", "-q", "main")
+		commit(t, dir, "other.go") // landed here, not pushed
+		gitIn(t, dir, "checkout", "-q", "orch/T-1")
+		gitIn(t, dir, "rebase", "-q", "main")
+		if got := smallTask(t, v, dir, start, "app.go"); got != "" {
+			t.Errorf("failed: %s", got)
+		}
+		commit(t, dir, "pkg/a.go")
+		if got := smallTask(t, v, dir, start, "app.go"); !strings.Contains(got, "`pkg/a.go`") || strings.Contains(got, "other.go") {
+			t.Errorf("failure = %q, want pkg/a.go alone", got)
+		}
+	})
+}
+
 // The worktree and the commits as orch makes and records them: a dependency
 // whose pull request is open, then a retry that goes on over the branch.
 func TestSmallTaskDoesNotOwnADependency(t *testing.T) {

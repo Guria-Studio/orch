@@ -137,7 +137,13 @@ func listOutput(ctx context.Context, l providers.ModelLister, timeout time.Durat
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	argv := l.ModelsArgv()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 -- a fixed argv from the adapter
+	// ctx's environment, where the CLI and what it starts are (router.WithEnv).
+	bin, err := router.LookPath(ctx, argv[0])
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, bin, argv[1:]...) // #nosec G204 -- a fixed argv from the adapter
+	cmd.Env = router.EnvFrom(ctx)                     // nil is this process's own
 	// A child that leaves a grandchild holding stdout must not hold init.
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer

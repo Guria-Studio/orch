@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
@@ -58,17 +60,28 @@ type Source struct {
 	WorktreeMode bool
 }
 
+// budget is how long everything asked before a run may take, all at once. A
+// command cut off may keep its pipe a second more.
+const budget = 4 * time.Second
+
+// listsEveryModel are the CLIs whose list holds every model they run, so that
+// one it lacks can be said to be missing. codex hides some of its own.
+var listsEveryModel = map[model.Backend]bool{model.BackendOpencode: true}
+
 // Check is what would stop the run of src, never nil. It runs each CLI's
-// model list once, all at once, each cut off where a person waits for it
-// (scaffold.DiscoverModels), and only for the CLIs of what the run would
-// dispatch. A list that cannot be read reports nothing: a slow machine is not
-// a missing key.
+// model list once, and only for the CLIs of what the run would dispatch, along
+// with the other questions, all at once and within budget. What does not
+// answer reports nothing: a slow machine is not a missing key. Programs are
+// those of ctx's environment (router.WithEnv).
 func Check(ctx context.Context, src Source) []Problem {
 	out := []Problem{}
 	keys, writers := dispatched(src)
 	if len(keys) == 0 {
 		return out
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 
 	reviewer, reviewModel := reviewWith(src, writers)
 	wanted := map[model.Backend]bool{}
@@ -78,15 +91,42 @@ func Check(ctx context.Context, src Source) []Problem {
 	if reviewer != "" {
 		wanted[reviewer] = true
 	}
-	lists, _ := scaffold.DiscoverModels(ctx, func(b model.Backend) bool { return wanted[b] && router.OnPath(b) })
+	onPath := func(b model.Backend) bool { return router.OnPathIn(ctx, b) }
+
+	var (
+		wg      sync.WaitGroup
+		lists   scaffold.ModelLists
+		ocr     *doctor.Check
+		dirtyAt string
+	)
+	wg.Go(func() {
+		lists, _ = scaffold.DiscoverModels(ctx, func(b model.Backend) bool { return wanted[b] && listsEveryModel[b] && onPath(b) })
+	})
+	// The run's and `orch doctor`'s own check of Open Code Review (F30), so
+	// the three say one thing.
+	if doctor.OCRReviews(src.Config) {
+		names := make([]string, len(writers))
+		for i, b := range writers {
+			names[i] = string(b)
+		}
+		wg.Go(func() {
+			c := doctor.CheckRunReviewer(ctx, src.Root, src.Config, names, func(cli string) bool { return onPath(model.Backend(cli)) })
+			ocr = &c
+		})
+	}
+	base := cmp.Or(src.Config.Dispatch.BaseBranch, "main")
+	if src.WorktreeMode && src.Config.VCS.Provider == config.VCSProviderLocal {
+		wg.Go(func() { dirtyAt = worktree.DirtyCheckout(ctx, src.Root, base) })
+	}
+	wg.Wait()
+
 	listed := func(b model.Backend, id string) (known, ok bool) {
 		ids, known := lists[b]
 		return known, slices.Contains(ids, id)
 	}
-
 	for _, key := range keys {
 		e := src.Routes[key]
-		if !router.OnPath(e.Backend) {
+		if !onPath(e.Backend) {
 			out = append(out, Problem{CodeProgramMissing, key, fmt.Sprintf("%s is not installed (not on PATH)", e.Backend)})
 		} else if known, ok := listed(e.Backend, e.CLIModel); known && !ok {
 			out = append(out, Problem{CodeModelNotListed, key, fmt.Sprintf("%s does not list %s", e.Backend, e.CLIModel)})
@@ -96,24 +136,12 @@ func Check(ctx context.Context, src Source) []Problem {
 		out = append(out, Problem{Code: CodeReviewModelNotListed,
 			Detail: fmt.Sprintf("verify.review_model: %s does not list %s", reviewer, reviewModel)})
 	}
-	// The run's and `orch doctor`'s own check of Open Code Review (F30), so
-	// the three say one thing.
-	if doctor.OCRReviews(src.Config) {
-		names := make([]string, len(writers))
-		for i, b := range writers {
-			names[i] = string(b)
-		}
-		onPath := func(cli string) bool { return router.OnPath(model.Backend(cli)) }
-		if c := doctor.CheckRunReviewer(ctx, src.Root, src.Config, names, onPath); c.Status != doctor.StatusOK {
-			out = append(out, Problem{Code: CodeOCRNotReady, Detail: strings.TrimSpace(c.Detail + " " + c.Remediation)})
-		}
+	if ocr != nil && ocr.Status != doctor.StatusOK {
+		out = append(out, Problem{Code: CodeOCRNotReady, Detail: strings.TrimSpace(ocr.Detail + " " + ocr.Remediation)})
 	}
-	if src.WorktreeMode && src.Config.VCS.Provider == config.VCSProviderLocal {
-		base := cmp.Or(src.Config.Dispatch.BaseBranch, "main")
-		if at := worktree.DirtyCheckout(ctx, src.Root, base); at != "" {
-			out = append(out, Problem{Code: CodeBaseDirty,
-				Detail: fmt.Sprintf("the base %s is checked out in %s with uncommitted changes", base, at)})
-		}
+	if dirtyAt != "" {
+		out = append(out, Problem{Code: CodeBaseDirty,
+			Detail: fmt.Sprintf("the base %s is checked out in %s with uncommitted changes", base, dirtyAt)})
 	}
 	// A model id or a path may be an address with credentials in it.
 	for i := range out {
