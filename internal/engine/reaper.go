@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
@@ -188,6 +189,11 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		out.Result.ErrorMessage = "stopped by the operator"
 		out.Failure = ""
 	}
+	// A CLI's message can quote a token it met, and it becomes the reason in
+	// events, notes and the next prompt.
+	if what := guard.Secret(out.Result.ErrorMessage); what != "" {
+		out.Result.ErrorMessage = "the error message is withheld: it holds " + what
+	}
 	s.spentUSD[entry.Task.ID] += out.Result.CostUSD
 
 	d := entry.Dispatch
@@ -256,9 +262,10 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// where this one left it (F29).
 	keepWork := !stopped && !agentBlocked && s.Worktree != nil && s.Opts.WorktreeMode &&
 		(handover != "" || !out.Result.Success && out.Failure == providers.FailureTimeout)
-	// A conflict attempt that failed is left mid-merge: committing it would
-	// publish its markers. The next agent is given the merge to solve.
-	midMerge := entry.Conflict != nil && !stopped && !agentBlocked && !serverDown && !out.Result.Success &&
+	// A conflict attempt that ended unresolved, however it did, is left
+	// mid-merge: committing it would publish its markers. The next agent is
+	// given the merge to solve.
+	midMerge := entry.Conflict != nil && !agentBlocked && !out.Result.Success &&
 		s.Worktree != nil && s.Opts.WorktreeMode
 	if midMerge {
 		s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
@@ -387,6 +394,9 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 	// from a branch that never reached the remote would produce a PR that
 	// cannot be reviewed and a task waiting on CI that will never run.
 	if out.Result.Success {
+		if why := s.unresolvedMarkers(ctx, id); why != "" {
+			return false, why
+		}
 		if err := s.Worktree.Push(ctx, id); err != nil {
 			s.logger().Error("worktree: push failed", "task", id, "err", err)
 			if s.prExpected() {
@@ -488,6 +498,9 @@ type localLand struct {
 func (s *Scheduler) landLocally(ctx context.Context, entry *InFlight) localLand {
 	id, base := entry.Task.ID, s.baseBranch()
 	if why := s.commitWork(ctx, id, entry.Dispatch.Cwd); why != "" {
+		return localLand{block: why}
+	}
+	if why := s.unresolvedMarkers(ctx, id); why != "" {
 		return localLand{block: why}
 	}
 	if reason := s.landCollisions(ctx, entry); reason != "" {
