@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/hooks"
+	"github.com/Guria-Studio/orch/internal/verify"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -259,4 +261,33 @@ func quotedArgs(argv []string) []string {
 		}
 	}
 	return out
+}
+
+// PersonalOCRTool is what this Mac has of Open Code Review.
+type PersonalOCRTool struct {
+	Installed bool   `json:"installed"`
+	Version   string `json:"version"`
+	Minimum   string `json:"minimum"`
+	TooOld    bool   `json:"tooOld"`
+	// Problem is why an installed ocr could not be checked.
+	Problem string `json:"problem"`
+	// Brew: Homebrew is here to install it with.
+	Brew bool `json:"brew"`
+}
+
+// OCRTool is bound: whether ocr is installed and new enough, and whether
+// there is a Homebrew. It runs `ocr version` and nothing else: installing,
+// the key and the connection test are commands the person runs in a terminal.
+func (s *Personal) OCRTool(ctx context.Context) PersonalOCRTool {
+	home, _ := userHomeDir()
+	env := os.Environ()
+	if path, _ := findCLI(home, "ocr"); path != "" {
+		env = append(env, "PATH="+filepath.Dir(path)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	c := verify.CheckOCR(ctx, env)
+	brew, _ := findCLI(home, "brew")
+	return PersonalOCRTool{
+		Installed: c.Installed, Version: c.Version, Minimum: verify.MinOCRVersion, TooOld: c.TooOld,
+		Problem: approvals.Printable(c.Problem), Brew: brew != "",
+	}
 }

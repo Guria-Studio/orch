@@ -588,6 +588,102 @@ Verify: `go test ./internal/doctor ./internal/cli`
   - `internal/cli/run.go`
   - `internal/cli/ocr_notice_test.go`
 
+### F30.1.T5 — IDE: Open Code Review, as something optional
+
+In *Personal settings* (Settings, "Review and hooks"), one group for OCR, always there and
+closed to "Set up" / "Not now"; open in a project whose config says `reviewer: ocr`. No
+badge and no notice anywhere else. It says first that OCR is optional. Set up asks the
+window for the state (`Personal.OCRTool`: `verify.CheckOCR`, which runs only
+`ocr version` with `OCR_NO_UPDATE=1`, a clean environment and a short limit; 1.11.1 is the
+minimum until F30.1.T1 pins another): not installed, too old, installed, or could not be
+checked. Install (`brew install open-code-review`, shown), the key
+(`ocr config provider`) and the connection test (`ocr llm test`, which says it may cost)
+each run on a click in a new terminal tab; with no Homebrew, the download page. orch never
+asks for, reads or shows the key. Approve is F30.4.T12's and shows only when the config
+says `ocr`. A project on a server gets the commands to run there.
+
+| Key | en | es | pt |
+|---|---|---|---|
+| `personal.ocr_optional` | Optional. Without Open Code Review orch works the same and another AI reviews each task. | Opcional. Sin Open Code Review orch funciona igual y otra IA revisa cada tarea. | Opcional. Sem o Open Code Review o orch funciona igual e outra IA revisa cada tarefa. |
+| `personal.ocr_is_reviewer` | The reviewer of this project. | Es el revisor de este proyecto. | É o revisor deste projeto. |
+| `personal.ocr_not_reviewer` | Not the reviewer of this project. | No es el revisor de este proyecto. | Não é o revisor deste projeto. |
+| `personal.ocr_setup` | Set up | Configurar | Configurar |
+| `personal.ocr_later` | Not now | Ahora no | Agora não |
+| `personal.ocr_checking` | Checking… | Comprobando… | Verificando… |
+| `personal.ocr_missing` | Not installed. | No instalado. | Não instalado. |
+| `personal.ocr_old` | Version {version} is too old ({minimum} or newer). | La versión {version} es demasiado vieja ({minimum} o más nueva). | A versão {version} é antiga demais ({minimum} ou mais nova). |
+| `personal.ocr_update` | Update it with: {command} | Actualizala con: {command} | Atualize com: {command} |
+| `personal.ocr_installed` | Installed ({version}). | Instalado ({version}). | Instalado ({version}). |
+| `personal.ocr_unchecked` | Could not check it: {error} | No se pudo comprobar: {error} | Não foi possível verificar: {error} |
+| `personal.ocr_recheck` | Check again | Volver a comprobar | Verificar de novo |
+| `personal.ocr_install` | Install | Instalar | Instalar |
+| `personal.ocr_download` | Download page | Página de descarga | Página de download |
+| `personal.ocr_key` | Set up the key | Configurar la clave | Configurar a chave |
+| `personal.ocr_key_note` | You type the key in the terminal; orch never sees it. Save it in OCR's own settings: a key exported in .zshrc does not reach the runs started from the IDE. | La clave la escribís en la terminal; orch nunca la ve. Guardala en la configuración de OCR: una clave exportada en .zshrc no llega a las corridas iniciadas desde el IDE. | Você digita a chave no terminal; o orch nunca a vê. Salve-a na configuração do OCR: uma chave exportada no .zshrc não chega às execuções iniciadas pelo IDE. |
+| `personal.ocr_key_note_server` | You type the key in that terminal; orch never sees it. | La clave la escribís en esa terminal; orch nunca la ve. | Você digita a chave nesse terminal; o orch nunca a vê. |
+| `personal.ocr_test` | Test the connection | Probar la conexión | Testar a conexão |
+| `personal.ocr_test_note` | The test sends one short message to the provider and may cost a fraction of a cent. It is how you know the key works. | La prueba envía un mensaje corto al proveedor y puede costar una fracción de centavo. Así sabés que la clave funciona. | O teste envia uma mensagem curta ao provedor e pode custar uma fração de centavo. É como saber que a chave funciona. |
+| `personal.ocr_server` | Run there: | Ejecutá allí: | Execute lá: |
+
+Done when: these tests pass and were seen failing first —
+in `internal/verify/ocrcheck_test.go`, with a fake `ocr`: the version as 1.15.1 prints it,
+older, not installed, an error, no version, a clean environment, a hang;
+in `desktop/personal_test.go`, with a fake `ocr` and `brew`: the state; reading the
+settings runs neither;
+in `desktop/frontend/src/ocr.test.ts`: each state above, and nothing run without a click.
+
+Verify: `go test ./internal/verify && cd desktop && go test ./... && cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
+
+- **Model**: claude/sonnet
+- **Estimate**: 3h
+- **Reason**: An optional tool installed and configured only by the person's own clicks.
+- **Dependencies**: F30.4.T12
+- **Files**:
+  - `internal/verify/ocrcheck.go`
+  - `internal/verify/ocrcheck_test.go`
+  - `desktop/personal.go`
+  - `desktop/personal_test.go`
+  - `desktop/frontend/src/ocr.test.ts`
+  - `desktop/frontend/src/shell/SettingsOCR.tsx`
+  - `desktop/frontend/src/shell/Press.tsx`
+  - `desktop/frontend/src/shell/SettingsPersonal.tsx`
+  - `desktop/frontend/src/i18n/parts/personal.ts`
+  - `desktop/frontend/src/App.tsx`
+
+### F30.1.T6 — IDE: use Open Code Review in a project
+
+Waits for the engine: until F30.1.T4, `reviewer: ocr` does nothing. In the group of
+F30.1.T5, "Use it in this project" saves `verify.reviewer: ocr` and `verify.review_model`
+through `PATCH /api/config` (`config.Set`), with the model typed by the person, none
+preselected, after saying what it sends and that it costs; "Stop using it" unsets both, so
+the project is reviewed as before. Saving approves nothing: Approve follows.
+
+| Key | en | es | pt |
+|---|---|---|---|
+| `personal.ocr_use` | Use it in this project | Usar en este proyecto | Usar neste projeto |
+| `personal.ocr_model` | OpenRouter model | Modelo de OpenRouter | Modelo do OpenRouter |
+| `personal.ocr_use_warning` | It will send this project's code to OpenRouter, and it costs money there. | Va a enviar el código de este proyecto a OpenRouter, y allí cuesta dinero. | Vai enviar o código deste projeto para o OpenRouter, e lá isso custa dinheiro. |
+| `personal.ocr_save` | Save | Guardar | Salvar |
+| `personal.ocr_stop` | Stop using it | Dejar de usarlo | Parar de usar |
+| `personal.ocr_save_failed` | Not saved: {error} | No se guardó: {error} | Não foi salvo: {error} |
+
+Done when: these tests pass and were seen failing first —
+in `desktop/frontend/src/ocrUse.test.ts`: `no model is preselected and Save is off without
+one`, `saving sets reviewer and model and approves nothing`, `the warning is shown before
+saving`, `stopping unsets both`, `a server project has no button`, `a refused save says
+why`.
+
+Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
+
+- **Model**: claude/sonnet
+- **Estimate**: 2h
+- **Reason**: Two keys of the project's config, saved after a warning.
+- **Dependencies**: F30.1.T4, F30.1.T5
+- **Files**:
+  - `desktop/frontend/src/ocrUse.test.ts`
+  - `desktop/frontend/src/shell/SettingsOCR.tsx`
+  - `desktop/frontend/src/i18n/parts/personal.ts`
+
 ## F30.2 — Package: E2E at the right moment
 
 ### F30.2.T1 — Which task closes a package, and the new commands

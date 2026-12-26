@@ -296,6 +296,13 @@ export default function App() {
     postToTerminal(r.tabId, { text, run });
     open(r.tab); // in whichever pane holds it
   };
+  // A command of Settings: always a tab of its own, never typed into whatever
+  // another terminal is running.
+  const runInNewTerminal = (root: string, text: string) => {
+    const id = crypto.randomUUID();
+    postToTerminal(id, { text, run: true });
+    open({ kind: "terminal", id, root });
+  };
   // Split (⌘\, a strip's button): the focused pane's active tab moves to a new
   // pane on its right; a lone tab stays and the new pane opens a New Tab page
   // (an empty browser). Close split belongs to each pane (D19).
@@ -834,6 +841,7 @@ export default function App() {
             workspaces={localWorkspaces} // the default agent is one of this Mac's
             folders={workspaces.filter((w) => w.project || hostOf(w.root) !== "local")}
             root={activeRoot}
+            onTerminal={runInNewTerminal}
             servers={serversSection}
           />
         </Suspense>
