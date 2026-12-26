@@ -400,8 +400,9 @@ de CI. Um check de CI verde a marca como `done` (e também faz o merge, se
 mudar é tentado de novo por alguns minutos, e um PR atrás da sua base é
 atualizado antes, para que as dependentes partam de uma base que tem o código;
 um merge que nunca entra é informado com o erro do próprio gh no evento
-`pr_auto_merge_failed` e na nota da tarefa); um vermelho recebe uma nova
-tentativa com os logs da falha anexados, e depois `blocked`. Um vermelho que o
+`pr_auto_merge_failed` e na nota da tarefa); um vermelho volta para o
+agente com os logs da falha, uma vez por padrão, e depois `blocked` — ou, numa
+rota pequena, vai para uma mais forte (*Timeouts e CI vermelho*, no §9). Um vermelho que o
 GitHub causou por nunca iniciar o job (billing do Actions, o limite de gastos)
 é bloqueado na hora com esse motivo, sem gastar nova tentativa. Um PR em
 conflito com sua base é atualizado no trabalho guardado da tarefa: o orch faz
@@ -897,17 +898,38 @@ orch task edit --id F1.T3 --model pi/qwen
 **Um agente travado.** Um agente está travado quando não dá sinal de vida por
 `watch.stall_after_s` (10 minutos por padrão), ou está em loop: faz a mesma
 chamada 5 vezes sem que nenhum arquivo do worktree dele mude entre elas. Rodar
-os testes, editar e rodar de novo não é loop. Numa rota pequena o orch para esse
-agente e repassa a tarefa, guardando o trabalho dele, e diz por quê e depois de
-quanto tempo. Em qualquer outra rota ele só avisa. Para que nas pequenas também
-só avise, use `supervision.cut_stuck_small: false`; com `watch.enabled: false` o
-orch nem avisa nem para.
+os testes, editar e rodar de novo não é loop.
+
+- Numa rota pequena o orch para esse agente e repassa a tarefa, guardando o
+  trabalho dele. Seu webhook recebe `task F1.T3 goes from pi/qwen to
+  claude/sonnet: it went silent after 12m0s` (ou `it was repeating the same
+  call`) no lugar de "looks stuck", e `orch events F1.T3` mostra `cut by orch: …`
+  com o que o agente estava fazendo.
+- A tarefa fica bloqueada, dizendo por quê, quando não há rota para onde
+  passar, quando o limite de repasses foi atingido, ou quando o trabalho não
+  pode ser commitado (o agente deixou um merge dele pela metade; o worktree é
+  mantido).
+- Uma tarefa que o agente já tinha marcado como feita ou bloqueada fica assim, e
+  uma cujo servidor de modelos está desligado espera por ele.
+- Em qualquer outra rota o orch só avisa. Para que nas pequenas também só
+  avise, use `supervision.cut_stuck_small: false`; com `watch.enabled: false` o
+  orch nem avisa nem para.
 
 **Timeouts e CI vermelho.** Um timeout não é repetido a menos que você escreva
-`retry.timeout.max_attempts` (o primeiro despacho conta). `retry.ci_failed` diz
-quantas vezes um PR vermelho volta para o agente; sem escrever, quem diz é
-`vcs.ci_max_retries`, e com `max_attempts: 0` nada volta. Um PR vermelho que não
-pode voltar para o agente fica bloqueado, assim não segura a execução aberta.
+`retry.timeout.max_attempts` (o primeiro despacho conta).
+
+- Um PR com o CI vermelho volta para o agente com os logs da falha, uma vez por
+  padrão. `retry.ci_failed.max_attempts` diz quantas vezes; sem escrever, quem
+  diz é `vcs.ci_max_retries`. Com `ci_failed.max_attempts: 0` nada volta, já
+  `ci_max_retries: 0` ainda significa uma vez.
+- Se depois disso continua vermelho, a tarefa fica bloqueada. Numa rota pequena,
+  em vez disso ela é repassada, no mesmo PR e com os logs do CI, e a rota mais
+  forte tem o mesmo número de tentativas. Com limite 0 ela fica bloqueada, sem
+  repasse.
+- Um PR em conflito com a base não é motivo de repasse: a tarefa continua na
+  rota dela.
+- Um PR vermelho ou em conflito que não pode voltar para o agente fica
+  bloqueado, assim não segura a execução aberta.
 
 **Esperar em vez de olhar.** O `orch wait` retorna quando algo precisa da sua
 atenção ou a execução termina, assim um script ou um agente de chat não precisa

@@ -749,6 +749,8 @@ announced:
 | a task is blocked | `:no_entry: orch: task ``F1.T3`` blocked — <first line of the reason>` |
 | a task is blocked after CI kept failing | `:warning: orch: task ``F1.T3`` blocked after 3 CI attempt(s) (<pr url>)` |
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
+| a small task is handed to another route (F29): a failed verify or attempts, a timeout, a red CI, or its agent cut as stuck | ``:arrow_right: orch: task `F1.T3` goes from `pi/qwen` to `claude/sonnet`: it went silent after 12m0s``; a cut agent gets no "looks stuck" |
+| the hand-over limit is reached (F29), once a run | ``:octagonal_sign: orch: hand-over cap reached (3 in this run): task `F1.T9` is blocked and the run starts no more tasks. Handed over: `F1.T3`, `F1.T5`, `F1.T7`. A new `orch run` goes on`` |
 | a running agent is silent and shows no work for `watch.stall_after_s` (Go only), once per stall | ``:hourglass: orch: task `F1.T3` (opus) looks stuck: silent for 10m0s, last doing: Bash make build — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
 | a running agent repeats one tool call that has a target and does not write a file or a to-do list, with no file of its worktree changed between (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
@@ -1622,7 +1624,7 @@ supervision:
 | `cut_stuck_small` | Stops a small task's agent that is stuck, and hands the task over. It needs [`watch.enabled`](#watch--new-487) |
 
 A target is a route key: one in `handover_to`, or a small route's
-`escalation_model`. These two checks do run now, on projects with a small route:
+`escalation_model`. Two checks cover them, on projects with a small route:
 
 - `orch validate` reports an **error** when a small route's `escalation_model`
   is a small route, and when a key of `handover_to` is not a route or is small.
@@ -1631,8 +1633,8 @@ A target is a route key: one in `handover_to`, or a small route's
 
 At run time a target that is small or is not a route is skipped.
 
-**When a task is handed over.** Only an attempt on a small route does it, once
-per task. A *try* is a failure that counts against that route: a failed local
+**When a task is handed over.** Only a task on a small route is, once per
+task. A *try* is a failure that counts against that route: a failed local
 verify, or a `transient`, `parser`, `other` or `version_drift` failure (the last
 once no `fallback_cli_model` is left). Conflict and CI dispatches are not tries,
 and a new run starts the count over.
@@ -1642,6 +1644,8 @@ and a new run starts the count over.
 | A try below `small_attempts` | The same route again |
 | The try that reaches it | Hand-over. `verify.max_attempts` (send-backs) and `retry.<class>.max_attempts` lower the number when they allow fewer |
 | A timeout | Hand-over at once, with no longer attempt first |
+| A stalled or looping agent | Cut and handed over at once ([`watch`](#watch--new-487)), with `cut_stuck_small` |
+| A PR still red after `retry.ci_failed.max_attempts` (else `vcs.ci_max_retries`) | Hand-over on the same PR, and the target gets the limit again. A limit of 0 blocks. A conflicting PR is not a cause |
 | `rate_limit` | No hand-over: the route's `failover`, else the usual retries and then blocked |
 | `permission`, `budget`, id spoof, blocked by the agent or the guard, stopped by you, `server_down` | As on any route, no hand-over |
 
