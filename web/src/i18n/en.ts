@@ -444,6 +444,8 @@ export const en = {
   "evidence.verdict.failed": "Failed",
   "evidence.verdict.review_unavailable": "Passed, not reviewed",
   "evidence.reviewed_by": "Reviewed by {reviewer}",
+  "evidence.not_read": { one: "{count} file was not read by Open Code Review.", other: "{count} files were not read by Open Code Review." },
+  "evidence.second_reviewer": "{reviewer} also reviewed the change.",
   "evidence.no_blocking": "no blocking findings",
   "evidence.blocking": { one: "{count} blocking finding", other: "{count} blocking findings" },
   "evidence.minor": "{count} minor",

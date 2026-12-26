@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Play, ShieldCheck } from "lucide-react";
 import { projectBase, type ProjectRef } from "../api";
 import { fmt, useT, type MessageKey } from "../i18n";
+import { UnreadFiles } from "./UnreadFiles";
 import { errorText } from "../taskApi";
 import { fileURL, findingCounts, kindOf, readEvidence, suiteKey, traceCommand, type Artifact, type E2ERun, type Evidence } from "../testRuns";
 
@@ -184,6 +185,7 @@ export function TaskEvidence({ project, taskId }: { project: ProjectRef; taskId:
         </p>
       )}
       {review?.review_fallback && <p className={`${note} break-words`}>{t("delivery.fallback", { reason: review.review_fallback })}</p>}
+      {review && <UnreadFiles notRead={review.not_read} second={review.second_reviewer} />}
       {data.diff && <p className={note}>{t("evidence.diff", { files: data.diff.files, insertions: data.diff.insertions, deletions: data.diff.deletions })}</p>}
       {e2e && (
         <div className="space-y-2">

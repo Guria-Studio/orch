@@ -1,4 +1,5 @@
 import { ShieldCheck } from "lucide-react"
+import { UnreadFiles } from "@/components/UnreadFiles"
 import { useTaskEvidence } from "@/hooks/useTests"
 import { t, type MessageKey } from "@/i18n"
 import { evidenceSuiteKey, type Evidence } from "@/lib/evidence"
@@ -65,6 +66,7 @@ export function TaskEvidence({ taskId }: { taskId: string }) {
         </ul>
       ) : null}
       {data.review ? <p className="text-xs">{reviewLine(data.review)}</p> : null}
+      {data.review ? <UnreadFiles notRead={data.review.not_read} second={data.review.second_reviewer} /> : null}
       {data.diff ? (
         <p className="text-xs text-muted-foreground">
           {t("evidence.diff", { files: data.diff.files, insertions: data.diff.insertions, deletions: data.diff.deletions })}

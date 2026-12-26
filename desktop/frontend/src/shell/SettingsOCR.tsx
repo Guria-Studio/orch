@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Browser } from "@wailsio/runtime";
 import { Personal } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { PersonalOCR, PersonalOCRTool } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { projectBase, type ProjectTasks } from "../api";
 import { useT } from "../i18n";
-import { errorText } from "../taskApi";
+import { errorText, postJSON } from "../taskApi";
 import { Press, button } from "./Press";
 import { SettingsGroup, StatusBadge } from "./settingsRows";
 
@@ -24,13 +25,17 @@ type Props = {
   ocr: PersonalOCR | null;
   /** The project is on a server: its commands run there. */
   server: boolean;
+  /** The folder's orch project, whose config says who reviews; null without one. */
+  project: ProjectTasks | null;
+  /** Its config changed: read it again. */
+  onSaved: () => void;
   held: boolean;
   onApprove: (shown: PersonalOCR) => void;
   /** Runs command in a terminal tab of this project. */
   onRun: (command: string) => void;
 };
 
-export function OCRSection({ ocr, server, held, onApprove, onRun }: Props) {
+export function OCRSection({ ocr, server, project, onSaved, held, onApprove, onRun }: Props) {
   const t = useT();
   // A project that asked for it is shown open: its approval waits there.
   const [open, setOpen] = useState(ocr !== null);
@@ -41,11 +46,63 @@ export function OCRSection({ ocr, server, held, onApprove, onRun }: Props) {
         {!server && <p>{t(ocr ? "personal.ocr_is_reviewer" : "personal.ocr_not_reviewer")}</p>}
         {ocr && <Approval ocr={ocr} held={held} onApprove={onApprove} />}
         {open && (server ? <OnServer /> : <ThisMac onRun={onRun} />)}
+        {open && !server && project && <Use project={project} reviewer={ocr !== null} onSaved={onSaved} />}
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={button}>
           {t(open ? "personal.ocr_later" : "personal.ocr_setup")}
         </button>
       </div>
     </SettingsGroup>
+  );
+}
+
+// Whether Open Code Review reviews this project: two keys of its config, saved
+// as the Settings of a project are (config.Set). It approves nothing.
+function Use({ project, reviewer, onSaved }: { project: ProjectTasks; reviewer: boolean; onSaved: () => void }) {
+  const t = useT();
+  const [asking, setAsking] = useState(false);
+  const [model, setModel] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState("");
+  const save = async (name: string, id: string) => {
+    setSaving(true);
+    setFailed("");
+    try {
+      await postJSON(`${projectBase(project)}/api/config`, { set: { "verify.reviewer": name, "verify.review_model": id } }, "PATCH");
+      onSaved();
+    } catch (err) {
+      setFailed(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
+      {reviewer ? (
+        <Press disabled={saving} onPress={() => void save("", "")}>
+          {t("personal.ocr_stop")}
+        </Press>
+      ) : !asking ? (
+        <button type="button" onClick={() => setAsking(true)} className={button}>
+          {t("personal.ocr_use")}
+        </button>
+      ) : (
+        <>
+          <p className="text-amber-300">{t("personal.ocr_use_warning")}</p>
+          <label className="flex flex-col gap-1">
+            {t("personal.ocr_model")}
+            <input value={model} onChange={(e) => setModel(e.target.value)} spellCheck={false} autoComplete="off" className="h-8 w-72 max-w-full rounded-md border border-line-strong bg-bg px-2 font-mono text-xs" />
+          </label>
+          <Press disabled={saving || !model.trim()} onPress={() => void save("ocr", model.trim())}>
+            {t("personal.ocr_save")}
+          </Press>
+        </>
+      )}
+      {failed && (
+        <p role="alert" className="break-words text-red-300 select-text">
+          {t("personal.ocr_save_failed", { error: failed })}
+        </p>
+      )}
+    </div>
   );
 }
 

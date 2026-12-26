@@ -29,6 +29,9 @@ export type Verdict = {
   reviewer?: string;
   // Why the configured reviewer did not run, when another one reviewed.
   fallback?: string;
+  // Files Open Code Review did not read, and who else read the change.
+  notRead?: unknown;
+  second?: unknown;
   // The E2E test files a person has to look at before the work goes on.
   needsPerson: string[];
   commands: { command: string; duration_s: number }[];
@@ -75,6 +78,8 @@ export function verdicts(events: VerifyEvent[]): Verdict[] {
         findings,
         reviewer: str(extra.reviewer),
         fallback: str(extra.review_fallback),
+        notRead: extra.not_read,
+        second: extra.second_reviewer,
         needsPerson: Array.isArray(extra.needs_person) ? extra.needs_person.filter((f): f is string => !!str(f)) : [],
         commands: Array.isArray(extra.commands) ? (extra.commands as Verdict["commands"]) : [],
       };
