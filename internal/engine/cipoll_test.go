@@ -157,6 +157,18 @@ func (b *fakeCIBackend) IncrementCIAttempts(_ context.Context, taskID string) (i
 	return b.counters[taskID], nil
 }
 
+func (b *fakeCIBackend) SetCIAttempts(_ context.Context, taskID string, n int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.counters[taskID] = n
+	for i := range b.rows {
+		if b.rows[i].ID == taskID {
+			b.rows[i].CIAttempts = n
+		}
+	}
+	return nil
+}
+
 func (b *fakeCIBackend) statuses() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -424,6 +436,10 @@ func TestCIFailureRedispatchesWithTheLogs(t *testing.T) {
 		t.Errorf("the feedback file does not name the PR:\n%s", body)
 	}
 
+	if got := f.ci.incremented(); len(got) != 0 {
+		t.Errorf("incremented = %v before an agent started", got)
+	}
+	f.start()
 	if got := f.ci.incremented(); !equalStrings(got, []string{"C-1"}) {
 		t.Errorf("incremented = %v, want C-1", got)
 	}
@@ -447,6 +463,8 @@ func TestCIFailureRetryEventCountsTheAttemptJustStarted(t *testing.T) {
 	if _, err := f.poller.Poll(context.Background(), f.s); err != nil {
 		t.Fatalf("Poll: %v", err)
 	}
+
+	f.start()
 
 	f.backend.mu.Lock()
 	defer f.backend.mu.Unlock()
@@ -1239,6 +1257,8 @@ func TestCIAttemptNumberComesFromTheWrite(t *testing.T) {
 		t.Fatalf("Poll: %v", err)
 	}
 
+	f.start()
+
 	f.backend.mu.Lock()
 	defer f.backend.mu.Unlock()
 	for _, e := range f.backend.events {
@@ -1268,6 +1288,8 @@ func TestCIAttemptFallsBackWhenTheIncrementFails(t *testing.T) {
 	if len(f.s.RetryQueue()) != 1 {
 		t.Error("the retry should still be queued")
 	}
+
+	f.start()
 
 	f.backend.mu.Lock()
 	defer f.backend.mu.Unlock()
@@ -1426,6 +1448,15 @@ func (f *ciFixture) pollAfter(t *testing.T, d time.Duration) {
 // fifth is past the 15 minutes.
 const every = 4 * time.Minute
 
+// start runs what an agent starting does for each queued CI retry.
+func (f *ciFixture) start() {
+	for _, item := range f.s.retryQueue {
+		if item.Started != nil {
+			item.Started(context.Background())
+		}
+	}
+}
+
 // blockedWith fails unless C-1 was blocked with a reason holding every part,
 // and no PR is left for the run to wait on.
 func blockedWith(t *testing.T, f *ciFixture, parts ...string) {
@@ -1510,6 +1541,7 @@ func TestTheCountOfFailedSendBacks(t *testing.T) {
 	f.pollAfter(t, every)
 	f.wt.recreateErr = nil
 	f.pollAfter(t, every)
+	f.start()
 	if len(f.s.RetryQueue()) != 1 || len(f.ci.incremented()) != 1 {
 		t.Fatalf("queued %d, counted %v; want the task sent back", len(f.s.RetryQueue()), f.ci.incremented())
 	}
@@ -1591,7 +1623,7 @@ func TestCIBackoffDelaysTheDispatch(t *testing.T) {
 		return n
 	}
 	now = now.Add(59 * time.Second)
-	if n := refill(); n != 0 || len(f.ci.incremented()) != 1 {
+	if n := refill(); n != 0 || len(f.ci.incremented()) != 0 {
 		t.Fatalf("dispatched %d, counted %v before the backoff", n, f.ci.incremented())
 	}
 	now = now.Add(time.Second)
@@ -1620,7 +1652,7 @@ func TestARedPRWhoseServerIsPausedIsNotBlocked(t *testing.T) {
 	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
 		t.Error("blocked while its server is paused")
 	}
-	if len(f.s.InFlight()) != 0 || len(f.s.RetryQueue()) != 1 || len(f.ci.incremented()) != 1 {
+	if len(f.s.InFlight()) != 0 || len(f.s.RetryQueue()) != 1 || len(f.ci.incremented()) != 0 {
 		t.Errorf("in flight %d, queued %d, counted %v; want it waiting, sent back once",
 			len(f.s.InFlight()), len(f.s.RetryQueue()), f.ci.incremented())
 	}
@@ -1726,6 +1758,7 @@ func (f *ciFixture) redAgain(t *testing.T) []RetryItem {
 	}
 	f.ci.mu.Unlock()
 	f.poll(t)
+	f.start()
 	queued := f.s.retryQueue
 	f.s.retryQueue = nil
 	return queued
@@ -1943,5 +1976,109 @@ func TestAFailedReopenDropsTheWorktree(t *testing.T) {
 	f.poll(t)
 	if !slices.Equal(f.wt.removed, []string{"C-1"}) {
 		t.Errorf("removed = %v, want C-1", f.wt.removed)
+	}
+}
+
+// The count is of agents started: queueing one spends nothing.
+func TestACIRetryIsCountedWhenItsAgentStarts(t *testing.T) {
+	f := redFixture(t, 0)
+	f.poll(t)
+	if got := f.ci.incremented(); len(got) != 0 {
+		t.Fatalf("counted %v with nothing started", got)
+	}
+	f.runOnce(t)
+	if got := f.ci.incremented(); !equalStrings(got, []string{"C-1"}) {
+		t.Errorf("counted %v after the start, want C-1", got)
+	}
+}
+
+// A run that ends between queueing the hand-over and starting the target
+// leaves the target its whole allowance, and the question still to ask.
+func TestAHandOverThatNeverStartedIsSentAgain(t *testing.T) {
+	f := smallRed(t, 1, 1)
+	f.poll(t)
+	f.restart()
+	queued := f.redAgain(t)
+	if len(queued) != 1 || queued[0].Route.CLIModel != "claude-sonnet-5" || !queued[0].Ask {
+		t.Fatalf("queued = %d, want the target's, to be asked", len(queued))
+	}
+}
+
+func TestASendBackDoesNotDoubleTheTargetsAllowance(t *testing.T) {
+	f := smallRed(t, 1, 1)
+	f.redAgain(t)
+	// A person's reset zeroes the count; gh hands back the same open PR.
+	f.ci.mu.Lock()
+	f.ci.rows = []state.TaskRuntime{pendingRow("C-1", redPR, 0)}
+	f.ci.counters["C-1"] = 0
+	f.ci.mu.Unlock()
+	f.restart()
+	n := 0
+	for range 6 {
+		n += len(f.redAgain(t))
+	}
+	if n != 1 {
+		t.Errorf("the target got %d more dispatches, want 1", n)
+	}
+}
+
+func TestTheBlockAfterAHandOverSaysWhoseAttempts(t *testing.T) {
+	f := smallRed(t, 0, 2)
+	for range 6 {
+		f.redAgain(t)
+	}
+	blockedWith(t, f, "2 attempt(s) on "+sonnetKey, "after 2 on claude/opus")
+}
+
+// The question is asked until the target has started once.
+func TestAHandOverReopenedLaterIsStillAsked(t *testing.T) {
+	f := smallRed(t, 1, 1)
+	strict := newStrictBackend(map[string]model.Status{"C-1": model.StatusDone})
+	strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
+	f.s.Backend = eventsBackend{strict, f.backend}
+	f.poll(t)
+	strict.failTransitionTo = nil
+	queued := f.redAgain(t)
+	if len(queued) != 1 || !queued[0].Ask {
+		t.Fatalf("queued = %d, asked = %v; want the question", len(queued), len(queued) == 1 && queued[0].Ask)
+	}
+}
+
+func TestAHandOverThatCannotBeRecordedIsTriedAgain(t *testing.T) {
+	f := smallRed(t, 1, 1)
+	f.backend.appendErr = errors.New("database is locked")
+	f.poll(t)
+	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
+		t.Fatal("blocked at the first failed write")
+	}
+	if got := f.ci.counters["C-1"]; got != 1 {
+		t.Errorf("count = %d after a hand-over that was not made, want 1", got)
+	}
+	f.backend.appendErr = nil
+	if queued := f.redAgain(t); len(queued) != 1 || queued[0].Route.CLIModel != "claude-sonnet-5" {
+		t.Errorf("queued = %d, want the target", len(queued))
+	}
+}
+
+// Deferred or skipped at the question, the PR is not sent again this run, and
+// does not hold the run open.
+func TestAPRSetBackByTheOperatorIsNotSentAgain(t *testing.T) {
+	for name, decision := range map[string]Decision{"defer": DecisionDefer, "skip": DecisionSkip} {
+		t.Run(name, func(t *testing.T) {
+			f := smallRed(t, 1, 1)
+			f.s.Opts.Mode = ModeSemi
+			f.s.Gate = gateFunc(func(model.Task, string) Decision { return decision })
+			task, _ := f.s.Queue.Task("C-1")
+			f.s.askOperator(task)
+			f.poll(t)
+			if len(f.s.RetryQueue()) != 0 {
+				t.Errorf("sent again")
+			}
+			r := NewRunner(f.s)
+			r.CI = f.poller
+			if r.waitingOnCI(context.Background()) {
+				t.Errorf("the run waits on it")
+			}
+		})
 	}
 }

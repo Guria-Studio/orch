@@ -32,6 +32,8 @@ type recordedEvent struct {
 }
 
 type fakeBackend struct {
+	// appendErr fails the writing of an escalate event.
+	appendErr   error
 	mu          sync.Mutex
 	events      []recordedEvent
 	finishes    []Outcome
@@ -152,6 +154,9 @@ func (b *fakeBackend) AppendEngineEvent(_ context.Context, _, eventType, taskID,
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.appendErr != nil && eventType == EventEscalate {
+		return b.appendErr
+	}
 	b.events = append(b.events, recordedEvent{
 		eventType: eventType, taskID: taskID, backend: backend, extra: extra,
 	})

@@ -630,7 +630,7 @@ func (r *Runner) ciRows(ctx context.Context) ([]state.TaskRuntime, error) {
 	}
 	var out []state.TaskRuntime
 	for _, row := range rows {
-		if _, ok := r.Scheduler.Queue.Task(row.ID); ok && row.PRURL != "" {
+		if _, ok := r.Scheduler.Queue.Task(row.ID); ok && row.PRURL != "" && !r.Scheduler.setBack(row.ID) {
 			out = append(out, row)
 		}
 	}

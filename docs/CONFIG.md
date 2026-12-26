@@ -454,7 +454,9 @@ set` command that runs the task again.
 
 A task on a `task_size: small` route that is still red after its limit is not
 blocked but handed over, to the same pull request with the CI logs, and the
-target gets the limit again. A limit of 0 blocks. A conflicting PR is not a
+target gets the limit again. What counts against a limit is an agent that
+started, so a run that ends first spends nothing; the task's `ci_attempts` is
+the count of the route it is on now. A limit of 0 blocks. A conflicting PR is not a
 cause: it stays on its route.
 
 A failure with no class of its own (output orch cannot read, or an unknown
