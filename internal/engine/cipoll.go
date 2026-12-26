@@ -789,6 +789,7 @@ func (p *CIPoller) startReverify(ctx context.Context, s *Scheduler, row state.Ta
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, row.ID, attempt),
 		SkipReview:   true,
 	}
+	req.ClosesPackage, req.ClosesPhase = s.e2eMoment(row.ID)
 	pending := &pendingReverify{result: make(chan VerifyResult, 1), wtPath: wtPath, base: base}
 	if p.reverifying == nil {
 		p.reverifying = map[string]*pendingReverify{}

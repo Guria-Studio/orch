@@ -1022,7 +1022,7 @@ verify:
     ready_timeout_s: 120
     probes: []          # content checks once it answers; see below (#520)
   e2e: []               # run against the app, with ORCH_APP_URL set
-  e2e_smoke: []         # turns on the checks of closing tasks; nothing runs it yet
+  e2e_smoke: []         # turns on E2E by moment: smoke and full suite at closing tasks
   e2e_report: ""        # Playwright's JSON report, relative to the worktree
   max_attempts: 2
   timeout_s: 600
@@ -1139,12 +1139,26 @@ closing tasks:
 - **advice** (`e2e.closer_model`, exit code unchanged) for a `claude` closing
   task whose `cli_model` is not Sonnet.
 
-**Not yet: nothing runs `e2e_smoke`.** Running the suite of the moment (smoke
-when a package closes, `e2e` when a phase does, none for other tasks) arrives
-with a later task (F30.2.T2); until then every task runs `e2e`, whatever
-validate says. `ocr_provider` (default `openrouter`) will name the provider of
-your Open Code Review settings that an OCR review goes through; **nothing reads
-it yet** (F30.1.T3).
+**E2E by moment.** With `e2e_smoke` set, a phase has all its closing tasks
+when it has one of its own and each of its packages has one. In such a phase:
+
+| The task | Runs | Recorded `suite` |
+|---|---|---|
+| closes its phase (and maybe its package) | `e2e`, or `e2e_smoke` when `e2e` is empty | `full` (`smoke`) |
+| closes its package only | `e2e_smoke` | `smoke` |
+| any other | no E2E; the app is not started and its probes do not run | none |
+
+In a phase that lacks a closing task, and for a task with an id of another
+form, every task runs `e2e` as before (`e2e_smoke` when `e2e` is empty), and
+`orch run` prints one line saying so. The choice is made by the statuses of the
+moment the verify starts, the same way for a first run, a resumed one and the
+re-verify before a merge. `suite` is on the `e2e_report` event and the
+evidence's `e2e`. Without `e2e_smoke` every task runs `e2e`, and there is no
+`suite`.
+
+`ocr_provider` (default `openrouter`) will name the provider of your Open Code
+Review settings that an OCR review goes through; **nothing reads it yet**
+(F30.1.T3).
 
 **Content probes (#520).** Answering is not serving: a panel that returns 200
 with "not built" passes the wait above. `app.probes` reads what the app

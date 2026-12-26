@@ -183,6 +183,9 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	for _, m := range doctor.UnresolvedCommands(paths.Root, cfg) {
 		_, _ = fmt.Fprintln(os.Stderr, "warning: "+m.Detail+" — fix it in .orchestrator/config.yaml; until then verify skips it")
 	}
+	if note := run.E2ENote(); note != "" {
+		_, _ = fmt.Fprintln(os.Stderr, "note: "+note)
+	}
 	// Not for a run that is not the project's own, which never reports.
 	if opts.project == nil && opts.tasks == nil && !opts.isolated {
 		noteProgress(os.Stderr, cfg)

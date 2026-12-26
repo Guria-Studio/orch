@@ -215,7 +215,16 @@ type E2ESummary struct {
 	Passed, Failed, Flaky, Skipped int
 	// Report is the report file, under ArtifactsDir.
 	Report string
+	// Suite is which of the two ran: SuiteSmoke or SuiteFull, "" in a project
+	// without verify.e2e_smoke.
+	Suite string
 }
+
+// The suites an E2E run can be of (verify.e2e_smoke).
+const (
+	SuiteSmoke = "smoke"
+	SuiteFull  = "full"
+)
 
 // VerifyRequest is one clean exit's work to verify.
 type VerifyRequest struct {
@@ -225,6 +234,11 @@ type VerifyRequest struct {
 	Attempt int
 	// Writer is the backend that did the work; the review picks another.
 	Writer model.Backend
+	// ClosesPackage and ClosesPhase choose the E2E commands in a project with
+	// verify.e2e_smoke, and are false without it. A package's closer runs the
+	// smoke flows; ClosesPhase is the full suite, which a task also takes when
+	// its phase lacks a closing task or its id says no package.
+	ClosesPackage, ClosesPhase bool
 	// Title, Description and SpecRef are the task's, for the reviewer to
 	// check the change against (#539).
 	Title, Description, SpecRef string

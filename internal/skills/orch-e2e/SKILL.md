@@ -8,8 +8,9 @@ description: Use when an orch task asks for end-to-end tests of a web app (an E2
 An E2E task tests what a person using the app would notice: they sign in, they
 add to the cart, they pay. Unit tests already cover the functions; this task
 covers the screens. What you leave behind is **specs in the repository**, which
-orch's local verify runs on every later task, so a regression in a flow you
-covered sends that task back to its agent.
+orch's local verify runs on every later task (with `verify.e2e_smoke`, on the
+ones that close a phase or a package), so a regression in a flow you covered
+sends that task back to its agent.
 
 ## 1. Know what to cover
 

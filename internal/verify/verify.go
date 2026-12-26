@@ -115,7 +115,11 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contrac
 			return contract.VerifyResult{Failure: commandFailed(c.command, err, out, ""), Commands: ran}
 		}
 	}
-	res := v.e2e(ctx, req, timeout)
+	var res contract.VerifyResult
+	// By moment, work that closes nothing runs no E2E and needs no app.
+	if !v.Cfg.E2EByMoment() || req.ClosesPackage || req.ClosesPhase {
+		res = v.e2e(ctx, req, timeout)
+	}
 	res.Commands = append(ran, res.Commands...)
 	if res.Failure != "" || !v.Cfg.Review || req.SkipReview {
 		return res
@@ -196,6 +200,7 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 			return contract.VerifyResult{Failure: failure, Probes: probes}
 		}
 	}
+	commands, key, suite := v.suite(req)
 	report := ""
 	if v.Cfg.E2EReport != "" {
 		// A report left by an earlier attempt must not pass for this one's.
@@ -208,15 +213,15 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	}
 	env = withVar(env, "ORCH_E2E_VIDEO="+video)
 	res := contract.VerifyResult{Probes: probes}
-	for _, c := range v.Cfg.E2E {
+	for _, c := range commands {
 		if out, err := timed(&res.Commands, c, kindE2E, func() (string, error) { return run(ctx, req.Dir, env, c, timeout) }); notFound(err) {
-			skipNotFound(req.TaskID, "verify.e2e", c, out)
+			skipNotFound(req.TaskID, key, c, out)
 		} else if err != nil {
 			res.Failure = commandFailed(c, err, out, " against the running app")
 			break
 		}
 	}
-	if report == "" || len(v.Cfg.E2E) == 0 {
+	if report == "" || len(commands) == 0 {
 		return res
 	}
 	rep, err := collectE2E(report, req.Dir, req.ArtifactsDir, req.TaskID, appURL)
@@ -227,12 +232,27 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	res.E2E = &contract.E2ESummary{
 		Passed: rep.Stats.Passed, Failed: rep.Stats.Failed, Flaky: rep.Stats.Flaky, Skipped: rep.Stats.Skipped,
 		Report: filepath.Join(req.ArtifactsDir, ReportFile),
+		Suite:  suite,
 	}
 	if res.Failure != "" && (rep.Stats.Failed > 0 || len(rep.Errors) > 0) {
 		// The report says it better than the command's output.
 		res.Failure = "orch's local verify ran the E2E tests. " + rep.failureSummary()
 	}
 	return res
+}
+
+// suite is the E2E commands this work gets, the config key they come from and
+// the name recorded for the run. Without verify.e2e_smoke they are
+// verify.e2e, unnamed. With it, the full suite (ClosesPhase) is verify.e2e,
+// or the smoke flows when that is empty; a package's closer runs the smoke.
+func (v Verifier) suite(req contract.VerifyRequest) (commands []string, key, name string) {
+	switch {
+	case !v.Cfg.E2EByMoment():
+		return v.Cfg.E2E, "verify.e2e", ""
+	case req.ClosesPhase && len(v.Cfg.E2E) > 0:
+		return v.Cfg.E2E, "verify.e2e", contract.SuiteFull
+	}
+	return v.Cfg.E2ESmoke, "verify.e2e_smoke", contract.SuiteSmoke
 }
 
 // expandURL has the shell expand verify.app.url with the task's environment,

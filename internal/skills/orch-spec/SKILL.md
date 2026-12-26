@@ -279,7 +279,8 @@ A phase that ships something a person clicks through ends with **one E2E
 task**, in its own package, depending on the tasks that build those screens.
 Its agent brings the app up, explores it in a browser and leaves Playwright
 specs (the `orch-e2e` skill); orch's local verify then runs those specs on
-every later task.
+every later task (with `verify.e2e_smoke`, when a phase closes, and the
+`@smoke` ones when a package does).
 
 ```markdown
 ## F2.9 — Package: e2e

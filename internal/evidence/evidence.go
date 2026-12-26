@@ -123,12 +123,14 @@ type Diff struct {
 // are in (relative to the state directory), every file a test left, and the
 // walk-throughs of the tests tagged @evidence.
 type E2E struct {
-	Passed  int     `json:"passed"`
-	Failed  int     `json:"failed"`
-	Flaky   int     `json:"flaky"`
-	Skipped int     `json:"skipped"`
-	Dir     string  `json:"dir,omitempty"`
-	Media   []Media `json:"media,omitempty"`
+	Passed  int `json:"passed"`
+	Failed  int `json:"failed"`
+	Flaky   int `json:"flaky"`
+	Skipped int `json:"skipped"`
+	// Suite is "smoke" or "full" in a project that runs E2E by moment.
+	Suite string  `json:"suite,omitempty"`
+	Dir   string  `json:"dir,omitempty"`
+	Media []Media `json:"media,omitempty"`
 	// Walkthroughs are the tests tagged @evidence, in the report's order:
 	// what a client is shown as "this is how it was tested".
 	Walkthroughs []Walkthrough `json:"walkthroughs,omitempty"`
@@ -193,7 +195,7 @@ func Build(stateDir string, a Attempt, res contract.VerifyResult) Manifest {
 		m.Diff = &Diff{Files: d.Files, Insertions: d.Insertions, Deletions: d.Deletions, Top: d.Top}
 	}
 	if e := res.E2E; e != nil {
-		m.E2E = &E2E{Passed: e.Passed, Failed: e.Failed, Flaky: e.Flaky, Skipped: e.Skipped}
+		m.E2E = &E2E{Passed: e.Passed, Failed: e.Failed, Flaky: e.Flaky, Skipped: e.Skipped, Suite: e.Suite}
 		if a.ArtifactsDir != "" {
 			if rel, err := filepath.Rel(stateDir, a.ArtifactsDir); err == nil && !strings.HasPrefix(rel, "..") {
 				m.E2E.Dir = filepath.ToSlash(rel)

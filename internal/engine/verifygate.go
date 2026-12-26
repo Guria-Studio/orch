@@ -84,11 +84,14 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		return
 	}
 	baseMoved := s.Opts.LocalMerge && s.catchUpBase(ctx, d.Req.TaskID)
+	closesPackage, closesPhase := s.e2eMoment(d.Req.TaskID)
 	res := s.Verifier.Verify(ctx, VerifyRequest{
 		TaskID: d.Req.TaskID, Attempt: attempt, Writer: d.Req.Route.Backend, Dir: d.Cwd, Env: d.Env,
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, d.Req.TaskID, attempt),
 		SkipReview:   skipReview,
+
+		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
 	})
 	out.VerifyFailure, out.E2E, out.Verify = res.Failure, res.E2E, &res
 	out.VerifyBaseMoved = out.VerifyBaseMoved || baseMoved
@@ -307,12 +310,16 @@ func (s *Scheduler) recordE2E(ctx context.Context, entry *InFlight, e *E2ESummar
 	if e == nil || s.Backend == nil {
 		return
 	}
+	extra := map[string]any{
+		"attempt": entry.Attempt,
+		"passed":  e.Passed, "failed": e.Failed, "flaky": e.Flaky, "skipped": e.Skipped,
+		"report": e.Report,
+	}
+	if e.Suite != "" {
+		extra["suite"] = e.Suite
+	}
 	if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventE2EReport, entry.Task.ID,
-		string(entry.Route.Backend), map[string]any{
-			"attempt": entry.Attempt,
-			"passed":  e.Passed, "failed": e.Failed, "flaky": e.Flaky, "skipped": e.Skipped,
-			"report": e.Report,
-		}); err != nil {
+		string(entry.Route.Backend), extra); err != nil {
 		s.logger().Error("recording the E2E report failed", "task", entry.Task.ID, "err", err)
 	}
 }

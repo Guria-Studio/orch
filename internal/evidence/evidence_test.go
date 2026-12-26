@@ -277,3 +277,12 @@ func TestBuildKeepsTheProbes(t *testing.T) {
 		t.Errorf("probes = %+v, want both, as the verify ran them", m.Probes)
 	}
 }
+
+func TestBuildKeepsWhichSuiteRan(t *testing.T) {
+	res := verified()
+	res.E2E.Suite = contract.SuiteSmoke
+	m := Build(t.TempDir(), Attempt{TaskID: "F2.T3"}, res)
+	if m.E2E == nil || m.E2E.Suite != "smoke" {
+		t.Errorf("e2e = %+v, want the smoke suite", m.E2E)
+	}
+}

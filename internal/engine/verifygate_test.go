@@ -780,3 +780,33 @@ func TestAFailedAttemptKeepsWorkThatCannotBeCommitted(t *testing.T) {
 		t.Errorf("the work is gone: %v", err)
 	}
 }
+
+// TestTheVerifyIsToldWhatTheTaskCloses: on a first run, and on the re-verify
+// after the base moved, a task with an id of another form takes the full
+// suite; without verify.e2e_smoke the flags stay off.
+func TestTheVerifyIsToldWhatTheTaskCloses(t *testing.T) {
+	for _, smoke := range [][]string{nil, {"smoke"}} {
+		v := &cmdVerifier{cmd: "sh check.sh"}
+		var moveBase func()
+		v.before = func(call int) {
+			if call == 1 {
+				moveBase()
+			}
+		}
+		f, _, mb := landFixture(t, v, false)
+		moveBase = mb
+		f.s.Opts.Cfg.Verify.E2ESmoke = smoke
+
+		f.runOnce(t)
+
+		reqs := v.requests()
+		if len(reqs) != 2 {
+			t.Fatalf("e2e_smoke %v: verified %d times, want the verify and the re-verify", smoke, len(reqs))
+		}
+		for i, r := range reqs {
+			if r.ClosesPackage || r.ClosesPhase != (smoke != nil) {
+				t.Errorf("e2e_smoke %v, verify %d: flags = %v, %v", smoke, i+1, r.ClosesPackage, r.ClosesPhase)
+			}
+		}
+	}
+}
