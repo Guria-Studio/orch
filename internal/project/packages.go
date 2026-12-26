@@ -231,12 +231,22 @@ func costByTask(spend []state.Spend, prices pricing.Table) map[string]taskCost {
 	for _, r := range spend {
 		c := out[r.TaskID]
 		c.sum.Add(prices, r.CostUSD, r.Model, r.Tokens())
-		tokens := r.Tokens() != pricing.Tokens{}
-		c.known = c.known || r.CostUSD > 0 || tokens
-		c.partial = c.partial || (r.CostUSD <= 0 && (!tokens || !prices.Has(r.Model)))
+		c.known = c.known || r.CostUSD > 0 || r.Tokens() != pricing.Tokens{}
+		c.partial = c.partial || unpriced(r, prices)
 		out[r.TaskID] = c
 	}
 	return out
+}
+
+// unpriced reports a spend row neither a bill nor the table can put a price
+// on: a model with no row of its own, or no tokens to price. A model priced at
+// 0 on purpose is priced, tokens or not.
+func unpriced(r state.Spend, prices pricing.Table) bool {
+	if r.CostUSD > 0 {
+		return false
+	}
+	return !prices.Has(r.Model) ||
+		r.Tokens() == pricing.Tokens{} && prices.ForModel(r.Model) != pricing.ModelPrice{}
 }
 
 // usd is the task's cost, nil when nothing says what it was.
