@@ -172,7 +172,13 @@ func (g *GitService) resolveTask(ctx context.Context, projectRoot, taskID string
 		// The branch as orch names it (orch/<id>), not spelled here.
 		return workspace.TaskSource{Kind: "worktree", Root: wtRoot, Ref: worktree.NewManager(projectRoot, false).BranchName(taskID)}, base
 	}
-	return g.branchSource(ctx, projectRoot, taskID), base
+	src = g.branchSource(ctx, projectRoot, taskID)
+	if src.ErrorCode == "git.task_no_source" {
+		if merged := g.mergedSource(ctx, projectRoot, taskID, base); merged.Kind != "" {
+			return merged, base
+		}
+	}
+	return src, base
 }
 
 // projectBaseBranch is dispatch.base_branch of the project's config, "main"

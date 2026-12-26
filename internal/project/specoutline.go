@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Guria-Studio/orch/internal/graph"
 	"github.com/Guria-Studio/orch/internal/model"
 )
 
@@ -21,7 +22,6 @@ type Outline struct {
 var (
 	phaseHeader   = regexp.MustCompile(`^#\s+F(\d+)\s*[—–:-]\s*(.+?)\s*$`)
 	packageHeader = regexp.MustCompile(`^##\s+F(\d+)\.(\d+)\s*[—–:-]\s*(?:Package:\s*)?(.+?)\s*$`)
-	packageID     = regexp.MustCompile(`^F(\d+)\.(\d+)\.T\d+$`)
 )
 
 // SpecOutline reads phase and package titles from the specs the tasks point
@@ -74,13 +74,5 @@ func SpecOutline(projectRoot, specRoot string, tasks []model.Task) (Outline, err
 	return out, nil
 }
 
-// PackageKey is the "<phase>.<package>" a task id like F6.1.T3 belongs to, or
-// "" for an id outside the atomizer's scheme (a synced issue, a hand-added
-// task).
-func PackageKey(taskID string) string {
-	m := packageID.FindStringSubmatch(taskID)
-	if m == nil {
-		return ""
-	}
-	return m[1] + "." + m[2]
-}
+// PackageKey is graph.PackageKey: the "<phase>.<package>" of a task id, or "".
+func PackageKey(taskID string) string { return graph.PackageKey(taskID) }

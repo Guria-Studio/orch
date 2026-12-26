@@ -203,7 +203,7 @@ func SpecSection(dir, specRoot, specRef string) (string, error) {
 		if level == 0 {
 			if n > 0 && HasAnchor(line, anchor) {
 				start, level = i, n
-				isTask = packageID.MatchString(strings.TrimSpace(anchor)) && atomize.EndsTask(line)
+				isTask = PackageKey(strings.TrimSpace(anchor)) != "" && atomize.EndsTask(line)
 			}
 			continue
 		}

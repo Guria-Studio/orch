@@ -70,6 +70,7 @@ var leftOutOfScaffold = map[string]string{ // #nosec G101 -- config key names an
 	"merge_queue.reverify":             "only read with merge_queue.enabled, which is off (#522); docs/CONFIG.md",
 	"verify.max_attempts":              "advanced",
 	"verify.timeout_s":                 "advanced",
+	"verify.ocr_provider":              "advanced: the default is the one a new project wants",
 	"verify.app.ready_timeout_s":       "advanced: the app block itself is commented out",
 	"update.check_clis":                "advanced",
 	"guard.secrets":                    "safe default (block); advanced",

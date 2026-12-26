@@ -3,6 +3,7 @@ package local
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -530,5 +531,162 @@ func TestCheckDiffShasHeadPerSource(t *testing.T) {
 	}
 	if code, _ := workspace.CodeOf(checkDiffShas(workspace.TaskSource{Kind: "worktree"}, "abc", "")); code != "git.bad_ref" {
 		t.Errorf("a short merge-base: code %q; want git.bad_ref", code)
+	}
+}
+
+// mergedFixture is listFixture after T1 was merged: no worktree, no branch.
+func mergedFixture(t *testing.T) (g tdG, proj string) {
+	t.Helper()
+	g, proj, wt := listFixture(t)
+	sh(t, proj, "worktree", "remove", "--force", wt)
+	sh(t, proj, "branch", "-q", "-D", "orch/T1")
+	return g, proj
+}
+
+// commitAs writes name and commits it with message, returning the commit.
+func commitAs(t *testing.T, proj, name, message string) string {
+	t.Helper()
+	writeIn(t, proj, name, message+"\n")
+	sh(t, proj, "add", "--", name)
+	sh(t, proj, "commit", "-q", "-m", message)
+	return revParse(t, proj, "HEAD")
+}
+
+func revParse(t *testing.T, proj, ref string) string {
+	t.Helper()
+	cmd := exec.Command("git", "rev-parse", "--verify", ref) // #nosec G204 -- the test's own ref
+	cmd.Dir = proj
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("rev-parse %s: %v", ref, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// wantMerged fails unless T1's diff is commit against its parent, with files.
+func wantMerged(t *testing.T, g tdG, proj, commit string, files map[string]string) workspace.TaskDiffList {
+	t.Helper()
+	l := g.TaskDiff(proj, "T1")
+	if l.Error != "" || l.Source.Kind != "branch" || !l.Source.WorktreeGone || l.Head != commit || l.MergeBase != revParse(t, proj, commit+"^") {
+		t.Fatalf("TaskDiff = %+v; want the merged commit %s against its parent", l, commit)
+	}
+	if got := statusOf(l); !maps.Equal(got, files) {
+		t.Errorf("files = %v; want %v", got, files)
+	}
+	return l
+}
+
+func TestTaskDiffOfAMergedTask(t *testing.T) {
+	g, proj := mergedFixture(t)
+	commitAs(t, proj, "first.txt", "T one, first round\n\nTask: `T1`\nSpec: s")
+	writeIn(t, proj, "seed/mod.txt", "two\n")
+	sh(t, proj, "add", "seed/mod.txt")
+	commit := commitAs(t, proj, "new.txt", "T one\n\nTask: `T1`\nSpec: s")
+	commitAs(t, proj, "ten.txt", "T ten\n\nTask: `T10`\nSpec: s")
+	commitAs(t, proj, "later.txt", "later, about Task: `T1` in passing")
+
+	l := wantMerged(t, g, proj, commit, map[string]string{"seed/mod.txt": "M", "new.txt": "A"})
+	sides, err := g.TaskDiffFile(proj, "T1", workspace.TaskDiffEntry{Status: "M", Path: "seed/mod.txt"}, l.MergeBase, l.Head)
+	if err != nil || sides.Base.Text != "one\n" || sides.Head.Text != "two\n" {
+		t.Errorf("sides = %+v, %v; want one then two", sides, err)
+	}
+}
+
+// A forge's squash merge is only on origin's base until the person pulls, and
+// GitHub writes its bodies with CRLF.
+func TestTaskDiffOfATaskMergedOnOrigin(t *testing.T) {
+	g, proj := mergedFixture(t)
+	before := revParse(t, proj, "main")
+	commit := commitAs(t, proj, "new.txt", "T one (#9)\r\n\r\nTask: `T1`\r\nSpec: s")
+	sh(t, proj, "push", "-q", "origin", "main")
+	sh(t, proj, "reset", "-q", "--hard", before)
+	wantMerged(t, g, proj, commit, map[string]string{"new.txt": "A"})
+}
+
+// A merge commit is read against the base it was merged into, whatever the
+// merged branch's own commits say.
+func TestTaskDiffOfATaskMergedWithAMergeCommit(t *testing.T) {
+	g, proj := mergedFixture(t)
+	sh(t, proj, "checkout", "-q", "-b", "side")
+	commitAs(t, proj, "a.txt", "step a\n\nTask: `T1`")
+	commitAs(t, proj, "b.txt", "step b\n\nTask: `T1`")
+	sh(t, proj, "checkout", "-q", "main")
+	commitAs(t, proj, "moved.txt", "the base moved on")
+
+	// Without the line on the merge commit there is nothing to show: the
+	// branch's last step alone would be part of the task's change.
+	sh(t, proj, "merge", "-q", "--no-ff", "-m", "Merge pull request #9", "side")
+	if src := g.TaskSource(proj, "T1"); src.Kind != "none" || src.ErrorCode != "git.task_no_source" {
+		t.Fatalf("source = %+v; want none", src)
+	}
+	sh(t, proj, "commit", "-q", "--amend", "-m", "Merge pull request #9\n\nTask: `T1`")
+	wantMerged(t, g, proj, revParse(t, proj, "main"), map[string]string{"a.txt": "A", "b.txt": "A"})
+}
+
+func TestTaskDiffOfAnotherTasksCommitIsNotTaken(t *testing.T) {
+	g, proj := mergedFixture(t)
+	commitAs(t, proj, "ten.txt", "T ten\n\nTask: `T10`")
+	commitAs(t, proj, "quote.txt", "revert what Task: `T1` did")
+	l := g.TaskDiff(proj, "T1")
+	if l.Source.Kind != "none" || l.ErrorCode != "git.task_no_source" || len(l.Files) != 0 {
+		t.Errorf("TaskDiff = %+v; want no source", l)
+	}
+}
+
+func TestTaskDiffLiveWorktreeAndBranchWinOverAMerge(t *testing.T) {
+	g, proj, wt := listFixture(t)
+	commitAs(t, proj, "new.txt", "T one\n\nTask: `T1`")
+	if src := g.TaskSource(proj, "T1"); src.Kind != "worktree" || src.Root != wt {
+		t.Errorf("source = %+v; want the worktree", src)
+	}
+	sh(t, proj, "worktree", "remove", "--force", wt)
+	if src := g.TaskSource(proj, "T1"); src.Kind != "branch" || src.Ref != "orch/T1" {
+		t.Errorf("source = %+v; want the branch", src)
+	}
+}
+
+func TestTaskDiffOfAMergedCommitWithNoParentHere(t *testing.T) {
+	g, proj := mergedFixture(t)
+	commit := commitAs(t, proj, "new.txt", "T one\n\nTask: `T1`")
+	writeIn(t, proj, ".git/shallow", commit+"\n") // what a clone of depth 1 keeps
+	l := g.TaskDiff(proj, "T1")
+	if l.Source.Kind != "none" || l.ErrorCode != "git.task_commit_no_parent" || len(l.Files) != 0 {
+		t.Errorf("TaskDiff = %+v; want git.task_commit_no_parent and no files", l)
+	}
+}
+
+// log.showSignature makes git log run gpg.program, a program of the
+// repository's config, on a signed commit.
+func TestTaskDiffSearchRunsNoProgramOfTheRepository(t *testing.T) {
+	g, proj := mergedFixture(t)
+	commit := commitAs(t, proj, "new.txt", "T one\n\nTask: `T1`")
+	cat := exec.Command("git", "cat-file", "commit", commit) // #nosec G204 -- the test's own commit
+	cat.Dir = proj
+	raw, err := cat.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := strings.Replace(string(raw), "\n\n",
+		"\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\n", 1)
+	hash := exec.Command("git", "hash-object", "-t", "commit", "-w", "--stdin")
+	hash.Dir, hash.Stdin = proj, strings.NewReader(signed)
+	id, err := hash.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit = strings.TrimSpace(string(id))
+	sh(t, proj, "update-ref", "refs/heads/main", commit)
+
+	tmp := t.TempDir()
+	ran, prog := filepath.Join(tmp, "ran"), filepath.Join(tmp, "gpg")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\ntouch '"+ran+"'\n"), 0o700); err != nil { // #nosec G306 -- it has to run
+		t.Fatal(err)
+	}
+	sh(t, proj, "config", "gpg.program", prog)
+	sh(t, proj, "config", "log.showSignature", "true")
+
+	wantMerged(t, g, proj, commit, map[string]string{"new.txt": "A"})
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the search ran the repository's gpg.program")
 	}
 }
