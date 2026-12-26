@@ -155,7 +155,9 @@ func HasAnchor(markdown, anchor string) bool {
 //
 // A task's section is what `orch atomize` reads as that task: a heading of its
 // own level ends it only when atomize ends the task there, so `### Contract`
-// is part of it. A higher heading ends it all the same.
+// is part of it. A higher heading that is no header of the format ends it only
+// after the task's first field bullet, as a `## Notes` that follows the fields
+// does: before them, what comes under it is still the task's, code and all.
 //
 // Where code starts and ends has two readings. atomize, like HasAnchor, goes in
 // or out at every ``` line and knows no ~~~; Markdown pairs the fences. They
@@ -182,11 +184,17 @@ func SpecSection(dir, specRoot, specRef string) (string, error) {
 		isTask       bool
 		inFence      bool      // as atomize reads it
 		fence        codeFence // as Markdown does, from the section's heading on
+		marks        atomize.TaskEnds
+		field        bool // the task has given one
 	)
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") {
 			inFence = !inFence
+		}
+		var header, quoted bool
+		if !inFence {
+			header, quoted = marks.Read(line)
 		}
 		n := 0
 		if !inFence && headingLine.MatchString(line) {
@@ -204,8 +212,9 @@ func SpecSection(dir, specRoot, specRef string) (string, error) {
 			inCode := fence.holds(line)
 			// Code to Markdown; headingLine takes a tab for a space.
 			tabbed := strings.HasPrefix(strings.TrimLeft(line, " "), "\t")
-			ends = atomize.EndsTask(line) && (!inFence || !inCode) ||
-				n > 0 && n < level && !inCode && !tabbed
+			ends = header || inFence && !inCode && atomize.EndsTask(line) ||
+				field && n > 0 && n < level && !inCode && !tabbed
+			field = field || !inFence && !inCode && !quoted && atomize.IsField(line)
 		}
 		if ends {
 			return strings.Join(lines[start:i], "\n"), nil

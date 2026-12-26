@@ -47,6 +47,8 @@ func TestSpecSection(t *testing.T) {
 		one  = "### F1.1.T1 — One\n\nBefore.\n\n"
 		sign = "\nThen `func Load(n int) error`.\n\n"
 		two  = "### F1.1.T2 — Two\n\nOther.\n"
+
+		field = "- **Model**: pi/small\n"
 	)
 	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
 	tests := []struct {
@@ -79,8 +81,22 @@ func TestSpecSection(t *testing.T) {
 		{"one that only looks like an id", "F1.1.T1", head, one + "### F1 score\n" + sign, two},
 		{"a task without a title", "F1.1.T1", head, one + sign, "### F1.1.T3\n\nx\n"},
 		{"a task with its hashes glued", "F1.1.T1", head, one + sign, "###F1.1.T3 — Three\n\nx\n"},
-		{"a higher heading without an id", "F1.1.T1", head, one + sign, "## Notes\n\nx\n"},
-		{"an indented heading", "F1.1.T1", head, one + sign, "   ## Notes\n\nx\n"},
+		// A higher heading that is no header ends it only after its fields:
+		// until then `orch atomize` reads what follows as the task.
+		{"a higher heading after the fields", "F1.1.T1", head, one + sign + field, "## Notes\n\nx\n"},
+		{"an indented heading after the fields", "F1.1.T1", head, one + sign + field, "   ## Notes\n\nx\n"},
+		{"a higher heading before the fields", "F1.1.T1", head, one + "## Contract\n\n```go\nfunc A()\n```\n\n" + field, "## Manual check\n\nx\n"},
+		{"two of them before the fields", "F1.1.T1", head, one + "## Contract\n" + sign + "# Appendix\n" + sign + field, "## Notes\n\nx\n"},
+		{"and no fields", "F1.1.T1", head, one + "## Notes\n" + sign, two},
+		{"and no fields, in the last task", "F1.1.T2", head + one, two + "\n## Contract\n" + sign, ""},
+		{"and fields, in the last task", "F1.1.T2", head + one, two + "\n## Contract\n" + sign + field, "## Notes\n\nx\n"},
+		{"a label that is no field", "F1.1.T1", head, one + "- **Owner**: me\n\n## Contract\n" + sign, two},
+		{"a field in a backtick fence", "F1.1.T1", head, one + "```md\n" + field + "```\n## Contract\n" + sign, two},
+		{"a field in a tilde fence", "F1.1.T1", head, one + "~~~md\n" + field + "~~~\n## Contract\n" + sign, two},
+		{"a field in a comment", "F1.1.T1", head, one + "<!--\n" + field + "-->\n## Contract\n" + sign, two},
+		// atomize reports no header it cannot read there, nor ends the task.
+		{"a bad header in a comment", "F1.1.T1", head, one + "<!--\n## F1.2 to do\n-->\n" + sign, two},
+		{"a bad header in a tilde fence", "F1.1.T1", head, one + "~~~md\n## F1.2 to do\n~~~\n" + sign, two},
 
 		// Any other anchor ends at the next heading of its level or higher.
 		{"a slug", "the-contract", head, "### The contract\n" + sign, "### Notes\n\nx\n"},
