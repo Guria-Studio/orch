@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, LoaderCircle, Sparkles, X } from "lucide-react";
-import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import { ChatService, Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Workspace } from "../api";
 import { useT, type MessageKey } from "../i18n";
+import { optionsFor, stateOf, type Choice, type ListState, type Recipe } from "../recipes";
 import { errorToast, toasts } from "../toasts";
+import { RecipePicker } from "./RecipePicker";
 
 // What `orch init` writes, shown before it runs: it changes the person's
 // repository, so nothing is written without their yes.
@@ -27,6 +29,40 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
   const t = useT();
   const [phase, setPhase] = useState<Phase>("confirm");
   const [step, setStep] = useState(0);
+  const [recipe, setRecipe] = useState<Recipe>("simple");
+  const [choice, setChoice] = useState<Choice>({ exec: "", review: "", provider: "" });
+  const [list, setList] = useState<ListState>({ kind: "loading" });
+  const [agents, setAgents] = useState<string[] | null>(null);
+
+  // The CLIs' lists, asked of the folder's host: also how an orch too old for
+  // recipes is known.
+  const asked = useRef(0);
+  const readModels = useCallback(async () => {
+    const n = ++asked.current;
+    setList({ kind: "loading" });
+    let next: ListState;
+    try {
+      next = stateOf({ list: await Projects.RecipeModels(workspace.root) });
+    } catch (error) {
+      next = stateOf({ error });
+    }
+    if (n === asked.current) setList(next);
+  }, [workspace.root]);
+  useEffect(() => void readModels(), [readModels]);
+  useEffect(() => {
+    let gone = false;
+    void (async () => {
+      try {
+        const found = await ChatService.ConnectedAgents(workspace.root);
+        if (!gone) setAgents((found ?? []).map((a) => a.id));
+      } catch {
+        // Unknown: nothing is said of who reviews.
+      }
+    })();
+    return () => void (gone = true);
+  }, [workspace.root]);
+  const options = list.kind === "unsupported" ? null : optionsFor(recipe, choice);
+  const ready = recipe === "simple" || options !== null;
 
   // While orch runs, the files it is writing, one after another: orch init
   // is one call, so this is the list it works through, not a live report.
@@ -37,16 +73,19 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
   }, [phase]);
 
   useEffect(() => {
-    if (phase !== "done") return;
+    // Economic and Own leave something to do, so their words stay.
+    if (phase !== "done" || recipe !== "simple") return;
     const timer = setTimeout(onClose, 1200);
     return () => clearTimeout(timer);
-  }, [phase, onClose]);
+  }, [phase, onClose, recipe]);
 
   const run = async () => {
     setPhase("running");
     setStep(0);
     try {
-      await Projects.InitOrch(workspace.root);
+      // Simple writes what init writes, which every orch knows.
+      if (recipe === "simple" || !options) await Projects.InitOrch(workspace.root);
+      else await Projects.InitOrchWithRecipe(workspace.root, options);
       setPhase("done");
       onDone();
     } catch (err) {
@@ -63,7 +102,7 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
       onKeyDown={(e) => e.key === "Escape" && !busy && onClose()}
       role="presentation"
     >
-      <div role="dialog" aria-modal="true" aria-labelledby="init-title" className="w-[32rem] rounded-xl border border-line-strong bg-card p-5 shadow-2xl shadow-black/60">
+      <div role="dialog" aria-modal="true" aria-labelledby="init-title" className="max-h-[90vh] w-[32rem] overflow-y-auto rounded-xl border border-line-strong bg-card p-5 shadow-2xl shadow-black/60">
         <div className="mb-3 flex items-center gap-3">
           <div className="flex size-9 items-center justify-center rounded-lg bg-accent/15 text-accent-soft">
             {phase === "done" ? <Check className="size-5 text-emerald-400" /> : <Sparkles className="size-5" />}
@@ -86,6 +125,13 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
             {t("shell.init.intro")}
           </p>
         )}
+        {phase === "confirm" &&
+          (list.kind === "unsupported" ? (
+            <p className="mb-3 text-xs text-muted-fg">{list.error}</p>
+          ) : (
+            <RecipePicker recipe={recipe} onRecipe={setRecipe} choice={choice} onChoice={setChoice} list={list} agents={agents} onRetry={() => void readModels()} />
+          ))}
+        {phase === "done" && recipe !== "simple" && <p className="mb-3 text-sm text-amber-300">{t("shell.init.recipe.approve")}</p>}
         {phase === "running" && <p className="mb-3 text-sm text-fg/85">{t("shell.init.installing")}</p>}
 
         {phase !== "failed" && (
@@ -118,7 +164,7 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
               <button type="button" onClick={onClose} className="rounded-md px-4 py-2 text-sm text-muted-fg hover:text-fg">
                 {t("shell.init.not_now")}
               </button>
-              <button type="button" autoFocus onClick={() => void run()} className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90">
+              <button type="button" autoFocus disabled={!ready} onClick={() => void run()} className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-40">
                 {t(phase === "failed" ? "shell.init.try_again" : "shell.init.initialize")}
               </button>
             </>
