@@ -25,8 +25,10 @@ import (
 // (G8.2/F3.3), and this type contains no second copy of the access model to
 // drift from the first.
 //
-// The only route it serves itself is `/api/portfolio`: the one question that
-// cannot be answered by any single project.
+// The only data it serves itself is `/api/portfolio`: the one question that
+// cannot be answered by any single project. `/api/whoami` tells the page that
+// this is where it is, so that it asks for nothing of a project here; any other
+// data route is a 404, as on a project's own server.
 //
 // # Operator only, and what that does and does not mean
 //
@@ -163,6 +165,13 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 	}
 
 	p.mux.Handle("GET /api/portfolio", p.own(http.HandlerFunc(p.handlePortfolio)))
+	p.mux.Handle("GET /api/whoami", p.own(http.HandlerFunc(p.handleWhoami)))
+	// The same rule as a project's server (registerRoutes): a project's route
+	// asked for here is a 404 in JSON and never the page, which would read its
+	// own HTML as the answer.
+	for _, prefix := range notFoundPrefixes {
+		p.mux.Handle(prefix, p.own(http.HandlerFunc(handleAPINotFound)))
+	}
 	// One pattern for every project, and the id looked up: never the id in a
 	// pattern. It is a folder's name, and ServeMux reads "mi app" as a method
 	// and {x} as a wildcard; what it cannot parse panics, which took every
@@ -170,7 +179,16 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 	p.mux.HandleFunc("/p/{project_id}/", p.handleProject)
 	// Without this, /p/<id> (no trailing slash) falls through to the SPA at
 	// "/" and renders the portfolio page under a project URL.
-	p.mux.Handle("/p/{project_id}", p.own(http.HandlerFunc(p.handleProjectRoot)))
+	p.mux.Handle("/p/{project_id}", p.own(http.HandlerFunc(p.addSlash)))
+	// The project's own mux would redirect this one with the prefix already
+	// off: to /stakeholder/ of the root, which is no one's.
+	p.mux.Handle("/p/{project_id}"+strings.TrimSuffix(portalPrefix, "/"), p.own(http.HandlerFunc(p.addSlash)))
+	// Two pages the SPA draws before it asks what server it is on. A portfolio
+	// has no token to ask for and no project to set up. A 302: the browser would
+	// keep a 301 for a dashboard of one project on this port.
+	for _, page := range []string{"/login", "/welcome"} {
+		p.mux.Handle("GET "+page, p.own(http.RedirectHandler("/", http.StatusFound)))
+	}
 	p.mux.Handle("/", p.own(opts.Static))
 
 	// The same four timeouts Server sets, and they have to be the same four:
@@ -266,13 +284,18 @@ func belowProject(r *http.Request) (string, *http.Request) {
 	return id, r2
 }
 
-// handleProjectRoot redirects /p/<id> to /p/<id>/, spelled as it was asked.
-func (p *Portfolio) handleProjectRoot(w http.ResponseWriter, r *http.Request) {
-	if id := r.PathValue("project_id"); p.byID[id] == nil {
+// addSlash redirects an address of a project to the same one with a slash at
+// its end, spelled as it was asked and with its query: a link's ?token= is there.
+func (p *Portfolio) addSlash(w http.ResponseWriter, r *http.Request) {
+	if id, _ := belowProject(r); p.byID[id] == nil {
 		unknownProject(id)(w, r)
 		return
 	}
-	http.Redirect(w, r, r.URL.EscapedPath()+"/", http.StatusMovedPermanently) // #nosec G710 -- the mux matched /p/<id>: it stays on this server
+	to := r.URL.EscapedPath() + "/"
+	if r.URL.RawQuery != "" {
+		to += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, to, http.StatusMovedPermanently) // #nosec G710 -- the mux matched /p/<id>: it stays on this server
 }
 
 func unknownProject(id string) http.HandlerFunc {
@@ -283,6 +306,10 @@ func unknownProject(id string) http.HandlerFunc {
 		// routes exist to an unauthenticated caller, which does not apply here.
 		writePlain(w, http.StatusNotFound, fmt.Sprintf("no project %q in this portfolio", id))
 	}
+}
+
+func (p *Portfolio) handleWhoami(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, whoamiPayload{Profile: string(p.cfg.Profile), Portfolio: true})
 }
 
 func (p *Portfolio) handlePortfolio(w http.ResponseWriter, r *http.Request) {

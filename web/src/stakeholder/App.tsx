@@ -15,6 +15,7 @@ import {
   readAndRecordVisit,
   rememberLinkToken,
   renderMarkdown,
+  savedToken,
   statusLine,
   type Lang,
   type PhaseState,
@@ -490,16 +491,6 @@ function StatusIcon({ status, lang }: { status: DeliverableStatus; lang: Lang })
       return <CirclePause className={`${common} text-[var(--portal-hold)]`} aria-label={t.blocked} />
     default:
       return <Circle className={`${common} text-[var(--portal-muted)]`} aria-label={t.pending} />
-  }
-}
-
-// savedToken is the token this browser keeps for the portal, for media
-// URLs on a live dashboard; null when storage is unavailable.
-function savedToken(): string | null {
-  try {
-    return window.localStorage.getItem("orch_token")
-  } catch {
-    return null
   }
 }
 

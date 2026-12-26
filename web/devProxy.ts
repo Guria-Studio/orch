@@ -13,6 +13,11 @@ import type { ProxyOptions } from 'vite'
 // The dashboard `pnpm dev` proxies to.
 export const DASHBOARD = 'http://127.0.0.1:7420'
 
+// The server.proxy key (a RegExp to Vite: it starts with ^) of what the page asks
+// of a project when the dashboard is a portfolio: the same routes, under
+// /p/<id> (src/lib/base.ts).
+export const PROJECT_ROUTES = '^/p/[^/]+/(api|stakeholder)/'
+
 // A browser Origin: a scheme and a host, nothing after.
 const ORIGIN = /^https?:\/\/([^/?#@\s]+)$/i
 

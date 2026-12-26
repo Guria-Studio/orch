@@ -26,6 +26,7 @@ import {
   Wrench,
 } from "lucide-react"
 import type { MessageKey } from "@/i18n"
+import { PROJECT_BASE } from "@/lib/base"
 
 export interface NavTab {
   to: string
@@ -39,6 +40,8 @@ export interface NavTab {
   operatorOnly?: boolean
   // G8.5: hidden whenever the dashboard wasn't started with --portfolio.
   portfolioGated?: boolean
+  // Hidden in a project of a portfolio, whose server withholds what the page does.
+  notInPortfolio?: boolean
   // A page reached from elsewhere (Share: the sidebar's button), so it is not
   // one of its destination's view tabs. Still gated and addressable.
   offTabs?: boolean
@@ -79,7 +82,7 @@ export const DESTINATIONS: NavDestination[] = [
       { to: "/work/phases", label: "nav.phases", route: "api_milestones" },
       { to: "/work/pace", label: "nav.pace", route: "api_sprint" },
       // Last: the one tab that writes — claude plans, the operator applies (#548).
-      { to: "/work/plan", label: "nav.plan", route: "api_flow", operatorOnly: true },
+      { to: "/work/plan", label: "nav.plan", route: "api_flow", operatorOnly: true, notInPortfolio: true },
     ],
   },
   {
@@ -101,7 +104,7 @@ export const DESTINATIONS: NavDestination[] = [
       { to: "/delivery/summary", label: "nav.summary", route: "stakeholder_summary_json" },
       { to: "/delivery/ci", label: "nav.ci", route: "api_ci", operatorOnly: true },
       { to: "/delivery/tests", label: "nav.tests", route: "api_tests", operatorOnly: true },
-      { to: "/delivery/share", label: "nav.share", route: "api_tunnel_status", operatorOnly: true, offTabs: true },
+      { to: "/delivery/share", label: "nav.share", route: "api_tunnel_status", operatorOnly: true, offTabs: true, notInPortfolio: true },
     ],
   },
   // System is not a fifth place in the main navigation: the sidebar lists its
@@ -179,6 +182,7 @@ interface Access {
 }
 
 function maySee(tab: NavTab, { isStakeholder, allowedRoutes, portfolioAvailable }: Access & { portfolioAvailable: boolean }) {
+  if (tab.notInPortfolio && PROJECT_BASE) return false
   if (isStakeholder) return allowedRoutes ? allowedRoutes.includes(tab.route) : !tab.operatorOnly
   return !tab.portfolioGated || portfolioAvailable
 }

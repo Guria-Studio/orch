@@ -306,6 +306,60 @@ func TestProjectRootRedirectsToItsSlash(t *testing.T) {
 	}
 }
 
+// A link carries its token in the query: a redirect that drops it sends the
+// reader to a login. And the portal's address without its slash is redirected
+// here: the project's own mux did it with the prefix already off, to a
+// /stakeholder/ of the root that does not exist.
+func TestThePortfoliosRedirectsKeepThePrefixAndTheQuery(t *testing.T) {
+	var projects []PortfolioProject
+	for _, id := range []string{"demo", "R&D 100%"} {
+		projects = append(projects, PortfolioProject{ID: id, Server: portfolioServer(t, id, ProfileOperator, "", &fakeState{})})
+	}
+	p := newPortfolio(t, PortfolioOptions{Projects: projects})
+	for path, want := range map[string]string{
+		"/p/demo?token=abc":                         "/p/demo/?token=abc",
+		"/p/demo?token=a%2Fb%2Bc&x=//evil.example/": "/p/demo/?token=a%2Fb%2Bc&x=//evil.example/",
+		"/p/R%26D%20100%25?token=abc":               "/p/R%26D%20100%25/?token=abc",
+		"/p/demo/stakeholder":                       "/p/demo/stakeholder/",
+		"/p/demo/stakeholder?token=abc":             "/p/demo/stakeholder/?token=abc",
+		"/p/R&D%20100%25/stakeholder?token=abc":     "/p/R&D%20100%25/stakeholder/?token=abc",
+	} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusMovedPermanently || got != want {
+			t.Errorf("%s = %d to %q, want 301 to %q", path, rec.Code, got, want)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, localRequest("/p/ghost/stakeholder"))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"ghost"`) {
+		t.Errorf("/p/ghost/stakeholder = %d %q, want a 404 that names the project", rec.Code, rec.Body)
+	}
+}
+
+// The page draws these two outside its layout, before it asks what server it
+// is on: a form for a token the portfolio does not have, and "This dashboard
+// already has a project". A project's own login is still the page.
+func TestThePortfolioHasNoLoginAndNoWelcome(t *testing.T) {
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})}},
+	})
+	for _, path := range []string{"/login", "/login?token=abc", "/welcome"} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		// Not a 301: the browser would keep it for a dashboard of one project.
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusFound || got != "/" {
+			t.Errorf("%s = %d to %q, want 302 to /", path, rec.Code, got)
+		}
+	}
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, localRequest("/p/demo/login"))
+	if rec.Code != http.StatusOK {
+		t.Errorf("/p/demo/login = %d, want the project's page", rec.Code)
+	}
+}
+
 // folderNames are project ids as a folder's name makes them (config.
 // DefaultProjectID): a pattern of http.ServeMux, or a path, gives a meaning of
 // its own to something in each but the first.
@@ -430,7 +484,7 @@ func TestAnEscapedPrefixIsStillThePrefix(t *testing.T) {
 	// CONNECT is the odd one: ServeMux does not clean its path.
 	for _, first := range []string{"p", "%70", "%50", "P"} {
 		for _, id := range []string{"demo", "%64emo", "ghost", "", ".", "%2F", "demo%2F"} {
-			for _, rest := range []string{"", "/", "//", "/%2F", "/..", "/%2E%2E/", "/?a=/b"} {
+			for _, rest := range []string{"", "/", "//", "/%2F", "/..", "/%2E%2E/", "/?a=/b", "?a=//b/", "/stakeholder"} {
 				for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodConnect} {
 					req := localRequest("/")
 					req.Method = method
@@ -932,5 +986,50 @@ func TestProjectNameFallsBackToTheID(t *testing.T) {
 
 	if got := getPortfolio(t, p).Projects[0].ProjectName; got != "nameless" {
 		t.Errorf("project_name = %q, want the id as the fallback", got)
+	}
+}
+
+// The page at the portfolio's root asks what it is on before anything else, as
+// it does on a project's: the answer is what keeps it from asking for a project
+// that is not there. A project's own answer does not change under the prefix.
+func TestThePortfolioSaysWhatItIs(t *testing.T) {
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})}},
+	})
+	for path, want := range map[string]string{
+		"/api/whoami":        `{"profile":"operator","portfolio":true}`,
+		"/p/demo/api/whoami": `{"profile":"operator"}`,
+	} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+			t.Errorf("%s = %d %s, want 200 %s", path, rec.Code, got, want)
+		}
+	}
+
+	req := localRequest("/api/whoami")
+	req.Host = "evil.example"
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("a foreign Host got %d from /api/whoami, want 403", rec.Code)
+	}
+}
+
+// /p/<id> is a portfolio's prefix, and the page reads it off its own address.
+// A dashboard of one project has none: a tab left there by a portfolio on the
+// same port goes to the project, as the page's own router used to send it. Not
+// a 301, which the browser would keep for the next portfolio.
+func TestAPortfoliosAddressOnASingleProjectOpensTheProject(t *testing.T) {
+	s := portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})
+	for path, want := range map[string]string{
+		"/p/demo/":                    "/",
+		"/p/mi%20app/cost/budget":     "/",
+		"/p/demo/?token=abc&status=x": "/?token=abc&status=x",
+	} {
+		resp := get(t, s, path)
+		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != want {
+			t.Errorf("%s = %d to %q, want 302 to %q", path, resp.StatusCode, resp.Header.Get("Location"), want)
+		}
 	}
 }

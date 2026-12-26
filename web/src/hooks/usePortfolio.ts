@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import type { AxiosError } from "axios"
-import { getPortfolio, PortfolioShapeError } from "@/lib/api"
+import { getPortfolio, NotJSONError, PortfolioShapeError } from "@/lib/api"
 import type { Portfolio } from "@/lib/types"
 
 /**
@@ -42,7 +42,7 @@ export function usePortfolio(opts: { enabled?: boolean } = {}) {
  * class's own doc comment).
  */
 export function isPortfolioDisabled(error: unknown): boolean {
-  if (error instanceof PortfolioShapeError) return true
+  if (error instanceof PortfolioShapeError || error instanceof NotJSONError) return true
   return (error as AxiosError | undefined)?.response?.status === 404
 }
 

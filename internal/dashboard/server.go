@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -508,6 +509,14 @@ func (s *Server) registerRoutes() {
 		}
 		s.mux.HandleFunc(prefix, handleAPINotFound)
 	}
+	// /p/<id> is a portfolio's prefix, and the SPA takes it from the address
+	// (web/src/lib/base.ts). There is none on this server, so a tab or a
+	// bookmark a portfolio left on this port opens the project instead of
+	// asking for /p/<id>/api/…. A 302: the browser would keep a 301 for the
+	// next portfolio.
+	s.mux.HandleFunc("GET /p/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, (&url.URL{Path: "/", RawQuery: r.URL.RawQuery}).String(), http.StatusFound)
+	})
 	// Last, and ungated. `http.ServeMux` resolves by pattern specificity, not
 	// registration order, so "/api/whoami" wins over "/" wherever this line
 	// sits — but keeping it last is how a reader sees that everything above
