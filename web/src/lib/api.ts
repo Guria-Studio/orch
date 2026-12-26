@@ -1,6 +1,7 @@
 import axios from "axios"
 import { t } from "@/i18n"
-import { PROJECT_BASE } from "@/lib/base"
+import { PROJECT_BASE, TOKEN_KEY } from "@/lib/base"
+import { isWithheld } from "@/lib/errors"
 import type {
   Portfolio,
   ProjectConfig,
@@ -8,8 +9,6 @@ import type {
   TunnelProviderId,
   TunnelStatus,
 } from "@/lib/types"
-
-const TOKEN_KEY = "orch_token"
 
 // API base URL resolution:
 // 1. If VITE_API_BASE_URL is set in .env.local (dev split-origin): use it
@@ -96,9 +95,10 @@ export async function getProjectConfig(): Promise<ProjectConfig> {
  * the request did not come from this machine (#617). One mapping here means
  * every write button that surfaces `detail` as its error gets the same
  * actionable message instead of the bare gate string, without each call
- * site repeating it.
+ * site repeating it. So does a write that a portfolio withholds.
  */
 function friendlyDetail(detail: string | undefined): string | undefined {
+  if (isWithheld(detail)) return t("errors.not_in_portfolio")
   if (detail !== "loopback only") return detail
   return "This only works from this machine: open the dashboard at http://127.0.0.1:<port> " +
     "(e.g. via `ssh -L`), or run the matching `orch` command in a terminal there."

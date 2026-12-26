@@ -19,3 +19,16 @@ export function projectBase(pathname: string): string {
 
 /** This page's prefix. Read once: going to another project loads the page again. */
 export const PROJECT_BASE = typeof window === "undefined" ? "" : projectBase(window.location.pathname)
+
+/**
+ * The key this browser keeps the token under, for a dashboard served at base.
+ * Every project of a portfolio is on one origin and has a token of its own:
+ * with one key for all, opening a second project sent it the first one's, and
+ * its 401 took that one away. With no base it is the key it always was.
+ */
+export function tokenKey(base: string): string {
+  return `orch_token${base}`
+}
+
+/** This page's token. */
+export const TOKEN_KEY = tokenKey(PROJECT_BASE)

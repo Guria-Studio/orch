@@ -196,9 +196,15 @@ the two `/api/` addresses above; any other page address goes back to the list.
 Everything a project's page asks for or links to stays under its
 `/p/<project_id>/`, a reload included, and its **Portfolio** link (in the
 sidebar, under **More** on a phone, and on its login page) goes back to the
-list. A token is kept per browser and address, not per project: two projects
-of one portfolio that need different tokens ask again when you go from one to
-the other.
+list. The browser keeps one token for each project, so opening a second project
+that needs one does not close the first.
+
+Some of what `orch dashboard` does in a project is left out of a portfolio:
+planning and running, sharing through a tunnel, curating the knowledge, sending
+a finding, and every change to a task or a provider. There is no **Plan** tab
+and no **Share** button; the other buttons are off, or answer that it is not
+available in a portfolio. Open that project on its own with `orch dashboard`
+for those.
 
 **Quote the glob.** The shell expands `~/projects/*` before orch sees it;
 quoting is what hands the pattern to orch. Write `$HOME`, in double quotes: a

@@ -523,6 +523,7 @@ export const en = {
   "errors.forbidden": "This page is not available with your access. The summary is.",
   "errors.server": "The dashboard ran into an error reading the project. Try again in a moment.",
   "errors.unreachable": "Couldn't reach the dashboard. Check that orch dashboard is still running.",
+  "errors.not_in_portfolio": "This is not available in a portfolio. Open this project on its own with orch dashboard.",
   "errors.not_json": "The dashboard answered with something that is not data. Reload the page; if it goes on, restart orch dashboard.",
 
   "kanban.title": "Kanban",

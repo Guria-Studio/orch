@@ -527,6 +527,7 @@ export const pt = {
   "errors.forbidden": "Esta página não está disponível com o seu acesso. O resumo está.",
   "errors.server": "O dashboard teve um erro ao ler o projeto. Tente novamente em instantes.",
   "errors.unreachable": "Não foi possível conectar ao dashboard. Verifique se o orch dashboard ainda está rodando.",
+  "errors.not_in_portfolio": "Isto não está disponível em um portfólio. Abra este projeto separado com orch dashboard.",
   "errors.not_json": "O dashboard respondeu com algo que não são dados. Recarregue a página; se continuar assim, reinicie o orch dashboard.",
 
   "kanban.title": "Kanban",

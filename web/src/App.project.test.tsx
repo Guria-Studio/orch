@@ -16,8 +16,11 @@ const BASE = "/p/mi%20app"
 // stand-in, and it never answers what the test does not look at.
 const ANSWERS: Record<string, unknown> = {
   "/api/whoami": { profile: "operator" },
-  "/api/tasks": { tasks: [], counts: {}, total: 0 },
+  "/api/tasks": { tasks: [], summary: { total: 0, done: 0 }, count: 0, total: 0 },
 }
+
+// What a portfolio withholds, as its server says it.
+const WITHHELD = ["/api/flow"]
 
 let asked: string[] = []
 
@@ -27,6 +30,8 @@ beforeEach(() => {
     const path = new URL(apiClient.getUri(config)).pathname
     asked.push(path)
     const answer = ANSWERS[path.replace(BASE, "")]
+    if (WITHHELD.includes(path.replace(BASE, "")))
+      return Promise.reject(Object.assign(new Error("Request failed with status code 404"), { config, response: { status: 404, data: { detail: "not found" } } }))
     if (path.startsWith(`${BASE}/`) && answer) return Promise.resolve({ data: answer, status: 200, statusText: "OK", headers: {}, config })
     return new Promise(() => {})
   }
@@ -61,9 +66,49 @@ describe("a project's dashboard under a portfolio", () => {
     render(<App />)
     fireEvent.click(within(await screen.findByRole("navigation", { name: "Main" })).getByRole("link", { name: "Usage" }))
     await waitFor(() => expect(window.location.pathname).toBe(`${BASE}/cost/usage`))
-    // An old address, and one that is no page, stay in the project as well.
     fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Now" }))
     await waitFor(() => expect(window.location.pathname).toBe(BASE))
+  })
+
+  it.each([
+    ["an old address", "/kanban?status=todo", "/work/kanban?status=todo"],
+    ["one that is no page", "/now/budget", ""],
+  ])("keeps %s in the project", async (_, from, to) => {
+    window.history.replaceState(null, "", BASE + from)
+    render(<App />)
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe(BASE + to))
+    expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument()
+  })
+
+  // Planning and sharing are not for a project of a portfolio.
+  it("offers no Plan and no Share", async () => {
+    render(<App />)
+    const views = await screen.findByRole("navigation", { name: "Sections" })
+    expect(within(views).getByRole("link", { name: "Pace" })).toBeInTheDocument()
+    expect(within(views).queryByRole("link", { name: "Plan" })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "More" }))
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument()
+  })
+
+  // An empty list and the first-run checklist still link to it.
+  it("says at the Plan page why it is empty", async () => {
+    window.history.replaceState(null, "", `${BASE}/work/plan`)
+    render(<App />)
+    expect(await screen.findByText(/not available in a portfolio.*orch dashboard/)).toBeInTheDocument()
+    expect(screen.queryByText(/status code 404/)).not.toBeInTheDocument()
+  })
+
+  // The page that says "Portfolio mode is off", on a dashboard started with it.
+  it.each(["/now/portfolio", "/portfolio"])("leaves %s for the list of projects", async (path) => {
+    window.history.replaceState(null, "", BASE + path)
+    const replace = vi.fn()
+    // The browser's own location, less the page load that jsdom does not do.
+    const real = window.location
+    vi.stubGlobal("location", new Proxy({}, { get: (_, key) => (key === "replace" ? replace : Reflect.get(real, key)) }))
+    render(<App />)
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/"))
+    expect(asked).not.toContain(`${BASE}/api/portfolio`)
   })
 
   it("has the way back to the list of projects, on a phone too", async () => {

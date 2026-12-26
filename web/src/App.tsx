@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react"
+import { Fragment, useEffect, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools"
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router"
@@ -83,6 +83,12 @@ function Redirect({ to }: { to: string }) {
   return <Navigate to={`${path}${qs ? `?${qs}` : ""}${hash}`} replace />
 }
 
+/** From a project of a portfolio to the list: outside the router's basename, so another page load. */
+function ToPortfolio() {
+  useEffect(() => window.location.replace("/"), [])
+  return null
+}
+
 function Shell() {
   return (
     <ProtectedRoute>
@@ -98,6 +104,8 @@ export function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/welcome" element={<WelcomePage />} />
+      {/* First, so it wins over the tab's page, which asks this server for a list it does not have. */}
+      {PROJECT_BASE ? <Route path="/now/portfolio" element={<ToPortfolio />} /> : null}
       <Route element={<Shell />}>
         {Object.entries(PAGES).map(([path, element]) => (
           <Route key={path} path={path} element={element} />

@@ -3,7 +3,8 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createServer } from 'vite'
 import { describe, expect, it } from 'vitest'
-import { DASHBOARD, PROJECT_ROUTES, dashboardProxy, proxiedOrigin } from './devProxy'
+import { DASHBOARD, dashboardProxy, proxiedOrigin } from './devProxy'
+import config from './vite.config'
 
 // The dev server proxies /api to the dashboard with changeOrigin, so the
 // dashboard sees Host 127.0.0.1:7420; the page's own Origin
@@ -40,10 +41,17 @@ describe('proxiedOrigin', () => {
   })
 })
 
-// Under a portfolio the page asks /p/<id>/api/…, the id as the browser spells
-// it; the project's own pages stay the dev server's.
-describe('PROJECT_ROUTES', () => {
+// What `pnpm dev` hands to the dashboard, by vite.config.ts itself and Vite's
+// rule: a key that starts with ^ is a RegExp, any other a prefix. Under a
+// portfolio the page asks /p/<id>/api/…, the id as the browser spells it; the
+// project's own pages stay the dev server's.
+describe('server.proxy', () => {
+  const keys = Object.keys(config({ command: 'serve', mode: 'development' }).server?.proxy ?? {})
+
   it.each([
+    ['/api/tasks', true],
+    ['/stakeholder/data.json', true],
+    ['/work/list', false],
     ['/p/demo/api/tasks', true],
     ['/p/mi%20app/api/events/stream?task_id=T1', true],
     ['/p/R&D/stakeholder/data.json', true],
@@ -52,7 +60,7 @@ describe('PROJECT_ROUTES', () => {
     ['/p/demo/work/tasks/api/', false],
     ['/src/p/demo/api/x.ts', false],
   ])('%s goes to the dashboard: %s', (url, proxied) => {
-    expect(new RegExp(PROJECT_ROUTES).test(url)).toBe(proxied)
+    expect(keys.some((key) => (key.startsWith('^') ? new RegExp(key).test(url) : url.startsWith(key)))).toBe(proxied)
   })
 })
 
