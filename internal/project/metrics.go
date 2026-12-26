@@ -236,15 +236,9 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime, src Met
 
 	// The tasks each row's route handed over, once each.
 	handed := map[*MetricsRow]map[string]bool{}
-	for _, e := range src.Events {
-		from, cause := text(e.Extra["from_route"]), text(e.Extra["cause"])
-		// The events the hand-over list shows: one with no cause was
-		// written before F29.
-		if e.EventType != "escalate" || from == "" || cause == "" {
-			continue
-		}
-		key, rows := from, []*MetricsRow{total}
-		if route, ok := src.Routes[from]; ok {
+	for _, h := range Handovers(src.Events) {
+		key, rows := h.From, []*MetricsRow{total}
+		if route, ok := src.Routes[h.From]; ok {
 			key = string(route.Backend) + "/" + route.CLIModel
 			rows = append(rows, group(tiers, string(route.Tier)))
 		}
@@ -252,7 +246,7 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime, src Met
 			if handed[r] == nil {
 				handed[r] = map[string]bool{}
 			}
-			handed[r][e.TaskID] = true
+			handed[r][h.Task] = true
 		}
 	}
 	for r, ids := range handed {

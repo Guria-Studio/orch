@@ -50,6 +50,7 @@ func (s *Server) routes() []route {
 	out = append(out, s.findingsRoutes()...)
 	out = append(out, s.flowRoutes()...)
 	out = append(out, s.packageRoutes()...)
+	out = append(out, s.openModelRoutes()...)
 	return append(out, s.streamRoutes()...)
 }
 

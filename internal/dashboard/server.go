@@ -49,6 +49,8 @@ type Server struct {
 	ready     chan struct{}
 	mu        sync.Mutex
 	boundAddr string
+	// now is the clock of the reads that say how long ago something was.
+	now func() time.Time
 	// static is the SPA handler, mounted at "/" and deliberately NOT gated.
 	static http.Handler
 	// portal and snapshot are Options.Portal and Options.Snapshot.
@@ -269,6 +271,7 @@ func New(cfg Config, opts Options) (*Server, error) {
 		},
 		fallbackTokenHash: HashToken(cfg.Token),
 		ready:             make(chan struct{}),
+		now:               time.Now,
 	}
 	s.tunnel.enabled.Store(opts.Tunnel.Enabled)
 	s.registerRoutes()
