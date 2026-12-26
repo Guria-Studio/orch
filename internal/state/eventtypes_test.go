@@ -93,7 +93,9 @@ func TestEventTypesMatchPython(t *testing.T) {
 // the `expo-mobile` template: a deliberate Go-only addition, named, with the
 // reason next to it.
 var goOnlyEventTypes = map[string]bool{
-	"sprint_done": true,
+	// A push that replaced commits on origin kept them on a salvage branch.
+	"branch_salvaged": true,
+	"sprint_done":     true,
 	// An attempt that ran another model, effort or tier than its route (#580).
 	"model_mismatch": true,
 	// A PR that conflicted with its base brought up to date (#438).
