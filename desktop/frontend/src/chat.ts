@@ -152,7 +152,7 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
       return { ...c, items };
     }
     case "permission_done": {
-      const i = items.findIndex((it) => it.kind === "permission" && it.id === ev.permission?.id);
+      const i = items.findIndex((it) => it.kind === "permission" && !it.done && it.id === ev.permission?.id); // ids repeat with each agent process
       if (i >= 0) items[i] = { ...(items[i] as Extract<Item, { kind: "permission" }>), done: true, choice: ev.choice };
       return { ...c, items };
     }
@@ -238,7 +238,7 @@ export function canSend(c: Pick<Conversation, "root">, s: ServersState): CanAct 
   return canAct(c.root, s);
 }
 
-function reduce(state: State, a: Action): State {
+export function reduce(state: State, a: Action): State {
   switch (a.type) {
     case "add":
       return { ...state, [a.conversation.id]: a.conversation };
@@ -273,7 +273,17 @@ function reduce(state: State, a: Action): State {
       if (had && (!had.dormant || had.busy)) return state;
       const c = had ?? a.added;
       if (!c) return state;
-      const items: Item[] = a.note ? [...c.items, { kind: "note", text: a.note }] : c.items;
+      // The note only where something may be missing: a turn running, one that
+      // ended meanwhile, or a message whose turn nobody saw end.
+      let unended = false; // the last question's turn
+      for (let i = c.items.length - 1; i >= 0; i--) {
+        const it = c.items[i];
+        if (it.kind !== "user") continue;
+        unended = !it.end;
+        break;
+      }
+      const cut = a.patch.busy || c.turnOver || unended;
+      const items: Item[] = a.note && cut ? [...c.items, { kind: "note", text: a.note }] : c.items;
       // A turn that ended while Live was on its way is over, whatever it says.
       return { ...state, [a.id]: { ...c, ...a.patch, busy: !!a.patch.busy && !c.turnOver, items } };
     }

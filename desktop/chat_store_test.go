@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -383,5 +385,120 @@ func TestResumeDropsTheDeadAgentsLastEvents(t *testing.T) {
 	_ = c.ServiceShutdown() // waits for the dead agent's events
 	if n := ended.Load(); n != 0 {
 		t.Errorf("%d ended events reached the resumed conversation", n)
+	}
+}
+
+// Deleting a conversation while its agent starts leaves nothing running: the
+// agent is closed once it started.
+func TestCloseWhileResumeStarts(t *testing.T) {
+	fakeOnPath(t)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	dir := t.TempDir()
+	const id = "00000000000000aa"
+	writeSaved(t, dir, id, root, "s1")
+	gate := filepath.Join(t.TempDir(), "gate")
+	for _, end := range []string{".here", ".go"} {
+		if err := syscall.Mkfifo(gate+end, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DESKTOP_FAKE_GATE", gate)
+	c, _ := storeService(t, dir, root)
+	resumed, closed := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := c.Resume(id)
+		resumed <- err
+	}()
+	if _, err := os.ReadFile(gate + ".here"); err != nil { // #nosec G304 -- the test's FIFO
+		t.Fatal(err)
+	}
+	go func() { closed <- c.Close(id) }()
+	// The person's delete has reached the disk; only then does the agent
+	// finish starting.
+	for deadline := time.After(10 * time.Second); ; {
+		if _, err := os.Stat(filepath.Join(dir, id+".json")); errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("the saved conversation was not removed")
+		default:
+			runtime.Gosched()
+		}
+	}
+	if err := os.WriteFile(gate+".go", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, ch := range map[string]chan error{"Resume": resumed, "Close": closed} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s did not return", name)
+		}
+	}
+	if live, err := c.Live(); err != nil || len(live) != 0 {
+		t.Errorf("Live after deleting = %+v, %v", live, err)
+	}
+	if saved, err := c.Saved(); err != nil || len(saved) != 0 {
+		t.Errorf("Saved after deleting = %+v, %v", saved, err)
+	}
+	if err := c.Send(id, "hi"); err == nil || !strings.Contains(err.Error(), "no conversation") {
+		t.Errorf("Send after deleting: %v", err)
+	}
+}
+
+// The save after an agent ended on its own keeps its session, which the next
+// Resume loads; when the agent refuses it, the save after that keeps the new
+// session.
+func TestSaveAfterTheAgentExitedKeepsItsSession(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		refuse  bool
+		session string
+	}{
+		{"loaded again", false, "s1"},
+		{"refused, a new one", true, "s2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeOnPath(t)
+			t.Setenv("DESKTOP_FAKE_LOAD", "1")
+			root := filepath.Join(t.TempDir(), "p")
+			copyProject(t, root)
+			dir := t.TempDir()
+			c, ev := storeService(t, dir, root)
+			o, err := c.Open(root, "fake")
+			if err != nil {
+				t.Fatal(err)
+			}
+			save := func(want string) {
+				t.Helper()
+				if err := c.Save(o.ID, "t", json.RawMessage("[]")); err != nil {
+					t.Fatal(err)
+				}
+				sv, err := readSaved(filepath.Join(dir, o.ID+".json"))
+				if err != nil || sv.SessionID != want {
+					t.Errorf("saved session = %q, %v, want %q", sv.SessionID, err, want)
+				}
+			}
+			save("s1")
+			if err := c.Send(o.ID, "die"); err != nil {
+				t.Fatal(err)
+			}
+			ev.next(t, "ended")
+			save("s1")
+			if tc.refuse {
+				t.Setenv("DESKTOP_FAKE_REFUSE_LOAD", "1")
+				t.Setenv("DESKTOP_FAKE_NEW_SESSION", "s2")
+			}
+			r, err := c.Resume(o.ID)
+			if err != nil || r.Resumed == tc.refuse {
+				t.Fatalf("Resume = %+v, %v", r, err)
+			}
+			save(tc.session)
+		})
 	}
 }

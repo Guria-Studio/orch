@@ -50,10 +50,12 @@ vi.mock("@wailsio/runtime", async (importOriginal) => ({
 
 import App from "./App";
 
-const saved: SavedConversation = { id: ID, folder: "/w/a", agent: "claude", agentName: "Claude 1", sessionId: "s1", title: "Earlier", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T10:00:00Z", items: [{ kind: "user", text: "earlier question", at: 1 }] as unknown as SavedConversation["items"] };
+const saved: SavedConversation = { id: ID, folder: "/w/a", agent: "claude", agentName: "Claude 1", sessionId: "s1", title: "Earlier", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T10:00:00Z", items: [{ kind: "user", text: "earlier question", at: 1, end: { at: 2, reason: "end_turn" } }] as unknown as SavedConversation["items"] };
 const live = (running: boolean, id = ID) =>
   ({ folder: "/w/a", agentId: "claude", running, chat: { id, agent: "Claude", version: "1", options: [], capabilities: {}, commands: [], resumed: true } }) as unknown as LiveChat;
-const NOTE = /^The window was reloaded during this turn\./;
+const NOTE = /^The window was reloaded during this turn/;
+// The same conversation, saved with its turn still open.
+const unanswered = { ...saved, items: [{ kind: "user", text: "earlier question", at: 1 }] as unknown as SavedConversation["items"] };
 
 beforeEach(() => {
   localStorage.clear();
@@ -123,6 +125,24 @@ describe("after the page was reloaded", () => {
     expect(await screen.findByText(NOTE)).toBeTruthy();
     expect(working()).toBeTruthy();
     expect(screen.getByText("earlier question")).toBeTruthy();
+  });
+
+  it("says so when the turn ended while no page was listening", async () => {
+    h.answers["ChatService.Saved"] = () => [unanswered];
+    h.answers["ChatService.Live"] = () => [live(false)];
+    await start();
+    await show("Earlier");
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+    expect(working()).toBeNull();
+  });
+
+  it("asks for the conversation's state, so the context ring shows", async () => {
+    h.answers["ChatService.Live"] = () => [live(false)];
+    h.answers["ChatService.State"] = () => ({ options: [], usage: { used: 700, size: 200000 } });
+    await start();
+    await show("Earlier");
+    expect(await screen.findByRole("img", { name: /^Context: 700 of 200,000 tokens/ })).toBeTruthy();
+    expect(argsOf("ChatService.State")).toEqual([[ID]]);
   });
 
   it("shows a conversation that was never saved under its folder, and sends to it", async () => {

@@ -147,7 +147,12 @@ func (c *ChatService) Save(id, title string, items json.RawMessage) error {
 		// The session may be a new one since the last save (a resume that
 		// fell back to session/new).
 		name, ver := live.Agent()
-		sv.Folder, sv.Agent, sv.SessionID = live.dir, live.agent, live.ID()
+		sv.Folder, sv.Agent = live.dir, live.agent
+		// Empty once the agent ended on its own: the session saved before is
+		// still the one the next Resume loads.
+		if session := live.ID(); session != "" {
+			sv.SessionID = session
+		}
 		sv.AgentName = strings.TrimSpace(name + " " + ver)
 	case !known:
 		return fmt.Errorf("no conversation %q; open one first", id)
