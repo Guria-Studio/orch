@@ -628,6 +628,12 @@ export interface PersonalOCRTool {
     "problem": string;
 
     /**
+     * KeyCommand and TestCommand reach orch's own OCR settings.
+     */
+    "keyCommand": string;
+    "testCommand": string;
+
+    /**
      * Brew: Homebrew is here to install it with.
      */
     "brew": boolean;
