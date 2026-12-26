@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // deaf is a perl program that writes its pid to the file named by its first
@@ -362,4 +363,36 @@ func TestTheLockOfACutAgentGoesBeforeItsOpenOperationIsUndone(t *testing.T) {
 	silence(f)
 	f.drain(t)
 	f.wantHandover(t, causeStalled)
+}
+
+// A rebase stopped on a commit the branch already has is clean and on a
+// detached HEAD: the cut takes the open operation's path, so the work is set
+// aside whole, and the hand-over stays the cut's.
+func TestACutInTheMiddleOfARebaseSetsTheWorkAsideAndHandsOver(t *testing.T) {
+	f := leavesWork(t, `g(){ git -c user.name=a -c user.email=a@b "$@"; }; echo 1 > one; g add -A; g commit -qm one; echo 2 > two; g add -A; g commit -qm two
+GIT_SEQUENCE_EDITOR="perl -pi -e 's/^pick/edit/ if \$. == 1'" g rebase -q -i HEAD~2; `+sleeper)
+	needPerl(t)
+	cutting(f)
+	e := f.start(t)
+	wt, root := e.Dispatch.Cwd, f.s.Opts.Cwd
+	silence(f)
+	f.drain(t)
+
+	f.wantHandover(t, causeStalled)
+	if got := f.handedOver()[0]["reason"]; got != "cut by orch: silent for 11m0s" {
+		t.Errorf("reason = %v", got)
+	}
+	if left := f.s.retryWorktree["C-1"]; left != "" || !f.s.setAside["C-1"] {
+		t.Errorf("next agent's worktree = %q, set aside %v: want it to start from the base", left, f.s.setAside["C-1"])
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+	kept := gitText(t, root, "for-each-ref", "--format=%(refname)", "refs/heads/orch/")
+	for _, ref := range strings.Fields(kept) {
+		if strings.Contains(ref, worktree.SalvageMarker) && strings.Contains(gitText(t, root, "ls-tree", "-r", "--name-only", ref), "two") {
+			return
+		}
+	}
+	t.Errorf("no salvage branch holds the second commit's file: %q", kept)
 }
