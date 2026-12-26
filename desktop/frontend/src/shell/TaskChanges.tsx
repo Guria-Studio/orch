@@ -67,6 +67,7 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
   // Go side lifts that if a busy project hits it.
   const events = useEvents(project, task.id, task.status === "in-progress", task.last_updated, 1000);
   const verify = useMemo(() => verdicts(events), [events]);
+  const check = needsPerson(verify, task.status);
   const placed = useMemo(() => placeFindings(verify, (diff?.files ?? []).map((f) => f.path)), [verify, diff]);
 
   const body = (() => {
@@ -146,8 +147,8 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
           <RefreshCw className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       </div>
-      <Review project={project} task={task} canAccept={!!diff && !task.merged_locally} onChanged={onChanged} />
-      <Verify verify={verify} loose={placed.loose} check={needsPerson(verify, task.status)} />
+      <Review project={project} task={task} canAccept={!!diff && !task.merged_locally} check={check} onChanged={onChanged} />
+      <Verify verify={verify} loose={placed.loose} check={check} />
       {body}
     </div>
   );
@@ -229,9 +230,11 @@ type Action = "accept" | "send_back" | "block";
 
 // Accept, Send back, Block: the dashboard's operator writes, which refuse a
 // window that is not the local operator. Each opens its confirmation first;
+// on a task stopped over its tests (check), Accept approves the change and
+// merges nothing, and both its words say so;
 // Send back and Block take the note the agent or the next person reads. How
 // it went is a toast.
-function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks; task: Task; canAccept: boolean; onChanged: () => void }) {
+function Review({ project, task, canAccept, check, onChanged }: { project: ProjectTasks; task: Task; canAccept: boolean; check: string[]; onChanged: () => void }) {
   const t = useT();
   const [pending, setPending] = useState<Action | null>(null);
   const [note, setNote] = useState("");
@@ -249,7 +252,10 @@ function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks
     setBusy(true);
     try {
       const reply =
-        pending === "accept"
+        pending === "accept" && check.length > 0
+          ? // Our words, not the server's: they are in the person's language.
+            (await postJSON(`${url}/accept`, {}), t("shell.changes.accept_checks_done"))
+          : pending === "accept"
           ? replyMessage(await postJSON(`${url}/accept`, {}), t("shell.changes.accepted"))
           : pending === "send_back"
             ? replyMessage(await postJSON(`${url}/note`, { note: note.trim(), retry: true }), t("shell.changes.sent_back"))
@@ -285,7 +291,11 @@ function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks
       {task.merged_locally && <p className="text-muted-fg">{t("shell.changes.landed")}</p>}
       {pending && (
         <div role="dialog" aria-label={t(`shell.changes.${pending}`)} className="flex flex-col gap-2 rounded-md border border-line-strong bg-bg p-2.5">
-          <p className="text-fg/90">{t(`shell.changes.${pending}_confirm`)}</p>
+          {pending === "accept" && check.length > 0 ? (
+            <p className="max-h-32 overflow-y-auto break-all text-fg/90 select-text">{t("shell.changes.accept_checks_confirm", { files: check.join(", ") })}</p>
+          ) : (
+            <p className="text-fg/90">{t(`shell.changes.${pending}_confirm`)}</p>
+          )}
           {needsNote && (
             <textarea
               autoFocus

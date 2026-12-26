@@ -26,12 +26,16 @@ function serve(routes: Record<string, unknown>) {
 
 const verify = (extra: object) => ({ events: [{ ts: "2026-12-02T10:00:00Z", event_type: "verify_failed", task_id: "T1", raw: { extra: { attempt: 1, ...extra } } }] });
 const changes = (extra: object, over: Partial<Task> = {}) => {
-  serve({ "/diff": { task_id: "T1", base: "main", branch: "orch/T1", files: [] }, "/api/events": verify(extra) });
+  serve({ "/diff": { task_id: "T1", base: "main", branch: "orch/T1", files: [] }, "/api/events": verify(extra), "/accept": { message: "T1 accepted: merged" } });
   return render(<TaskChanges project={project} task={{ ...task, ...over }} onChanged={() => {}} />);
 };
 
+const said = vi.hoisted(() => vi.fn());
+vi.mock("../toasts", () => ({ toast: said, toastError: said }));
+
 afterEach(() => {
   cleanup();
+  said.mockClear();
   vi.unstubAllGlobals();
   setLanguage("en");
 });
@@ -57,6 +61,41 @@ describe("the Changes panel", () => {
     const view = changes({ needs_person: ["a.spec.ts"], findings: [{ title: "nil map" }] }, { status: "todo" });
     await screen.findByText("nil map");
     expect(view.container.textContent).not.toContain("a.spec.ts");
+  });
+});
+
+// Accept on a task stopped over its tests merges nothing (F30.2.T6): it
+// approves the change and the work is checked again.
+describe("accepting a task that needs a person", () => {
+  async function accept(extra: object, ready: string) {
+    changes({ findings: [{ title: "nil map" }], ...extra });
+    await screen.findByText("nil map");
+    const button = screen.getByRole("button", { name: ready });
+    await vi.waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(button);
+    return screen.getByRole("dialog");
+  }
+  const confirm = () => fireEvent.click(screen.getByRole("button", { name: /^(Confirm|Confirmar)$/ }));
+
+  it.each([
+    ["en", "Accept", "You confirm the test change is right: a.spec.ts, b.spec.ts. orch checks the work again on its next run; this step merges nothing.", "Test change approved. orch will check the work again; nothing was merged."],
+    ["es", "Aceptar", "Confirmás que el cambio en los tests está bien: a.spec.ts, b.spec.ts. orch vuelve a verificar el trabajo en su próxima corrida; este paso no fusiona nada.", "Cambio de test aprobado. orch volverá a verificar el trabajo; no se fusionó nada."],
+    ["pt", "Aceitar", "Você confirma que a mudança nos testes está certa: a.spec.ts, b.spec.ts. O orch verifica o trabalho de novo na próxima execução; este passo não faz merge de nada.", "Mudança de teste aprovada. O orch vai verificar o trabalho de novo; nenhum merge foi feito."],
+  ] as const)("says in %s that the work is checked again and nothing is merged", async (lang, button, question, done) => {
+    setLanguage(lang);
+    const dialog = await accept({ needs_person: ["a.spec.ts", "b.spec.ts"] }, button);
+    const text = dialog.querySelector("p")!;
+    expect(text.textContent).toBe(question);
+    expect(text.className).toMatch(/max-h-32 overflow-y-auto break-all/);
+    confirm();
+    await vi.waitFor(() => expect(said).toHaveBeenCalledWith("success", done));
+  });
+
+  it("keeps today's words for any other task", async () => {
+    const dialog = await accept({}, "Accept");
+    expect(dialog.textContent).toContain("orch merges it now");
+    confirm();
+    await vi.waitFor(() => expect(said).toHaveBeenCalledWith("success", "T1 accepted: merged"));
   });
 });
 

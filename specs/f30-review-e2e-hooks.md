@@ -998,6 +998,15 @@ plain text. `review_unavailable` and the read errors show as today.
 | `tests.suite_smoke` | Smoke flows | Flujos smoke | Fluxos smoke |
 | `tests.suite_full` | Full suite | Suite completa | Suíte completa |
 | `tasks.needs_person` | A test that had failed was changed or did not run. Check: {files} | Una prueba que había fallado se cambió o no se ejecutó. Revisá: {files} | Um teste que havia falhado foi alterado ou não foi executado. Verifique: {files} |
+| `shell.changes.accept_checks_confirm` | You confirm the test change is right: {files}. orch checks the work again on its next run; this step merges nothing. | Confirmás que el cambio en los tests está bien: {files}. orch vuelve a verificar el trabajo en su próxima corrida; este paso no fusiona nada. | Você confirma que a mudança nos testes está certa: {files}. O orch verifica o trabalho de novo na próxima execução; este passo não faz merge de nada. |
+| `shell.changes.accept_checks_done` | Test change approved. orch will check the work again; nothing was merged. | Cambio de test aprobado. orch volverá a verificar el trabajo; no se fusionó nada. | Mudança de teste aprovada. O orch vai verificar o trabalho de novo; nenhum merge foi feito. |
+
+**Accept's words.** On a task blocked with `needs_person` the IDE and the dashboard use
+the two `shell.changes.accept_checks_*` texts above (the web under its own key names,
+with the same words): the confirmation names the files, and the message after it is
+this one, not the server's. Every other task keeps today's text. F30.2.T6 must behave as
+they say: Accept approves the test change, merges nothing, and the work is checked again
+on the next run.
 
 Done when: these tests pass and were seen failing first —
 in `desktop/frontend/src/delivery.test.ts` and `testRuns.test.ts`: with and without each
