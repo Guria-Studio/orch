@@ -832,6 +832,8 @@ export default function App() {
             onSaved={() => void reloadPrefs()}
             onChanged={() => void refresh()}
             workspaces={localWorkspaces} // the default agent is one of this Mac's
+            folders={workspaces.filter((w) => w.project || hostOf(w.root) !== "local")}
+            root={activeRoot}
             servers={serversSection}
           />
         </Suspense>

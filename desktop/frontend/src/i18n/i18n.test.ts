@@ -3,6 +3,7 @@ import { en } from "./en";
 import { es } from "./es";
 import * as missing from "./parts/missing";
 import * as packages from "./parts/packages";
+import * as personal from "./parts/personal";
 import * as quit from "./parts/quit";
 import * as runfeed from "./parts/runfeed";
 import { pt } from "./pt";
@@ -15,7 +16,7 @@ const placeholders = (v: string | Plural) => [...new Set(forms(v).join(" ").matc
 
 describe("the dictionaries", () => {
   it("English has no empty message", () => {
-    for (const [key, v] of Object.entries({ ...en, ...runfeed.en, ...missing.en, ...quit.en, ...packages.en })) for (const f of forms(v)) expect([key, f.trim().length > 0]).toEqual([key, true]);
+    for (const [key, v] of Object.entries({ ...en, ...runfeed.en, ...missing.en, ...quit.en, ...packages.en, ...personal.en })) for (const f of forms(v)) expect([key, f.trim().length > 0]).toEqual([key, true]);
   });
 
   // tsc already refuses a missing or extra key; this also catches a
@@ -31,6 +32,8 @@ describe("the dictionaries", () => {
     ["missing es", missing.es, missing.en],
     ["packages es", packages.es, packages.en],
     ["packages pt", packages.pt, packages.en],
+    ["personal es", personal.es, personal.en],
+    ["personal pt", personal.pt, personal.en],
     ["missing pt", missing.pt, missing.en],
     ["quit es", quit.es, quit.en],
     ["quit pt", quit.pt, quit.en],

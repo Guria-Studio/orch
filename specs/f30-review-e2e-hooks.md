@@ -1224,6 +1224,12 @@ in the file. Under both, the limit of an approval
 | `personal.error` | Could not read your settings: {error} | No se pudo leer tu configuración: {error} | Não foi possível ler sua configuração: {error} |
 | `personal.server` | This project is on a server. Run there: {command} | El proyecto está en un servidor. Ejecutá allí: {command} | O projeto está em um servidor. Execute lá: {command} |
 
+`personal.title` and the sentences above are the section's; its other words are in
+`i18n/parts/personal.ts`. A held key or the second click of a double click approves
+nothing, and the buttons take no press for a moment after what they are about changes.
+An approval whose provider, model, origin or hook no longer match what was shown writes
+nothing and shows the new one.
+
 Done when: these tests pass and were seen failing first —
 in `desktop/personal_test.go`: approving another model than shown is refused; a server
 folder approves nothing, and its command holds the quoted path;

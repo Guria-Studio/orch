@@ -568,6 +568,72 @@ export type Opened = workspace$0.Opened;
 export type PathList = workspace$0.PathList;
 
 /**
+ * PersonalAnswer is an approval's. Changed: what was shown is not what is
+ * there now, so nothing was written.
+ */
+export interface PersonalAnswer {
+    "state": PersonalState;
+    "changed": boolean;
+}
+
+/**
+ * PersonalHook is one hook as it is now, its text safe to show.
+ */
+export interface PersonalHook {
+    "hash": string;
+    "events": string[] | null;
+    "command": string[] | null;
+    "covers": string[] | null;
+    "timeoutS": number;
+    "approved": boolean;
+    "problem": string;
+    "result": string;
+    "at": string;
+}
+
+/**
+ * PersonalOCR is what an approval of Open Code Review holds for. The window
+ * gives it back as it showed it.
+ */
+export interface PersonalOCR {
+    "folder": string;
+    "origin": string;
+    "provider": string;
+    "model": string;
+    "approved": boolean;
+
+    /**
+     * Problem is why there is nothing to approve.
+     */
+    "problem": string;
+}
+
+/**
+ * PersonalState is what the section shows for one folder.
+ */
+export interface PersonalState {
+    /**
+     * Server: the folder is on a server, where Commands approve; nothing is
+     * approved here.
+     */
+    "server": boolean;
+    "commands": string[] | null;
+
+    /**
+     * OCR is nil when the project's reviewer is not ocr.
+     */
+    "ocr": PersonalOCR | null;
+    "hooks": PersonalHook[] | null;
+    "hooksPath": string;
+
+    /**
+     * Ignored is why the whole hooks file is left out.
+     */
+    "ignored": string;
+    "warnings": string[] | null;
+}
+
+/**
  * Prefs are the window's own preferences, set on its Settings page and kept
  * in desktop.json beside the folders.
  */

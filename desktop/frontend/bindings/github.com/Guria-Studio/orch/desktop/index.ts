@@ -7,6 +7,7 @@ import * as Drafts from "./drafts.js";
 import * as Files from "./files.js";
 import * as Findings from "./findings.js";
 import * as Git from "./git.js";
+import * as Personal from "./personal.js";
 import * as Projects from "./projects.js";
 import * as Quit from "./quit.js";
 import * as Search from "./search.js";
@@ -22,6 +23,7 @@ export {
     Files,
     Findings,
     Git,
+    Personal,
     Projects,
     Quit,
     Search,
@@ -67,6 +69,10 @@ export type {
     OpenTarget,
     Opened,
     PathList,
+    PersonalAnswer,
+    PersonalHook,
+    PersonalOCR,
+    PersonalState,
     Prefs,
     PromptBlock,
     QuitAsk,
