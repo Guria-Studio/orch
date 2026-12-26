@@ -35,7 +35,8 @@ func (s *Scheduler) currentRoute(ctx context.Context, task model.Task) (key stri
 		return task.Model, route, ok, nil
 	}
 	route, ok = s.Routes[h.To]
-	if ok {
+	// A target that now takes small tasks only is as gone as a removed one.
+	if ok = ok && !route.SmallTasks(); ok {
 		// Twice: the failover it may move to has settings of its own.
 		route = s.handed(s.routeFor(s.handed(route)))
 	}
@@ -43,9 +44,10 @@ func (s *Scheduler) currentRoute(ctx context.Context, task model.Task) (key stri
 }
 
 // handed is route as a task handed over to it runs it: no third attempt
-// elsewhere, and no failover back to a small route.
+// elsewhere, and no failover, however far down the chain, to a small route.
 func (s *Scheduler) handed(route model.RouteEntry) model.RouteEntry {
 	route.EscalationModel = nil
+	route.Handed = true
 	route.Failover = slices.DeleteFunc(slices.Clone(route.Failover), func(key string) bool {
 		return s.Routes[key].SmallTasks()
 	})
@@ -110,9 +112,9 @@ func (s *Scheduler) checkHandovers(ctx context.Context) {
 	}
 }
 
-// goneRoute is why a task whose hand-over names no route is blocked. It is
-// never sent back to the route it left.
+// goneRoute is why a task whose hand-over names no route it can take is
+// blocked. It is never sent back to the route it left.
 func goneRoute(key string) string {
-	return "it was handed over to " + pyfmt.Quote(key) + ", which model_router.yaml no longer has; " +
-		"add the route again, or edit the task's model to send it back"
+	return "it was handed over to " + pyfmt.Quote(key) + ", which model_router.yaml no longer has as a route " +
+		"for it; add the route again, without task_size: small, or edit the task's model to send it back"
 }

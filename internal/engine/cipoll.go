@@ -637,6 +637,10 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 		s.logger().Warn("CI re-dispatch: the task's route is not known; trying again", "task", row.ID, "err", err)
 		return false
 	}
+	if !ok && key != task.Model {
+		p.block(ctx, s, row, goneRoute(key), false)
+		return false
+	}
 	if !ok {
 		s.logger().Warn("CI re-dispatch: no route for the task's model",
 			"task", row.ID, "model", key)
@@ -767,11 +771,16 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 		return true
 	}
 	task, ok := s.Queue.Task(row.ID)
-	_, route, routed, err := s.currentRoute(ctx, task)
+	key, route, routed, err := s.currentRoute(ctx, task)
 	if err != nil {
 		s.logger().Warn("conflict retry: the task's route is not known; trying again", "task", row.ID, "err", err)
 		p.dropWorktree(ctx, s, row.ID)
 		return false
+	}
+	if ok && !routed && key != task.Model {
+		p.dropWorktree(ctx, s, row.ID)
+		p.block(ctx, s, row, goneRoute(key), false)
+		return true
 	}
 	if !ok || !routed {
 		s.logger().Warn("conflict retry: the task or its route is not in this run", "task", row.ID)
@@ -857,13 +866,18 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 		return true
 	}
 	task, ok := s.Queue.Task(row.ID)
-	_, route, routed, err := s.currentRoute(ctx, task)
+	key, route, routed, err := s.currentRoute(ctx, task)
 	if err != nil {
 		s.logger().Warn("re-verify: the task's route is not known; trying again", "task", row.ID, "err", err)
 		// The verify's answer is kept for the next poll.
 		p.reverifying[row.ID] = pending
 		pending.result <- res
 		return false
+	}
+	if ok && !routed && key != task.Model {
+		p.dropWorktree(ctx, s, row.ID)
+		p.block(ctx, s, row, goneRoute(key), false)
+		return true
 	}
 	if !ok || !routed {
 		s.logger().Warn("re-verify: the task or its route is not in this run", "task", row.ID)

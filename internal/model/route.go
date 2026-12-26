@@ -93,6 +93,10 @@ type RouteEntry struct {
 	// EscalationModel, a key that is not a route is a load error in
 	// internal/router. Empty keeps the plain rate-limit backoff.
 	Failover []string `yaml:"failover,omitempty"`
+
+	// Handed marks, while a run has it, the route of a task handed over (F29):
+	// none of its failovers may be a small route. Never written or read.
+	Handed bool `yaml:"-" json:"-"`
 }
 
 // NoHandoverRoute is in the reason of every task blocked because there is no
