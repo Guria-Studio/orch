@@ -487,6 +487,11 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 			break
 		}
 
+		// One held by its server can wait for hours, and be accepted then.
+		if strings.HasPrefix(s.deferReasons[task.ID], deferServer) && s.finishedElsewhere(ctx, task.ID) {
+			continue
+		}
+
 		key, route, ok, err := s.currentRoute(ctx, task)
 		if err != nil {
 			s.logger().Warn("not dispatching until the task's route is known", "task", task.ID, "err", err)
@@ -555,6 +560,22 @@ func (s *Scheduler) mayStart(taskID string) bool {
 	return !s.capReached() || s.dispatchedIDs[taskID]
 }
 
+// finishedElsewhere reports whether Accept, or a person, finished a task that
+// was waiting for an attempt, and then forgets what that attempt would have had.
+func (s *Scheduler) finishedElsewhere(ctx context.Context, taskID string) bool {
+	if !s.taskStatusIs(ctx, taskID, model.StatusDone) {
+		return false
+	}
+	if err := s.Queue.MarkDone(taskID); err != nil {
+		s.logger().Error("marking the finished task done failed", "task", taskID, "err", err)
+	}
+	delete(s.retryWorktree, taskID)
+	delete(s.lastFailure, taskID)
+	delete(s.conflictRetry, taskID)
+	delete(s.deferReasons, taskID)
+	return true
+}
+
 // drainRetryQueue dispatches everything whose backoff has expired, and
 // returns how many it started. Items still waiting stay queued.
 func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
@@ -573,14 +594,7 @@ func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
 		case s.draining, item.EarliestAt.After(now):
 			remaining = append(remaining, item)
 			continue
-		case s.taskStatusIs(ctx, item.Task.ID, model.StatusDone):
-			// Accept, or a person, finished it during the wait.
-			if err := s.Queue.MarkDone(item.Task.ID); err != nil {
-				s.logger().Error("marking the finished task done failed", "task", item.Task.ID, "err", err)
-			}
-			delete(s.retryWorktree, item.Task.ID)
-			delete(s.lastFailure, item.Task.ID)
-			delete(s.conflictRetry, item.Task.ID)
+		case s.finishedElsewhere(ctx, item.Task.ID):
 			continue
 		}
 
