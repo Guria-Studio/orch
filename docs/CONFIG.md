@@ -1765,8 +1765,8 @@ default_timeout_multiplier: 1.5  # timeout = estimateHours × this
 
 `.orchestrator/model_router.yaml` maps each `tasks.json` model key to a
 backend CLI, its `cli_model`, a `tier` (premium | standard | cheap), and
-optionally `fallback_cli_model`, `escalation_model`, `failover`, `effort`
-and `service_tier`. The field list is in the packaged file's header
+optionally `fallback_cli_model`, `escalation_model`, `failover`, `effort`,
+`service_tier` and `task_size`. The field list is in the packaged file's header
 (`internal/scaffold/defaults/model_router.yaml`); `orch router` maintains it.
 
 **`effort` per backend (#576).** The reasoning effort the route's CLI runs at;
@@ -1806,6 +1806,28 @@ failover. A target without a `failover` of its own continues down the rest of
 the list. The spend row, the `dispatch`/`retry` events and the dashboard name
 the backend that ran. An entry that is not a route, or the route itself, is a
 load error. Without `failover` nothing changes.
+
+**`task_size` (F28).** `task_size: small` says that the route takes small tasks
+only. It is for a model that executes a well-defined task and does not plan, such
+as an open-weight one:
+
+```yaml
+pi/qwen:
+  backend: pi
+  cli_model: ollama/qwen3-coder   # one that `pi --list-models` shows
+  tier: cheap
+  task_size: small
+```
+
+`small` is the only value; any other is a load error, and an empty `task_size:`
+is the same as no field. It is not `tier`: a tier says what a route costs, and a
+cheap model can be able to do a normal task. orch never writes the field, neither
+in a packaged route nor in one it infers, because only you know what a model can
+handle. A route without it takes normal tasks and works as before.
+
+The size belongs to the route, not to the task. When a `failover` or an
+`escalation_model` moves a task to another route, that attempt has the size of the
+route it lands on.
 
 **Where a new project's routes come from (#397).** `orch init` and `orch
 start` begin from orch's packaged routes for the CLIs on PATH, and ask each
