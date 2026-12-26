@@ -23,6 +23,10 @@ export type DraftStore = {
   restore: () => Promise<Tab[]>;
   /** Sends what waits now; resolves once it was answered, failures included. */
   flush: () => Promise<void>;
+  /** Whether the last Keep of a file made its copy; undefined before any answer. */
+  kept: (root: string, path: string) => boolean | undefined;
+  /** Hears when what kept says changes; returns how to stop. */
+  subscribe: (listener: () => void) => () => void;
 };
 
 // What waits to be sent. "flush" is a mark: all that was before it was answered.
@@ -42,6 +46,15 @@ export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; s
   const pauses = new Map<string, () => void>(); // file → cancels the end of the pause after its Keep
   const failing = new Map<string, string>(); // files whose last Keep failed, which was reported → its code
   const undropped = new Map<string, Drop>(); // drops that failed or cannot go yet: their text is still in the file
+
+  const outcomes = new Map<string, boolean>(); // file → its last Keep was answered without an error
+  const listeners = new Set<() => void>();
+  const record = (file: string, ok: boolean | undefined) => {
+    if (outcomes.get(file) === ok) return;
+    if (ok === undefined) outcomes.delete(file);
+    else outcomes.set(file, ok);
+    listeners.forEach((l) => l());
+  };
 
   // Not one of a file with something newer waiting, which it would take.
   const dropLater = (d: Drop) => {
@@ -83,6 +96,7 @@ export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; s
       if (at < 0) queue.push(next);
       else queue[at] = next;
     } else {
+      record(file, undefined);
       queue = queue.filter((w) => w.file !== file);
       follow(file, c.to ? fileOf(c.to.root, c.to.path) : "");
       queue.push({ type: "drop", file, root, path });
@@ -136,10 +150,12 @@ export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; s
       await api.Keep({ root: d.root, path: d.path, text: d.text, base: d.base, savedAt: "" }); // savedAt is the Go side's to set
       failing.delete(file);
       copies.set(file, copy.at);
+      record(file, true);
     } catch (err) {
       const toast = errorToast(err);
       if (!failing.has(file)) report({ ...toast, kind: "warning" });
       failing.set(file, toast.code ?? "");
+      record(file, false);
     }
   }
 
@@ -182,6 +198,11 @@ export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; s
         const { root, path } = draftOf(key)!;
         return { kind: "file", root, path };
       });
+    },
+    kept: (root, path) => outcomes.get(fileOf(root, path)),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
     },
     flush: () =>
       new Promise((done) => {

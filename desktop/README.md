@@ -60,7 +60,21 @@ agents row sits under the panel's search.
 Closing the window (the red button, or ⌘W with no tab open) hides it and orch
 keeps running: *Open orch* in the tray menu or the Dock icon brings the window
 back as you left it. Opening orch again shows that same window instead of
-starting a second copy. *Quit orch* in the tray menu or ⌘Q ends it.
+starting a second copy.
+
+*Quit orch* in the tray menu or ⌘Q ends it, and orch asks first when a file has
+unsaved changes or a conversation on this Mac is in the middle of a turn:
+
+- Unsaved text is kept and is back the next time (see below). Files whose text
+  could not be kept are listed apart: save them first or it is lost.
+- Quitting stops the reply of a conversation in the middle of a turn; you can
+  continue the conversation next time (an agent that cannot resume its session
+  starts without the earlier context, and the thread says so). Conversations on servers go on, since quitting only detaches from
+  them, and so does a run started with *Start run*.
+- A window that does not answer does not hold the quit: after 3 seconds
+  without showing the question, orch quits.
+- When the question comes from a logout or a shutdown, macOS may report that
+  orch interrupted it: answer, then log out again.
 
 1. Add your projects: **+** in the sidebar (or ⌘O) opens the *Add project*
    menu. Its header picks where (this Mac or a saved server, remembered; an
