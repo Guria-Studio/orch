@@ -20,6 +20,7 @@
   "agent_stalled": {
     "fields": [
       "attempt",
+      "cut_after_s",
       "reason",
       "silent_s"
     ],

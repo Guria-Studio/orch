@@ -157,6 +157,18 @@ func (b *fakeCIBackend) IncrementCIAttempts(_ context.Context, taskID string) (i
 	return b.counters[taskID], nil
 }
 
+func (b *fakeCIBackend) SetCIAttempts(_ context.Context, taskID string, n int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.counters[taskID] = n
+	for i := range b.rows {
+		if b.rows[i].ID == taskID {
+			b.rows[i].CIAttempts = n
+		}
+	}
+	return nil
+}
+
 func (b *fakeCIBackend) statuses() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -175,6 +187,7 @@ type fakeCIWorktree struct {
 	dir         string
 	recreateErr error
 	recreated   []string
+	removed     []string
 	// merge is what MergeBase answers: a branch already up to date unless set.
 	merge             worktree.MergeResult
 	mergeErr, pushErr error
@@ -194,7 +207,12 @@ func (w *fakeCIWorktree) Push(context.Context, string) error {
 	return w.pushErr
 }
 
-func (w *fakeCIWorktree) Remove(context.Context, string) error { return nil }
+func (w *fakeCIWorktree) Remove(_ context.Context, taskID string) error {
+	w.removed = append(w.removed, taskID)
+	return nil
+}
+
+func (w *fakeCIWorktree) UndoMerge(context.Context, string) error { return nil }
 
 func (w *fakeCIWorktree) Recreate(_ context.Context, taskID string) (string, error) {
 	w.recreated = append(w.recreated, taskID)
@@ -420,6 +438,10 @@ func TestCIFailureRedispatchesWithTheLogs(t *testing.T) {
 		t.Errorf("the feedback file does not name the PR:\n%s", body)
 	}
 
+	if got := f.ci.incremented(); len(got) != 0 {
+		t.Errorf("incremented = %v before an agent started", got)
+	}
+	f.start()
 	if got := f.ci.incremented(); !equalStrings(got, []string{"C-1"}) {
 		t.Errorf("incremented = %v, want C-1", got)
 	}
@@ -443,6 +465,8 @@ func TestCIFailureRetryEventCountsTheAttemptJustStarted(t *testing.T) {
 	if _, err := f.poller.Poll(context.Background(), f.s); err != nil {
 		t.Fatalf("Poll: %v", err)
 	}
+
+	f.start()
 
 	f.backend.mu.Lock()
 	defer f.backend.mu.Unlock()
@@ -1235,6 +1259,8 @@ func TestCIAttemptNumberComesFromTheWrite(t *testing.T) {
 		t.Fatalf("Poll: %v", err)
 	}
 
+	f.start()
+
 	f.backend.mu.Lock()
 	defer f.backend.mu.Unlock()
 	for _, e := range f.backend.events {
@@ -1264,6 +1290,8 @@ func TestCIAttemptFallsBackWhenTheIncrementFails(t *testing.T) {
 	if len(f.s.RetryQueue()) != 1 {
 		t.Error("the retry should still be queued")
 	}
+
+	f.start()
 
 	f.backend.mu.Lock()
 	defer f.backend.mu.Unlock()
@@ -1410,6 +1438,27 @@ func redFixture(t *testing.T, attempts int) *ciFixture {
 	return f
 }
 
+// pollAfter runs one sweep, d later by the scheduler's clock.
+func (f *ciFixture) pollAfter(t *testing.T, d time.Duration) {
+	t.Helper()
+	at := f.s.now().Add(d)
+	f.s.now = func() time.Time { return at }
+	f.poll(t)
+}
+
+// every is how far apart the polls of a test that waits for a block are: the
+// fifth is past the 15 minutes.
+const every = 4 * time.Minute
+
+// start runs what an agent starting does for each queued CI retry.
+func (f *ciFixture) start() {
+	for _, item := range f.s.retryQueue {
+		if item.Started != nil {
+			item.Started(context.Background())
+		}
+	}
+}
+
 // blockedWith fails unless C-1 was blocked with a reason holding every part,
 // and no PR is left for the run to wait on.
 func blockedWith(t *testing.T, f *ciFixture, parts ...string) {
@@ -1445,23 +1494,23 @@ func TestARedPRThatCannotGoBackIsBlocked(t *testing.T) {
 				panic(err)
 			}
 		}, 1, "tasks.json"},
-		"the worktree cannot be rebuilt": {func(f *ciFixture) { f.wt.recreateErr = errors.New("disk full") }, 3, "disk full"},
+		"the worktree cannot be rebuilt": {func(f *ciFixture) { f.wt.recreateErr = errors.New("disk full") }, 5, "disk full"},
 		"the task cannot be reopened": {func(f *ciFixture) {
 			strict := newStrictBackend(map[string]model.Status{"C-1": model.StatusDone})
 			strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
 			f.s.Backend = eventsBackend{strict, f.backend}
-		}, 3, "database is locked"},
+		}, 5, "database is locked"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := redFixture(t, 0)
 			tt.arrange(f)
 			for i := 1; i < tt.polls; i++ {
-				f.poll(t)
+				f.pollAfter(t, every)
 				if rows, _ := f.ci.TasksWithPendingCI(context.Background()); len(rows) != 1 {
 					t.Fatalf("poll %d gave up, want to try again", i)
 				}
 			}
-			f.poll(t)
+			f.pollAfter(t, every)
 			blockedWith(t, f, unsentCI, tt.why)
 			if got := f.ci.incremented(); len(got) != 0 {
 				t.Errorf("counted %v CI attempts, none was dispatched", got)
@@ -1487,25 +1536,27 @@ func TestTheCountOfFailedSendBacks(t *testing.T) {
 	f.poller.CIMaxAttempts = intp(5)
 	broken := errors.New("disk full")
 	f.wt.recreateErr = broken
-	f.poll(t)
+	f.pollAfter(t, every)
 	f.vcs.status[redPR] = vcs.CIPending
-	f.poll(t)
+	f.pollAfter(t, every)
 	f.vcs.status[redPR] = vcs.CIFailure
-	f.poll(t)
+	f.pollAfter(t, every)
 	f.wt.recreateErr = nil
-	f.poll(t)
+	f.pollAfter(t, every)
+	f.start()
 	if len(f.s.RetryQueue()) != 1 || len(f.ci.incremented()) != 1 {
 		t.Fatalf("queued %d, counted %v; want the task sent back", len(f.s.RetryQueue()), f.ci.incremented())
 	}
 
 	f.s.retryQueue = nil // the agent ran, and CI is red again
 	f.wt.recreateErr = broken
-	f.poll(t)
-	f.poll(t)
+	for range 4 {
+		f.pollAfter(t, every)
+	}
 	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
 		t.Fatal("the earlier failures were still counted after a success")
 	}
-	f.poll(t)
+	f.pollAfter(t, every)
 	blockedWith(t, f, unsentCI)
 }
 
@@ -1574,7 +1625,7 @@ func TestCIBackoffDelaysTheDispatch(t *testing.T) {
 		return n
 	}
 	now = now.Add(59 * time.Second)
-	if n := refill(); n != 0 || len(f.ci.incremented()) != 1 {
+	if n := refill(); n != 0 || len(f.ci.incremented()) != 0 {
 		t.Fatalf("dispatched %d, counted %v before the backoff", n, f.ci.incremented())
 	}
 	now = now.Add(time.Second)
@@ -1603,7 +1654,7 @@ func TestARedPRWhoseServerIsPausedIsNotBlocked(t *testing.T) {
 	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
 		t.Error("blocked while its server is paused")
 	}
-	if len(f.s.InFlight()) != 0 || len(f.s.RetryQueue()) != 1 || len(f.ci.incremented()) != 1 {
+	if len(f.s.InFlight()) != 0 || len(f.s.RetryQueue()) != 1 || len(f.ci.incremented()) != 0 {
 		t.Errorf("in flight %d, queued %d, counted %v; want it waiting, sent back once",
 			len(f.s.InFlight()), len(f.s.RetryQueue()), f.ci.incremented())
 	}
@@ -1617,11 +1668,11 @@ func TestAConflictThatCannotBeResolvedIsBlocked(t *testing.T) {
 		polls   int
 		why     string
 	}{
-		"the worktree cannot be rebuilt": {func(f *ciFixture) { f.wt.recreateErr = errors.New("disk full") }, 3, "disk full"},
-		"the base cannot be merged":      {func(f *ciFixture) { f.wt.mergeErr = errors.New("bad object") }, 3, "bad object"},
+		"the worktree cannot be rebuilt": {func(f *ciFixture) { f.wt.recreateErr = errors.New("disk full") }, 5, "disk full"},
+		"the base cannot be merged":      {func(f *ciFixture) { f.wt.mergeErr = errors.New("bad object") }, 5, "bad object"},
 		"the push is refused": {func(f *ciFixture) {
 			f.wt.merge, f.wt.pushErr = worktree.MergeResult{Moved: true}, errors.New("protected branch")
-		}, 3, "protected branch"},
+		}, 5, "protected branch"},
 		"the forge keeps saying conflict": {func(*ciFixture) {}, 10, "still reports a conflict"},
 		"no route": {func(f *ciFixture) {
 			f.wt.merge = worktree.MergeResult{Moved: true, Conflicts: []string{"a.go"}}
@@ -1632,7 +1683,7 @@ func TestAConflictThatCannotBeResolvedIsBlocked(t *testing.T) {
 			strict := newStrictBackend(map[string]model.Status{"C-1": model.StatusDone})
 			strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
 			f.s.Backend = eventsBackend{strict, f.backend}
-		}, 3, "database is locked"},
+		}, 5, "database is locked"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := redFixture(t, 0)
@@ -1640,12 +1691,12 @@ func TestAConflictThatCannotBeResolvedIsBlocked(t *testing.T) {
 			f.poller.ConflictRetries = 1
 			tt.arrange(f)
 			for i := 1; i < tt.polls; i++ {
-				f.poll(t)
+				f.pollAfter(t, every)
 				if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
 					t.Fatalf("blocked at poll %d, want %d", i, tt.polls)
 				}
 			}
-			f.poll(t)
+			f.pollAfter(t, every)
 			blockedWith(t, f, conflictBlockReason, tt.why)
 		})
 	}
@@ -1656,8 +1707,8 @@ func TestAConflictThatCannotBeResolvedIsBlocked(t *testing.T) {
 func TestAQueueHeadThatCannotBeUpdatedIsBlockedAndEjected(t *testing.T) {
 	f, q := queueFixture(t, []model.Task{task("Q-1", 1, "claude/opus")}, "Q-1")
 	f.wt.recreateErr = errors.New("disk full")
-	for range 3 {
-		f.poll(t)
+	for range 5 {
+		f.pollAfter(t, every)
 	}
 	if got, _ := f.s.Queue.Status("Q-1"); got != model.StatusBlocked {
 		t.Errorf("status = %q, want blocked", got)
@@ -1673,8 +1724,8 @@ func TestASemanticCollisionThatCannotGoBackIsBlocked(t *testing.T) {
 	strict := newStrictBackend(map[string]model.Status{"C-2": model.StatusDone})
 	strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
 	f.s.Backend = eventsBackend{strict, f.backend}
-	for range 3 {
-		f.poll(t)
+	for range 5 {
+		f.pollAfter(t, every)
 	}
 	if merged := f.vcs.mergedPRs(); len(merged) != 0 {
 		t.Errorf("merged %v over the collision", merged)
@@ -1683,8 +1734,14 @@ func TestASemanticCollisionThatCannotGoBackIsBlocked(t *testing.T) {
 		t.Errorf("status = %q, want blocked", got)
 	}
 	reason, _ := f.backend.eventExtra("C-2", EventCIBlocked)["reason"].(string)
-	if !strings.Contains(reason, "database is locked") {
+	if !strings.Contains(reason, "orch task set --id C-2") {
 		t.Errorf("reason = %q", reason)
+	}
+	// A try that failed leaves only orch's own merge: nothing to keep.
+	// #nosec G204 -- fixed arguments.
+	out, err := exec.Command("git", "-C", f.s.Opts.Cwd, "branch", "--list", "orch/C-2-salvage-*").Output()
+	if err != nil || len(out) != 0 {
+		t.Errorf("salvage branches: %s (%v)", out, err)
 	}
 }
 
@@ -1707,6 +1764,7 @@ func (f *ciFixture) redAgain(t *testing.T) []RetryItem {
 	}
 	f.ci.mu.Unlock()
 	f.poll(t)
+	f.start()
 	queued := f.s.retryQueue
 	f.s.retryQueue = nil
 	return queued
@@ -1826,6 +1884,206 @@ func TestACIThatCannotBeHandedOverBlocks(t *testing.T) {
 			blockedWith(t, f, tt.why)
 			if got := f.handedOver(); len(got) != 0 {
 				t.Errorf("escalate = %v, want none", got)
+			}
+		})
+	}
+}
+
+// Five failed polls are not enough before 15 minutes, nor 15 minutes before
+// five polls; and only polls in a row count.
+func TestASendBackIsGivenTimeAndPolls(t *testing.T) {
+	status := func(f *ciFixture) model.Status { st, _ := f.s.Queue.Status("C-1"); return st }
+	broken := errors.New("could not resolve host")
+
+	f := redFixture(t, 0)
+	f.wt.recreateErr = broken
+	for range 30 {
+		f.pollAfter(t, 10*time.Second)
+	}
+	if status(f) == model.StatusBlocked {
+		t.Fatal("blocked after five minutes")
+	}
+	f.pollAfter(t, 15*time.Minute)
+	blockedWith(t, f, unsentCI, "orch task set --id C-1 --status todo")
+
+	f = redFixture(t, 0)
+	f.wt.recreateErr = broken
+	for range 4 {
+		f.pollAfter(t, time.Hour)
+	}
+	if status(f) == model.StatusBlocked {
+		t.Fatal("blocked by four polls")
+	}
+	// A poll that shows the PR pending starts the count over.
+	f.vcs.status[redPR] = vcs.CIPending
+	f.pollAfter(t, time.Hour)
+	f.vcs.status[redPR] = vcs.CIFailure
+	for range 4 {
+		f.pollAfter(t, time.Hour)
+	}
+	if status(f) == model.StatusBlocked {
+		t.Fatal("the failures before the healthy poll were still counted")
+	}
+	f.pollAfter(t, time.Hour)
+	blockedWith(t, f, unsentCI)
+}
+
+func TestAStaleConflictIsGivenTimeAndPollsInARow(t *testing.T) {
+	f := redFixture(t, 0)
+	f.poller.ConflictRetries = 1
+	for _, state := range []vcs.CIState{vcs.CIConflict, vcs.CIPending, vcs.CIConflict} {
+		f.vcs.status[redPR] = state
+		for range 6 {
+			f.pollAfter(t, time.Hour)
+		}
+	}
+	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
+		t.Fatal("two runs of six were added up")
+	}
+	f = redFixture(t, 0)
+	f.vcs.status[redPR], f.poller.ConflictRetries = vcs.CIConflict, 1
+	for range 20 {
+		f.pollAfter(t, 30*time.Second)
+	}
+	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
+		t.Fatal("blocked within ten minutes")
+	}
+	f.pollAfter(t, 15*time.Minute)
+	blockedWith(t, f, conflictBlockReason, "still reports a conflict", "orch task set --id C-1 --status todo")
+}
+
+// A green queue head whose merge of the base is being verified is still the
+// one that could not be pushed: those polls do not start its count over.
+func TestAQueueHeadWhosePushIsRefusedIsBlocked(t *testing.T) {
+	f, _ := queueFixture(t, []model.Task{task("Q-1", 1, "claude/opus")}, "Q-1")
+	var verifies []func()
+	f.s.Verifier, f.s.Opts.WorktreeMode = &scriptedVerifier{answers: []string{""}}, true
+	f.s.Worktree = NewWorktreeManager(worktree.NewManager(t.TempDir(), false))
+	f.poller.spawn = func(run func()) { verifies = append(verifies, run) }
+	f.wt.merge, f.wt.pushErr = worktree.MergeResult{Moved: true}, errors.New("protected branch")
+	for range 12 {
+		f.pollAfter(t, every)
+		for _, run := range verifies {
+			run()
+		}
+		verifies = nil
+	}
+	if got, _ := f.s.Queue.Status("Q-1"); got != model.StatusBlocked {
+		t.Errorf("status = %q, want blocked", got)
+	}
+}
+
+// The worktree a failed send-back rebuilt does not stay until the run ends.
+func TestAFailedReopenDropsTheWorktree(t *testing.T) {
+	f := redFixture(t, 0)
+	strict := newStrictBackend(map[string]model.Status{"C-1": model.StatusDone})
+	strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
+	f.s.Backend = eventsBackend{strict, f.backend}
+	f.poll(t)
+	if !slices.Equal(f.wt.removed, []string{"C-1"}) {
+		t.Errorf("removed = %v, want C-1", f.wt.removed)
+	}
+}
+
+// The count is of agents started: queueing one spends nothing.
+func TestACIRetryIsCountedWhenItsAgentStarts(t *testing.T) {
+	f := redFixture(t, 0)
+	f.poll(t)
+	if got := f.ci.incremented(); len(got) != 0 {
+		t.Fatalf("counted %v with nothing started", got)
+	}
+	f.runOnce(t)
+	if got := f.ci.incremented(); !equalStrings(got, []string{"C-1"}) {
+		t.Errorf("counted %v after the start, want C-1", got)
+	}
+}
+
+// A run that ends between queueing the hand-over and starting the target
+// leaves the target its whole allowance, and the question still to ask.
+func TestAHandOverThatNeverStartedIsSentAgain(t *testing.T) {
+	f := smallRed(t, 1, 1)
+	f.poll(t)
+	f.restart()
+	queued := f.redAgain(t)
+	if len(queued) != 1 || queued[0].Route.CLIModel != "claude-sonnet-5" || !queued[0].Ask {
+		t.Fatalf("queued = %d, want the target's, to be asked", len(queued))
+	}
+}
+
+func TestASendBackDoesNotDoubleTheTargetsAllowance(t *testing.T) {
+	f := smallRed(t, 1, 1)
+	f.redAgain(t)
+	// A person's reset zeroes the count; gh hands back the same open PR.
+	f.ci.mu.Lock()
+	f.ci.rows = []state.TaskRuntime{pendingRow("C-1", redPR, 0)}
+	f.ci.counters["C-1"] = 0
+	f.ci.mu.Unlock()
+	f.restart()
+	n := 0
+	for range 6 {
+		n += len(f.redAgain(t))
+	}
+	if n != 1 {
+		t.Errorf("the target got %d more dispatches, want 1", n)
+	}
+}
+
+func TestTheBlockAfterAHandOverSaysWhoseAttempts(t *testing.T) {
+	f := smallRed(t, 0, 2)
+	for range 6 {
+		f.redAgain(t)
+	}
+	blockedWith(t, f, "2 attempt(s) on "+sonnetKey, "after 2 on claude/opus")
+}
+
+// The question is asked until the target has started once.
+func TestAHandOverReopenedLaterIsStillAsked(t *testing.T) {
+	f := smallRed(t, 1, 1)
+	strict := newStrictBackend(map[string]model.Status{"C-1": model.StatusDone})
+	strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
+	f.s.Backend = eventsBackend{strict, f.backend}
+	f.poll(t)
+	strict.failTransitionTo = nil
+	queued := f.redAgain(t)
+	if len(queued) != 1 || !queued[0].Ask {
+		t.Fatalf("queued = %d, asked = %v; want the question", len(queued), len(queued) == 1 && queued[0].Ask)
+	}
+}
+
+func TestAHandOverThatCannotBeRecordedIsTriedAgain(t *testing.T) {
+	f := smallRed(t, 1, 1)
+	f.backend.appendErr = errors.New("database is locked")
+	f.poll(t)
+	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
+		t.Fatal("blocked at the first failed write")
+	}
+	if got := f.ci.counters["C-1"]; got != 1 {
+		t.Errorf("count = %d after a hand-over that was not made, want 1", got)
+	}
+	f.backend.appendErr = nil
+	if queued := f.redAgain(t); len(queued) != 1 || queued[0].Route.CLIModel != "claude-sonnet-5" {
+		t.Errorf("queued = %d, want the target", len(queued))
+	}
+}
+
+// Deferred or skipped at the question, the PR is not sent again this run, and
+// does not hold the run open.
+func TestAPRSetBackByTheOperatorIsNotSentAgain(t *testing.T) {
+	for name, decision := range map[string]Decision{"defer": DecisionDefer, "skip": DecisionSkip} {
+		t.Run(name, func(t *testing.T) {
+			f := smallRed(t, 1, 1)
+			f.s.Opts.Mode = ModeSemi
+			f.s.Gate = gateFunc(func(model.Task, string) Decision { return decision })
+			task, _ := f.s.Queue.Task("C-1")
+			f.s.askOperator(task)
+			f.poll(t)
+			if len(f.s.RetryQueue()) != 0 {
+				t.Errorf("sent again")
+			}
+			r := NewRunner(f.s)
+			r.CI = f.poller
+			if r.waitingOnCI(context.Background()) {
+				t.Errorf("the run waits on it")
 			}
 		})
 	}
