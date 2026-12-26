@@ -351,7 +351,7 @@ vcs:
   provider: github       # github | gitlab | local
   host: github.com
   auto_pr: true          # open a PR per finished task
-  ci_max_retries: 1      # CI-triggered re-dispatches before blocking
+  ci_max_retries: 1      # CI re-dispatches before blocking; 0 means 1 (retry.ci_failed.max_attempts: 0 means none)
   ci_poll_interval_s: 30
 ```
 
@@ -440,7 +440,13 @@ The classes are `transient`, `timeout`, `rate_limit`, `version_drift`,
 | `version_drift` | `max_attempts`; its retry never waits |
 | `conflict` | `max_attempts` only (below) |
 | `timeout` | `max_attempts`, the dispatches of a task whose attempt timed out, the first included (0 and 1 retry nothing), and `backoff_seconds`, by default `retry.backoff_seconds`. Unwritten, a timeout is not retried. Either way an agent still working when it was killed first gets one more attempt with twice the time, once per task and run; that attempt counts. A small route hands its task over instead |
-| `ci_failed` | Nothing; `vcs.ci_max_retries` caps CI retries |
+| `ci_failed` | `max_attempts`, the dispatches after a red CI, instead of `vcs.ci_max_retries` when written, and `backoff_seconds`, the wait before each (0 unwritten). The two zeros differ: `ci_failed.max_attempts: 0` sends nothing back, `vcs.ci_max_retries: 0` still means one |
+
+A red or conflicting PR whose task cannot go back to its agent is blocked, so
+the run can end: at once with no route for it or with worktree mode off; after
+three polls when its worktree cannot be rebuilt, the task cannot be reopened or
+a merge cannot be pushed; after ten when the forge keeps reporting a conflict
+the branch no longer has.
 
 A failure with no class of its own (output orch cannot read, or an unknown
 error) takes the scalars. Permission, budget and id-spoof failures are not

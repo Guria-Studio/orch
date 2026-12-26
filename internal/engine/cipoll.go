@@ -112,6 +112,12 @@ type CIPoller struct {
 	// MaxRetries is how many times a failing CI re-dispatches the task with
 	// its logs before the task is blocked. Python reads `vcs.ci_max_retries`.
 	MaxRetries int
+	// CIMaxAttempts is retry.ci_failed.max_attempts as written, 0 included;
+	// nil leaves MaxRetries (ciLimit).
+	CIMaxAttempts *int
+	// CIBackoff is retry.ci_failed.backoff_seconds: how long a task waits
+	// after a red CI before its agent is dispatched again.
+	CIBackoff time.Duration
 	// ConflictRetries is how many times a PR that conflicts with its base is
 	// handed to the agent to resolve before the task is blocked (#438). The
 	// value is taken as is: 0 turns conflict retries off, clean merges
@@ -148,6 +154,11 @@ type CIPoller struct {
 	// ponytail: in memory, so a restarted run grants retry.conflict again;
 	// a tasks_runtime column if that ever matters.
 	conflictAttempts map[string]int
+	// sendFails counts the polls that could not send each task back to its
+	// agent, or publish its merge (unsent); staleConflicts, those on which
+	// the forge still called a conflict what the branch already holds. In
+	// memory: a restarted run counts afresh, and ends at the same place.
+	sendFails, staleConflicts map[string]int
 	// semanticWarned is the tasks whose warn-mode semantic collisions were
 	// recorded at the merge already, so a merge retry does not repeat them.
 	semanticWarned map[string]bool
@@ -296,6 +307,7 @@ func (p *CIPoller) settleMerged(ctx context.Context, s *Scheduler, row state.Tas
 		p.emit(ctx, s, EventPRMerged, row, map[string]any{"pr_url": row.PRURL})
 		return
 	}
+	p.sent(row.ID)
 	first, err := project.MarkMerged(ctx, m, row.ID, row.PRURL, "")
 	if err != nil {
 		s.logger().Error("recording done failed", "task", row.ID, "err", err)
@@ -354,6 +366,51 @@ func (p *CIPoller) maxRetries() int {
 		return defaultCIMaxRetries
 	}
 	return p.MaxRetries
+}
+
+// ciLimit is how many times row's task goes back to its agent after a red
+// CI. It is the one place that says it.
+func (p *CIPoller) ciLimit(_ state.TaskRuntime) int {
+	if p.CIMaxAttempts != nil {
+		return max(*p.CIMaxAttempts, 0)
+	}
+	return p.maxRetries()
+}
+
+// ciSpent is the one exit of a task whose red CI reached its limit.
+func (p *CIPoller) ciSpent(ctx context.Context, s *Scheduler, row state.TaskRuntime) {
+	// "Blocked after 0 CI attempts" says nothing: then the reason is sent.
+	p.block(ctx, s, row, "CI failed", row.CIAttempts > 0)
+}
+
+// How many polls may fail to send a task back, or see a conflict that is no
+// longer there, before the task is blocked. GitHub takes seconds to
+// recompute a PR after a push; ten polls are about five minutes.
+const (
+	sendBackTries      = 3
+	staleConflictPolls = 10
+)
+
+// unsent counts a poll that could not do what row's PR needs, and blocks the
+// task at the last try: a red PR must not hold the run for ever. Reports
+// whether it blocked.
+func (p *CIPoller) unsent(ctx context.Context, s *Scheduler, row state.TaskRuntime, what, why string) bool {
+	if p.sendFails == nil {
+		p.sendFails = map[string]int{}
+	}
+	p.sendFails[row.ID]++
+	s.logger().Warn(what, "task", row.ID, "why", why, "try", p.sendFails[row.ID])
+	if p.sendFails[row.ID] < sendBackTries {
+		return false
+	}
+	p.block(ctx, s, row, truncateReason(what+": "+why), false)
+	return true
+}
+
+// sent forgets row's failed tries: it went back, was pushed or is settled.
+func (p *CIPoller) sent(taskID string) {
+	delete(p.sendFails, taskID)
+	delete(p.staleConflicts, taskID)
 }
 
 // ciSucceeded finishes a task whose CI went green, and merges its PR when
@@ -515,6 +572,7 @@ func (p *CIPoller) ciNoChecks(ctx context.Context, s *Scheduler, row state.TaskR
 
 // finishTask records a task done by the poller's verdict.
 func (p *CIPoller) finishTask(ctx context.Context, s *Scheduler, row state.TaskRuntime, ciStatus, note string) {
+	p.sent(row.ID)
 	if err := p.Backend.SetTaskCIStatus(ctx, row.ID, ciStatus); err != nil {
 		s.logger().Error("recording the CI status failed", "task", row.ID, "status", ciStatus, "err", err)
 	}
@@ -533,6 +591,7 @@ func (p *CIPoller) finishTask(ctx context.Context, s *Scheduler, row state.TaskR
 // block is the CI verdict nothing more can change: a failure out of retries,
 // or a PR whose CI will never run.
 func (p *CIPoller) block(ctx context.Context, s *Scheduler, row state.TaskRuntime, reason string, retriesUsed bool) {
+	p.sent(row.ID)
 	if err := p.Backend.SetTaskCIStatus(ctx, row.ID, CIStatusFailure); err != nil {
 		s.logger().Error("recording CI failure failed", "task", row.ID, "err", err)
 	}
@@ -578,8 +637,8 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 	if s.Draining() || s.capped {
 		return
 	}
-	if row.CIAttempts >= p.maxRetries() {
-		p.block(ctx, s, row, "CI failed", true)
+	if row.CIAttempts >= p.ciLimit(row) {
+		p.ciSpent(ctx, s, row)
 		return
 	}
 
@@ -619,43 +678,52 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 	})
 }
 
+// ciUnsent begins the reason of a task a red CI could not send back.
+const ciUnsent = "CI failed and the task could not be sent back"
+
+// notRunnable is why a task with no route in this run cannot go back.
+func notRunnable(inPlan bool, key string) string {
+	if !inPlan {
+		return "the task is no longer in tasks.json"
+	}
+	return "no route for its model " + key + "; add it to model_router.yaml"
+}
+
 // redispatch puts the task back in the retry queue, with the failing CI logs
-// waiting for it in its worktree. Reports whether it did.
+// waiting for it in its worktree. Reports whether it did. When it cannot, the
+// task is blocked: at once if no later poll could do better, else at the
+// third try.
 //
 // The worktree is recreated first, and a failure there skips the whole
 // re-dispatch: the feedback file is the entire point of a CI retry, and
 // sending the agent back in with no idea what broke is worse than leaving the
 // task for a human.
 func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskRuntime, ciLogs string) bool {
+	never := func(reason string) bool {
+		p.block(ctx, s, row, reason, false)
+		return false
+	}
 	task, ok := s.Queue.Task(row.ID)
 	if !ok {
-		s.logger().Warn("CI re-dispatch: the task is not in this run's DAG", "task", row.ID)
-		return false
+		return never(ciUnsent + ": " + notRunnable(false, ""))
 	}
 	key, route, ok, err := s.currentRoute(ctx, task)
 	if err != nil {
-		s.logger().Warn("CI re-dispatch: the task's route is not known; trying again", "task", row.ID, "err", err)
+		p.unsent(ctx, s, row, ciUnsent, "its route is not known: "+err.Error())
 		return false
 	}
 	if !ok && key != task.Model {
-		p.block(ctx, s, row, noRoute(goneRoute(key)), false)
-		return false
+		return never(noRoute(ciUnsent + ": " + goneRoute(key)))
 	}
 	if !ok {
-		s.logger().Warn("CI re-dispatch: no route for the task's model",
-			"task", row.ID, "model", key)
-		return false
+		return never(ciUnsent + ": " + notRunnable(true, key))
 	}
-
 	if p.Worktree == nil {
-		s.logger().Warn("CI re-dispatch: worktree mode is off, so there is nowhere to leave the logs",
-			"task", row.ID)
-		return false
+		return never(ciUnsent + ": worktree mode is off, so there is nowhere to leave the logs; set dispatch.worktree_mode")
 	}
 	wtPath, err := p.Worktree.Recreate(ctx, row.ID)
 	if err != nil {
-		s.logger().Warn("CI re-dispatch: recreating the worktree failed; skipping",
-			"task", row.ID, "err", err)
+		p.unsent(ctx, s, row, ciUnsent, "rebuilding its worktree failed: "+err.Error())
 		return false
 	}
 	if err := writeCIFeedback(wtPath, row.PRURL, ciLogs); err != nil {
@@ -672,24 +740,33 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 	// transition moments from now is illegal, the write is rejected, and the
 	// agent is spawned anyway on a task the database still calls done
 	// (#251).
-	if !requeueOnPR(ctx, s, row, task, route, wtPath, "CI failed; re-dispatching with logs") {
+	if err := reopenOnPR(ctx, s, row, task, route, wtPath, "CI failed; re-dispatching with logs"); err != nil {
+		p.unsent(ctx, s, row, ciUnsent, err.Error())
 		return false
 	}
+	p.sent(row.ID)
+	s.retryQueue[len(s.retryQueue)-1].EarliestAt = s.now().Add(p.CIBackoff)
 	p.emit(ctx, s, EventCIRedispatch, row, map[string]any{"pr_url": row.PRURL})
 	return true
 }
 
-// requeueOnPR queues the task's agent again in wtPath, to push to its open
-// PR. Reports whether it did.
+// requeueOnPR is reopenOnPR for a caller that needs no reason.
 func requeueOnPR(ctx context.Context, s *Scheduler, row state.TaskRuntime, task model.Task, route model.RouteEntry, wtPath, note string) bool {
-	if err := s.Backend.Transition(ctx, row.ID, model.StatusTodo, note); err != nil {
-		s.logger().Warn("CI re-dispatch: reopening the task failed; skipping", "task", row.ID, "err", err)
-		return false
+	return reopenOnPR(ctx, s, row, task, route, wtPath, note) == nil
+}
+
+// reopenOnPR queues the task's agent again in wtPath, to push to its open
+// PR.
+func reopenOnPR(ctx context.Context, s *Scheduler, row state.TaskRuntime, task model.Task, route model.RouteEntry, wtPath, note string) error {
+	// One already todo was reopened by a run that ended before its agent
+	// started.
+	if err := s.Backend.Transition(ctx, row.ID, model.StatusTodo, note); err != nil &&
+		(!errors.Is(err, state.ErrIllegalTransition) || !s.taskStatusIs(ctx, row.ID, model.StatusTodo)) {
+		return fmt.Errorf("reopening the task failed: %w", err)
 	}
 
 	if err := s.Queue.MarkTodo(row.ID); err != nil {
-		s.logger().Error("CI re-dispatch: resetting to todo failed", "task", row.ID, "err", err)
-		return false
+		return fmt.Errorf("resetting the task to todo failed: %w", err)
 	}
 	// The attempts are numbered from 1 again, so a hand-over counts from there.
 	delete(s.attemptBase, row.ID)
@@ -697,13 +774,14 @@ func requeueOnPR(ctx context.Context, s *Scheduler, row state.TaskRuntime, task 
 		Task:    task,
 		Route:   route,
 		Attempt: 1,
-		// No backoff: CI already took its time, and the point is to get the
-		// fix in front of the agent while the logs are fresh.
+		// No backoff unless one is written: CI already took its time, and the
+		// point is to get the fix in front of the agent while the logs are
+		// fresh.
 		EarliestAt: s.now(),
 	})
 	s.ciRetryPR[row.ID] = row.PRURL
 	s.retryWorktree[row.ID] = wtPath
-	return true
+	return nil
 }
 
 // conflictBlockReason is why a conflicting PR blocks its task.
@@ -728,7 +806,7 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 		return p.collectReverify(ctx, s, row)
 	}
 	if p.Worktree == nil {
-		p.block(ctx, s, row, conflictBlockReason, false)
+		p.block(ctx, s, row, conflictBlockReason+": worktree mode is off; set dispatch.worktree_mode", false)
 		return true
 	}
 	base := s.baseBranch()
@@ -738,10 +816,8 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 		merge, err = p.Worktree.MergeBase(ctx, row.ID, base)
 	}
 	if err != nil {
-		s.logger().Warn("conflict retry: merging the base failed; blocking", "task", row.ID, "err", err)
 		p.dropWorktree(ctx, s, row.ID)
-		p.block(ctx, s, row, conflictBlockReason, false)
-		return true
+		return p.unsent(ctx, s, row, conflictBlockReason, "merging the base into its worktree failed: "+err.Error())
 	}
 
 	if len(merge.Conflicts) == 0 {
@@ -755,8 +831,17 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 			// The branch already holds the base: the forge has not yet
 			// recomputed the PR since the last push. Ask again next poll.
 			p.dropWorktree(ctx, s, row.ID)
-			return false
+			if p.staleConflicts == nil {
+				p.staleConflicts = map[string]int{}
+			}
+			p.staleConflicts[row.ID]++
+			if p.staleConflicts[row.ID] < staleConflictPolls {
+				return false
+			}
+			p.block(ctx, s, row, conflictBlockReason+": the forge still reports a conflict, though the branch holds "+base, false)
+			return true
 		}
+		delete(p.staleConflicts, row.ID)
 		if s.verifies() {
 			// What git merged cleanly can still break the task's checks
 			// (#522): verify the combination before publishing it.
@@ -775,24 +860,24 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 	task, ok := s.Queue.Task(row.ID)
 	key, route, routed, err := s.currentRoute(ctx, task)
 	if err != nil {
-		s.logger().Warn("conflict retry: the task's route is not known; trying again", "task", row.ID, "err", err)
 		p.dropWorktree(ctx, s, row.ID)
-		return false
+		return p.unsent(ctx, s, row, conflictBlockReason, "its route is not known: "+err.Error())
 	}
 	if ok && !routed && key != task.Model {
 		p.dropWorktree(ctx, s, row.ID)
-		p.block(ctx, s, row, noRoute(goneRoute(key)), false)
+		p.block(ctx, s, row, noRoute(conflictBlockReason+": "+goneRoute(key)), false)
 		return true
 	}
 	if !ok || !routed {
-		s.logger().Warn("conflict retry: the task or its route is not in this run", "task", row.ID)
 		p.dropWorktree(ctx, s, row.ID)
-		return false
+		p.block(ctx, s, row, conflictBlockReason+": "+notRunnable(ok, key), false)
+		return true
 	}
-	if !requeueOnPR(ctx, s, row, task, route, wtPath, "the PR conflicts with its base; sent to the agent to resolve") {
+	if err := reopenOnPR(ctx, s, row, task, route, wtPath, "the PR conflicts with its base; sent to the agent to resolve"); err != nil {
 		p.dropWorktree(ctx, s, row.ID)
-		return false
+		return p.unsent(ctx, s, row, conflictBlockReason, err.Error())
 	}
+	p.sent(row.ID)
 	s.conflictRetry[row.ID] = &prompt.Conflict{Base: base, Files: merge.Conflicts, Commits: merge.Commits}
 	if p.conflictAttempts == nil {
 		p.conflictAttempts = map[string]int{}
@@ -870,7 +955,10 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 	task, ok := s.Queue.Task(row.ID)
 	key, route, routed, err := s.currentRoute(ctx, task)
 	if err != nil {
-		s.logger().Warn("re-verify: the task's route is not known; trying again", "task", row.ID, "err", err)
+		if p.unsent(ctx, s, row, conflictBlockReason, "its route is not known: "+err.Error()) {
+			p.dropWorktree(ctx, s, row.ID)
+			return true
+		}
 		// The verify's answer is kept for the next poll.
 		p.reverifying[row.ID] = pending
 		pending.result <- res
@@ -878,21 +966,22 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 	}
 	if ok && !routed && key != task.Model {
 		p.dropWorktree(ctx, s, row.ID)
-		p.block(ctx, s, row, noRoute(goneRoute(key)), false)
+		p.block(ctx, s, row, noRoute(conflictBlockReason+": "+goneRoute(key)), false)
 		return true
 	}
 	if !ok || !routed {
-		s.logger().Warn("re-verify: the task or its route is not in this run", "task", row.ID)
 		p.dropWorktree(ctx, s, row.ID)
-		return false
+		p.block(ctx, s, row, conflictBlockReason+": "+notRunnable(ok, key), false)
+		return true
 	}
 	if err := writeFeedback(pending.wtPath, "Local verify failed after merging "+pending.base+" — please fix", res.Failure); err != nil {
 		s.logger().Error("writing the verify feedback failed; the retry runs without it", "task", row.ID, "err", err)
 	}
-	if !requeueOnPR(ctx, s, row, task, route, pending.wtPath, "merging the base broke the local verify; sent to the agent") {
+	if err := reopenOnPR(ctx, s, row, task, route, pending.wtPath, "merging the base broke the local verify; sent to the agent"); err != nil {
 		p.dropWorktree(ctx, s, row.ID)
-		return false
+		return p.unsent(ctx, s, row, conflictBlockReason, err.Error())
 	}
+	p.sent(row.ID)
 	if p.conflictAttempts == nil {
 		p.conflictAttempts = map[string]int{}
 	}
@@ -909,9 +998,9 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 func (p *CIPoller) pushMerged(ctx context.Context, s *Scheduler, row state.TaskRuntime, base string, verified, queue bool) bool {
 	defer p.dropWorktree(ctx, s, row.ID)
 	if err := p.Worktree.Push(ctx, row.ID); err != nil {
-		s.logger().Warn("conflict retry: pushing the merged base failed; will retry next poll", "task", row.ID, "err", err)
-		return false
+		return p.unsent(ctx, s, row, conflictBlockReason, "pushing the merged base failed: "+err.Error())
 	}
+	p.sent(row.ID)
 	reason := "merged " + base + " cleanly and pushed"
 	if verified {
 		reason = "merged " + base + " cleanly, verified and pushed"
