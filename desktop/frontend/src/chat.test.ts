@@ -234,3 +234,32 @@ describe("a conversation taken back after a reload", () => {
     expect(await rejoined({ at: 1, reason: "cancelled" })).toEqual([]);
   });
 });
+
+describe("noteCut, for an answer that was cut", () => {
+  const cut = async (items: Conversation["items"], sure?: boolean) => (await import("./chat")).noteCut({ ...base, items }, "cut", sure).items.slice(items.length);
+  const note = { kind: "note" as const, text: "cut" };
+
+  it("notes a last question with no end, once", async () => {
+    expect(await cut([{ kind: "user", text: "q" }, { kind: "agent", text: "a" }])).toEqual([note]);
+    expect(await cut([{ kind: "user", text: "q" }, note, { kind: "agent", text: "a" }])).toEqual([]);
+    expect(await cut([{ kind: "user", text: "q" }, note, { kind: "user", text: "q2" }])).toEqual([note]);
+  });
+
+  it("notes nothing where nothing is missing, unless the caller knows", async () => {
+    const ended = [{ kind: "user" as const, text: "q", end: { at: 1, reason: "end_turn" } }];
+    expect(await cut([])).toEqual([]);
+    expect(await cut(ended)).toEqual([]);
+    expect(await cut(ended, true)).toEqual([note]);
+  });
+});
+
+// A server sends what still waits for an answer at every attach, beside the
+// events of its log.
+it("shows a waiting request once however often it is sent", () => {
+  const permission = { kind: "permission", permission: { id: "p1", toolCall: { title: "Run rm" }, options: [] } } as any;
+  const show = { kind: "show", show: { id: "s1", component: "options", wait: true, data: {} } } as any;
+  let c = [permission, show, permission, show].reduce((c, ev) => apply(c, ev), { ...base, server: "devbox", items: [] } as Conversation);
+  expect(c.items.map((it) => it.kind)).toEqual(["permission", "show"]);
+  c = apply(apply(c, { kind: "permission_done", permission: { id: "p1" }, choice: "ok" } as any), permission);
+  expect(c.items.map((it) => it.kind)).toEqual(["permission", "show", "permission"]); // ids repeat with each agent process
+});

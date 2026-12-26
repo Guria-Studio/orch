@@ -141,7 +141,7 @@ func (c *ChatService) Save(id, title string, items json.RawMessage) error {
 		}
 		sv.Server, sv.Session = server, session
 		if isRemote {
-			sv.Folder, sv.Agent, sv.AgentName = info.dir, info.agent, info.name
+			sv.Folder, sv.Agent, sv.AgentName = info.dir, info.agent, info.opened.Agent
 		}
 	case live != nil:
 		// The session may be a new one since the last save (a resume that

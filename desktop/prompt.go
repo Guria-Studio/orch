@@ -26,7 +26,7 @@ func (c *ChatService) SendBlocks(id string, blocks []PromptBlock) error {
 		if err != nil {
 			return err
 		}
-		return a.SendBlocks(callCtx(), plain, blocks)
+		return c.sending(id, func() error { return a.SendBlocks(callCtx(), plain, blocks) })
 	}
 	s, err := c.session(id)
 	if err != nil {

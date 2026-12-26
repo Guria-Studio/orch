@@ -33,6 +33,7 @@ import { InitOrchDialog } from "./shell/InitOrch";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { PaneCrash } from "./shell/Crash";
 import { Toaster } from "./shell/Toaster";
+import { causeOf } from "./coded";
 import { refuseOffline, toast, toastError } from "./toasts";
 import { addFolder, Landing, TaskList } from "./shell/Main";
 import { AddProjectContext, AddProjectFlow, type AddProjectCtx, type RepoDone } from "./shell/AddProject";
@@ -429,7 +430,8 @@ export default function App() {
 
   // The conversations kept from earlier launches show at once, each under its
   // folder, with no agent started: the next message to one wakes it. Those the
-  // Go side still runs (the page was loaded again) are then taken back.
+  // Go side still runs, or is attached to on a server (the page was loaded
+  // again), are then taken back; at a new start no server is asked.
   useEffect(() => {
     void ChatService.Saved()
       .then(async (list) => {
@@ -443,10 +445,14 @@ export default function App() {
             patch: livePatch(l),
             note: t("chat.thread.rejoined"), // added only where the turn may be cut
             // One with no message sent yet was never saved.
-            added: saved.has(id) ? undefined : { id, projectId: l.folder, root: l.folder, agent: l.agentId, agentId: l.agentId, version: "", options: [], title: "", items: [], busy: false },
+            added: saved.has(id) ? undefined : { id, projectId: l.folder, root: l.folder, ...remoteIdentity(l.folder, id), agent: l.agentId, agentId: l.agentId, version: "", options: [], title: "", items: [], busy: false },
           });
           // Live's answer has no usage: the context ring needs the state.
-          void ChatService.State(id).then((st) => dispatch({ type: "set", id, patch: normalizeState(st) }), () => {});
+          if (hostOf(l.folder) === "local") void ChatService.State(id).then((st) => dispatch({ type: "set", id, patch: normalizeState(st) }), () => {});
+          // A server sends it to a new attachment, with the permission request
+          // that waits. While its link is down the old attachment holds; with
+          // the session gone, the next message wakes it as at a new start.
+          else void ChatService.Attach(id, 0).catch((err) => causeOf(err)?.code !== "remote.offline" && dispatch({ type: "set", id, patch: { dormant: true, busy: false } }));
         }
       })
       .catch(() => {});
@@ -473,6 +479,8 @@ export default function App() {
   // so, the transcript staying above. One on a server whose session still
   // runs there is reattached instead (resumePlan, FR-50); one whose session
   // is gone gets a new session there, under a new id the conversation moves to.
+  // Either way a turn whose end was not saved is noted as cut: its answer went
+  // to the window that closed.
   const wake = async (id: string): Promise<string> => {
     const c = conversations[id];
     dispatch({ type: "set", id, patch: { busy: true } }); // a second message meanwhile queues
@@ -481,6 +489,7 @@ export default function App() {
       const plan = c ? resumePlan(c, servers, live) : { action: "local" as const };
       if (plan.action === "offline") throw Object.assign(new Error(`${plan.params.server} is offline`), { cause: { code: plan.code, params: plan.params } });
       if (plan.action === "attach") {
+        dispatch({ type: "cut", id, note: t("chat.thread.rejoined") });
         await ChatService.Attach(plan.id, plan.from);
         const st = normalizeState(await ChatService.State(id).catch(() => ({})));
         dispatch({ type: "set", id, patch: { dormant: false, ...st } });
@@ -494,6 +503,7 @@ export default function App() {
         // remembered tab go (Close; its session is gone already).
         dispatch({ type: "remove", id });
         dispatch({ type: "add", conversation: { ...c, id: to, ...remoteIdentity(c.root, to) } });
+        dispatch({ type: "cut", id: to, note: t("chat.thread.rejoined") });
         if (everyTab.some((x) => x.kind === "chat" && x.id === id)) setLayout((l) => panes.replace(l, `chat:${id}`, { kind: "chat", id: to }));
         void ChatService.Close(id).catch(() => {});
       }
