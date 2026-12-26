@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -27,31 +28,50 @@ var lockfiles = []string{
 }
 
 // outsideScope sends back a change to a path that is not in req.ScopeFiles,
-// "" when there is none or no list. A rename counts as both its names. A
-// change that cannot be listed passes, as for the other checks on it.
+// "" when there is none or no list. A rename counts as both its names. Only
+// the task's own changes count, and where they cannot be told apart or listed
+// the check passes and logs it: a failure here sends good work to a dearer
+// model.
 func (v Verifier) outsideScope(ctx context.Context, req contract.VerifyRequest) string {
 	if len(req.ScopeFiles) == 0 {
 		return ""
 	}
-	git := func(args string) (string, error) { return run(ctx, req.Dir, nil, "git "+args, time.Minute) }
+	if req.StartCommit == "" {
+		slog.Warn("verify: where the task's own work starts is unknown; not checking its file list", "task", req.TaskID)
+		return ""
+	}
+	git := func(dir, args string) (string, error) { return run(ctx, dir, nil, "git "+args, time.Minute) }
 	// -z keeps a name as it is written; --no-renames lists a rename's two.
-	out, err := git("diff --name-status --no-renames -z --merge-base " + shellQuote(v.baseRef(ctx, req.Dir)) + " --")
-	prefix, perr := git("rev-parse --show-prefix") // "" unless the project is below the repository
-	if err != nil || perr != nil {
-		slog.Warn("verify: listing the changed files failed; not checking the task's file list", "task", req.TaskID, "err", errors.Join(err, perr))
+	out, err := git(req.Dir, "diff --name-status --no-renames -z --merge-base "+shellQuote(v.baseRef(ctx, req.Dir))+" --")
+	// The commits on the branch's own line since the start: a merge of the
+	// base or of a dependency is not the task's.
+	own, oerr := git(req.Dir, "log --first-parent --no-merges --no-renames --name-only -z --format= "+shellQuote(req.StartCommit)+"..HEAD --")
+	// "" unless the project is below the repository. A worktree is checked at
+	// its top, so the person's own checkout says where the project is.
+	prefix, perr := git(cmp.Or(v.Root, req.Dir), "rev-parse --show-prefix")
+	if err != nil || oerr != nil || perr != nil {
+		slog.Warn("verify: listing the changed files failed; not checking the task's file list", "task", req.TaskID, "err", errors.Join(err, oerr, perr))
 		return ""
 	}
 	prefix = strings.TrimSpace(prefix)
+	mine := map[string]bool{}
+	for _, file := range strings.Split(own, "\x00") {
+		mine[strings.TrimLeft(file, "\n")] = true
+	}
 	var outside, changed []string
 	fields := strings.Split(out, "\x00")
 	for i := 0; i+1 < len(fields); i += 2 {
 		status, file := fields[i], fields[i+1]
-		changed = append(changed, strings.TrimPrefix(file, prefix))
-		if rel, ok := strings.CutPrefix(file, prefix); !ok || !allowed(req.ScopeFiles, rel, status == "A") {
+		rel, inside := strings.CutPrefix(file, prefix)
+		changed = append(changed, rel)
+		// A list may be written from the project's root or the repository's.
+		added := status == "A"
+		ok := inside && allowed(req.ScopeFiles, rel, added) || allowed(req.ScopeFiles, file, added)
+		if mine[file] && !ok {
 			outside = append(outside, "`"+file+"`")
 		}
 	}
-	if len(outside) == 0 || !pathList(req.ScopeFiles, req.Dir, changed) {
+	if len(outside) == 0 || !pathList(req.ScopeFiles, filepath.Join(req.Dir, prefix), changed) {
 		return ""
 	}
 	return "This task is limited to its file list (" + strings.Join(req.ScopeFiles, ", ") + "), and your change touches " +
@@ -68,16 +88,25 @@ func allowed(list []string, file string, added bool) bool {
 		return true
 	case slices.Contains(lockfiles, base):
 		return true
-	case added && (strings.HasSuffix(base, "_test.go") || strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") ||
-		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py")):
+	case added && newTestFile(file, base):
 		return true
 	}
 	return slices.ContainsFunc(list, func(entry string) bool {
 		entry, all := listed(entry)
 		// MatchPath knows a path, "dir/" and `**`; a directory written with no
-		// slash holds its files too.
-		return all || entry != "" && (guard.MatchPath(entry, file) || strings.HasPrefix(file, strings.TrimSuffix(entry, "/")+"/"))
+		// slash holds its files too, and a name like app/[id]/page.tsx is
+		// itself before it is a glob.
+		return all || entry != "" && (entry == file || guard.MatchPath(entry, file) || strings.HasPrefix(file, strings.TrimSuffix(entry, "/")+"/"))
 	})
+}
+
+// newTestFile is a test, a snapshot or test data by its name: adding one is
+// part of any task, changing one that was there is not.
+func newTestFile(file, base string) bool {
+	dirs := "/" + file
+	return strings.HasSuffix(base, "_test.go") || strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") ||
+		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py") ||
+		strings.Contains(dirs, "/testdata/") || strings.Contains(dirs, "/__snapshots__/")
 }
 
 // lineOrAnchor ends an entry that names a place in a file.

@@ -854,9 +854,9 @@ func TestVerifyIsGivenTheFileListOfASmallRoute(t *testing.T) {
 		d.Req.TaskID, d.Req.Route = "C-1", model.RouteEntry{Backend: model.BackendClaude, TaskSize: size}
 		f.s.verifyOutcome(tk, d, 1, &out, false)
 	}
-	if len(v.reqs) != 2 || !slices.Equal(v.reqs[0].ScopeFiles, tk.Files) || v.reqs[1].ScopeFiles != nil {
+	if len(v.reqs) != 2 || !slices.Equal(v.reqs[0].ScopeFiles, tk.Files) || v.reqs[1].ScopeFiles != nil || v.reqs[0].StartCommit == "" {
 		for _, r := range v.reqs {
-			t.Errorf("ScopeFiles = %v", r.ScopeFiles)
+			t.Errorf("ScopeFiles = %v, StartCommit = %q", r.ScopeFiles, r.StartCommit)
 		}
 	}
 }
