@@ -217,6 +217,8 @@ func TestSecretFile(t *testing.T) {
 		".env": true, "a/.env.production": true, ".env.example": false, ".envrc": true,
 		"keys/id_rsa": true, "tls/server.PEM": true, ".npmrc": true, "aws/credentials": true,
 		"keys.go": false, "id_rsa.pub": false,
+		"prod.env": true, "deploy/App.ENV": true,
+		"example.env": false, "app.example.env": false, "sample.env": false, "env.template.env": false,
 	} {
 		if got := SecretFile(file); got != want {
 			t.Errorf("SecretFile(%q) = %v, want %v", file, got, want)

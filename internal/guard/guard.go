@@ -6,6 +6,7 @@ package guard
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -265,5 +266,14 @@ func SecretFile(file string) bool {
 	if strings.HasPrefix(name, ".env.") {
 		return true
 	}
+	// prod.env is one; example.env and app.sample.env are templates.
+	if stem, ok := strings.CutSuffix(name, ".env"); ok {
+		return !slices.Contains([]string{"example", "sample", "template"}, stem[strings.LastIndexByte(stem, '.')+1:])
+	}
 	return slices.Contains([]string{".pem", ".key", ".p12", ".pfx"}, path.Ext(name))
 }
+
+// GitAsStored is the environment a git command that reads a change for a
+// secret scan runs with: replace refs and grafts, which the task's agent can
+// write, would show it other content and other history than a push sends.
+var GitAsStored = []string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=" + os.DevNull}

@@ -199,6 +199,7 @@ func (s *Scheduler) reverifyBeforeLand(ctx context.Context, c completion, entry 
 			v.Reviewer, v.ReviewModel, v.ReviewUnavailable, v.Findings, v.ReviewDurationS =
 				reviewed.Reviewer, reviewed.ReviewModel, reviewed.ReviewUnavailable, reviewed.Findings, reviewed.ReviewDurationS
 			v.ReviewFallback, v.NotRead, v.SecondReviewer = reviewed.ReviewFallback, reviewed.NotRead, reviewed.SecondReviewer
+			v.BriefLeftOut = reviewed.BriefLeftOut
 		}
 		s.done <- completion{pid: c.pid, outcome: out}
 	}()
@@ -231,6 +232,9 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 	}
 	if len(res.NotRead) > 0 {
 		extra["not_read"] = res.NotRead
+	}
+	if len(res.BriefLeftOut) > 0 {
+		extra["brief_left_out"] = res.BriefLeftOut
 	}
 	if res.SecondReviewer != "" {
 		extra["second_reviewer"] = res.SecondReviewer

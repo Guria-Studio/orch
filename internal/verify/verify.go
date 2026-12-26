@@ -670,16 +670,21 @@ func (v Verifier) reviewer(ctx context.Context, writer model.Backend) (model.Bac
 // taskBrief is what the reviewer checks the change against: the task's title,
 // description and its section of the spec, read from the task's worktree.
 func (v Verifier) taskBrief(req contract.VerifyRequest) string {
+	section, err := project.SpecSection(req.Dir, v.SpecRoot, req.SpecRef)
+	if err != nil {
+		slog.Warn("verify: reading the task's spec failed; reviewing without it", "task", req.TaskID, "err", err)
+	}
+	return briefOf(req, section)
+}
+
+// briefOf is the task as a reviewer is told of it, with its spec's section.
+func briefOf(req contract.VerifyRequest, section string) string {
 	var b strings.Builder
 	if req.Title != "" {
 		fmt.Fprintf(&b, "**%s** (%s)\n\n", req.Title, req.TaskID)
 	}
 	if d := strings.TrimSpace(req.Description); d != "" {
 		b.WriteString(d + "\n\n")
-	}
-	section, err := project.SpecSection(req.Dir, v.SpecRoot, req.SpecRef)
-	if err != nil {
-		slog.Warn("verify: reading the task's spec failed; reviewing without it", "task", req.TaskID, "err", err)
 	}
 	if section = strings.TrimSpace(section); section != "" {
 		if len(section) > maxSpecBytes {
@@ -843,15 +848,19 @@ func IsTestFile(p string) bool {
 	return false
 }
 
+// checklists are the files a checklist is looked for in, in order.
+func checklists(configured string) []string {
+	if configured != "" {
+		return []string{configured}
+	}
+	return []string{".orch/review.md", ".github/orch-review.md"}
+}
+
 // checklist is the configured file, else .orch/review.md, else
 // .github/orch-review.md, read from the task's worktree so it is the one on
 // the task's branch; else the built-in checklist.
 func checklist(dir, configured string) string {
-	candidates := []string{".orch/review.md", ".github/orch-review.md"}
-	if configured != "" {
-		candidates = []string{configured}
-	}
-	for _, c := range candidates {
+	for _, c := range checklists(configured) {
 		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path.Clean(c)))) // #nosec G304 -- a checklist path in the operator's own repository
 		if err == nil && strings.TrimSpace(string(b)) != "" {
 			return string(b)

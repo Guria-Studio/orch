@@ -122,7 +122,7 @@ func TestWordsThatWouldChangeTheSentenceAreRefused(t *testing.T) {
 func TestOCRSentence(t *testing.T) {
 	for provider, want := range map[string]string{
 		"openrouter": "Open Code Review will send this project's code to OpenRouter (model v/m).",
-		"mine":       "Open Code Review will send this project's code to the provider mine of your OCR settings (model v/m).",
+		"mine":       "Open Code Review will send this project's code to the provider mine of orch's own OCR settings (model v/m).",
 	} {
 		if got := OCRSentence(provider, "v/m"); got != want {
 			t.Errorf("OCRSentence(%q) = %q, want %q", provider, got, want)

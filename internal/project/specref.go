@@ -68,9 +68,9 @@ func CheckSpecRef(dir, specRoot, specRef string) (SpecRefCheck, error) {
 	return c, nil
 }
 
-// specCandidates are the paths a specRef's file is looked for at, relative to
+// SpecCandidates are the paths a specRef's file is looked for at, relative to
 // a project root, in order.
-func specCandidates(specRoot, file string) []string {
+func SpecCandidates(specRoot, file string) []string {
 	if specRoot == "" {
 		return []string{filepath.ToSlash(filepath.Clean(file))}
 	}
@@ -84,7 +84,7 @@ func specCandidates(specRoot, file string) []string {
 // returns its path relative to dir. Not found is (nil, spec_root/file, false,
 // nil).
 func readSpec(dir, specRoot, file string) ([]byte, string, bool, error) {
-	candidates := specCandidates(specRoot, file)
+	candidates := SpecCandidates(specRoot, file)
 	for _, rel := range candidates {
 		path := filepath.Join(dir, filepath.FromSlash(rel))
 		data, err := os.ReadFile(path) // #nosec G304 -- a spec path inside the operator's own project or a task worktree.
@@ -175,11 +175,16 @@ func SpecSection(dir, specRoot, specRef string) (string, error) {
 	if err != nil || !found {
 		return "", err
 	}
+	return SectionOf(string(data), anchor), nil
+}
+
+// SectionOf is SpecSection of a spec already read.
+func SectionOf(markdown, anchor string) string {
 	if strings.TrimSpace(anchor) == "" {
-		return string(data), nil
+		return markdown
 	}
 	var (
-		lines        = strings.Split(string(data), "\n")
+		lines        = strings.Split(markdown, "\n")
 		start, level int
 		isTask       bool
 		inFence      bool      // as atomize reads it
@@ -217,13 +222,13 @@ func SpecSection(dir, specRoot, specRef string) (string, error) {
 			field = field || !inFence && !inCode && !quoted && atomize.IsField(line)
 		}
 		if ends {
-			return strings.Join(lines[start:i], "\n"), nil
+			return strings.Join(lines[start:i], "\n")
 		}
 	}
 	if level == 0 {
-		return "", nil
+		return ""
 	}
-	return strings.Join(lines[start:], "\n"), nil
+	return strings.Join(lines[start:], "\n")
 }
 
 // codeFence follows the fenced code blocks of a Markdown file: its value is

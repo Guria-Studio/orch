@@ -145,6 +145,9 @@ type VerifyResult struct {
 	// SecondReviewer who else read the change because of them.
 	NotRead        []UnreadFile
 	SecondReviewer string
+	// BriefLeftOut are the files Open Code Review's background would have held
+	// and does not, with why.
+	BriefLeftOut []UnreadFile
 	// ReviewDurationS is how long the review took, every try included and
 	// completed or not; 0 when none was asked for.
 	ReviewDurationS float64

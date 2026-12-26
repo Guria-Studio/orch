@@ -183,6 +183,11 @@ func (m *Manager) Exists(taskID string) bool {
 // that's a different failure than "git ran and objected" and rule 19 wants
 // the context to say which.
 func (m *Manager) run(taskID string, args ...string) (string, error) {
+	return m.runWith(nil, taskID, args...)
+}
+
+// runWith is run with env added to the command's environment.
+func (m *Manager) runWith(env []string, taskID string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 	defer cancel()
 
@@ -194,7 +199,7 @@ func (m *Manager) run(taskID string, args ...string) (string, error) {
 	// credential helper) can stop to ask on one; and the timeout takes the
 	// whole group, or a child still holding the pipes keeps Run waiting.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 

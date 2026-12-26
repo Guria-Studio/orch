@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
 )
@@ -241,6 +242,7 @@ func Diff(ctx context.Context, dir, base string) (string, error) {
 	// GITHUB_BASE_REF, passed as one argument before `--`, never to a shell.
 	cmd := exec.CommandContext(ctx, "git", "diff", "--merge-base", base, "--")
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), guard.GitAsStored...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
