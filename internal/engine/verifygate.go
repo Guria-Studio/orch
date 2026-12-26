@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -280,8 +279,7 @@ func (s *Scheduler) reviewSpend(ctx context.Context, entry *InFlight) ([]map[str
 	}
 	rows := []map[string]any{}
 	for _, row := range spent {
-		attempt, review := strings.CutPrefix(row.TaskID, entry.Task.ID+"-verify-")
-		if _, err := strconv.Atoi(attempt); review && err == nil {
+		if task, _, ok := state.ReviewedTask(row.TaskID); ok && task == entry.Task.ID {
 			rows = append(rows, costFields(row))
 		}
 	}

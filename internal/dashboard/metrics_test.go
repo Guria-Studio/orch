@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/pricing"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -56,6 +57,18 @@ func metricSpendScenarios() map[string][]state.Spend {
 			spend("gpt-5", 10, 10, 0.25, "2026-09-01T10:00:00Z", "T-1"),
 		},
 		"negative-tokens": {spend("claude-sonnet-4-6", -5_000_000, 1_000_000, 0, t0, "T-1")},
+	}
+}
+
+// tasks_total counts tasks: a review is its task's, a summary nobody's.
+func TestMetricsCountNoSyntheticTask(t *testing.T) {
+	rows := metricsByModel([]project.Spend{
+		{TaskID: "T1", Model: "haiku"},
+		{TaskID: state.ReviewSpendID("T1", 1), Model: "haiku"},
+		{TaskID: state.SummarySpendID("run-1"), Model: "haiku"},
+	}, pricing.Load(""))
+	if len(rows) != 1 || rows[0].TasksTotal != 1 {
+		t.Errorf("rows = %+v, want one task", rows)
 	}
 }
 
