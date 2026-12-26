@@ -561,7 +561,8 @@ OpenRouter. Si no lo usas no pierdes nada.
 - el título y la descripción de la tarea, su sección del spec, la lista de
   control de la revisión y las reglas de tu proyecto (las tres últimas como
   estaban antes de empezar la tarea, para que un cambio no escriba sus propias
-  instrucciones);
+  instrucciones; una ruta que tú escribiste y que sale del proyecto se lee de
+  tu propia carpeta, como esté ahora);
 - cualquier otro archivo del proyecto que el revisor decida abrir mientras lee,
   cambiado o no.
 
