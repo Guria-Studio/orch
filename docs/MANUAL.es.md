@@ -119,6 +119,10 @@ tarea va a la CLI a la que rutea su modelo ([§9](#9-el-router-de-modelos)):
 
 Solo necesitas las CLIs a las que rutean tus tareas.
 
+Para dejar las tareas pequeñas a un modelo abierto, más barato, sigue la
+[guía de modelos abiertos](OPEN-MODELS.es.md) ([en](OPEN-MODELS.en.md) ·
+[pt](OPEN-MODELS.pt.md)).
+
 Corre `orch doctor` cuando quieras para ver qué está realmente disponible;
 mira [§13](#13-cuando-algo-falla).
 

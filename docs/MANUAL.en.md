@@ -117,6 +117,10 @@ mix them — each task goes to the CLI its model routes to
 
 You only need the CLIs your tasks actually route to.
 
+To leave the small tasks to a cheaper, open model, follow the
+[open models guide](OPEN-MODELS.en.md) ([es](OPEN-MODELS.es.md) ·
+[pt](OPEN-MODELS.pt.md)).
+
 Run `orch doctor` any time to check what's actually reachable — see
 [§13](#13-when-something-fails).
 

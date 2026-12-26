@@ -9,6 +9,7 @@ The docs in this folder describe orch as it works today. Planning history
 | Doc | What it covers |
 |---|---|
 | [`MANUAL.en.md`](MANUAL.en.md) · [`es`](MANUAL.es.md) · [`pt`](MANUAL.pt.md) | The manual: install, create a project, plan, run, the dashboard, the client page, the router, budgets, MCP, troubleshooting. |
+| [`OPEN-MODELS.en.md`](OPEN-MODELS.en.md) · [`es`](OPEN-MODELS.es.md) · [`pt`](OPEN-MODELS.pt.md) | Letting a cheaper, open model do the small tasks: the three recipes, OpenRouter, your own server, the reviewer. |
 | [`CLI.md`](CLI.md) | Every command and flag, one row each. |
 | [`CONFIG.md`](CONFIG.md) | Every `config.yaml` key and environment variable. |
 | [`SPEC-FORMAT.md`](SPEC-FORMAT.md) | The spec markdown `orch atomize` turns into `tasks.json`. |
