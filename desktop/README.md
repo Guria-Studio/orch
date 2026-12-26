@@ -105,7 +105,9 @@ allow them in *System Settings > Notifications > orch*.
    new project…* (an empty git repository, with `orch init` offered next).
    *Manage projects* lists them, removes one, or takes a glob such as
    `~/code/*` (every project under `~/code`). A folder that is not an orch
-   project shows dimmed with the reason. The list is saved in
+   project shows dimmed with the reason. Setting one up asks for a recipe
+   (Simple, preselected; Economic or Own for the small tasks, their models
+   picked from the CLIs' own lists; orch never asks for a key). The list is saved in
    `orch/desktop.json` under your user config directory. It is written
    through a temporary file and a rename, mode 0600 (a symlinked file stays a
    link). One that does not load at start is renamed to
