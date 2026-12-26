@@ -75,14 +75,15 @@ func (m *Manager) clearLeftoverBranch(taskID, start string) (string, error) {
 		return "", fmt.Errorf("worktree: branch %s is still checked out at %s; another orch run may be working on %s — "+
 			"stop it, or run `git worktree remove %s` if nothing is", branch, at, taskID, at)
 	}
-	// Commits neither the new start nor any remote has are the only copy of
+	// Commits neither the new start nor origin has are the only copy of
 	// an earlier attempt's work — one whose task ended blocked before a push
 	// (#391). They are kept under a salvage name instead of deleted.
-	out, err := m.run(taskID, "git", "rev-list", "--count", branch, "--not", start, "--remotes")
+	out, err := m.run(taskID, append([]string{"git", "rev-list", "--count", "--ignore-missing", branch, "--not", start},
+		m.Published(taskID)...)...)
 	if err != nil {
 		return "", fmt.Errorf("worktree: checking whether %s holds work to keep: %w", branch, err)
 	}
-	if n := strings.TrimSpace(out); n != "0" {
+	if n := strings.TrimSpace(out); n != "0" && !m.pushedAndTaken(taskID, start) {
 		salvage, err := m.salvageAs(taskID, "", func(name string) error {
 			_, err := m.run(taskID, "git", "branch", "-m", branch, name)
 			return err
@@ -99,6 +100,23 @@ func (m *Manager) clearLeftoverBranch(taskID, start string) (string, error) {
 	}
 	slog.Info("worktree: deleted a leftover branch from an earlier attempt", "task_id", taskID, "branch", branch)
 	return "", nil
+}
+
+// pushedAndTaken reports that the task's branch was pushed and start holds all
+// it changes: a PR squash-merged whose branch the forge deleted. The tracking
+// ref alone proves nothing, an agent can write it, so the content is compared
+// too; when git cannot tell, the branch is kept.
+func (m *Manager) pushedAndTaken(taskID, start string) bool {
+	branch := "refs/heads/" + m.BranchName(taskID)
+	if _, err := m.run(taskID, "git", "merge-base", "--is-ancestor", branch, "refs/remotes/origin/"+m.BranchName(taskID)); err != nil {
+		return false
+	}
+	merged, err := m.run(taskID, "git", "merge-tree", "--write-tree", start, branch)
+	if err != nil {
+		return false
+	}
+	tree, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", start+"^{tree}")
+	return err == nil && strings.TrimSpace(merged) == strings.TrimSpace(tree)
 }
 
 // forgetDeletedBranch drops the remote-tracking ref of a task branch origin no
@@ -221,6 +239,7 @@ func (m *Manager) Continue(taskID, baseBranch string, setupEnv []string) (string
 		return "", false, err
 	}
 	start := m.startPoint(taskID, baseBranch)
+	m.noteBase(taskID, baseBranch, true)
 	remote := ""
 	if m.pushEnabled {
 		tracking := "refs/remotes/origin/" + branch
@@ -250,6 +269,9 @@ func (m *Manager) Continue(taskID, baseBranch string, setupEnv []string) (string
 	case remote != "" && !m.isAncestor(taskID, remote, local):
 		return "", false, fmt.Errorf("worktree: %s here and on origin have diverged, each with commits the other lacks: "+
 			"both are kept as they are; merge one into the other, then unblock %s", branch, taskID)
+	}
+	if base, _ := m.Commits(taskID); base != "" {
+		start = base
 	}
 	if err := m.checkOut(taskID, wtPath, start, setupEnv); err != nil {
 		return "", false, err
@@ -319,6 +341,9 @@ func (m *Manager) Reopen(taskID, baseBranch string, setupEnv []string) (string, 
 	start := baseBranch
 	if m.pushEnabled && m.refExists(taskID, "refs/remotes/origin/"+baseBranch) {
 		start = "origin/" + baseBranch
+	}
+	if base, _ := m.Commits(taskID); base != "" {
+		start = base
 	}
 	wtPath := m.WorktreePath(taskID)
 	return wtPath, m.checkOut(taskID, wtPath, start, setupEnv)
@@ -395,6 +420,7 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 	}
 
 	start := m.startPoint(taskID, baseBranch)
+	m.noteBase(taskID, baseBranch, true)
 	salvage, err := m.clearLeftoverBranch(taskID, start)
 	if err != nil {
 		return "", "", errors.Join(err, cleanupErr)
@@ -456,7 +482,7 @@ func (m *Manager) keepLeftWork(taskID string) (string, error) {
 	if m.headBranch(taskID, wt) == branch {
 		return "", nil
 	}
-	count := []string{"git", "-C", wt, "rev-list", "--count", "HEAD", "--not", "--remotes"}
+	count := append([]string{"git", "-C", wt, "rev-list", "--count", "--ignore-missing", "HEAD", "--not"}, m.Published(taskID)...)
 	if _, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 		count = append(count, "refs/heads/"+branch)
 	}
@@ -704,7 +730,11 @@ func (m *Manager) Adopt(taskID, definition string, setupEnv []string) (string, i
 	}
 	m.mu.Lock()
 	m.active[taskID] = wt
-	m.start[taskID] = start
+	// What the dispatch recorded wins over the note in the worktree, which the
+	// agent can write.
+	if m.start[taskID] == "" {
+		m.start[taskID] = start
+	}
 	m.setupEnv[taskID] = setupEnv
 	m.mu.Unlock()
 	return wt, n, nil
@@ -1447,6 +1477,7 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 			m.merged[taskID] = baseMerge{strings.TrimSpace(before), strings.TrimSpace(after)}
 			m.mu.Unlock()
 		}
+		m.noteBase(taskID, baseBranch, false)
 		return MergeResult{Moved: after != before}, nil
 	}
 	out, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only", "-z", "--diff-filter=U")
@@ -1458,6 +1489,7 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 		}
 		return MergeResult{}, fmt.Errorf("worktree: merging %s into %s: %w", ref, taskID, errors.Join(mergeErr, err))
 	}
+	m.noteBase(taskID, baseBranch, false)
 	logArgs := append([]string{"git", "-C", wt, "log", "--format=%h %s", "HEAD..MERGE_HEAD", "--"}, files...)
 	log, err := m.run(taskID, logArgs...)
 	if err != nil {

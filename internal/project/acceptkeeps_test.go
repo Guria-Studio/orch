@@ -251,3 +251,35 @@ func TestAcceptTwiceRecordsOneMerge(t *testing.T) {
 		t.Errorf("events %d, merges %v; want one of each", got, fake.merged)
 	}
 }
+
+// A ref moved onto the task's work hides nothing from Accept: the commit
+// recorded at the dispatch is what it is compared with. A person's reset after
+// the dispatch is read from the task's comments.
+func TestAcceptComparesWithTheRecordedBase(t *testing.T) {
+	ctx := context.Background()
+	steer, root := localSteer(t, "flag.go")
+	base := gitOut(t, root, "rev-parse", "main")
+	if err := project.RecordEvent(ctx, steer.Backend, "T-1", "dispatch", map[string]any{"base_commit": base}); err != nil {
+		t.Fatal(err)
+	}
+	wt := worktree.NewManager(root, false).WorktreePath("T-1")
+	writeIn(t, wt, "key.txt", fakeKey+"\n")
+	gitOut(t, wt, "add", "-A")
+	gitOut(t, wt, "commit", "-q", "-m", "work")
+	gitOut(t, root, "merge", "-q", "--ff-only", "orch/T-1")
+	_, err := steer.Accept(ctx, "T-1")
+	if err == nil || !strings.Contains(err.Error(), "key.txt") {
+		t.Fatalf("Accept = %v, want the guard naming key.txt", err)
+	}
+
+	got, err := project.RecordedCommits(ctx, steer.Backend, "T-1")
+	if err != nil || got.Base != base || got.Reset {
+		t.Fatalf("recorded = %+v, %v", got, err)
+	}
+	if err := project.SetStatus(ctx, steer.Backend, "T-1", model.StatusTodo, project.Note{Author: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = project.RecordedCommits(ctx, steer.Backend, "T-1"); err != nil || !got.Reset {
+		t.Errorf("after a person's move to todo: %+v, %v", got, err)
+	}
+}

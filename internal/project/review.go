@@ -347,7 +347,8 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 // merge: its warnings, or the refusal, which says how a person who has looked
 // merges it by hand. pending: the worktree has work to commit first.
 func (s Steer) guardLocal(ctx context.Context, m *worktree.Manager, taskID, base, commit string, pending bool, undone string) (string, error) {
-	blocked, warned, err := GuardBranch(ctx, s.Root, "refs/heads/"+base, commit, s.Guard)
+	from := ReviewBase(ctx, s.Root, s.Backend, taskID, "refs/heads/"+base)
+	blocked, warned, err := GuardBranch(ctx, s.Root, from, commit, s.Guard)
 	if err != nil {
 		return "", err
 	}
@@ -359,7 +360,7 @@ func (s Steer) guardLocal(ctx context.Context, m *worktree.Manager, taskID, base
 		return "\nwarning: the pre-PR guard found, in " + branch + ":\n" + indented(warned), nil
 	}
 	// Merging publishes a secret as a push does: with one, no command is printed.
-	secrets, _, err := GuardBranch(ctx, s.Root, "refs/heads/"+base, commit,
+	secrets, _, err := GuardBranch(ctx, s.Root, from, commit,
 		config.Guard{Secrets: s.Guard.Secrets, Debug: "off", Protected: "off"})
 	if err != nil {
 		return "", err

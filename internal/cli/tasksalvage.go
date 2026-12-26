@@ -39,8 +39,16 @@ func newTaskSalvageCmd(flags *projectFlags) *cobra.Command {
 				return err
 			}
 			ctx, out := cmd.Context(), cmd.OutOrStdout()
+			p, err := project.OpenWith(ctx, paths, cfg)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = p.Close() }()
 			base := baseRef(ctx, paths.Root, cfg.Dispatch.BaseBranch)
-			found, err := salvageable(ctx, paths.Root, id, base)
+			// What the task's work is compared against: the commit recorded at
+			// its dispatch, which no ref moved since can hide work behind.
+			from := project.ReviewBase(ctx, paths.Root, p.Backend, id, base)
+			found, err := salvageable(ctx, paths.Root, id, from)
 			if err != nil {
 				return err
 			}
@@ -78,7 +86,7 @@ func newTaskSalvageCmd(flags *projectFlags) *cobra.Command {
 			if i < 0 {
 				return withExitCode(1, fmt.Errorf("%s has no committed work outside %s for %s; run `orch task salvage --id %s` to list what there is", accept, base, id, id))
 			}
-			blocked, warned, err := project.GuardBranch(ctx, paths.Root, base, accept, cfg.Guard)
+			blocked, warned, err := project.GuardBranch(ctx, paths.Root, from, accept, cfg.Guard)
 			if err != nil {
 				return err
 			}
@@ -102,11 +110,6 @@ func newTaskSalvageCmd(flags *projectFlags) *cobra.Command {
 					return err
 				}
 			}
-			p, err := project.OpenWith(ctx, paths, cfg)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = p.Close() }()
 			if err := p.Backend.Bootstrap(ctx, loadDAG(paths)); err != nil {
 				return fmt.Errorf("bootstrap: %w", err)
 			}

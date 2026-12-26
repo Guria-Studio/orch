@@ -72,7 +72,7 @@ func ReadRepoFile(dir, name string, from Checkout) ([]byte, error) {
 	rel, stays := within(realRoot, real)
 	if !stays && inside {
 		for _, link := range links(realRoot, written) {
-			if from.made(realRoot, link) {
+			if from.made(abs, realRoot, link) {
 				return refuse(outsideByLink)
 			}
 		}
@@ -129,31 +129,54 @@ func links(root, rel string) []string {
 	return found
 }
 
-// made reports whether the task added or changed the link at rel, below root.
-// What the merge base has is the person's, and so is what git does not track
-// in their checkout.
-func (c Checkout) made(root, rel string) bool {
+// made reports whether the task added or changed the link at rel, below root,
+// the repository of the folder dir that is being read. What the merge base has
+// is the person's, and so is what git does not track in their checkout. The
+// task can break its worktree's git, so in a folder that is not the person's
+// own, whatever git cannot answer is the task's.
+func (c Checkout) made(dir, root, rel string) bool {
 	if c.Base == "" {
 		return true
 	}
-	if _, err := gitRead(root, "rev-parse", "--git-dir"); err != nil {
+	theirs, other := true, ""
+	if c.Own != "" {
+		own, err := filepath.Abs(c.Own)
+		if err != nil {
+			return true
+		}
+		if own, err = filepath.EvalSymlinks(own); err != nil {
+			return true
+		}
+		other, theirs = repoRoot(own), sameFile(dir, own)
+		if _, err := os.Lstat(filepath.Join(other, ".git")); theirs && errors.Is(err, fs.ErrNotExist) {
+			return false // the person's folder is no repository: there are no tasks' changes
+		}
+		if !theirs && !worktreeOf(root, other) {
+			return true
+		}
+	} else if _, err := gitRead(root, "rev-parse", "--git-dir"); err != nil {
 		return false // no repository: nothing is a task's change
 	}
 	target, err := os.Readlink(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
 		return true
 	}
-	own, err := filepath.EvalSymlinks(c.Own)
-	theirs := c.Own == "" || err == nil && repoRoot(own) == root
 	fork, err := gitRead(root, "merge-base", "HEAD", c.Base)
-	if err != nil && theirs {
+	if err != nil {
+		if !theirs {
+			return true
+		}
 		// No base to compare with: HEAD is what their checkout holds.
-		fork, err = "HEAD", nil
+		fork = "HEAD"
 	}
-	if err == nil && linkAt(root, strings.TrimSpace(fork), rel) == target {
+	before, err := linkAt(root, strings.TrimSpace(fork), rel)
+	if err != nil && !theirs { // a repository with no commits has no HEAD
+		return true
+	}
+	if before == target {
 		return false
 	}
-	if tracked(root, rel) {
+	if known, err := tracked(root, rel); err != nil || known {
 		return true
 	}
 	if theirs {
@@ -161,28 +184,51 @@ func (c Checkout) made(root, rel string) bool {
 	}
 	// A task's worktree starts with no untracked link: one is the task's,
 	// unless the person's checkout has the same one (a setup command's).
-	other := repoRoot(own)
 	same, err := os.Readlink(filepath.Join(other, filepath.FromSlash(rel)))
-	return err != nil || same != target || tracked(other, rel)
+	if err != nil || same != target {
+		return true
+	}
+	known, err := tracked(other, rel)
+	return err != nil || known
+}
+
+// worktreeOf says root is a worktree of the repository at other, and not that
+// repository's own folder nor a repository of its own.
+func worktreeOf(root, other string) bool {
+	common := func(dir string) string {
+		out, err := gitRead(dir, "rev-parse", "--git-common-dir")
+		if err != nil {
+			return ""
+		}
+		out = strings.TrimSuffix(out, "\n")
+		if !filepath.IsAbs(out) {
+			out = filepath.Join(dir, out)
+		}
+		return out
+	}
+	return !sameFile(root, other) && sameFile(common(root), common(other))
+}
+
+func sameFile(a, b string) bool {
+	i, errA := os.Stat(a)
+	j, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(i, j)
 }
 
 // linkAt is where the link at rel points in rev, "" when rev has no link there.
-func linkAt(root, rev, rel string) string {
+func linkAt(root, rev, rel string) (string, error) {
 	out, err := gitRead(root, "ls-tree", "-z", rev, "--", rel)
 	f := strings.Fields(strings.Split(out, "\t")[0])
 	if err != nil || len(f) != 3 || f[0] != "120000" {
-		return ""
+		return "", err
 	}
-	target, err := gitRead(root, "cat-file", "blob", f[2])
-	if err != nil {
-		return ""
-	}
-	return target
+	return gitRead(root, "cat-file", "blob", f[2])
 }
 
-func tracked(root, rel string) bool {
-	_, err := gitRead(root, "ls-files", "--error-unmatch", "--", rel)
-	return err == nil
+// tracked says git tracks rel in root's repository.
+func tracked(root, rel string) (bool, error) {
+	out, err := gitRead(root, "ls-files", "-z", "--", rel)
+	return out != "", err
 }
 
 // gitRead runs a git command that reads root's repository, as it is stored and

@@ -101,6 +101,7 @@ func (s *Scheduler) resumeApproved(ctx context.Context, task model.Task, route m
 			"the commit whose test change was approved. Look at it again", approval.Head))
 		return false
 	}
+	s.reviewBase(ctx, task.ID) // before the branch is checked out against it
 	cwd, err := kept.Reopen(ctx, task.ID, s.baseBranch(), s.taskEnv(task.ID))
 	if err != nil {
 		release()

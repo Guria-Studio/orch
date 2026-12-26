@@ -13,6 +13,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 const historyCommit = "git -c user.email=t@t.test -c user.name=t commit -qm"
@@ -95,7 +96,10 @@ func TestTheGuardReadsOnlyTheCommitsNoRemoteHas(t *testing.T) {
 	found := func(t *testing.T, dir, diff string) int {
 		t.Helper()
 		s := &Scheduler{Opts: SchedulerOptions{BaseBranch: "main", Cfg: config.Config{Guard: config.Guard{Secrets: "block"}}}}
-		got, err := s.scanWork(context.Background(), dir, diff)
+		m := worktree.NewManager(dir, true) // the base and origin, as orch reads them
+		m.ResolveBase("C-1", "main")
+		s.Worktree = NewWorktreeManager(m)
+		got, err := s.scanWork(context.Background(), "C-1", dir, diff)
 		if err != nil {
 			t.Fatal(err)
 		}

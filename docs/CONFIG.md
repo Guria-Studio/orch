@@ -83,8 +83,12 @@ the repository is followed when it is yours: the base branch has it, or your
 own checkout holds it untracked (a `specs` folder linked to your notes, say).
 It is refused when the task added or changed it; without
 `dispatch.worktree_mode`, a link you committed and have not pushed to the base
-counts as the task's. What a review goes without is in its record
-(`brief_left_out`); what a task's prompt goes without is a
+counts as the task's. So does a link in a task's worktree where git cannot say
+(a broken or replaced `.git`, a base that is not there); in your own checkout a
+base that is not there is compared with `HEAD`. `orch ci review` run by hand
+refuses a checklist that is a link out of the repository. What a review goes
+without is in its record (`brief_left_out`); what a task's prompt goes without
+is a
 `warning:` in the run's output. Spec titles in reports and exports, and the
 lesson lists of the CLI and the dashboard, are sent nowhere and read as they
 are.
@@ -1157,6 +1161,21 @@ containers, and their ports can follow the slot as in
 changed against the base, one per line, so a project's own verify script can
 check only the areas the change touches:
 `case "$ORCH_CHANGED_FILES" in *fw/*) idf.py build ;; esac`.
+
+**The base** of a task's change is a commit orch reads itself, not a ref: every
+worktree shares one repository, so an agent can point `main` or `origin/main` at
+its own work. It is what `origin` answers when orch fetches or merges the base;
+with no push (`vcs.provider: local`), the work branch as it was at the task's
+first dispatch, moved only by orch's own lands, until a person moves the task
+back to todo. So what someone else commits or accepts during a run is not charged
+to tasks dispatched after it; a task already dispatched that merges it in is.
+Offline, or when `origin` does not answer in 20 s, orch says so and goes on with
+what it last knew. The guard reads the commits that are neither in that base nor
+on `origin`, and `orch task salvage --accept` and Accept compare against the
+recorded base too. A task whose commits change nothing against the base is
+**review unavailable**, not a pass. An agent that rewrites `remote.origin.url` or
+orch's database, or commits on the work branch itself, is what
+`dispatch.sandbox` is for.
 
 **The task's app and E2E.** After the commands pass, `app.start` brings up
 the app of the task's worktree, and verify waits up to `ready_timeout_s` for

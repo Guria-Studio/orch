@@ -1084,6 +1084,7 @@ func (p *CIPoller) startReverify(ctx context.Context, s *Scheduler, row state.Ta
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, row.ID, attempt),
 		SkipReview:   true,
+		BaseCommit:   s.reviewBase(ctx, row.ID),
 	}
 	req.ClosesPackage, req.ClosesPhase = s.e2eMoment(row.ID)
 	s.fillE2EMark(&req, row.ID)
