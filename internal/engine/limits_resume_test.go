@@ -168,7 +168,8 @@ func TestTheNextRunReadsTheWorkBeforeCarryingItOn(t *testing.T) {
 func TestABranchThatDivergedDoesNotBlockTheOwedRetry(t *testing.T) {
 	f, v, seen := handedByASmallRun(t, "echo x > left.txt", config.Guard{})
 	root := f.s.Opts.Cwd
-	gitRun(t, root, "push", "-q", "origin", "HEAD:refs/heads/orch/C-1")
+	theirs := strings.TrimSpace(gitText(t, root, "-c", "user.name=a", "-c", "user.email=a@b.test", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "theirs"))
+	gitRun(t, root, "push", "-q", "origin", theirs+":refs/heads/orch/C-1")
 	runPR(t, f, v, config.Guard{})
 	if got := readSeen(t, seen); strings.Contains(got, "left.txt") {
 		t.Errorf("the agent did not start from the base:\n%s", got)
