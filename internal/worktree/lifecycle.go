@@ -197,19 +197,7 @@ func (m *Manager) isAncestor(taskID, a, b string) bool {
 func (m *Manager) Continue(taskID, baseBranch string, setupEnv []string) (string, bool, error) {
 	branch := m.BranchName(taskID)
 	local, wtPath := "refs/heads/"+branch, m.WorktreePath(taskID)
-	if _, err := m.keepLeftWork(taskID); err != nil {
-		return "", false, err
-	}
-	if pathExists(wtPath) || pathExists(filepath.Join(LegacyDir(m.root), taskID)) {
-		if err := m.Remove(taskID); err != nil && pathExists(wtPath) {
-			return "", false, fmt.Errorf("worktree: stale worktree at %s could not be removed: %w", wtPath, err)
-		}
-	}
-	prune := []string{"git", "worktree", "prune"}
-	if err := m.runBestEffort(taskID, prune...); err != nil {
-		logGitWarning(taskID, prune, err)
-	}
-	if _, err := m.worktreesDir(); err != nil {
+	if err := m.clearWorktree(taskID); err != nil {
 		return "", false, err
 	}
 	start := m.startPoint(taskID, baseBranch)
@@ -243,15 +231,45 @@ func (m *Manager) Continue(taskID, baseBranch string, setupEnv []string) (string
 		return "", false, fmt.Errorf("worktree: %s here and on origin have diverged, each with commits the other lacks: "+
 			"both are kept as they are; merge one into the other, then unblock %s", branch, taskID)
 	}
-	if _, err := m.run(taskID, "git", "worktree", "add", wtPath, branch); err != nil {
+	if err := m.checkOut(taskID, wtPath, start, setupEnv); err != nil {
 		return "", false, err
 	}
-	if err := m.runSetup(taskID, wtPath, setupEnv); err != nil {
-		return "", false, errors.Join(err, m.Remove(taskID))
+	return wtPath, true, nil
+}
+
+// clearWorktree removes a worktree of taskID left behind, keeping what was
+// not committed there, so its branch can be checked out again.
+func (m *Manager) clearWorktree(taskID string) error {
+	wtPath := m.WorktreePath(taskID)
+	if _, err := m.keepLeftWork(taskID); err != nil {
+		return err
 	}
-	fork, err := m.run(taskID, "git", "merge-base", start, local)
+	if pathExists(wtPath) || pathExists(filepath.Join(LegacyDir(m.root), taskID)) {
+		if err := m.Remove(taskID); err != nil && pathExists(wtPath) {
+			return fmt.Errorf("worktree: stale worktree at %s could not be removed: %w", wtPath, err)
+		}
+	}
+	prune := []string{"git", "worktree", "prune"}
+	if err := m.runBestEffort(taskID, prune...); err != nil {
+		logGitWarning(taskID, prune, err)
+	}
+	_, err := m.worktreesDir()
+	return err
+}
+
+// checkOut makes the worktree of taskID's branch, as it is. The task's diff
+// is the branch from where it left start.
+func (m *Manager) checkOut(taskID, wtPath, start string, setupEnv []string) error {
+	branch := m.BranchName(taskID)
+	if _, err := m.run(taskID, "git", "worktree", "add", wtPath, branch); err != nil {
+		return err
+	}
+	if err := m.runSetup(taskID, wtPath, setupEnv); err != nil {
+		return errors.Join(err, m.Remove(taskID))
+	}
+	fork, err := m.run(taskID, "git", "merge-base", start, "refs/heads/"+branch)
 	if err != nil {
-		return "", false, errors.Join(err, m.Remove(taskID))
+		return errors.Join(err, m.Remove(taskID))
 	}
 	fork = strings.TrimSpace(fork)
 	if err := m.writeNote(taskID, wtPath, startFile, fork); err != nil {
@@ -260,7 +278,7 @@ func (m *Manager) Continue(taskID, baseBranch string, setupEnv []string) (string
 	}
 	tip, err := m.Tip(taskID)
 	if err != nil {
-		return "", false, errors.Join(err, m.Remove(taskID))
+		return errors.Join(err, m.Remove(taskID))
 	}
 	m.mu.Lock()
 	m.active[taskID] = wtPath
@@ -268,7 +286,44 @@ func (m *Manager) Continue(taskID, baseBranch string, setupEnv []string) (string
 	m.setupEnv[taskID] = setupEnv
 	m.handed[taskID] = tip
 	m.mu.Unlock()
-	return wtPath, true, nil
+	return nil
+}
+
+// Reopen checks out the branch a blocked attempt left here, with its unpushed
+// commits, as it is: nothing is fetched, moved or set aside.
+func (m *Manager) Reopen(taskID, baseBranch string, setupEnv []string) (string, error) {
+	if !m.refExists(taskID, "refs/heads/"+m.BranchName(taskID)) {
+		return "", fmt.Errorf("worktree: there is no branch %s here", m.BranchName(taskID))
+	}
+	if err := m.clearWorktree(taskID); err != nil {
+		return "", err
+	}
+	start := baseBranch
+	if m.pushEnabled && m.refExists(taskID, "refs/remotes/origin/"+baseBranch) {
+		start = "origin/" + baseBranch
+	}
+	wtPath := m.WorktreePath(taskID)
+	return wtPath, m.checkOut(taskID, wtPath, start, setupEnv)
+}
+
+// Blobs is each file's blob at rev, "" for one rev does not have.
+func (m *Manager) Blobs(taskID, rev string, files []string) (map[string]string, error) {
+	args := append([]string{"git", "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--"}, files...)
+	out, err := m.run(taskID, args...)
+	if err != nil {
+		return nil, err
+	}
+	blobs := make(map[string]string, len(files))
+	for _, f := range files {
+		blobs[f] = ""
+	}
+	for _, entry := range strings.Split(out, "\x00") {
+		what, file, ok := strings.Cut(entry, "\t")
+		if fields := strings.Fields(what); ok && len(fields) == 3 {
+			blobs[file] = fields[2]
+		}
+	}
+	return blobs, nil
 }
 
 // Create makes an isolated worktree for taskID branched off baseBranch, with

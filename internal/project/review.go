@@ -51,6 +51,10 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", taskID, err)
 	}
+	// A task that waits for a person over a test is checked again, not merged.
+	if msg, handled, err := s.acceptTests(ctx, t); handled {
+		return msg, err
+	}
 	if s.VCS.Provider == "local" {
 		return s.acceptLocally(ctx, t)
 	}

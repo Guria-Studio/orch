@@ -322,6 +322,7 @@ export const en = {
   "task.ev.retry": "queued a retry",
   "task.ev.verify_started": "started",
   "task.ev.verify_failed": "failed",
+  "task.ev.e2e_approved": "E2E test change approved",
   "task.ev.verify_passed": "passed",
   "task.ev.files_overlap": "flags files this task shares with a running one",
   "task.ev.branch_conflict": "flags that this PR conflicts with another open one",

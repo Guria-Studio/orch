@@ -91,6 +91,14 @@ func (a managerAdapter) Remove(_ context.Context, taskID string) error {
 	return a.m.Remove(taskID)
 }
 
+func (a managerAdapter) Head(_ context.Context, taskID string) (string, error) {
+	return a.m.Tip(taskID)
+}
+
+func (a managerAdapter) Reopen(_ context.Context, taskID, baseBranch string, setupEnv []string) (string, error) {
+	return a.m.Reopen(taskID, baseBranch, setupEnv)
+}
+
 func (a managerAdapter) Continue(_ context.Context, taskID, baseBranch string, setupEnv []string) (string, bool, error) {
 	return a.m.Continue(taskID, baseBranch, setupEnv)
 }
