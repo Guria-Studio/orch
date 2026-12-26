@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { projectBase, type ProjectTasks } from "../api";
 import { statusLabel } from "../board";
@@ -20,6 +20,14 @@ const note = "text-2xs text-muted-fg";
 const button = "rounded-md border border-line-strong px-2 py-0.5 text-2xs text-muted-fg hover:bg-white/8 hover:text-fg aria-expanded:bg-white/8 aria-expanded:text-fg";
 
 type Project = { project: ProjectTasks; onSelect: (taskId: string) => void };
+
+// A chunk that does not load leaves the packages on screen.
+const OpenModels = lazy(() =>
+  import("./OpenModels").then(
+    (m) => ({ default: m.OpenModels }),
+    () => ({ default: () => <></> }),
+  ),
+);
 
 export function Packages(props: Project) {
   // Another project starts from nothing.
@@ -89,6 +97,9 @@ function View({ project, onSelect }: Project) {
   return (
     <div className="h-full space-y-4 overflow-y-auto p-5">
       {failed}
+      <Suspense fallback={null}>
+        <OpenModels project={project} onSelect={onSelect} />
+      </Suspense>
       {costs && <p className={note}>{t("packages.cost_note")}</p>}
       {data.length === 0 ? (
         <p className="p-6 text-center text-sm text-muted-fg">{t("packages.empty")}</p>
