@@ -11,6 +11,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // completion is one finished child, posted by its supervising goroutine.
@@ -610,6 +611,9 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 func (s *Scheduler) queueRetry(ctx context.Context, entry *InFlight, d RetryDecision, out Outcome) error {
 	// The escalate event goes BEFORE the retry event, so a timeline reader
 	// sees the promotion that explains the new route.
+	if d.Escalated {
+		d.Route = s.handed(d.Route)
+	}
 	if d.Escalated && s.Backend != nil {
 		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventEscalate, entry.Task.ID,
 			string(d.Route.Backend), map[string]any{
@@ -620,8 +624,16 @@ func (s *Scheduler) queueRetry(ctx context.Context, entry *InFlight, d RetryDeci
 				"to_cli_model":   d.Route.CLIModel,
 				"failure_class":  string(out.Failure),
 				"reason":         truncateReason(out.Result.ErrorMessage),
+				// The cause is what makes it remembered.
+				"cause":   causeAttempt,
+				"after_s": int(out.Duration.Seconds()),
 			}); err != nil {
 			s.logger().Error("recording the escalation failed", "task", entry.Task.ID, "err", err)
+		} else {
+			s.rememberHandover(entry.Task.ID, &project.Handover{
+				From: entry.Task.Model, To: d.ToRouteKey, Cause: causeAttempt,
+				At: state.FormatTS(s.now()), AfterS: int(out.Duration.Seconds()),
+			})
 		}
 	}
 
@@ -651,6 +663,7 @@ func (s *Scheduler) queueRetry(ctx context.Context, entry *InFlight, d RetryDeci
 		Route:      d.Route,
 		Attempt:    d.Attempt,
 		EarliestAt: s.now().Add(d.Backoff),
+		Ask:        d.Escalated,
 	})
 	return nil
 }

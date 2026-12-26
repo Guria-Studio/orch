@@ -293,8 +293,11 @@ func (s *Scheduler) keepAnswersFresh(ctx context.Context) {
 	for _, task := range s.Queue.Ready(ReadyOpts{
 		InFlight: s.inFlightIDs(), Only: s.Opts.Only, Deferred: s.deferred, Waiting: s.retryQueueIDs(),
 	}) {
-		if route, ok := s.Routes[task.Model]; ok && s.mayStart(task.ID) {
-			refresh(task, s.routeFor(route))
+		if !s.mayStart(task.ID) {
+			continue
+		}
+		if _, route, ok, err := s.currentRoute(ctx, task); ok && err == nil {
+			refresh(task, route)
 		}
 	}
 }

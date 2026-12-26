@@ -457,6 +457,16 @@ permission, budget or id-spoof failure, and not a third attempt that is a local
 verify send-back, the answer to a local merge conflict, the longer-timeout
 retry or a `failover`.
 
+**The escalation is remembered (F29).** Once a task has escalated, it stays on
+that route: after a restart of the run, a red CI, a merge conflict or a task put
+back to `todo`, it is dispatched there, with no `escalation_model` of that route
+and no failover back to a small one. In semi mode a premium target is asked about
+first. **To send a task back**, edit its model: `orch task edit --id <ID>
+--model <route>` (the same route it names now will do), the dashboard, or a new
+`model` in `tasks.json` that `orch atomize --apply` or a run reads. A change in
+`tasks.json` made and undone by hand before orch reads it changes nothing. If the
+route it escalated to leaves `model_router.yaml`, the task blocks.
+
 Every retry the reaper queues — a retry, an escalation, a rate-limit
 failover, a timed-out agent that was still working — tells the next attempt
 why the last one failed (#540): its prompt carries the failure class, the

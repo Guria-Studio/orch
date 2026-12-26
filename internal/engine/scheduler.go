@@ -301,6 +301,8 @@ type Scheduler struct {
 	now func() time.Time
 	// servers is what this run knows of the routes' model servers (pause.go).
 	servers serverGate
+	// handovers is what was read of each task's hand-over, nil for none.
+	handovers map[string]*project.Handover
 	// serverDowns is each task's server_down attempts in a row with the server
 	// answering. A new run starts over.
 	serverDowns map[string]int
@@ -485,22 +487,32 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 			break
 		}
 
-		route, ok := s.Routes[task.Model]
+		key, route, ok, err := s.currentRoute(ctx, task)
+		if err != nil {
+			s.logger().Warn("not dispatching until the task's route is known", "task", task.ID, "err", err)
+			continue
+		}
 		if !ok {
+			if key != task.Model {
+				s.blockAtDispatch(ctx, task, s.Routes[task.Model], goneRoute(key))
+				continue
+			}
 			// Validated at startup (FR-D-6); this is the safety net, and it
 			// skips rather than blocks so one bad row cannot end a run.
 			s.logger().Error("route missing at dispatch time",
 				"task", task.ID, "model", task.Model)
 			continue
 		}
-		route = s.routeFor(route)
+		// The gate judges the route the task would run on.
+		gated := task
+		gated.Model = key
 
-		if s.Opts.Mode == ModeSemi && s.Gate != nil && (s.approved[task.ID] == "" || s.approved[task.ID] != approvalOf(task, route)) && IsCritical(task, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
+		if s.Opts.Mode == ModeSemi && s.Gate != nil && (s.approved[task.ID] == "" || s.approved[task.ID] != approvalOf(task, route)) && IsCritical(gated, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
 			// The operator is not asked about a task that cannot go yet.
 			if s.serverHolds(ctx, task, route) {
 				continue
 			}
-			stop, dispatch := s.askOperator(task)
+			stop, dispatch := s.askOperator(gated)
 			if stop {
 				break
 			}
@@ -512,7 +524,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 			}
 		}
 
-		ok, err := s.spawnOne(ctx, task, route, 1)
+		ok, err = s.spawnOne(ctx, task, route, 1)
 		if err != nil {
 			// Reserved for failures that are about the run rather than one
 			// task — an unwritable state directory, say. Anything a single
@@ -561,6 +573,27 @@ func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
 		case s.draining, item.EarliestAt.After(now):
 			remaining = append(remaining, item)
 			continue
+		}
+
+		// A hand-over that waited here was never put to the operator.
+		if item.Ask && s.Opts.Mode == ModeSemi && s.Gate != nil {
+			gated := item.Task
+			gated.Model = s.keyOf(ctx, item.Task)
+			if IsCritical(gated, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
+				if s.serverHolds(ctx, item.Task, s.routeFor(item.Route)) {
+					remaining = append(remaining, item)
+					continue
+				}
+				if _, dispatch := s.askOperator(gated); !dispatch {
+					// Deferred, the ready set offers it again; skipped, it
+					// is blocked. After a quit it stays where it is.
+					if status, _ := s.Queue.Status(item.Task.ID); !s.deferred[item.Task.ID] && status == model.StatusTodo {
+						remaining = append(remaining, item)
+					}
+					continue
+				}
+				item.Ask = false
+			}
 		}
 
 		ok, err := s.spawnOne(ctx, item.Task, s.routeFor(item.Route), item.Attempt)
@@ -778,7 +811,10 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// instructions — Python renders it at the same point, for the same
 	// reason.
 	rules, lessons := s.lessonsFor(ctx, task, workdir)
-	promptPath, warnings, err := prompt.Write(task, s.completedDeps(ctx, task), task.SpecRef, prompt.Options{
+	// The prompt names the route the task runs on.
+	prompted := task
+	prompted.Model = s.keyOf(ctx, task)
+	promptPath, warnings, err := prompt.Write(prompted, s.completedDeps(ctx, task), task.SpecRef, prompt.Options{
 		RunID:       s.Opts.RunID,
 		StateDir:    s.Opts.StateDir,
 		ProjectRoot: workdir,

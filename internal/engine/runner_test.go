@@ -686,7 +686,7 @@ func TestATaskHeldByTheBudgetIsWorkLeft(t *testing.T) {
 	if f.r.workIsDone(ctx) {
 		t.Error("the work is done with a task waiting for its provider's budget")
 	}
-	if stuck := f.r.permanentlyStuck(); len(stuck) != 0 {
+	if stuck := f.r.permanentlyStuck(context.Background()); len(stuck) != 0 {
 		t.Errorf("stuck = %v while C-1 only waits for the budget", stuck)
 	}
 }

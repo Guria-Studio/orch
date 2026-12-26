@@ -15,6 +15,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
@@ -46,6 +47,25 @@ type fakeBackend struct {
 	statusErrCalls int
 	// notes is every Transition's note, "<task>=<status>: <note>".
 	notes []string
+	// eventsErr makes TaskEvents fail, and eventReads counts its calls.
+	eventsErr  error
+	eventReads int
+}
+
+func (b *fakeBackend) TaskEvents(_ context.Context, taskID string) ([]project.Event, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.eventReads++
+	if b.eventsErr != nil {
+		return nil, b.eventsErr
+	}
+	var out []project.Event
+	for _, e := range b.events {
+		if e.taskID == taskID {
+			out = append(out, project.Event{EventType: e.eventType, TaskID: taskID, Extra: e.extra})
+		}
+	}
+	return out, nil
 }
 
 func newFakeBackend() *fakeBackend {

@@ -317,8 +317,13 @@ func (s *Scheduler) checkWork(ctx context.Context, ad worktreeAdopter, taskID, c
 // a fallback. The last pass is for a router edited since. With no route left
 // that runs the model, the attempt is of normal size.
 func (s *Scheduler) sizeOfAttempt(task model.Task, a state.Attempt) *string {
-	own := s.Routes[task.Model]
-	keys := append([]string{task.Model}, own.Failover...)
+	// The ready set has just read the task's hand-over.
+	key := task.Model
+	if h := s.handovers[task.ID]; h != nil {
+		key = h.To
+	}
+	own := s.Routes[key]
+	keys := append([]string{key}, own.Failover...)
 	if own.EscalationModel != nil {
 		keys = append(keys, *own.EscalationModel)
 	}
