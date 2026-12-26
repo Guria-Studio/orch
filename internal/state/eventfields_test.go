@@ -32,7 +32,7 @@ func TestUnwrittenEventTypesHaveNoFields(t *testing.T) {
 // The names F29's contract gives the events a later task writes and reads.
 func TestFailureAndHandoverEventFields(t *testing.T) {
 	for name, want := range map[string][]string{
-		"route_paused":    {"server", "routes", "reason"},
+		"route_paused":    {"server", "routes", "reason", "since"},
 		"route_resumed":   {"server", "routes", "waited_s"},
 		"handover_capped": {"from_route", "route", "cause", "count", "after_s"},
 		"escalate": {"attempt", "from_route", "to_route", "from_cli_model", "to_cli_model",

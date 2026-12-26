@@ -358,7 +358,8 @@
     "fields": [
       "reason",
       "routes",
-      "server"
+      "server",
+      "since"
     ],
     "written": true
   },
