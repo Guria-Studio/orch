@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/Guria-Studio/orch/internal/atomize"
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // SpecRefCheck is what a task's specRef resolves to inside one directory: a
@@ -82,21 +83,28 @@ func SpecCandidates(specRoot, file string) []string {
 
 // readSpec reads the first candidate for file that exists under dir, and
 // returns its path relative to dir. Not found is (nil, spec_root/file, false,
-// nil).
+// nil). A candidate that may not be read (guard.ReadRepoFile) is passed over,
+// and is the error when no other one is found.
 func readSpec(dir, specRoot, file string) ([]byte, string, bool, error) {
 	candidates := SpecCandidates(specRoot, file)
+	var refused error
 	for _, rel := range candidates {
-		path := filepath.Join(dir, filepath.FromSlash(rel))
-		data, err := os.ReadFile(path) // #nosec G304 -- a spec path inside the operator's own project or a task worktree.
-		if errors.Is(err, os.ErrNotExist) {
+		data, err := guard.ReadRepoFile(dir, rel)
+		var no *guard.Refused
+		switch {
+		case errors.Is(err, os.ErrNotExist):
 			continue
-		}
-		if err != nil {
-			return nil, rel, false, fmt.Errorf("reading spec %s: %w", path, err)
+		case errors.As(err, &no):
+			if refused == nil {
+				refused = fmt.Errorf("reading spec: %w", no)
+			}
+			continue
+		case err != nil:
+			return nil, rel, false, fmt.Errorf("reading spec %s: %w", filepath.Join(dir, filepath.FromSlash(rel)), err)
 		}
 		return data, rel, true, nil
 	}
-	return nil, candidates[0], false, nil
+	return nil, candidates[0], false, refused
 }
 
 var (

@@ -287,3 +287,52 @@ func gitIn(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
+
+// The task's prompt is sent to a provider: its section of the spec comes from
+// the repository, and from no secret file.
+func TestSpecSectionStaysInTheRepository(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "repo")
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(name, target string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := "## Load {#load}\nthe text\n"
+	put(filepath.Join(dir, ".git", "config"), body)
+	put(filepath.Join(dir, "specs", "f1.md"), body)
+	put(filepath.Join(dir, "docs", "spec.md"), body)
+	put(filepath.Join(dir, ".env"), body)
+	put(filepath.Join(root, "outside.md"), body)
+	link("specs/in.md", "../docs/spec.md")
+	link("specs/out.md", filepath.Join(root, "outside.md"))
+	link("specs/env.md", "../.env")
+	link("specs/git.md", "../.git/config")
+	link("shared", root)
+
+	for _, ref := range []string{"f1.md#load", "specs/f1.md#load", "f1.md", "docs/spec.md#load", "in.md#load", "../docs/spec.md"} {
+		got, err := SpecSection(dir, "specs", ref)
+		if err != nil || !strings.Contains(got, "the text") {
+			t.Errorf("SpecSection(%q) = %q, %v", ref, got, err)
+		}
+	}
+	for _, ref := range []string{"out.md#load", "env.md", "git.md", "../../outside.md", ".env", "shared/outside.md"} {
+		got, err := SpecSection(dir, "specs", ref)
+		if got != "" || err == nil {
+			t.Errorf("SpecSection(%q) = %q, %v, want it refused", ref, got, err)
+		}
+		if check, err := CheckSpecRef(dir, "specs", ref); err == nil {
+			t.Errorf("CheckSpecRef(%q) = %+v, want it refused", ref, check)
+		}
+	}
+}

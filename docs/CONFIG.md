@@ -74,6 +74,13 @@ nowhere, or has no heading for the ref's `#anchor`, dispatches with a prompt
 that says so. `orch atomize` warns about unpushed specs and `orch validate`
 reports every dangling `specRef` as a `spec.missing` warning.
 
+A spec, a review checklist or a knowledge rule goes into what a provider is
+sent, so orch does not read one through a path or a symbolic link that leaves
+the repository, from `.git`, or from a secret file (`.env` files other than
+templates, private keys, credential files). A link that stays inside the
+repository is followed. What a review goes without is in its record
+(`brief_left_out`).
+
 ### `state`
 
 ```yaml

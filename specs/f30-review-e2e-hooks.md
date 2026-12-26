@@ -247,7 +247,10 @@ same without `--preview` and with `--audience agent`, `--provider`, `--model`,
 20,000 characters. The spec's section, the checklist and the rules are read from the merge
 base's objects, never from the worktree: a symbolic link (or a path through one), a path
 outside the repository, a secret or protected file, and a file only the worktree has are
-left out and recorded (`brief_left_out`), and the review goes on. No shell. The environment is only `PATH`, `HOME`, `TMPDIR`, `LANG`,
+left out and recorded (`brief_left_out`), and the review goes on. The other reviewers read the
+worktree, uncommitted files and links inside the repository included, and leave out (same
+record) a path or link that leaves the repository, `.git` and secret files
+(`guard.ReadRepoFile`, also behind the task prompt's spec section and `orch ci review`). No shell. The environment is only `PATH`, `HOME`, `TMPDIR`, `LANG`,
 `LC_ALL`, `OPENROUTER_API_KEY`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (and lower
 case), `SSL_CERT_FILE`, `SSL_CERT_DIR`, and as orch sets them `OCR_HOME`,
 `OCR_NO_UPDATE=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`,

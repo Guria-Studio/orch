@@ -29,6 +29,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -140,7 +141,9 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contrac
 	if v.Cfg.Reviewer == reviewerOCR {
 		review = v.ocrReview
 	}
-	res.Failure = review(ctx, req, timeout, &res, v.rules(req.TaskID, req.Dir, changed))
+	rules, refused := v.rules(req.TaskID, req.Dir, changed)
+	leftOut(&res, refused...)
+	res.Failure = review(ctx, req, timeout, &res, rules)
 	return res
 }
 
@@ -489,7 +492,7 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	if strings.TrimSpace(diff) == "" {
 		return ""
 	}
-	brief := v.taskBrief(req)
+	brief, noSpec := v.taskBrief(req)
 	if req.Withhold != nil {
 		if why := req.Withhold(ctx, diff, brief); why != "" {
 			res.ReviewUnavailable = why
@@ -498,7 +501,9 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		}
 	}
 	diff, cut := ci.TruncateDiff(diff, maxDiffBytes)
-	prompt := ci.BuildPromptFor(brief, withRules(checklist(dir, v.Cfg.Checklist), rules), diff, cut)
+	list, noList := checklist(dir, v.Cfg.Checklist)
+	leftOut(res, append(noSpec, noList...)...)
+	prompt := ci.BuildPromptFor(brief, withRules(list, rules), diff, cut)
 	now := v.Now
 	if now == nil {
 		now = time.Now
@@ -669,12 +674,31 @@ func (v Verifier) reviewer(ctx context.Context, writer model.Backend) (model.Bac
 
 // taskBrief is what the reviewer checks the change against: the task's title,
 // description and its section of the spec, read from the task's worktree.
-func (v Verifier) taskBrief(req contract.VerifyRequest) string {
+func (v Verifier) taskBrief(req contract.VerifyRequest) (string, []contract.UnreadFile) {
 	section, err := project.SpecSection(req.Dir, v.SpecRoot, req.SpecRef)
+	var refused []contract.UnreadFile
 	if err != nil {
 		slog.Warn("verify: reading the task's spec failed; reviewing without it", "task", req.TaskID, "err", err)
+		var no *guard.Refused
+		if errors.As(err, &no) {
+			refused = append(refused, unread(no))
+		}
 	}
-	return briefOf(req, section)
+	return briefOf(req, section), refused
+}
+
+// unread is a refused file as the record says it.
+func unread(r *guard.Refused) contract.UnreadFile {
+	return contract.UnreadFile{File: r.File, Reason: r.Why}
+}
+
+// leftOut adds to res the files a reviewer's brief goes without, each once.
+func leftOut(res *contract.VerifyResult, files ...contract.UnreadFile) {
+	for _, f := range files {
+		if !slices.Contains(res.BriefLeftOut, f) {
+			res.BriefLeftOut = append(res.BriefLeftOut, f)
+		}
+	}
 }
 
 // briefOf is the task as a reviewer is told of it, with its spec's section.
@@ -858,29 +882,42 @@ func checklists(configured string) []string {
 
 // checklist is the configured file, else .orch/review.md, else
 // .github/orch-review.md, read from the task's worktree so it is the one on
-// the task's branch; else the built-in checklist.
-func checklist(dir, configured string) string {
+// the task's branch; else the built-in checklist. With it, the files that may
+// not be read (guard.ReadRepoFile).
+func checklist(dir, configured string) (string, []contract.UnreadFile) {
+	var refused []contract.UnreadFile
 	for _, c := range checklists(configured) {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path.Clean(c)))) // #nosec G304 -- a checklist path in the operator's own repository
+		b, err := guard.ReadRepoFile(dir, path.Clean(c))
+		var no *guard.Refused
+		if errors.As(err, &no) {
+			slog.Warn("verify: a checklist is left out", "file", no.File, "reason", no.Why)
+			refused = append(refused, unread(no))
+		}
 		if err == nil && strings.TrimSpace(string(b)) != "" {
-			return string(b)
+			return string(b), refused
 		}
 	}
-	return ci.BuiltinChecklist
+	return ci.BuiltinChecklist, refused
 }
 
 // rules are the operator's rules whose area covers one of changed, read from
-// the task's worktree; none when Rules is off or they cannot be read.
-func (v Verifier) rules(taskID, dir string, changed []string) []knowledge.Lesson {
+// the task's worktree; none when Rules is off or they cannot be read. With
+// them, the files that may not be read.
+func (v Verifier) rules(taskID, dir string, changed []string) ([]knowledge.Lesson, []contract.UnreadFile) {
 	if !v.Rules || len(changed) == 0 {
-		return nil
+		return nil, nil
 	}
-	all, err := knowledge.Load(dir)
+	all, no, err := knowledge.LoadRefusing(dir)
 	if err != nil {
 		slog.Warn("verify: reading the project's rules failed; reviewing without them", "task", taskID, "err", err)
-		return nil
+		return nil, nil
 	}
-	return knowledge.Rules(all, changed)
+	var refused []contract.UnreadFile
+	for _, r := range no {
+		slog.Warn("verify: a rule is left out", "task", taskID, "file", r.File, "reason", r.Why)
+		refused = append(refused, unread(r))
+	}
+	return knowledge.Rules(all, changed), refused
 }
 
 // withRules appends rules to the review's checklist (#505): the reviewer is

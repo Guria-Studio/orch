@@ -360,3 +360,23 @@ func TestOnlyTheOperatorWritesARule(t *testing.T) {
 		t.Error("an unknown kind was accepted")
 	}
 }
+
+// A lesson goes into prompts: a link to a file outside the repository is not
+// one.
+func TestLoadSkipsALinkOutOfTheRepository(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "secrets")
+	if err := os.WriteFile(outside, []byte("---\nkind: rule\ntitle: X\n---\nprivate\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, Dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "x.md")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(root); err != nil || len(got) != 0 {
+		t.Errorf("Load = %v, %v", got, err)
+	}
+}

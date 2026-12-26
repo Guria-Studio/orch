@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -71,26 +72,42 @@ type Lesson struct {
 // Load reads every lesson under root's Dir, sorted by id. No directory is
 // no lessons.
 func Load(root string) ([]Lesson, error) {
+	lessons, refused, err := LoadRefusing(root)
+	for _, r := range refused {
+		slog.Warn("knowledge: a lesson is left out", "file", r.File, "reason", r.Why)
+	}
+	return lessons, err
+}
+
+// LoadRefusing is Load, and the files of Dir it did not read
+// (guard.ReadRepoFile: a lesson goes into what a provider is sent).
+func LoadRefusing(root string) ([]Lesson, []*guard.Refused, error) {
 	dir := filepath.Join(root, Dir)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", dir, err)
+		return nil, nil, fmt.Errorf("read %s: %w", dir, err)
 	}
 	var out []Lesson
+	var refused []*guard.Refused
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".md" {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name())) // #nosec G304 -- a file in the project's own knowledge dir
+		raw, err := guard.ReadRepoFile(root, filepath.Join(Dir, e.Name()))
+		var no *guard.Refused
+		if errors.As(err, &no) {
+			refused = append(refused, no)
+			continue
+		}
 		if err != nil {
-			return nil, fmt.Errorf("read lesson %s: %w", e.Name(), err)
+			return nil, nil, fmt.Errorf("read lesson %s: %w", e.Name(), err)
 		}
 		l, err := Parse(raw)
 		if err != nil {
-			return nil, fmt.Errorf("lesson %s: %w", filepath.Join(Dir, e.Name()), err)
+			return nil, nil, fmt.Errorf("lesson %s: %w", filepath.Join(Dir, e.Name()), err)
 		}
 		if l.ID == "" {
 			l.ID = strings.TrimSuffix(e.Name(), ".md")
@@ -99,7 +116,7 @@ func Load(root string) ([]Lesson, error) {
 		out = append(out, l)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out, refused, nil
 }
 
 // Parse reads one lesson file: front matter between `---` lines, then the body.
