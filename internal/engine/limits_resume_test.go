@@ -213,3 +213,31 @@ func TestAnEscalationOfTheAttemptOwesNoContinuation(t *testing.T) {
 		})
 	}
 }
+
+// The next run's agent reads what the local verify said, not only the
+// hand-over's one line of it.
+func TestTheNextRunsAgentReadsWhatTheVerifySaid(t *testing.T) {
+	const output = "--- FAIL: TestPort (0.00s)"
+	failure := "orch's local verify ran `sh verify.sh` in your working dir and it failed (exit status 1):\n\n```\n" + output + "\n```\n"
+	f := newCrashFixture(t, nil)
+	smallRoutes(f.reapFixture)
+	v := &fakeVCS{createdPR: commentedPR, status: map[string]vcs.CIState{commentedPR: vcs.CISuccess}}
+	verifier := &scriptedVerifier{
+		answers:  []string{failure, failure, failure},
+		findings: []VerifyFinding{{Severity: "blocking", File: "port.go", Line: 3, Title: "the port is never closed"}},
+	}
+	ok := okResponse()
+	write(t, filepath.Join(f.fakeDir, "C-1"+fakeOutExt), ok.out+"\n")
+	write(t, filepath.Join(f.fakeDir, "C-1"+fakeExitExt), ok.exitCode)
+	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "echo x >> left.txt\n")
+	runPR(t, f, v, config.Guard{}, func(s *Scheduler) { s.Opts.OnlySmall, s.Verifier = true, verifier })
+	f.runID = "run-plain"
+	runPR(t, f, v, config.Guard{})
+
+	got := readSeen(t, filepath.Join(f.s.Opts.StateDir, "prompts", "run-plain", "C-1.txt"))
+	for _, want := range []string{"still failing after the agent's retries", output, "port.go:3 the port is never closed"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the next run's prompt lacks %q:\n%s", want, got)
+		}
+	}
+}
