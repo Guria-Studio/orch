@@ -9,6 +9,7 @@ import { Markdown } from "./Code";
 import { TaskActivity } from "./TaskActivity";
 import { TaskEvidence } from "./TaskEvidence";
 import { blockReason } from "../taskOverview";
+import { adviceLines, isSmall } from "../taskSize";
 import { sourceState } from "../taskDiffView";
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { causeOf } from "../coded";
@@ -77,6 +78,7 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
   const prev = index > 0 ? all[index - 1] : undefined;
   const next = index >= 0 && index < all.length - 1 ? all[index + 1] : undefined;
   const reason = blockReason(task);
+  const advice = adviceLines(task);
   const arrow = "flex size-7 items-center justify-center rounded-md border border-line-strong bg-card text-fg/80 hover:text-fg disabled:opacity-40";
 
   const copyId = async () => {
@@ -157,6 +159,20 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
               <div className="space-y-0.5">
                 <p className="font-medium text-yellow-400">{statusLabel("blocked")}</p>
                 <p className="whitespace-pre-wrap">{reason}</p>
+              </div>
+            </div>
+          )}
+
+          {advice.length > 0 && (
+            <div role="note" className="flex gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-300" />
+              <div className="space-y-0.5">
+                <p className="font-medium text-amber-300">{t("tasks.advice.title")}</p>
+                <ul>
+                  {advice.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
               </div>
             </div>
           )}
@@ -357,6 +373,7 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
           </select>
         </dd>
         {prop(t("tasks.props.model"), <span className="font-mono text-xs">{task.model || "—"}</span>)}
+        {isSmall(task) && prop(t("tasks.size.label"), t("tasks.size.small"))}
         {prop(t("tasks.props.phase"), <span className="tabular-nums">{task.phase}</span>)}
         {prop(t("tasks.props.estimate"), <span className="tabular-nums">{task.estimate_hours ? fmt.unit(task.estimate_hours, "hour") : "—"}</span>)}
         {task.max_attempts ? prop(t("tasks.props.attempts"), <span className="tabular-nums">{t("tasks.props.attempts_max", { count: task.max_attempts })}</span>) : null}

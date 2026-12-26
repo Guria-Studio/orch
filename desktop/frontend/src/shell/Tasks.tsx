@@ -8,6 +8,7 @@ import { hostLabel, parseRoot } from "../hosts";
 import { useT, type MessageKey } from "../i18n";
 import { canAct, type ServerInfo } from "../servers";
 import { awaitingCI, blockedLine, delivery, denials, type Delivery } from "../taskCard";
+import { adviceLines, isSmall } from "../taskSize";
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { refuseOffline, toast, toastError } from "../toasts";
 import { StatusDot } from "./bits";
@@ -251,12 +252,15 @@ const DELIVERY: Record<Delivery, { label: MessageKey; icon: typeof Hourglass; cl
 const chip = "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-3xs whitespace-nowrap";
 
 // The task's state beyond its column, as chips: its PR's CI (or its merge
-// here) and the calls its CLI refused, with what they were on hover.
+// here), the calls its CLI refused, its size and its advice, with what was
+// refused or advised on hover.
 function StateChips({ task }: { task: Task }) {
   const t = useT();
   const d = delivery(task);
   const den = denials(task);
-  if (!d && !den) return null;
+  const small = isSmall(task);
+  const advice = adviceLines(task);
+  if (!d && !den && !small && !advice.length) return null;
   const D = d ? DELIVERY[d] : null;
   return (
     <>
@@ -268,6 +272,12 @@ function StateChips({ task }: { task: Task }) {
       {den && (
         <span className={`${chip} border-amber-500/40 text-amber-300`} title={t("tasks.card.denied.hint", { backend: den.backend, count: den.calls.length, calls: den.calls.join(" · ") })}>
           <TriangleAlert className="size-3" strokeWidth={1.75} /> {t("tasks.card.denied")}
+        </span>
+      )}
+      {small && <span className={`${chip} border-line-strong text-muted-fg`}>{t("tasks.size.small")}</span>}
+      {advice.length > 0 && (
+        <span className={`${chip} border-amber-500/40 text-amber-300`} title={advice.join("\n")}>
+          <TriangleAlert className="size-3" strokeWidth={1.75} /> {t("tasks.advice.chip")}
         </span>
       )}
     </>
@@ -304,7 +314,7 @@ function TaskCard({ task, selected, onSelect, actions }: { task: Task; selected:
             {blocked.line}
           </div>
         )}
-        {(delivery(task) || den) && (
+        {(delivery(task) || den || isSmall(task) || adviceLines(task).length > 0) && (
           <div className="mt-1.5 flex flex-wrap gap-1">
             <StateChips task={task} />
           </div>
