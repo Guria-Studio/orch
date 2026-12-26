@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -19,7 +18,6 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/pyfmt"
-	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // newAtomizeCmd ports `orch atomize` (orchestrator/atomize.py's `main`) —
@@ -266,13 +264,8 @@ func writeMerged(ctx context.Context, paths config.Paths, cfg config.Config, tas
 		return written, backupPath, fmt.Errorf("%s is saved, but recording the new models failed: %w", tasksPath, err)
 	}
 	defer func() { _ = closeDB() }()
-	for _, id := range moved {
-		if err := backend.AppendEvent(ctx, "", state.Event{
-			EventType: project.EventTaskEdited, TaskID: id, TS: state.FormatTS(time.Now()),
-			Extra: map[string]any{"source": "atomize", "fields": []string{"model"}},
-		}); err != nil {
-			return written, backupPath, fmt.Errorf("%s is saved, but recording the new model of %s failed: %w", tasksPath, id, err)
-		}
+	if err := project.RecordModelEdits(ctx, backend, "atomize", moved); err != nil {
+		return written, backupPath, fmt.Errorf("%s is saved, but %w", tasksPath, err)
 	}
 	return written, backupPath, nil
 }

@@ -168,14 +168,30 @@ func (e TaskEditor) edit(ctx context.Context, kind, id string, fields []string, 
 	if err := e.Backend.Bootstrap(ctx, tf.Tasks); err != nil {
 		return fmt.Errorf("tasks.json is saved, but syncing the database failed: %w", err)
 	}
-	extra := map[string]any{"source": e.Source}
+	if err := recordEdit(ctx, e.Backend, kind, id, e.Source, fields); err != nil {
+		return fmt.Errorf("tasks.json is saved, but recording the edit failed: %w", err)
+	}
+	return nil
+}
+
+// recordEdit appends the event of a change to a task's definition.
+func recordEdit(ctx context.Context, backend state.Backend, kind, id, source string, fields []string) error {
+	extra := map[string]any{"source": source}
 	if fields != nil {
 		extra["fields"] = fields
 	}
-	if err := e.Backend.AppendEvent(ctx, "", state.Event{
+	return backend.AppendEvent(ctx, "", state.Event{
 		EventType: kind, TaskID: id, TS: state.FormatTS(time.Now()), Extra: extra,
-	}); err != nil {
-		return fmt.Errorf("tasks.json is saved, but recording the edit failed: %w", err)
+	})
+}
+
+// RecordModelEdits records a task_edited for each of ids, whose model was
+// changed outside TaskEditor: a hand-over from the old model ends with it (F29).
+func RecordModelEdits(ctx context.Context, backend state.Backend, source string, ids []string) error {
+	for _, id := range ids {
+		if err := recordEdit(ctx, backend, EventTaskEdited, id, source, []string{"model"}); err != nil {
+			return fmt.Errorf("recording the new model of %s: %w", id, err)
+		}
 	}
 	return nil
 }
