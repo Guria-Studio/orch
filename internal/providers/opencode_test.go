@@ -2,6 +2,7 @@ package providers
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -333,6 +334,105 @@ func TestOpencodeEnvRefusesAConfigItCannotMerge(t *testing.T) {
 		_, err := opencodeEnv([]string{"OPENCODE_CONFIG_CONTENT=" + v}, true)
 		if err == nil || !strings.Contains(err.Error(), "OPENCODE_CONFIG_CONTENT") {
 			t.Errorf("%s: err = %v, want one naming OPENCODE_CONFIG_CONTENT", v, err)
+		}
+	}
+}
+
+// In opencode's `permission` the patterns are keys and the last one that
+// matches wins, so their order is part of the rule. orch decoded the value
+// into a map and wrote it back sorted: `*.env` moved before `src/**`, and an
+// edit of src/.env went from denied to allowed. Checked in the binary of
+// opencode 2.5.1: it lists the object's entries as written and takes the last
+// match. Everything but mcp.orch is the operator's text, byte for byte.
+func TestOpencodeEnvKeepsTheOperatorsTextAsWritten(t *testing.T) {
+	const added = `"mcp":{"orch":ORCH}`
+	tests := []struct{ name, value, want string }{
+		{"empty", ``, `{` + added + `}`},
+		{"only spaces", "  \n", `{` + added + `}`},
+		{"an empty object", `{}`, `{` + added + `}`},
+		{
+			"permission patterns",
+			`{"permission":{"edit":{"src/**":"allow","*.env":"deny"}}}`,
+			`{"permission":{"edit":{"src/**":"allow","*.env":"deny"}},` + added + `}`,
+		},
+		{
+			"an agent's own rules and unknown keys",
+			`{"zeta":{"b":1,"a":2},"agent":{"plan":{"permission":{"bash":{"git *":"allow","git push*":"deny","*":"ask"}}},"build":{"x":0}},"alpha":[{"b":1,"a":2}]}`,
+			`{"zeta":{"b":1,"a":2},"agent":{"plan":{"permission":{"bash":{"git *":"allow","git push*":"deny","*":"ask"}}},"build":{"x":0}},"alpha":[{"b":1,"a":2}],` + added + `}`,
+		},
+		{
+			"other MCP servers",
+			`{"mcp":{"zed":{"type":"local","command":["z"],"environment":{"B":"1","A":"2"}},"abc":{"url":"u","type":"remote"}},"permission":{"z":"ask","a":"deny"}}`,
+			`{"mcp":{"zed":{"type":"local","command":["z"],"environment":{"B":"1","A":"2"}},"abc":{"url":"u","type":"remote"},"orch":ORCH},"permission":{"z":"ask","a":"deny"}}`,
+		},
+		{"an empty mcp", `{"mcp":{},"a":1}`, `{` + added + `,"a":1}`},
+		{
+			"the operator's own orch server is replaced",
+			`{"mcp":{"zed":{},"orch":{"type":"local","command":["other"]},"abc":{}}}`,
+			`{"mcp":{"zed":{},"orch":ORCH,"abc":{}}}`,
+		},
+		{"an orch server that is not an object", `{"mcp":{"orch": null , "abc":{}}}`, `{"mcp":{"orch": ORCH , "abc":{}}}`},
+		{
+			// opencode replaces {file:…} in the text, before it reads the
+			// JSON: a & written as an escape names another file.
+			"numbers and strings",
+			`{"n":[12345678901234567890,1.0,1e3],"s":"<a> & \u00e9 é","prompt":"{file:./R&D.md}","<k>":1}`,
+			`{"n":[12345678901234567890,1.0,1e3],"s":"<a> & \u00e9 é","prompt":"{file:./R&D.md}","<k>":1,` + added + `}`,
+		},
+		{
+			"laid out over several lines",
+			"{\n  \"permission\": {\n    \"z\": \"ask\",\n    \"a\": \"deny\"\n  },\n  \"mcp\" : { }\n}\n",
+			"{\n  \"permission\": {\n    \"z\": \"ask\",\n    \"a\": \"deny\"\n  },\n  \"mcp\" : {\"orch\":ORCH }\n}\n",
+		},
+		{"a key written twice: the last one counts", `{"mcp":{"a":{}},"mcp":{"b":{}}}`, `{"mcp":{"a":{}},"mcp":{"b":{},"orch":ORCH}}`},
+	}
+	for _, tt := range tests {
+		for _, enabled := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, enabled=%v", tt.name, enabled), func(t *testing.T) {
+				env, err := opencodeEnv([]string{"OPENCODE_CONFIG_CONTENT=" + tt.value}, enabled)
+				if err != nil {
+					t.Fatal(err)
+				}
+				orch := fmt.Sprintf(`{"command":["orch","mcp"],"enabled":%v,"type":"local"}`, enabled)
+				want := "OPENCODE_CONFIG_CONTENT=" + strings.Replace(tt.want, "ORCH", orch, 1)
+				if len(env) != 1 || env[0] != want {
+					t.Errorf("env  = %q\nwant = %q", env, want)
+				}
+			})
+		}
+	}
+}
+
+// What the operator reads when orch cannot use the value.
+func TestOpencodeEnvErrorTexts(t *testing.T) {
+	jsonErr := func(v string) string {
+		var m map[string]any
+		return json.Unmarshal([]byte(v), &m).Error()
+	}
+	const (
+		notObject = "OPENCODE_CONFIG_CONTENT in the environment is not a JSON object orch can add its MCP server to (%s): fix or unset it"
+		badMCP    = `OPENCODE_CONFIG_CONTENT in the environment has an "mcp" that is not an object: fix or unset it`
+	)
+	for value, want := range map[string]string{
+		`null`:             fmt.Sprintf(notObject, "null"),
+		`[1]`:              fmt.Sprintf(notObject, jsonErr(`[1]`)),
+		`{"mcp":`:          fmt.Sprintf(notObject, jsonErr(`{"mcp":`)),
+		`{} {}`:            fmt.Sprintf(notObject, jsonErr(`{} {}`)),
+		`{"mcp":["orch"]}`: badMCP,
+		`{"mcp":null}`:     badMCP,
+	} {
+		env, err := opencodeEnv([]string{"OPENCODE_CONFIG_CONTENT=" + value}, true)
+		if err == nil || err.Error() != want || env != nil {
+			t.Errorf("%s: env = %q, err = %v\nwant err = %s", value, env, err, want)
+		}
+	}
+}
+
+// Text that is not a JSON object is an error, never cut somewhere.
+func TestCutJSONKeyRefusesWhatIsNotAnObject(t *testing.T) {
+	for _, obj := range []string{``, `[1]`, `"mcp"`, `{"mcp":}`, `{"mcp":{} "a"}`} {
+		if before, value, after, err := cutJSONKey(obj, "mcp"); err == nil || before+value+after != "" {
+			t.Errorf("%s: cut into %q, %q, %q, err = %v; want only an error", obj, before, value, after, err)
 		}
 	}
 }
