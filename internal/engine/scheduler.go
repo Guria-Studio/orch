@@ -291,7 +291,7 @@ type Scheduler struct {
 	takenOver int
 	// approved are the tasks of a route with a server that the operator said
 	// to dispatch, until they are: the server may make them wait a tick more.
-	approved map[string]bool
+	approved map[string]string // by task id, approvalOf what was approved
 	// slots numbers the running tasks for ORCH_TASK_SLOT (#343).
 	slots *TaskSlots
 	// now is the clock, injectable so the backoff tests do not wait.
@@ -411,7 +411,7 @@ func NewScheduler(q *TaskQueue, routes map[string]model.RouteEntry, opts Schedul
 		landConflicts:  make(map[string]int),
 		exhausted:      make(map[model.Backend]time.Time),
 		stopping:       make(map[int]bool),
-		approved:       make(map[string]bool),
+		approved:       make(map[string]string),
 		slots:          NewTaskSlots(),
 		now:            time.Now,
 	}
@@ -445,6 +445,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 	// Before anything that may dispatch: a server that answered or came back
 	// lets its tasks go on this very tick.
 	s.pollServers(ctx)
+	s.dropStaleApprovals()
 
 	// (1) Retries first. A task marked for retry must not wait behind a
 	// newly-ready peer (FR-D-4), and its backoff is checked passively: an
@@ -488,7 +489,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 		}
 		route = s.routeFor(route)
 
-		if s.Opts.Mode == ModeSemi && s.Gate != nil && !s.approved[task.ID] && IsCritical(task, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
+		if s.Opts.Mode == ModeSemi && s.Gate != nil && (s.approved[task.ID] == "" || s.approved[task.ID] != approvalOf(task, route)) && IsCritical(task, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
 			// The operator is not asked about a task that cannot go yet.
 			if s.serverHolds(ctx, task, route) {
 				continue
@@ -501,7 +502,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 				continue
 			}
 			if serverOf(route) != "" {
-				s.approved[task.ID] = true
+				s.approved[task.ID] = approvalOf(task, route)
 			}
 		}
 
@@ -519,6 +520,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 			s.dispatchedIDs[task.ID] = true
 		}
 	}
+	s.keepAnswersFresh(ctx)
 	return started, nil
 }
 
@@ -914,6 +916,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 // Marking only the queue — which is what an earlier version of this did —
 // leaves a run that gave up on a task while the database still calls it todo.
 func (s *Scheduler) blockAtDispatch(ctx context.Context, task model.Task, route model.RouteEntry, reason string) {
+	delete(s.approved, task.ID)
 	reason = truncateReason(reason)
 	if err := s.Queue.MarkBlocked(task.ID); err != nil {
 		s.logger().Error("mark blocked failed", "task", task.ID, "err", err)

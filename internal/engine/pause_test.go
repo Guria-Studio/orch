@@ -302,26 +302,48 @@ func TestAServerPausedAgainSoonSendsNoSecondNotice(t *testing.T) {
 }
 
 func TestAGoodAnswerLastsTenSeconds(t *testing.T) {
+	f := newPauseFixture(t, []model.Task{task("C-1", 1, "local/a")}, SchedulerOptions{})
+	ctx := context.Background()
+	tk, r := task("C-1", 1, "local/a"), f.s.Routes["local/a"]
+	f.s.serverHolds(ctx, tk, r) // asks
+	f.s.pollServers(ctx)
+	f.mu.Lock()
+	f.now = f.now.Add(serverFresh)
+	f.mu.Unlock()
+	if f.s.serverHolds(ctx, tk, r) || f.probe.count() != 1 {
+		t.Fatalf("an answer 10 s old: %d probes, want it used as it is", f.probe.count())
+	}
+	f.mu.Lock()
+	f.now = f.now.Add(time.Second)
+	f.mu.Unlock()
+	if !f.s.serverHolds(ctx, tk, r) || f.probe.count() != 2 {
+		t.Errorf("an answer 11 s old: %d probes, want the task to wait for a new one", f.probe.count())
+	}
+}
+
+// A task that is ready and waits for a slot has its server asked again before
+// the answer expires, so it starts the moment the slot is free.
+func TestAWaitingTasksServerIsAskedBeforeTheAnswerExpires(t *testing.T) {
 	f := newPauseFixture(t, []model.Task{task("C-1", 1, "local/a")}, SchedulerOptions{PerProvider: map[string]int{"claude": 1}})
 	if !f.s.Sems.TryAcquire("claude") {
 		t.Fatal("no slot")
 	}
 	f.after(t, 0) // asks
-	for range 10 {
+	for range 4 {
 		f.after(t, time.Second)
 	}
 	if got := f.probe.count(); got != 1 {
-		t.Fatalf("%d probes in 10 s of waiting for a slot, want 1", got)
+		t.Fatalf("%d probes in 4 s of waiting for a slot, want 1", got)
+	}
+	for range 7 {
+		f.after(t, time.Second)
+	}
+	if got := f.probe.count(); got != 3 {
+		t.Fatalf("%d probes in 11 s, want the answer renewed every 5 s", got)
 	}
 	f.s.Sems.Release("claude")
-	if n := f.after(t, time.Second); n != 0 {
-		t.Fatalf("started %d on an answer 11 s old", n)
-	}
-	if got := f.probe.count(); got != 2 {
-		t.Fatalf("%d probes, want the stale answer asked again", got)
-	}
-	if n := f.after(t, 200*time.Millisecond); n != 1 {
-		t.Errorf("started %d with a fresh answer, want 1", n)
+	if n := f.after(t, time.Second); n != 1 {
+		t.Errorf("started %d when the slot freed, want 1", n)
 	}
 }
 
@@ -416,21 +438,20 @@ func TestAStoppedRunLeavesNoProbe(t *testing.T) {
 }
 
 func TestARouteWithNoServerNeverProbes(t *testing.T) {
-	f := newPauseFixture(t, []model.Task{task("C-1", 1, "claude/opus"), task("C-2", 1, "local/off")}, SchedulerOptions{})
+	// One at a time, so the events have one order.
+	f := newPauseFixture(t, []model.Task{task("C-1", 1, "claude/opus"), task("C-2", 2, "local/off")}, SchedulerOptions{GlobalMax: 1})
 	f.s.Routes["local/off"] = served(model.ServerNone)
 	f.s.spawnProbe = func(func()) { t.Error("a probe was started") }
 
-	if n := f.after(t, 0); n != 2 {
-		t.Fatalf("first tick started %d, want both", n)
+	if n := f.after(t, 0); n != 1 {
+		t.Fatalf("first tick started %d, want 1", n)
 	}
 	f.runWithin(t, 30*time.Second)
 	if f.probe.count() != 0 || f.s.servers.states != nil || len(f.s.DeferReasons()) != 0 {
 		t.Errorf("probes = %d, states = %v, reasons = %v; want none", f.probe.count(), f.s.servers.states, f.s.DeferReasons())
 	}
 	got := f.eventTypes()
-	slices.Sort(got)
-	want := []string{EventDispatch, EventDispatch, EventRunEnded, EventSprintDone, EventSuccess, EventSuccess}
-	slices.Sort(want)
+	want := []string{EventDispatch, EventSuccess, EventDispatch, EventSuccess, EventSprintDone, EventRunEnded}
 	if !slices.Equal(got, want) {
 		t.Errorf("events = %v, want %v", got, want)
 	}

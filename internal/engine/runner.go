@@ -338,7 +338,14 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		// run left with a PR waiting on CI ticks on, so the stall check
 		// below sees it.
 		waiting := false
-		if !s.Draining() && len(s.InFlight()) == 0 && r.waitsForProvider() {
+		switch {
+		case s.Draining() || len(s.InFlight()) > 0:
+		case s.probing():
+			// A server's answer is on its way, and it is dated when asked:
+			// after a long sleep it would be stale, and asked again for ever.
+			// A wait for a budget is not over.
+			waiting = true
+		case r.waitsForProvider():
 			slept, err := r.sleepWhileCapped(ctx)
 			if slept {
 				continue

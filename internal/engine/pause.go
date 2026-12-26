@@ -10,6 +10,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -90,6 +91,7 @@ type serverState struct {
 	probeAt   time.Time // when a paused server is asked again
 	ups       int       // good answers in a row while paused
 	fails     int       // server_down attempts in a row with the probe up
+	announced bool      // this pause's ServerDown was sent
 	// taskID and backend are the task that found the server, which its events
 	// carry.
 	taskID, backend string
@@ -230,6 +232,72 @@ func (s *Scheduler) pollServers(ctx context.Context) {
 			}
 			s.resumeServer(ctx, st)
 		}
+		// A muted pause that lasts is said after all: the last message the
+		// person has says the server answers.
+		if st.paused != "" && !st.announced && s.now().Sub(st.since) >= serverQuiet {
+			s.announcePause(ctx, st)
+		}
+	}
+}
+
+// probing reports whether an answer is on its way.
+func (s *Scheduler) probing() bool {
+	for _, st := range s.servers.states {
+		if st.checking {
+			return true
+		}
+	}
+	return false
+}
+
+// keepAnswersFresh asks again, before the answer expires, about the server of a
+// task that is ready and waits for something else: a slot freed while a stale
+// answer is asked again would go to a task of lower priority.
+func (s *Scheduler) keepAnswersFresh(ctx context.Context) {
+	if len(s.servers.states) == 0 {
+		return
+	}
+	refresh := func(task model.Task, route model.RouteEntry) {
+		st := s.servers.states[serverOf(route)]
+		if st == nil || st.paused != "" || st.checking || st.upAt.IsZero() || s.now().Sub(st.upAt) < serverFresh/2 {
+			return
+		}
+		st.taskID, st.backend = task.ID, string(route.Backend)
+		s.startProbe(ctx, st)
+	}
+	for _, item := range s.retryQueue {
+		refresh(item.Task, s.routeFor(item.Route))
+	}
+	for _, task := range s.Queue.Ready(ReadyOpts{
+		InFlight: s.inFlightIDs(), Only: s.Opts.Only, Deferred: s.deferred, Waiting: s.retryQueueIDs(),
+	}) {
+		if route, ok := s.Routes[task.Model]; ok && s.mayStart(task.ID) {
+			refresh(task, s.routeFor(route))
+		}
+	}
+}
+
+// approvalOf is what a yes in semi mode was said to: the task's definition and
+// the route it would run on. Anything that changes either is asked about again.
+func approvalOf(task model.Task, route model.RouteEntry) string {
+	task.Status, task.Comments = "", nil
+	raw, err := json.Marshal(struct {
+		Task  model.Task
+		Route model.RouteEntry
+	}{task, route})
+	if err != nil {
+		return "" // never matches: the operator is asked
+	}
+	return string(raw)
+}
+
+// dropStaleApprovals forgets the yes of a task that is no longer waiting to
+// start: blocked, done or moved by someone.
+func (s *Scheduler) dropStaleApprovals() {
+	for id := range s.approved {
+		if status, ok := s.Queue.Status(id); !ok || status != model.StatusTodo {
+			delete(s.approved, id)
+		}
 	}
 }
 
@@ -271,6 +339,7 @@ func (s *Scheduler) pauseServer(ctx context.Context, server, reason, taskID, bac
 	st.paused, st.since, st.ups, st.upAt = reason, now, 0, time.Time{}
 	st.probeAt = now.Add(serverProbeEvery)
 	st.taskID, st.backend = taskID, backend
+	st.announced = false
 
 	name, routes := providers.RedactServer(server), s.routesOn(server)
 	s.deferReasons[taskID] = deferServerDown + name
@@ -281,8 +350,15 @@ func (s *Scheduler) pauseServer(ctx context.Context, server, reason, taskID, bac
 	s.logger().Warn("model server paused; the tasks of its routes wait for it",
 		"server", name, "reason", reason, "routes", strings.Join(routes, ", "), "err", detail)
 	s.recordServer(ctx, EventRoutePaused, st, map[string]any{"server": name, "routes": routes, "reason": reason})
-	if s.Notify != nil && !quiet {
-		s.Notify.ServerDown(ctx, name, routes, reason)
+	if !quiet {
+		s.announcePause(ctx, st)
+	}
+}
+
+func (s *Scheduler) announcePause(ctx context.Context, st *serverState) {
+	st.announced = true
+	if s.Notify != nil {
+		s.Notify.ServerDown(ctx, providers.RedactServer(st.url), s.routesOn(st.url), st.paused)
 	}
 }
 
@@ -297,7 +373,8 @@ func (s *Scheduler) resumeServer(ctx context.Context, st *serverState) {
 	s.logger().Info("model server resumed; its tasks try again", "server", name, "waited", waited.Round(time.Second))
 	s.recordServer(ctx, EventRouteResumed, st,
 		map[string]any{"server": name, "routes": s.routesOn(st.url), "waited_s": int(waited.Seconds())})
-	if s.Notify != nil && answered {
+	// A pause nobody was told of ends without a message.
+	if s.Notify != nil && answered && st.announced {
 		s.Notify.ServerBack(ctx, name, waited)
 	}
 }

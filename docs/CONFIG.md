@@ -1910,11 +1910,14 @@ their tasks wait, spending no attempt, and are not handed to another route; the
 other routes go on. The run stays open, records `route_paused` and notifies. It
 asks again every 15 s, and two good answers in a row resume the routes
 (`route_resumed`, and another notification). A server paused again within 10
-minutes of resuming is recorded but not announced a second time. The address is
+minutes of resuming is recorded but not announced a second time, unless it is
+still down 10 minutes later; only a pause that was announced says the server
+answers again. The address is
 printed only as `scheme://host[:port]`. Nothing is kept between runs: a new run
 asks again. In semi mode the operator is asked about a task once its server
-answers. `orch estimate` asks nothing. `model_router.yaml` is read when the run
-starts, so a changed `server` needs a new run.
+answers, and again if the task or its route changes before it starts.
+`orch estimate` asks nothing. `model_router.yaml` is read when the run starts,
+so a changed `server` needs a new run.
 
 **After a failed attempt.** When an attempt on such a route fails or times out,
 orch reads the CLI's error message (never the rest of its output) and probes the
