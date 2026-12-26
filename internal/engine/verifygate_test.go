@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/contract"
 	bundle "github.com/Guria-Studio/orch/internal/evidence"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -807,6 +808,29 @@ func TestTheVerifyIsToldWhatTheTaskCloses(t *testing.T) {
 			if r.ClosesPackage || r.ClosesPhase != (smoke != nil) {
 				t.Errorf("e2e_smoke %v, verify %d: flags = %v, %v", smoke, i+1, r.ClosesPackage, r.ClosesPhase)
 			}
+		}
+	}
+}
+
+// The model that wrote the task reaches the verify, and what it says of Open
+// Code Review reaches the event (F30).
+func TestVerifyEventKeepsWhatOCRDidNotDo(t *testing.T) {
+	f, _, _, _ := prFixture(t)
+	v := &resultVerifier{results: []VerifyResult{{
+		Reviewer: "ocr", ReviewFallback: "ocr is not installed", SecondReviewer: "codex",
+		NotRead: []contract.UnreadFile{{File: "big.go", Reason: "too_large"}},
+	}}}
+	f.s.Verifier = v
+
+	f.runOnce(t)
+
+	if len(v.reqs) != 1 || v.reqs[0].WriterModel != "opus" {
+		t.Errorf("requests %+v, want the writer's model", v.reqs)
+	}
+	event := f.backend.extraOf("C-1", EventVerifyPassed)
+	for _, want := range []string{"review_fallback", "ocr is not installed", "second_reviewer", "codex", "not_read", "big.go"} {
+		if !strings.Contains(event, want) {
+			t.Errorf("the verify_passed event lacks %q: %s", want, event)
 		}
 	}
 }

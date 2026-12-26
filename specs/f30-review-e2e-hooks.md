@@ -226,8 +226,10 @@ result, the event and the evidence, so the screens can say why OCR did not run. 
 sets `review_unavailable` to
 `the change looks like it holds a secret, so it was not sent for review` or
 `the change touches a protected or secret-looking file, so it was not sent for review`
-and stops. When the existing reviewer gets its own secret rule
-(`stage2/review-secret`), both use that one function.
+and stops. Before any of these steps the engine's own check (`VerifyRequest.Withhold`,
+`guard.secrets: block`) is asked, once, as for every reviewer. With `warn` or `off` the
+read-only reviewer still gets the diff, so step 5 asks `guard.MaySend` itself: OCR is never
+sent a secret.
 
 **The copy.** A temporary repository that borrows the person's objects (alternates) and,
 through a temporary index, two new commits in it: `base`, the tree of the merge base, and

@@ -141,10 +141,12 @@ func For(o Options) Policy {
 // (a PATH entry, sandbox_allow): ~/.orch/run holds the token that lets a
 // process drive the remote workspace daemon, which runs unconfined
 // (internal/workspace/daemon, TokenPath), and the two personal files say what
-// may be sent or run in the person's name (internal/approvals). A rule on one,
+// may be sent or run in the person's name (internal/approvals). ~/.orch/ocr is
+// orch's own OCR_HOME: its key, or the command that gives it, and the code of a
+// review under way. A rule on one,
 // on anything inside it or on a directory above it (~/.orch) is dropped;
 // Landlock has no deny rule, so it must never be covered at all.
-var privateHome = []string{".orch/run", ".orch/approvals.json", ".orch/hooks.yaml"}
+var privateHome = []string{".orch/run", ".orch/approvals.json", ".orch/hooks.yaml", ".orch/ocr"}
 
 // clean drops empty, relative and too-wide paths and duplicates, keeping the
 // first occurrence's order so the argv is stable.

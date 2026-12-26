@@ -493,9 +493,12 @@
       "findings",
       "head_sha",
       "needs_person",
+      "not_read",
       "reason",
       "review_duration_s",
+      "review_fallback",
       "review_unavailable",
+      "second_reviewer",
       "sent_back",
       "suite"
     ],
@@ -509,10 +512,13 @@
       "e2e_ran",
       "evidence",
       "findings",
+      "not_read",
       "review_duration_s",
+      "review_fallback",
       "review_model",
       "review_unavailable",
-      "reviewer"
+      "reviewer",
+      "second_reviewer"
     ],
     "written": true
   },

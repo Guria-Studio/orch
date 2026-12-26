@@ -137,6 +137,8 @@ func TestForNeverOpensThePersonalFiles(t *testing.T) {
 	}
 	links := map[string]string{"orch": filepath.Join(home, ".orch"), "home": home, "file": files[0]}
 	allow := append([]string{home, filepath.Join(home, ".orch")}, files...)
+	// orch's own OCR settings and sessions, which hold a key command and code.
+	allow = append(allow, filepath.Join(home, ".orch", "ocr"), filepath.Join(home, ".orch", "ocr", "sessions"))
 	for name, to := range links {
 		link := filepath.Join(work, name)
 		if err := os.Symlink(to, link); err != nil {

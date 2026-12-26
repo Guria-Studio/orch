@@ -141,6 +141,10 @@ type VerifyResult struct {
 	// ReviewFallback says why Open Code Review did not run when another
 	// provider reviewed in its place.
 	ReviewFallback string
+	// NotRead are the files of the change Open Code Review did not read, and
+	// SecondReviewer who else read the change because of them.
+	NotRead        []UnreadFile
+	SecondReviewer string
 	// ReviewDurationS is how long the review took, every try included and
 	// completed or not; 0 when none was asked for.
 	ReviewDurationS float64
@@ -152,6 +156,12 @@ type VerifyResult struct {
 	// Probes are verify.app.probes' results, in order, up to the first
 	// that failed (#520).
 	Probes []VerifyProbe
+}
+
+// UnreadFile is a file Open Code Review did not read, and why.
+type UnreadFile struct {
+	File   string `json:"file"`
+	Reason string `json:"reason"`
 }
 
 // ReviewGap is why one provider gave no review.
@@ -261,6 +271,9 @@ type VerifyRequest struct {
 	Attempt int
 	// Writer is the backend that did the work; the review picks another.
 	Writer model.Backend
+	// WriterModel is the route's cli_model, "" for the CLI's default: the
+	// model that wrote the work does not review it either.
+	WriterModel string
 	// ClosesPackage and ClosesPhase choose the E2E commands in a project with
 	// verify.e2e_smoke, and are false without it. A package's closer runs the
 	// smoke flows; ClosesPhase is the full suite, which a task also takes when

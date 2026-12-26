@@ -249,3 +249,21 @@ func isEnvFile(file string) bool {
 	}
 	return true
 }
+
+// SecretFile reports whether file names one that usually holds secrets: an
+// environment file other than a template, a private key, a credential file.
+// Its text is copied nowhere and its change is sent to no Open Code Review.
+func SecretFile(file string) bool {
+	name := strings.ToLower(path.Base(file))
+	switch name {
+	case ".env.example", ".env.sample", ".env.template":
+		return false
+	case ".env", ".envrc", "id_rsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk",
+		".netrc", ".npmrc", ".pgpass", ".git-credentials", "credentials":
+		return true
+	}
+	if strings.HasPrefix(name, ".env.") {
+		return true
+	}
+	return slices.Contains([]string{".pem", ".key", ".p12", ".pfx"}, path.Ext(name))
+}
