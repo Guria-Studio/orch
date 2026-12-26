@@ -269,6 +269,10 @@ type Scheduler struct {
 	// conflictRetry is the merge a conflict retry's agent resolves, by task,
 	// for its prompt (#438).
 	conflictRetry map[string]*prompt.Conflict
+	// tries counts each task's failures on its small route, and attemptBase
+	// the attempts it had before it was handed over (F29).
+	tries       map[string]int
+	attemptBase map[string]int
 	// verifyAttempts counts each task's local verify send-backs.
 	verifyAttempts map[string]int
 	// verifyRejected is what the local verify last rejected, by task, until
@@ -499,7 +503,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 		}
 		if !ok {
 			if key != task.Model {
-				s.blockAtDispatch(ctx, task, s.Routes[task.Model], goneRoute(key))
+				s.blockAtDispatch(ctx, task, s.Routes[task.Model], noRoute(goneRoute(key)))
 				continue
 			}
 			// Validated at startup (FR-D-6); this is the safety net, and it
@@ -573,6 +577,8 @@ func (s *Scheduler) finishedElsewhere(ctx context.Context, taskID string) bool {
 	delete(s.lastFailure, taskID)
 	delete(s.conflictRetry, taskID)
 	delete(s.deferReasons, taskID)
+	delete(s.tries, taskID)
+	delete(s.attemptBase, taskID)
 	return true
 }
 
