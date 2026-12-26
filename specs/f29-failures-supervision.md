@@ -587,11 +587,11 @@ Three `server_down` in a row on one server with the probe up pause it with reaso
 `failing`.
 
 **The bound of a task.** A task gets 5 `server_down` attempts in a row with the server
-answering (a rejected key included) without spending a try. From the next one on, such an
+answering without spending a try. From the next one on, such an
 attempt is the task's own failure, with the class its message has and the normal
 treatment, hand-over included. Other tasks' ends do not touch the count; only an end of
-another kind of the same task resets it. An attempt with the probe down never counts: a
-server that is off is waited for. The count is in memory, so a new run starts it over.
+another kind of the same task resets it. An attempt with the probe down never counts, nor
+does one with a rejected key: the server is waited for, and the key is a person's to fix. The count is in memory, so a new run starts it over.
 
 **Resuming `key` and `failing`.** A probe cannot resume them, since the server was already
 answering: after 10 minutes the server resumes by itself (`route_resumed`) and the tasks

@@ -1951,7 +1951,8 @@ One task gets 5 `server_down` attempts in a row with the server answering. After
 those, such a failure is the task's own: it spends a try and is treated as any
 failure, so a task that always fails that way ends blocked and the run ends.
 Other tasks do not reset the count. While the server does not answer nothing is
-counted. After a restart of the run the counts start over.
+counted, and a rejected key never counts: the route stays paused, resuming every
+10 minutes, until you fix it. After a restart of the run the counts start over.
 
 A server behind a public tunnel needs a key, set in the agent's own configuration; orch never reads it.
 

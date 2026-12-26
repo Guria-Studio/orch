@@ -25,7 +25,7 @@ func (f *pauseFixture) attemptsUntilDone(t *testing.T, limit int) int {
 // A task that fails like its server while the server answers is given five
 // attempts for free; after them they are its own, and the run can end.
 func TestATaskThatAlwaysLooksLikeItsServerEnds(t *testing.T) {
-	for _, message := range []string{"500 Internal Server Error: context too large", "401 Unauthorized"} {
+	for _, message := range []string{"500 Internal Server Error: context too large"} {
 		t.Run(message, func(t *testing.T) {
 			f := classifyFixture(t, upstream(t, message))
 			n := f.attemptsUntilDone(t, 20)
@@ -152,5 +152,26 @@ func TestAStatusCodeIsAWholeNumberAndACutConnectionIsTheServers(t *testing.T) {
 		if got := f.failureClasses()[0] == string(providers.FailureServerDown); got != serverDown || len(f.pauseReasons()) != 0 {
 			t.Errorf("%q: classes %v, pauses %v, want server_down %v", message, f.failureClasses(), f.pauseReasons(), serverDown)
 		}
+	}
+}
+
+// A rejected key is the server's problem for as long as it stays wrong: the
+// route pauses, a person is told, and no try is spent, however long that is.
+func TestARejectedKeyNeverCostsTheTaskATry(t *testing.T) {
+	f := classifyFixture(t, upstream(t, "401 Unauthorized"))
+	n := f.attemptsUntilDone(t, 12)
+	if n < serverFreePerTask+2 {
+		t.Fatalf("%d attempts, want it tried after every pause", n)
+	}
+	for _, c := range f.failureClasses() {
+		if c != string(providers.FailureServerDown) {
+			t.Fatalf("classes = %v, want every one server_down", f.failureClasses())
+		}
+	}
+	// The key is fixed an hour later.
+	f.answer(t, "C-1", okResponse())
+	f.attempt(t, serverTimedResume)
+	if status, _ := f.s.Queue.Status("C-1"); status != model.StatusDone {
+		t.Errorf("status = %s after the key was fixed, want done", status)
 	}
 }

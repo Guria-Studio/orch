@@ -441,8 +441,9 @@ func (s *Scheduler) classifyServer(server string, downs int, out *Outcome) {
 	} else {
 		out.Result.ErrorMessage = providers.ScrubServer(out.Result.ErrorMessage, server)
 	}
-	// A server that does not answer is waited for, however long it takes.
-	if pause != pauseDown && downs >= serverFreePerTask {
+	// A server that does not answer is waited for, however long it takes, and
+	// so is a rejected key, which is a person's to fix.
+	if pause == "" && downs >= serverFreePerTask {
 		out.ServerOver = true
 		return
 	}
@@ -466,7 +467,7 @@ func (s *Scheduler) countServer(ctx context.Context, entry *InFlight, out Outcom
 		return
 	}
 	switch id := entry.Task.ID; {
-	case out.Failure == providers.FailureServerDown && out.ServerPause != pauseDown:
+	case out.Failure == providers.FailureServerDown && out.ServerPause == "":
 		if s.serverDowns == nil {
 			s.serverDowns = map[string]int{}
 		}
