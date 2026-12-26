@@ -60,9 +60,26 @@ const titlePlaceholder = "<título>"
 // unreadLine is a line that looks like a header and that no header pattern matched.
 type unreadLine struct {
 	form string // how to write it
+	why  string // a fault the quoted line does not show, "; "-led, or ""
 	// sure says it can be nothing but a header, so it ends the task above.
 	// "# F1 score" or "# f87171 is the colour" may be that task's own text.
 	sure bool
+}
+
+// unseenFaults names what is wrong in a line and cannot be seen when it is
+// quoted: spaces before the `#`, and a space that only looks like one.
+func unseenFaults(indented bool, afterHashes, afterID string) string {
+	why := ""
+	if indented {
+		why = "; tiene espacios antes de los #"
+	}
+	for _, at := range []struct{ spaces, where string }{{afterHashes, "de los #"}, {afterID, "del id"}} {
+		if i := strings.IndexFunc(at.spaces, func(r rune) bool { return r != ' ' && r != '\t' }); i >= 0 {
+			r, _ := utf8.DecodeRuneInString(at.spaces[i:])
+			why += fmt.Sprintf("; lleva un espacio especial (%U) después %s: escribí uno normal", r, at.where)
+		}
+	}
+	return why
 }
 
 // unreadHeader reads line as an unread header. The level comes from the id.
@@ -78,6 +95,8 @@ func unreadHeader(line string) (unreadLine, bool) {
 	if next, _ := utf8.DecodeRuneInString(rest); unicode.IsLetter(next) || unicode.IsDigit(next) {
 		return unreadLine{}, false
 	}
+	afterID := rest[:len(rest)-len(strings.TrimLeftFunc(rest, unicode.IsSpace))]
+	why := unseenFaults(m[2] > 0, line[m[4]:m[5]], afterID)
 	dots := strings.Count(id, ".")
 	goesOn := reIDGoesOn.MatchString(rest)
 	trimmed := strings.TrimSpace(rest)
@@ -102,14 +121,14 @@ func unreadHeader(line string) (unreadLine, bool) {
 	if goesOn {
 		// Naming the part of the id that was read would name another task.
 		f := headerForms[len(hashes)-1]
-		return unreadLine{form: f.hashes + " " + f.id + " — " + titlePlaceholder, sure: sure}, true
+		return unreadLine{form: f.hashes + " " + f.id + " — " + titlePlaceholder, why: why, sure: sure}, true
 	}
 	title := strings.TrimSpace(reGluedSep.ReplaceAllString(rest, ""))
 	title = strings.TrimSpace(reDetachedSep.ReplaceAllString(title, ""))
 	if title == "" {
 		title = titlePlaceholder
 	}
-	return unreadLine{form: fmt.Sprintf("%s %s — %s", headerForms[dots].hashes, id, title), sure: sure}, true
+	return unreadLine{form: fmt.Sprintf("%s %s — %s", headerForms[dots].hashes, id, title), why: why, sure: sure}, true
 }
 
 // fieldMap ports _FIELD_MAP: lower-cased ES/EN bullet labels to the
@@ -379,7 +398,7 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 				}
 				result.Warnings = append(result.Warnings, fmt.Sprintf(
 					"%s:%d: encabezado no reconocido '%s'%s. Forma correcta: '%s'",
-					name, bodyStart+lineno, strings.TrimRight(line, " \t"), ignored, h.form))
+					name, bodyStart+lineno, strings.TrimRight(line, " \t"), ignored+h.why, h.form))
 				if h.sure {
 					// Its fields are its own, not the task's above.
 					flush()

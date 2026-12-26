@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,8 @@ const (
 	unreadMark = "encabezado no reconocido"
 	specName   = "f1-auth.md"
 )
+
+var reUnseen = regexp.MustCompile(`; (tiene espacios antes|lleva un espacio especial)[^.]*`)
 
 func parseSpec(text string) ParseResult { return ParseText(text, specName, ".", "") }
 
@@ -100,7 +103,12 @@ func TestParseReportsAnUnreadHeader(t *testing.T) {
 				warning = doubtfulWarning
 			}
 			want := []string{warning("3", c.line, c.form)}
-			if got := unread(parseSpec(body)); !reflect.DeepEqual(got, want) {
+			got := unread(parseSpec(body))
+			// What the clause about unseen faults says is checked on its own.
+			for i := range got {
+				got[i] = reUnseen.ReplaceAllString(got[i], "")
+			}
+			if !reflect.DeepEqual(got, want) {
 				t.Errorf("warnings = %q, want %q", got, want)
 			}
 		})
@@ -252,5 +260,27 @@ func TestRepositorySpecsHaveNoUnreadHeaders(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Fatal("no specs found")
+	}
+}
+
+// A special space prints like a plain one, so the quoted line and the correct
+// form would look the same.
+func TestTheWarningNamesWhatCannotBeSeen(t *testing.T) {
+	for line, why := range map[string]string{
+		"###\u00a0F1.1.T2 — Dos":    "lleva un espacio especial (U+00A0) después de los #: escribí uno normal",
+		"### F1.1.T2\u2003— Dos":    "lleva un espacio especial (U+2003) después del id: escribí uno normal",
+		"  ### F1.1.T2 — Dos":       "tiene espacios antes de los #",
+		" ###\u00a0F1.1.T2 — Dos":   "tiene espacios antes de los #; lleva un espacio especial (U+00A0) después de los #: escribí uno normal",
+		"###\tF1.1.T2 Dos":          "",
+		"### F1.1.T2 Dos\u00a0tres": "",
+	} {
+		got := unread(parseSpec(line + "\n"))
+		if why != "" {
+			why = "; " + why
+		}
+		want := unreadMark + " '" + line + "'; se ignora con sus campos" + why + ". Forma correcta: '"
+		if len(got) != 1 || !strings.Contains(got[0], want) {
+			t.Errorf("%q: warnings = %q, want %q", line, got, want)
+		}
 	}
 }
