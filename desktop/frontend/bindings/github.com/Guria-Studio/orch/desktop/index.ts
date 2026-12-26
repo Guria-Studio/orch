@@ -8,6 +8,7 @@ import * as Files from "./files.js";
 import * as Findings from "./findings.js";
 import * as Git from "./git.js";
 import * as Projects from "./projects.js";
+import * as Quit from "./quit.js";
 import * as Search from "./search.js";
 import * as Servers from "./servers.js";
 import * as Sidebar from "./sidebar.js";
@@ -22,6 +23,7 @@ export {
     Findings,
     Git,
     Projects,
+    Quit,
     Search,
     Servers,
     Sidebar,
@@ -66,6 +68,8 @@ export type {
     PathList,
     Prefs,
     PromptBlock,
+    QuitAsk,
+    QuitChat,
     RemoteFolder,
     RemoteTab,
     RunOutputEvent,
@@ -92,6 +96,7 @@ export type {
     TaskDiffSides,
     TaskSource,
     TerminalEvent,
+    UnsavedFile,
     UpgradeAsk,
     UsageWindow,
     WorktreeList,
