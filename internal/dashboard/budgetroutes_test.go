@@ -86,3 +86,33 @@ func TestRouterListsRoutesWithTheirParallelism(t *testing.T) {
 		t.Errorf("stakeholder: %d, want 403", resp.StatusCode)
 	}
 }
+
+// A small route says its size and what its CLI turns off; a normal one says
+// neither, not even as an empty value.
+func TestRouterSaysWhatASmallRouteTurnsOff(t *testing.T) {
+	s := budgetServer(t)
+	writeRouter(t, s, "gemini/flash:\n  backend: gemini\n  cli_model: flash\n  tier: cheap\n  task_size: small\n"+
+		"pi/qwen:\n  backend: pi\n  cli_model: qwen\n  tier: cheap\n  task_size: small\n"+
+		"pi/big:\n  backend: pi\n  cli_model: big\n  tier: cheap\n")
+	var got struct {
+		Routes []map[string]any `json:"routes"`
+	}
+	decode(t, get(t, s, "/api/router"), &got)
+	want := map[string][2]any{
+		"gemini/flash": {"small", "none"},
+		"pi/qwen":      {"small", "all"},
+		"pi/big":       {nil, nil},
+	}
+	if len(got.Routes) != len(want) {
+		t.Fatalf("routes = %v", got.Routes)
+	}
+	for _, r := range got.Routes {
+		key, _ := r["key"].(string)
+		for i, field := range []string{"task_size", "skills_off"} {
+			v, ok := r[field]
+			if v != want[key][i] || ok != (want[key][i] != nil) {
+				t.Errorf("%s: %s = %v (present %v), want %v", key, field, v, ok, want[key][i])
+			}
+		}
+	}
+}

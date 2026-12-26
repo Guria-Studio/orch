@@ -12,6 +12,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/graph"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/router"
 )
 
 // projectView is what every task-shaped endpoint starts from: the DAG as
@@ -68,6 +69,10 @@ type projectView struct {
 	// Denied is the tool calls each task's latest attempt was refused
 	// without asking, for the tasks whose latest attempt was refused any.
 	Denied map[string]*deniedPayload
+	// Small is the tasks whose route takes small tasks only, and Advice what
+	// graph.Advise says of each task (F28).
+	Small  map[string]bool
+	Advice map[string][]advicePayload
 }
 
 // loadTasks is the part of the view that does not come from the events:
@@ -126,12 +131,35 @@ func (s *Server) loadView(ctx context.Context) (projectView, error) {
 	}
 	v.Stalled, v.Looping, v.Waiting = agentWatchStates(tasks, events)
 	v.Denied = permissionDenials(events)
+	v.Small, v.Advice = s.sizes(tasks)
 
 	v.Parallelizable = map[string]bool{}
 	for _, t := range graph.Parallelizable(tasks) {
 		v.Parallelizable[t.ID] = true
 	}
 	return v, nil
+}
+
+// sizes is, by task id, which tasks run on a small route and the advice on
+// each. tasks must be hydrated: a done task gets none. A router that does not
+// load is skipped on purpose, so the page still opens: no task is small then,
+// and only the advice that holds on any route is left.
+func (s *Server) sizes(tasks []model.Task) (map[string]bool, map[string][]advicePayload) {
+	rtr, err := router.Load(s.paths.RouterYAML())
+	if err != nil {
+		rtr = nil
+	}
+	small := map[string]bool{}
+	for _, t := range tasks {
+		if rtr.SmallTasks(t.Model) {
+			small[t.ID] = true
+		}
+	}
+	advice := map[string][]advicePayload{}
+	for _, a := range graph.Advise(tasks, rtr.SmallTasks) {
+		advice[a.TaskID] = append(advice[a.TaskID], advicePayload{Kind: a.Kind, Value: a.Value, Limit: a.Limit})
+	}
+	return small, advice
 }
 
 // taskPayload is one task as the SPA reads it. Field order is Python's
@@ -180,6 +208,17 @@ type taskPayload struct {
 	// MaxAttempts is the retry policy's cap (retry.max_attempts), the M of
 	// the task page's "attempt N of M"; single-task endpoint only.
 	MaxAttempts *int `json:"max_attempts,omitempty"`
+	// TaskSize is "small" when the task's route takes small tasks only, and
+	// Advice what is worth a look before a run; both absent otherwise.
+	TaskSize string          `json:"task_size,omitempty"`
+	Advice   []advicePayload `json:"advice,omitempty"`
+}
+
+// advicePayload is one graph.Advice of the task it sits in.
+type advicePayload struct {
+	Kind  string  `json:"kind"`
+	Value float64 `json:"value"`
+	Limit float64 `json:"limit"`
 }
 
 func (v projectView) task(t model.Task) taskPayload {
@@ -209,6 +248,10 @@ func (v projectView) task(t model.Task) taskPayload {
 		Looping:       v.Looping[t.ID],
 	}
 	p.PermissionDenials = v.Denied[t.ID]
+	if v.Small[t.ID] {
+		p.TaskSize = model.TaskSizeSmall
+	}
+	p.Advice = v.Advice[t.ID]
 	if q, ok := project.OpenQuestion(t.Status, t.Comments); ok {
 		p.Question = &q
 	}
@@ -429,6 +472,8 @@ func withoutQuestion(p taskPayload, client bool) taskPayload {
 	// The refused calls are command lines from the operator's machine, not
 	// the client's business either.
 	p.PermissionDenials = nil
+	// The size and the advice are about the operator's plan.
+	p.TaskSize, p.Advice = "", nil
 	return p
 }
 
