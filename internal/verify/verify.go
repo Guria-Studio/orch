@@ -678,7 +678,7 @@ func (v Verifier) reviewer(ctx context.Context, writer model.Backend) (model.Bac
 // checkout says whose dir's files are: what differs from the base is the
 // task's.
 func (v Verifier) checkout(ctx context.Context, dir string) guard.Checkout {
-	return guard.Checkout{Base: v.baseRef(ctx, dir), Own: v.Root}
+	return guard.Checkout{Base: v.baseRef(ctx, dir), Own: v.Root, Outside: true}
 }
 
 // taskBrief is what the reviewer checks the change against: the task's title,
