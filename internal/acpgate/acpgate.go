@@ -77,7 +77,7 @@ func (a *Agent) Fail(err error) {
 // where the records cannot be read, as in a sandbox, the command of that pin
 // is the one the engine let through. Records that can be read decide.
 func (a Agent) HeldWith(pin string) bool {
-	return a.Held() && !(a.hidden && pin != "" && pin == a.Pin)
+	return a.Held() && (!a.hidden || pin == "" || pin != a.Pin)
 }
 
 // Leave records that the person leaves these agents unapproved in root,
