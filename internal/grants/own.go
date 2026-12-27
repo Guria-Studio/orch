@@ -86,7 +86,7 @@ func ownMCP(dirs ...string) bool {
 		servers, _ := doc["mcpServers"].(map[string]any)
 		// A server whose name starts so would have tools that read as orch's.
 		for name := range servers {
-			if strings.HasPrefix(name, "orch__") {
+			if n := toolName(name); name != "orch" && (n == "orch" || strings.HasPrefix(n, "orch_")) {
 				return false
 			}
 		}
@@ -127,4 +127,14 @@ func Restore(recordPath, root string, ids []string) error {
 		}
 		return true
 	})
+}
+
+// toolName is a server's name as claude writes it in its tools' names.
+func toolName(server string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, server)
 }

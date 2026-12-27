@@ -130,7 +130,7 @@ func exactRecord(raw []byte) error {
 // holds something else there.
 func PermissionLists(raw []byte) (allow, ask, deny []string, ok bool) {
 	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
+	if json.Unmarshal(Text(raw), &doc) != nil {
 		return nil, nil, nil, false
 	}
 	perms, isObject := doc["permissions"].(map[string]any)
