@@ -62,8 +62,8 @@ never turns on the other:
 
 - **The usage ping**, described below. It is off unless you write `usage: true`
   and a `usageEndpoint` yourself.
-- **Error reports.** This version has the switch and the commands for them, but
-  it builds and sends none.
+- **Error reports.** This version has the switch, the commands and the notice
+  for them, but it builds and sends none.
 
 Your choice is per computer, in `~/.orch/telemetry.json`, and covers every
 project you run orch on here. To get the usage ping at your own collector:
@@ -79,7 +79,7 @@ project you run orch on here. To get the usage ping at your own collector:
 |---|---|---|
 | `version` | The file's format, `1` | `orch telemetry on` / `off` |
 | `enabled` | `false` turns everything off, the usage ping too. Absent, error reports count as on; it never turns the usage ping on | `orch telemetry on` / `off` |
-| `noticeVersion`, `noticeShownAt` | Which notice about error reports you were shown, and when. This version shows none, and no error report may leave without it | orch |
+| `noticeVersion`, `noticeShownAt` | Which [notice](#the-notice) about error reports you were shown, and when. No error report may leave without it | orch |
 | `endpoint` | Your own collector of error reports, as a DSN (`https://key@host/project-number`). Anything else there is refused, and `orch telemetry status` and `orch doctor` say so | you |
 | `usage`, `usageEndpoint` | Turn the usage ping on, and where it goes | you |
 
@@ -92,7 +92,7 @@ writes is mode `0600`, and the fields it does not know are kept.
 | Command | What it does |
 |---|---|
 | `status` (`--json`) | Whether error reports are on, whether one may leave from here now and if not why, whether the usage ping is on, and the install number |
-| `on` | Turns error reports on |
+| `on` | Turns error reports on. It prints the [notice](#the-notice) when that is still due, and counts as having shown it |
 | `off` | Turns everything off, then deletes pending reports, crash files and the install number |
 | `show` | Prints the last error report sent from this computer, exactly as it left |
 | `reset` | Changes the install number and drops pending reports, which carry the old one |
@@ -100,6 +100,21 @@ writes is mode `0600`, and the fields it does not know are kept.
 `on`, `off` and `reset` ask for a person: they refuse without a terminal, and
 inside anything orch started (a task's agent, a hook, a run). What waits to be
 sent and the last report are under `~/.orch/telemetry/`.
+
+### The notice
+
+Before any error report leaves, you are told once:
+
+> Anonymous error reports. When orch fails, it sends what failed and where
+> inside orch. Never your code, prompts, names or paths. You can turn this off
+> any time in Settings.
+
+In a terminal it is one line on stderr, after the command, ending in
+`` `orch telemetry off` turns it off. ``; nothing is sent in that run. It is
+only written when a person is reading: not with `--json`, in CI, without a
+terminal or inside something orch started. Where nobody reads it, it is not
+shown and nothing is sent. It appears only in a build that has somewhere to
+send reports, so no release shows it today.
 
 An error report may leave only when all of this holds: there is a collector
 (built in, or your `endpoint`), the binary is a release and not a development

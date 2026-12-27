@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/telemetry"
@@ -71,9 +72,13 @@ func Load() (telemetry.Choice, error) {
 	return c, err
 }
 
-// set writes enabled, 0600 and in one rename, keeping every other field. A
-// file Load refuses is not written over.
+// change writes 0600 and in one rename, keeping every field edit leaves
+// alone. A file Load refuses is not written over.
 func set(enabled bool) error {
+	return change(func(raw map[string]any) { raw["enabled"] = enabled })
+}
+
+func change(edit func(map[string]any)) error {
 	p, err := path(telemetry.ChoiceFile)
 	if err != nil {
 		return err
@@ -88,7 +93,7 @@ func set(enabled bool) error {
 			return nil, err
 		}
 		raw["version"] = 1
-		raw["enabled"] = enabled
+		edit(raw)
 		return json.MarshalIndent(raw, "", "  ")
 	})
 }
@@ -146,5 +151,57 @@ func Current(release, projectOff bool, projectErr error) telemetry.Conditions {
 		Release:     release, Testing: testing.Testing(),
 		CI: os.Getenv("CI") != "", DoNotTrack: telemetry.DoNotTrack(),
 		ProjectOff: projectOff, ProjectErr: projectErr,
+	}
+}
+
+// MarkNoticeShown records that the person has been shown the notice about
+// error reports. It is no choice either way.
+func MarkNoticeShown() error {
+	return change(func(raw map[string]any) {
+		raw["noticeVersion"] = telemetry.NoticeVersion
+		raw["noticeShownAt"] = time.Now().UTC().Format(time.RFC3339)
+	})
+}
+
+// CloseNotice records that the person closed the notice, turning telemetry off
+// first when that is what they pressed.
+func CloseNotice(off bool) error {
+	if off {
+		if err := TurnOff(); err != nil {
+			return err
+		}
+	}
+	return MarkNoticeShown()
+}
+
+// Setting is what a screen shows of the person's telemetry.
+type Setting struct {
+	// On is whether the person leaves error reports on.
+	On bool `json:"on"`
+	// Destination is whether there is anywhere to send them.
+	Destination bool `json:"destination"`
+	// Reason is why none may leave now, empty when one may.
+	Reason telemetry.Reason `json:"reason"`
+	// Notice is whether the notice is due: it is all that holds a report back.
+	Notice    bool   `json:"notice"`
+	InstallID string `json:"installId"`
+	// LastSent is the exact body of the last report sent, empty when none was.
+	LastSent string `json:"lastSent"`
+}
+
+// Describe is the setting under the conditions c.
+func Describe(c telemetry.Conditions) Setting {
+	_, why := telemetry.MaySend(c)
+	last, err := LastSent()
+	if err != nil {
+		last = nil
+	}
+	return Setting{
+		On:          c.ChoiceErr == nil && !c.Choice.Off() && !c.DoNotTrack,
+		Destination: c.Endpoint() != "",
+		Reason:      why,
+		Notice:      why == telemetry.ReasonNoNotice,
+		InstallID:   InstallID(),
+		LastSent:    string(last),
 	}
 }
