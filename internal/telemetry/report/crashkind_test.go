@@ -11,7 +11,8 @@ import (
 )
 
 // crashes are ways a process really dies, and the kind each is. The runtime
-// words and shapes them in its own ways, so only a real one tells.
+// words and shapes them in its own ways, so only a real one tells. Each must
+// die in any build of the test, cgo and race detector included.
 var crashes = map[string]struct {
 	die  func()
 	want Kind
@@ -27,7 +28,6 @@ var crashes = map[string]struct {
 	// Nothing in the list names a channel's misuse: a panic.
 	"send on closed channel":  {func() { c := make(chan int); close(c); c <- 1 }, Panic},
 	"close of closed channel": {func() { c := make(chan int); close(c); close(c) }, Panic},
-	"deadlock":                {func() { var c chan int; <-c }, Deadlock},
 	"stack overflow":          {func() { debug.SetMaxStack(1 << 16); deeper(0) }, StackOverflow}, //nolint:staticcheck // the crash asked for
 }
 
@@ -43,6 +43,22 @@ func inGoroutine(f func()) {
 }
 
 func deeper(n int) int { return deeper(n+1) + n } //nolint:staticcheck // on purpose
+
+// deadlockReport is what the runtime printed for a `<-c` on a nil channel. It
+// is captured because a binary that links cgo, as this one does on Linux, never
+// reports a deadlock: it hangs.
+const deadlockReport = `fatal error: all goroutines are asleep - deadlock!
+
+goroutine 1 [chan receive (nil chan)]:
+main.main()
+	/src/main.go:5 +0x24
+`
+
+func TestDeadlockKind(t *testing.T) {
+	if got, _ := ParseCrash([]byte(deadlockReport)); got != Deadlock {
+		t.Errorf("%s, want %s", kindNames[got], kindNames[Deadlock])
+	}
+}
 
 func TestCrashKinds(t *testing.T) {
 	for name, c := range crashes {

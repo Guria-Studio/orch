@@ -39,6 +39,9 @@ func TestMain(m *testing.M) {
 		var p *struct{ n int }
 		p.n++
 	case "crash":
+		// A child that does not die leaves by itself, long before the
+		// parent's deadline, which also covers a slow start.
+		time.AfterFunc(5*time.Second, func() { os.Exit(0) })
 		crashes[os.Getenv("REPORT_TEST_NAME")].die()
 		os.Exit(0)
 	case "queue":
