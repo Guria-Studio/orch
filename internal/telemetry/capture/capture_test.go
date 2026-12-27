@@ -106,7 +106,7 @@ func newRig(t *testing.T) *rig {
 	r.dsn = strings.Replace(srv.URL, "://", "://k@", 1) + "/1"
 	Transport = srv.Client().Transport
 	permit(r.dsn)
-	t.Cleanup(func() { End(false); Transport, Current = nil, choice.Current })
+	t.Cleanup(func() { End(false); sending.Wait(); Transport, Current = nil, choice.Current })
 	r.write(filepath.Join(r.home, ".orch", "telemetry.json"), `{"noticeVersion":1}`)
 	r.write(filepath.Join(r.root, "README"), "")
 	return r

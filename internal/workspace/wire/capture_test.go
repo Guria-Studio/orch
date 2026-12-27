@@ -15,7 +15,8 @@ func reportingDaemon(t *testing.T) string {
 	t.Helper()
 	home := capturetest.Permit(t)
 	capture.Start(capture.Options{Version: "v1.2.3", Component: report.Server, Root: t.TempDir()})
-	t.Cleanup(func() { capture.End(false) })
+	// Waits for the sends a recovered panic starts, which End(false) does not.
+	t.Cleanup(func() { capture.End(true) })
 	return home
 }
 
