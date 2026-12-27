@@ -32,6 +32,13 @@ export interface Agent {
     "problem"?: string;
 
     /**
+     * Left: the person left this command unapproved. MayRunProjectFiles: orch
+     * cannot tell whether the program runs files of the project.
+     */
+    "left": boolean;
+    "may_run_project_files": boolean;
+
+    /**
      * ProblemCode names the cause (acp.Problem*), ProblemParams what it is
      * about.
      */

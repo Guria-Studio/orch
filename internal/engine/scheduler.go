@@ -993,6 +993,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 			// worktree: a sandboxed CLI has to be told it may (#387).
 			WritableDirs: []string{s.dbDir()},
 			ConfigPath:   s.Opts.ConfigPath,
+			ACPPin:       s.checkedPin(ctx, route, workdir),
 		},
 		PromptPath: promptPath,
 		LogPath:    LogPathFor(s.Opts.StateDir, task.ID),

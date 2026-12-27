@@ -2333,12 +2333,14 @@ In an unattended run orch allows **everything** an ACP agent asks for,
 including what you refused for claude, and the project's files choose both
 which tasks go to an agent (the router) and the command that runs it
 (`acp.agents`). So, in a folder where you have answered the
-[claude permissions](#what-claude-agents-may-do), orch starts an ACP agent only
-once you approved it:
+[claude permissions](#what-claude-agents-may-do), or decided anything about an
+ACP agent (approved, removed or left one), orch starts an ACP agent only once
+you approved it. A decision on an agent does not answer the claude permissions.
 
 ```bash
 orch approve acp <agent>            # shows what you approve; type yes
-orch approve acp <agent> --revoke
+orch approve acp <agent> --revoke   # takes the approval back
+orch approve acp <agent> --leave    # leaves it unapproved: its tasks wait
 ```
 
 Until then its tasks wait: no attempt is spent, nothing is marked as failed,
@@ -2355,6 +2357,10 @@ you each request the agent makes and waits for your answer. What you refused
 for claude is not applied there either: you answer. Planning runs on claude,
 and reviews do not run on ACP.
 
+**Sandboxed dispatches.** With `dispatch.sandbox` the agent's process cannot
+read your approvals. The run checks them itself and hands the bridge the pin of
+the command it checked; the bridge starts only that command.
+
 **What the approval covers**: the agent's id; the command as resolved, from
 `acp.agents` or the registry snapshot; the project's folder and `origin`; the
 content of the files outside the project that the command names; and, for
@@ -2362,6 +2368,19 @@ content of the files outside the project that the command names; and, for
 Any change asks again. A command that runs a file of the project (`./agent.sh`,
 `node agent.js`) cannot be approved: the file could change after your yes, and
 each task runs its own checkout's copy.
+
+An interpreter, a shell, a build tool, a package manager or a wrapper such as
+`env` can be approved only when orch can tell that what it runs is outside the
+project:
+
+- a file outside the project, given by its absolute path as the first argument
+  (`node /opt/agent/main.js`, `sh /opt/agent/run.sh`, `java -jar /opt/a.jar`);
+  the approval pins its content;
+- a package of an exact version through `npx`, `uvx`, `pnpm dlx` or `bunx`.
+
+So `node .`, `npm start`, `make agent`, `go run .` or `env NODE_OPTIONS=... node`
+cannot be approved. **For any other program orch cannot know whether it reads or
+runs files of the project**; what you approve says so.
 
 **What it does not cover**:
 

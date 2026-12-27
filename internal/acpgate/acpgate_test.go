@@ -87,7 +87,7 @@ func TestApprovalIsOfThisCommandAndOrigin(t *testing.T) {
 	if !a.Required || !a.Held() || a.Command != "fake-agent acp" || a.Pin == "" || a.ApproveCommand != "orch approve acp fake" {
 		t.Fatalf("answered, unapproved: %+v", a)
 	}
-	want := "Let fake, run with `fake-agent acp`, work on this project. It connects through ACP: orch allows everything it asks for, including what you refused for claude."
+	want := "Let fake, run with `fake-agent acp`, work on this project. It connects through ACP: orch allows everything it asks for, including what you refused for claude. orch cannot know whether this program runs files of the project."
 	if a.Sentence != want {
 		t.Errorf("sentence = %q", a.Sentence)
 	}

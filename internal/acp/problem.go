@@ -4,15 +4,17 @@ import "errors"
 
 // The causes an agent cannot be run or approved, as a window names them.
 const (
-	ProblemProgramNotFound  = "program_not_found" // {program}
-	ProblemProjectFile      = "project_file"      // {path}
-	ProblemFileUnreadable   = "file_unreadable"   // {path}
-	ProblemConfigUnreadable = "config_unreadable" // {path}
-	ProblemCommandEmpty     = "command_empty"
-	ProblemUnknownAgent     = "unknown_agent"
-	ProblemNoDistribution   = "no_distribution"
-	ProblemInvalidAgent     = "invalid_agent"
-	ProblemOther            = "other"
+	ProblemProgramNotFound     = "program_not_found"    // {program}
+	ProblemProjectFile         = "project_file"         // {path}
+	ProblemFileUnreadable      = "file_unreadable"      // {path}
+	ProblemConfigUnreadable    = "config_unreadable"    // {path}
+	ProblemNoFixedVersion      = "no_fixed_version"     // {package}
+	ProblemUnverifiableCommand = "unverifiable_command" // {program}
+	ProblemCommandEmpty        = "command_empty"
+	ProblemUnknownAgent        = "unknown_agent"
+	ProblemNoDistribution      = "no_distribution"
+	ProblemInvalidAgent        = "invalid_agent"
+	ProblemOther               = "other"
 )
 
 // CodedError is an error with its cause's name and what it is about.

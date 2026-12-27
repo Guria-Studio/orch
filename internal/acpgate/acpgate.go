@@ -50,12 +50,18 @@ type Agent struct {
 	ApproveCommand string `json:"approve_command"`
 	// Problem is why it cannot be approved, "" when it can.
 	Problem string `json:"problem,omitempty"`
+	// Left: the person left this command unapproved. MayRunProjectFiles: orch
+	// cannot tell whether the program runs files of the project.
+	Left               bool `json:"left"`
+	MayRunProjectFiles bool `json:"may_run_project_files"`
 	// ProblemCode names the cause (acp.Problem*), ProblemParams what it is
 	// about.
 	ProblemCode   string            `json:"problem_code,omitempty"`
 	ProblemParams map[string]string `json:"problem_params,omitempty"`
 
 	key, origin string
+	// hidden: a record is there and may not be read.
+	hidden bool
 }
 
 // Held reports whether an unattended run must not start this agent.
@@ -65,6 +71,38 @@ func (a Agent) Held() bool { return a.Required && !a.Approved }
 func (a *Agent) Fail(err error) {
 	a.Problem, a.Pin = err.Error(), ""
 	a.ProblemCode, a.ProblemParams = acp.CauseOf(err)
+}
+
+// HeldWith is Held for the bridge, which the engine hands the pin it checked:
+// where the records cannot be read, as in a sandbox, the command of that pin
+// is the one the engine let through. Records that can be read decide.
+func (a Agent) HeldWith(pin string) bool {
+	return a.Held() && !(a.hidden && pin != "" && pin == a.Pin)
+}
+
+// Leave records that the person leaves these agents unapproved in root. Only a
+// person's command or screen may call it.
+func Leave(ctx context.Context, root, configPath string, agents []string) error {
+	left := map[string]approvals.ACP{}
+	for _, agent := range agents {
+		if err := approvals.ValidACP(agent); err != nil {
+			return err
+		}
+		a, err := Inspect(ctx, root, root, configPath, agent)
+		if err != nil {
+			a = Broken(root, agent, err)
+		}
+		left[agent] = approvals.ACP{Origin: a.origin, Command: a.Command, Pin: a.Pin}
+	}
+	key, err := approvals.ProjectKey(root)
+	if err != nil {
+		return err
+	}
+	path, err := approvals.Path()
+	if err != nil {
+		return err
+	}
+	return approvals.LeaveACP(path, key, left, time.Now())
 }
 
 // Why is what is said of a held agent: what is wrong and the way out.
@@ -105,12 +143,18 @@ func unreadableConfig(path string, err error) error {
 // Required reports whether the person has answered the claude permissions for
 // the folder. A record that cannot be read counts as answered.
 func Required(root string) bool {
+	claude, _ := answered(root)
+	return claude
+}
+
+// answered is Required, and whether the record is there and may not be read.
+func answered(root string) (yes, hidden bool) {
 	path, err := grants.Path()
 	if err != nil {
-		return true
+		return true, false
 	}
 	st, err := grants.Check(path, root, false)
-	return err != nil || st.Answered
+	return err != nil || st.Answered, errors.Is(err, fs.ErrPermission)
 }
 
 // Inspect is the agent of the project at root, as it would run in dir.
@@ -122,49 +166,80 @@ func Inspect(ctx context.Context, root, dir, configPath, agent string) (Agent, e
 	reg, _ := acp.EmbeddedRegistry()
 	argv, err := acp.Command(agent, configured, reg, acp.LookPath)
 	if err != nil {
-		a := base(root, agent)
-		a.Fail(err)
-		return a, nil
+		return Broken(root, agent, err), nil
 	}
 	return Check(ctx, root, dir, agent, argv), nil
 }
 
-func base(root, agent string) Agent {
-	return Agent{Agent: agent, BlockedTasks: []string{}, Required: Required(root),
-		ApproveCommand: "orch approve acp " + agent}
+// base is the agent before its command is known: whether the folder holds the
+// unapproved (claude's permissions or a decision on an ACP agent answered
+// there), and the record to approve it by.
+func base(root, agent string) (Agent, approvals.File, string) {
+	a := Agent{Agent: agent, BlockedTasks: []string{}, ApproveCommand: "orch approve acp " + agent}
+	claude, hidden := answered(root)
+	var f approvals.File
+	key, err := approvals.ProjectKey(root)
+	if err != nil {
+		key = ""
+	}
+	path, err := approvals.Path()
+	if err == nil {
+		err = approvals.Outside(path, key)
+	}
+	if err == nil {
+		f, err = approvals.Load(path)
+	}
+	// A record that cannot be used approves nothing and counts as answered;
+	// approving says why.
+	if err != nil {
+		f = approvals.File{}
+	}
+	a.hidden = hidden || errors.Is(err, fs.ErrPermission)
+	a.Required = claude || err != nil || f.ACPAnsweredIn(key)
+	return a, f, key
+}
+
+// Broken is an agent that could not be looked at.
+func Broken(root, agent string, err error) Agent {
+	a, _, _ := base(root, agent)
+	a.Fail(err)
+	return a
 }
 
 // Check is Inspect for a command already resolved: the one about to run.
 func Check(ctx context.Context, root, dir, agent string, argv []string) Agent {
-	a := base(root, agent)
+	a, f, key := base(root, agent)
 	a.Command = shown(argv)
 	if err := approvals.ValidACP(agent); err != nil {
 		a.Fail(acp.Coded(acp.ProblemInvalidAgent, "", "", err))
 		return a
 	}
-	key, err := approvals.ProjectKey(root)
+	var err error
+	if key == "" {
+		key, err = approvals.ProjectKey(root)
+	}
 	if err == nil {
 		a.key = key
 		a.origin, err = approvals.Origin(ctx, key)
 	}
 	if err == nil {
-		a.Pin, err = pin(key, dir, a.origin, argv)
+		a.Pin, err = pin(key, dir, a.origin, agent, argv)
+	}
+	var outside bool
+	if err == nil {
+		outside, err = runsOutside(argv)
 	}
 	if err != nil {
 		a.Fail(err)
 		return a
 	}
+	a.MayRunProjectFiles = !outside
 	a.Sentence = approvals.ACPSentence(agent, a.Command)
-	path, err := approvals.Path()
-	if err == nil {
-		err = approvals.Outside(path, key)
+	if a.MayRunProjectFiles {
+		a.Sentence += " orch cannot know whether this program runs files of the project."
 	}
-	var f approvals.File
-	if err == nil {
-		f, err = approvals.Load(path)
-	}
-	// A record that cannot be used approves nothing; approving says why.
-	a.Approved = err == nil && f.ACPApproved(key, a.origin, agent, a.Pin)
+	a.Approved = f.ACPApproved(key, a.origin, agent, a.Pin)
+	a.Left = f.ACPLeftOut(key, a.origin, agent, a.Pin)
 	return a
 }
 
@@ -203,7 +278,7 @@ func Revoke(root, agent string) error {
 	if err != nil {
 		return err
 	}
-	return approvals.RevokeACP(path, key, agent)
+	return approvals.RevokeACP(path, key, agent, time.Now())
 }
 
 // Use is a task routed to an agent; Task is "" for an agent that a route only
@@ -230,8 +305,7 @@ func Agents(ctx context.Context, root, configPath string, uses []Use) []Agent {
 	for _, n := range names {
 		a, err := Inspect(ctx, root, root, configPath, n)
 		if err != nil {
-			a = base(root, n)
-			a.Fail(err)
+			a = Broken(root, n, err)
 		}
 		if a.Held() {
 			a.BlockedTasks = append(a.BlockedTasks, tasks[n]...)
@@ -251,13 +325,14 @@ var packageRunners = []string{"npx", "npm", "pnpm", "yarn", "bun", "bunx"}
 // pin is the digest of an approval of argv run in dir. It refuses a command
 // that runs a file of the project: that file can change after the approval,
 // and each task runs its own checkout's copy.
-func pin(root, dir, origin string, argv []string) (string, error) {
+func pin(root, dir, origin, agent string, argv []string) (string, error) {
 	m := struct {
+		Agent  string            `json:"agent"`
 		Origin string            `json:"origin"`
 		Argv   []string          `json:"argv"`
 		Files  map[string]string `json:"files"`
 		Npmrc  string            `json:"npmrc"`
-	}{Origin: origin, Argv: argv, Files: map[string]string{}}
+	}{Agent: agent, Origin: origin, Argv: argv, Files: map[string]string{}}
 	for i, arg := range argv {
 		values := []string{arg}
 		if _, v, ok := strings.Cut(arg, "="); ok && i > 0 {

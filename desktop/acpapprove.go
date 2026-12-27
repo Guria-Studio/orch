@@ -56,6 +56,16 @@ func (s *Personal) RevokeACP(ctx context.Context, root, agent string) (ACPAnswer
 	return ACPAnswer{Agent: now}, err
 }
 
+// LeaveACP is bound: the person leaves these agents unapproved in root.
+func (s *Personal) LeaveACP(ctx context.Context, root string, agents []string) error {
+	for _, agent := range agents {
+		if err := s.acpPerson(ctx, root, agent); err != nil {
+			return err
+		}
+	}
+	return acpgate.Leave(ctx, root, "", agents)
+}
+
 // acpPerson refuses what only a person of this Mac does, on a folder of it.
 func (s *Personal) acpPerson(ctx context.Context, root, agent string) error {
 	if err := approvals.ValidACP(agent); err != nil {

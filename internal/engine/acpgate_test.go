@@ -164,7 +164,7 @@ func TestAnAgentThatDiffersInTheWorktreeIsHeldThere(t *testing.T) {
 		f := newSchedulerFixture(t, tasks, acpRoutes(), SchedulerOptions{Mode: ModeAuto, GlobalMax: 4, PerProvider: map[string]int{"acp": 4}})
 		root := f.s.Opts.Cwd
 		acpProject(t, root, true)
-		write(t, filepath.Join(root, ".orchestrator", "config.yaml"), "acp:\n  agents:\n    fake: [npx, fake-agent]\n")
+		write(t, filepath.Join(root, ".orchestrator", "config.yaml"), "acp:\n  agents:\n    fake: [npx, fake-agent@1.0.0]\n")
 		approveFake(t, root)
 		wt := &recordingWorktree{dir: t.TempDir()}
 		own := filepath.Join(wt.dir, "A-1")
@@ -216,5 +216,25 @@ func TestAFailoverToAnUnapprovedACPAgentIsHeld(t *testing.T) {
 	}
 	if got := said.String(); !strings.Contains(got, "C-1 waits: ACP agent fake is not approved") {
 		t.Errorf("said %q", got)
+	}
+}
+
+// The bridge is handed the pin of what the engine let through, and none for a
+// held agent.
+func TestTheCheckedPinIsHandedToTheBridge(t *testing.T) {
+	f := newSchedulerFixture(t, nil, acpRoutes(), SchedulerOptions{Mode: ModeAuto, GlobalMax: 1})
+	root := f.s.Opts.Cwd
+	ctx := context.Background()
+	acpProject(t, root, true)
+	if pin := f.s.checkedPin(ctx, acpRoutes()[acpKey], root); pin != "" {
+		t.Errorf("held, and handed %q", pin)
+	}
+	approveFake(t, root)
+	a, err := acpgate.Inspect(ctx, root, root, "", "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pin := f.s.checkedPin(ctx, acpRoutes()[acpKey], root); pin == "" || pin != a.Pin {
+		t.Errorf("handed %q, want %q", pin, a.Pin)
 	}
 }

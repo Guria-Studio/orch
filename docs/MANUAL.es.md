@@ -238,7 +238,8 @@ aplica de ellos. Sin sandbox, un agente que puede correr las herramientas del
 proyecto corre código con tu usuario: las reglas no son un muro a su alrededor.
 Un agente que puede editar archivos y correr los checks del proyecto puede
 correr cualquier cosa que esos archivos digan; el sandbox es lo que limita eso. Los agentes de una ruta `acp` no usan estos permisos: orch permite cada pedido
-una vez, incluido lo que rechazaste. Por eso, donde ya respondiste, una
+una vez, incluido lo que rechazaste. Por eso, donde ya respondiste o decidiste algo
+sobre un agente ACP, una
 ejecución desatendida solo arranca un agente ACP después de
 `orch approve acp <agente>`; sus tareas esperan hasta entonces. El chat no se
 frena: te pregunta cada pedido. En

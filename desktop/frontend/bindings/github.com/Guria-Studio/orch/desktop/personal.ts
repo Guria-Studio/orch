@@ -43,6 +43,13 @@ export function ApproveOCR(root: string, shown: $models.PersonalOCR): $Cancellab
 }
 
 /**
+ * LeaveACP is bound: the person leaves these agents unapproved in root.
+ */
+export function LeaveACP(root: string, agents: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1454967477, root, agents);
+}
+
+/**
  * OCRTool is bound: whether ocr is installed and new enough, and whether
  * there is a Homebrew. It runs `ocr version` and nothing else: installing,
  * the key and the connection test are commands the person runs in a terminal.

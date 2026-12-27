@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/acpgate"
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/grants"
 )
 
@@ -137,5 +138,63 @@ func TestClaudePermissionsNamesACPAgents(t *testing.T) {
 	if !strings.Contains(out, "ACP agents: fake (`sh ") || !strings.Contains(out, "orch approve acp fake") ||
 		!strings.Contains(out, "waiting: A-1") {
 		t.Errorf("claude-permissions says: %v %s", err, out)
+	}
+}
+
+// approveFakeACP approves the fixture's agent and returns the pin of it.
+func approveFakeACP(t *testing.T, root string) string {
+	t.Helper()
+	a, err := acpgate.Inspect(context.Background(), root, root, "", "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acpgate.Approve(context.Background(), root, "fake", a.Pin); err != nil {
+		t.Fatal(err)
+	}
+	return a.Pin
+}
+
+// A sandboxed bridge cannot read the records: it starts the command of the
+// pin the engine checked, and no other.
+func TestACPRunGoesByTheHandedPinWhereRecordsCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	root, mark := acpFixture(t, true)
+	pin := approveFakeACP(t, root)
+	for _, path := range []func() (string, error){grants.Path, approvals.Path} {
+		p, err := path()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
+	}
+	run := func(extra ...string) bool {
+		_ = os.Remove(mark)
+		args := append([]string{"acp", "run", "--agent", "fake", "--project-root", root}, extra...)
+		_, _ = runOrch(t, "do nothing", args...)
+		_, err := os.Stat(mark)
+		return err == nil
+	}
+	if run() || run("--approved-pin", "other") {
+		t.Error("started with no pin of this command")
+	}
+	if !run("--approved-pin", pin) {
+		t.Error("the pin the engine checked did not start the agent")
+	}
+}
+
+func TestApproveACPLeave(t *testing.T) {
+	root, mark := acpFixture(t, false)
+	atTerminal(t, true)
+	if out, err := runApprove(t, "", "acp", "fake", "--leave", "--project-root", root); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	_, _ = runOrch(t, "do nothing", "acp", "run", "--agent", "fake", "--project-root", root)
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("a left agent started")
 	}
 }

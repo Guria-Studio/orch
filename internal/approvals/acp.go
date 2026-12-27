@@ -38,6 +38,16 @@ func (f File) ACPApproved(key, origin, agent, pin string) bool {
 	return ok && pin != "" && e.Origin == origin && e.Pin == pin
 }
 
+// ACPAnsweredIn reports whether the person has decided on an ACP agent in the
+// project: the agents nobody approved are then held there.
+func (f File) ACPAnsweredIn(key string) bool { return f.ACPDecided[key] != "" || len(f.ACP[key]) > 0 }
+
+// ACPLeftOut reports whether the person left exactly this unapproved.
+func (f File) ACPLeftOut(key, origin, agent, pin string) bool {
+	e, ok := f.ACPLeft[key][agent]
+	return ok && pin != "" && e.Origin == origin && e.Pin == pin
+}
+
 // ApproveACP writes the approval of the agent for the project with this
 // ProjectKey. e.At is set from at.
 func ApproveACP(path, key, agent string, e ACP, at time.Time) error {
@@ -49,22 +59,62 @@ func ApproveACP(path, key, agent string, e ACP, at time.Time) error {
 	}
 	e.At = at.UTC().Format(time.RFC3339)
 	return update(path, func(f *File) {
-		if f.ACP == nil {
-			f.ACP = map[string]map[string]ACP{}
-		}
-		if f.ACP[key] == nil {
-			f.ACP[key] = map[string]ACP{}
-		}
-		f.ACP[key][agent] = e
+		drop(f.ACPLeft, key, agent)
+		put(&f.ACP, key, agent, e)
+		f.decided(key, e.At)
 	})
 }
 
 // RevokeACP removes the project's approval of agent.
-func RevokeACP(path, key, agent string) error {
+func RevokeACP(path, key, agent string, at time.Time) error {
 	return update(path, func(f *File) {
-		delete(f.ACP[key], agent)
-		if len(f.ACP[key]) == 0 {
-			delete(f.ACP, key)
-		}
+		drop(f.ACP, key, agent)
+		f.decided(key, at.UTC().Format(time.RFC3339))
 	})
+}
+
+// LeaveACP records that the person leaves these agents unapproved, each with
+// the command it has now.
+func LeaveACP(path, key string, agents map[string]ACP, at time.Time) error {
+	for agent := range agents {
+		if err := ValidACP(agent); err != nil {
+			return err
+		}
+	}
+	if err := Outside(path, key); err != nil {
+		return err
+	}
+	when := at.UTC().Format(time.RFC3339)
+	return update(path, func(f *File) {
+		for agent, e := range agents {
+			e.At = when
+			drop(f.ACP, key, agent)
+			put(&f.ACPLeft, key, agent, e)
+		}
+		f.decided(key, when)
+	})
+}
+
+func (f *File) decided(key, at string) {
+	if f.ACPDecided == nil {
+		f.ACPDecided = map[string]string{}
+	}
+	f.ACPDecided[key] = at
+}
+
+func put(m *map[string]map[string]ACP, key, agent string, e ACP) {
+	if *m == nil {
+		*m = map[string]map[string]ACP{}
+	}
+	if (*m)[key] == nil {
+		(*m)[key] = map[string]ACP{}
+	}
+	(*m)[key][agent] = e
+}
+
+func drop(m map[string]map[string]ACP, key, agent string) {
+	delete(m[key], agent)
+	if len(m[key]) == 0 {
+		delete(m, key)
+	}
 }

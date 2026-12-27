@@ -26,7 +26,7 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 		Short:  "Run tasks on Agent Client Protocol agents",
 		Hidden: true,
 	}
-	var agent, effort string
+	var agent, effort, pin string
 	run := &cobra.Command{
 		Use:   "run --agent <id>[/<model>] < prompt",
 		Short: "Run one prompt turn, read from stdin, on an ACP agent",
@@ -52,7 +52,7 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 			if err != nil {
 				return withExitCode(2, err)
 			}
-			if a := acpgate.Check(cmd.Context(), paths.Root, dir, id, argv); a.Held() {
+			if a := acpgate.Check(cmd.Context(), paths.Root, dir, id, argv); a.HeldWith(pin) {
 				return withExitCode(2, errors.New(a.Why()))
 			}
 			// The engine stops a task with SIGTERM, then SIGKILL, to the
@@ -72,6 +72,7 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 	}
 	run.Flags().StringVar(&agent, "agent", "", "the agent id, and the model after a slash (acp.agents or the ACP registry)")
 	run.Flags().StringVar(&effort, "effort", "", "the reasoning effort, when the agent offers one")
+	run.Flags().StringVar(&pin, "approved-pin", "", "the pin the engine checked, for where the approvals cannot be read (dispatch.sandbox)")
 	root.AddCommand(run)
 	return root
 }

@@ -67,11 +67,13 @@ func newApproveCmd(flags *projectFlags) *cobra.Command {
 		return approveJudge(c, flags, revoke)
 	})
 	judgeCmd.Flags().BoolVar(&revoke, "revoke", false, "remove this project's approval")
-	var acpRevoke bool
+	var acpRevoke, acpLeave bool
 	acpCmd := sub("acp <agent>", "Let an ACP agent, run with its command as it is now, work on this project",
-		func(c *cobra.Command, args []string) error { return approveACP(c, flags, args[0], acpRevoke) })
+		func(c *cobra.Command, args []string) error { return approveACP(c, flags, args[0], acpRevoke, acpLeave) })
 	acpCmd.Args = cobra.ExactArgs(1)
 	acpCmd.Flags().BoolVar(&acpRevoke, "revoke", false, "remove this project's approval")
+	acpCmd.Flags().BoolVar(&acpLeave, "leave", false, "leave the agent unapproved: its tasks wait here")
+	acpCmd.MarkFlagsMutuallyExclusive("revoke", "leave")
 	sub("ocr", "Let Open Code Review send this project's code to its provider", func(c *cobra.Command, _ []string) error {
 		return approveOCR(c, flags)
 	})

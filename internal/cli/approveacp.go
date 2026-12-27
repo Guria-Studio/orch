@@ -13,7 +13,7 @@ import (
 
 // approveACP is `orch approve acp <agent>`: the person sees the command an
 // unattended run starts the agent with, and approves that one.
-func approveACP(c *cobra.Command, flags *projectFlags, agent string, revoke bool) error {
+func approveACP(c *cobra.Command, flags *projectFlags, agent string, revoke, leave bool) error {
 	if err := approvals.ValidACP(agent); err != nil {
 		return err
 	}
@@ -22,6 +22,13 @@ func approveACP(c *cobra.Command, flags *projectFlags, agent string, revoke bool
 		return err
 	}
 	out := c.OutOrStdout()
+	if leave {
+		if err := acpgate.Leave(c.Context(), paths.Root, flags.configPath, []string{agent}); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "Left unapproved: its tasks wait here until `orch approve acp %s`.\n", agent)
+		return err
+	}
 	if revoke {
 		if err := acpgate.Revoke(paths.Root, agent); err != nil {
 			return err

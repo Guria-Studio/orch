@@ -20,10 +20,18 @@ func (s *Scheduler) acpAgent(ctx context.Context, route model.RouteEntry, dir st
 	id, _ := acp.SplitSpec(route.CLIModel)
 	a, err := acpgate.Inspect(ctx, s.Opts.Cwd, dir, s.Opts.ConfigPath, id)
 	if err != nil {
-		a = acpgate.Agent{Agent: id, Required: acpgate.Required(s.Opts.Cwd)}
-		a.Fail(err)
+		a = acpgate.Broken(s.Opts.Cwd, id, err)
 	}
 	return a, true
+}
+
+// checkedPin is the pin of an agent that is not held in dir, handed to the
+// bridge, which may run where it cannot read the records (dispatch.sandbox).
+func (s *Scheduler) checkedPin(ctx context.Context, route model.RouteEntry, dir string) string {
+	if a, ok := s.acpAgent(ctx, route, dir); ok && !a.Held() {
+		return a.Pin
+	}
+	return ""
 }
 
 // warnUnheldACP warns once about an agent nobody approved, where nothing is

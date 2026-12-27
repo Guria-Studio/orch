@@ -230,7 +230,8 @@ from them. Without a sandbox, an agent allowed to run the project's tools runs
 code as you: the rules are not a wall around it. An agent that can edit files
 and run the project's checks can run anything those files say; the sandbox is
 what limits that. Agents on an `acp` route do not use these permissions: orch allows each request
-once, what you refused included. So where you have answered them, an unattended
+once, what you refused included. So where you have answered them, or decided on
+any ACP agent, an unattended
 run starts an ACP agent only after `orch approve acp <agent>`; its tasks wait
 until then. A chat is not held: it asks you for each request. See
 [CONFIG.md](CONFIG.md#approving-an-acp-agent) for what the approval does not
