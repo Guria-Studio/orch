@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { Events } from "@wailsio/runtime";
 import { copyText } from "../clipboard";
 import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, FolderOpen, GitBranch, LoaderCircle, Monitor, Square, X } from "lucide-react";
@@ -120,6 +121,13 @@ export function Thread({
     setPinned(near);
     if (near) setFresh(false);
   };
+  // A message opened or folded by hand: stop following the end, so its growth
+  // does not pull the view there, then see where that leaves it.
+  const hold = (change: () => void) => {
+    pinnedRef.current = false;
+    change();
+    onScroll();
+  };
   useLayoutEffect(repin, [conversation.id]);
   useLayoutEffect(() => {
     if (pinnedRef.current) toBottom();
@@ -164,20 +172,20 @@ export function Thread({
   return (
     <div className="flex h-full flex-col">
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto">
+        <div ref={scroller} onScroll={onScroll} data-thread-scroller className="h-full overflow-y-auto">
           <ShowActionsContext.Provider value={actions}>
           <div ref={content} className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-6 select-text">
             {segments.map((seg) =>
               seg.type === "item" ? (
                 <Fragment key={seg.index}>
-                  <ItemView item={items[seg.index]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} />
+                  <ItemView item={items[seg.index]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} hold={hold} />
                   {tail(seg.index)}
                 </Fragment>
               ) : (
                 <Fragment key={seg.indexes[0]}>
                   <ToolRun items={seg.indexes.map((i) => items[i])} busy={conversation.busy && seg.indexes[seg.indexes.length - 1] === items.length - 1}>
                     {seg.indexes.map((i) => (
-                      <ItemView key={i} item={items[i]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} />
+                      <ItemView key={i} item={items[i]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} hold={hold} />
                     ))}
                   </ToolRun>
                   {tail(seg.indexes[seg.indexes.length - 1])}
@@ -251,7 +259,7 @@ function StatusLine({ user, running }: { user: { at?: number; end?: { at: number
   );
 }
 
-function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conversation: Conversation; onOpenFile: (path: string) => void; onCode?: (text: string, run: boolean) => void }) {
+function ItemView({ item, conversation, onOpenFile, onCode, hold }: { item: Item; conversation: Conversation; onOpenFile: (path: string) => void; onCode?: (text: string, run: boolean) => void; hold: (change: () => void) => void }) {
   const t = useT();
   switch (item.kind) {
     case "user":
@@ -265,7 +273,7 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
             </div>
           )}
           {!!item.imagesLeftOut && <div className="text-xs text-muted-fg">{t("chat.thread.images_left_out", { count: item.imagesLeftOut })}</div>}
-          {item.text && <div className="max-w-full rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-sm break-words whitespace-pre-wrap">{item.text}</div>}
+          {item.text && <UserText key={conversation.id} text={item.text} hold={hold} />}
           <Actions text={item.text} at={item.at} />
         </div>
       );
@@ -299,6 +307,60 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
     case "error":
       return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs break-words text-red-300">{item.text}</div>;
   }
+}
+
+// The person's own text. Taller than 14 lines as drawn at this width, it shows
+// 10 and a button for the rest (the gap: never fold to hide a line or two). The
+// whole text stays in the page, so a screen reader and a selection get all of it.
+function UserText({ text, hold }: { text: string; hold: (change: () => void) => void }) {
+  const t = useT();
+  const id = useId();
+  const bubble = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const [tall, setTall] = useState(false);
+  const [open, setOpen] = useState(false);
+  // Before the first paint, so a long one never shows whole and then folds;
+  // again when its width or height changes (the window, the panels).
+  useLayoutEffect(() => {
+    const el = body.current!;
+    const measure = () => setTall(el.offsetHeight > 14 * (parseFloat(getComputedStyle(el).lineHeight) || 20));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text]);
+  // Opened, the message stays where it was; folded again, its start is in view.
+  const toggle = () =>
+    hold(() => {
+      const el = bubble.current!;
+      const scroller = el.closest("[data-thread-scroller]")!;
+      const top = () => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      const before = top();
+      flushSync(() => setOpen(!open));
+      scroller.scrollTop += top() - (open ? Math.max(before, 8) : before);
+    });
+  return (
+    <div ref={bubble} className="max-w-full rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-sm">
+      {/* clip, not hidden: dragging a selection must not scroll the fold */}
+      <div id={id} className={tall && !open ? "max-h-50 overflow-clip [mask-image:linear-gradient(to_bottom,black_70%,transparent)]" : undefined}>
+        <div ref={body} className="break-words whitespace-pre-wrap">
+          {text}
+        </div>
+      </div>
+      {tall && (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={toggle}
+          className="mt-1.5 rounded text-xs font-medium text-muted-fg select-none hover:text-fg focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none"
+        >
+          {t(open ? "chat.thread.show_less" : "chat.thread.show_all")}
+        </button>
+      )}
+    </div>
+  );
 }
 
 // What can be done with a message: copy it, and when it was written. (Forking
