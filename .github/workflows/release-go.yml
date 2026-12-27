@@ -28,6 +28,10 @@ jobs:
       attestations: write  # store it in the repository's attestations
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+    env:
+      # Where published programs send error reports: a repository variable, and
+      # only for a tag (docs/RELEASING.md). goreleaser compiles it in.
+      ORCH_REPORTS_DSN: ${{ startsWith(github.ref, 'refs/tags/v') && vars.ORCH_REPORTS_DSN || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,6 +51,10 @@ jobs:
           node-version: 20
           cache: 'pnpm'
           cache-dependency-path: web/pnpm-lock.yaml
+
+      # A wrong address stops here; none is a warning.
+      - name: Check the collector's address
+        run: go run ./scripts/reportsdsn
 
       - name: Record the tag
         id: tag

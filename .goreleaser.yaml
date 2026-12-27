@@ -46,7 +46,18 @@ builds:
     # does, and `orch --version` should read the same way built either
     # way.
     ldflags:
-      - -s -w -X main.version={{.Tag}}
+      - -s -w -X main.version={{.Tag}}{{ with envOrDefault "ORCH_REPORTS_DSN" "" }} -X github.com/Guria-Studio/orch/internal/telemetry/choice.destination={{ . }}{{ end }}
+    # Without it Go writes the linker flags into the program, where the check
+    # below would find the address even if -X had named no variable.
+    flags:
+      - -trimpath
+    # Each program is checked for the collector's address before anything is
+    # published (docs/RELEASING.md); the one that runs here is also asked.
+    # Without ORCH_REPORTS_DSN there is nothing to check.
+    hooks:
+      post:
+        - cmd: env -u GOOS -u GOARCH -u CGO_ENABLED go run ./scripts/reportsdsn {{ if and (eq .Os "linux") (eq .Arch "amd64") }}-run {{ end }}{{ .Path }}
+          output: true
 
 archives:
   - id: default

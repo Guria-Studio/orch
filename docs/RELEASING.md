@@ -110,6 +110,53 @@ step — no GitHub release, no checksums uploaded
 anywhere) so a broken `.goreleaser.yaml` or build fails a PR check
 immediately instead of at the next real tag.
 
+## The collector of error reports
+
+Published programs send [error reports](TELEMETRY.md#error-reports) to one
+address, a DSN, held in the repository **variable** `ORCH_REPORTS_DSN`
+(Settings → Secrets and variables → Actions → *Variables*). It is a variable
+and not a secret: it is inside every published program. One address serves the
+terminal, the servers, the app and its window; `tags.component` tells them
+apart.
+
+The value is `https://<key>@<host>[/<path>]/<project number>`, as the collector
+shows it, with nothing around it: no quotes, spaces or line break. The key is
+letters and digits, at most 64.
+
+It is compiled in (`-X …/internal/telemetry/choice.destination`) only by the
+build of a `v*` tag:
+
+| Program | Where |
+|---|---|
+| The CLI tarballs | `.goreleaser.yaml`, fed by `release-go.yml` |
+| The desktop app | `desktop/build/darwin/Taskfile.yml`, fed by `release-desktop.yml` |
+| The four server builds inside the app | `desktop/Taskfile.yml` (`build:server`) |
+
+Pull requests, the dry runs, forks (they do not get the repository's
+variables), `make build`, `go install` and development builds have none.
+
+**What the release checks** (`scripts/reportsdsn`), before publishing:
+
+| Variable | What happens |
+|---|---|
+| Not set | A warning on the run, and the release goes out with no address: nothing is sent unless a person names their own collector |
+| Not a DSN | Both release workflows stop before building |
+| Set | Every program built (four tarballs; the app's two architectures and its four server builds) must carry it, and one that runs on the runner is asked `orch telemetry status --json`: its `reason` must be `no-notice`, so the address is there, is accepted, and the program counts as a release (a pre-release tag such as `v1.2.3-rc1` does not: it carries the address and never reports, and `dev-build` is accepted for it). A failure in the CLI publishes nothing; in the app, no app asset |
+
+The app itself is only read, never run. The check reads bytes, which is why
+every release build has `-trimpath`: without it Go writes the linker flags into
+the program, and the address would be found there even if `-X` had named no
+variable.
+
+The checks show that a program carries the address, not that the collector
+takes reports there. Before the first release with an address, send one and
+look at it in the collector: no IP address, no machine name.
+
+**The release that first has an address also changes
+[TELEMETRY.md](TELEMETRY.md)**: the sentence *No published build has a
+collector yet* stops being true. Set the variable and merge that change before
+tagging.
+
 ## Desktop app (macOS)
 
 The same `v*` tag push also runs `.github/workflows/release-desktop.yml`,
@@ -358,7 +405,8 @@ release count, signed or not.
 
 A pull request to `develop` or `main` that touches what the DMG is made from
 (`release-desktop.yml` itself, `desktop/build/**`, `desktop/scripts/**`,
-`desktop/Taskfile.yml`, `desktop/go.mod`/`go.sum`, `cmd/orch/**`) runs the
+`desktop/Taskfile.yml`, `desktop/go.mod`/`go.sum`, `cmd/orch/**`,
+`scripts/reportsdsn/**`) runs the
 package job as a dry run: it versions the build with `git describe` (e.g.
 `v0.33.0-12-gabc1234`, stamped `0.33.0`), packages it universal, runs every
 check (`Info.plist` version, `lipo` universal, the bundled orch's

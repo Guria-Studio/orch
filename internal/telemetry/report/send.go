@@ -3,14 +3,10 @@ package report
 import (
 	"bytes"
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptrace"
-	"net/url"
 	"os"
-	"regexp"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -25,36 +21,12 @@ const (
 	rateWait = time.Minute
 )
 
-var (
-	reKey     = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
-	reProject = regexp.MustCompile(`^(.*)/(\d{1,19})$`)
-)
-
-// endpoint reads a DSN, https://<key>@<host>[/<path>]/<project>, into the
-// envelope URL and the key. Plain http is only for this computer.
-func endpoint(dsn string) (target, key string, ok bool) {
-	u, err := url.Parse(dsn)
-	if err != nil || u.User == nil || u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", "", false
-	}
-	ip := net.ParseIP(u.Hostname())
-	local := u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
-	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
-		return "", "", false
-	}
-	m := reProject.FindStringSubmatch(u.EscapedPath())
-	if key = u.User.Username(); m == nil || !reKey.MatchString(key) {
-		return "", "", false
-	}
-	return u.Scheme + "://" + u.Host + strings.TrimSuffix(m[1], "/") + "/api/" + m[2] + "/envelope/", key, true
-}
-
 // Flush sends what is queued to dsn, oldest first, and returns how many were
 // accepted. It takes at most Timeout, and stops at the first failure that the
 // next report would meet too. may is asked about each report's projects just
 // before it goes; one it refuses stays queued.
 func (r Reporter) Flush(ctx context.Context, may func(projects []string) Permission, dsn string) int {
-	target, key, ok := endpoint(dsn)
+	target, key, ok := telemetry.ParseDSN(dsn)
 	if may == nil || !ok || r.Dir == "" || !Usable(r.Dir) || !reID.MatchString(r.InstallID) {
 		return 0
 	}
@@ -209,7 +181,7 @@ func (r Reporter) post(ctx context.Context, target, key string, body []byte) (st
 		// A redirect would take the report to a host nobody chose.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	resp, err := client.Do(req) // #nosec G704 -- the caller's DSN, checked by endpoint
+	resp, err := client.Do(req) // #nosec G704 -- the caller's DSN, checked by ParseDSN
 	if err != nil {
 		return 0, wrote.Load(), 0
 	}

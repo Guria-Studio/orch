@@ -87,6 +87,15 @@ func TestValidDSN(t *testing.T) {
 		"http://k@collector.example/7", "https://k@collector.example", "https://k@collector.example/",
 		"https://k@collector.example/abc", "https://k:secret@collector.example/7", "https://@collector.example/7",
 		"https://k@/7", "https://k@collector.example/7?x=1", "https://k@collector.example/7#x",
+		// Never a built-in or a personal address over plain http.
+		"http://k@localhost/7", "http://k@127.0.0.1/7",
+		// What the sender would refuse, or a shell or a linker flag would not
+		// take whole.
+		"https://k-y@collector.example/7", "https://k_y@collector.example/7", "https://k@collector.example/7/",
+		"https://k@collector.example/99999999999999999999", "https://k@coll$(x).example/7",
+		"https://k@collector.example/a b/7", "https://k@collector.example/$(x)/7",
+		"https://k@collector.example/7\n", " https://k@collector.example/7", "https://k@collector.example/7 ",
+		"\"https://k@collector.example/7\"",
 	} {
 		if ValidDSN(bad) {
 			t.Errorf("%q accepted", bad)
@@ -110,6 +119,24 @@ func TestUsageIsItsOwnChoice(t *testing.T) {
 	} {
 		if got := tc.c.UsageOn(); got != tc.want {
 			t.Errorf("%+v: UsageOn = %v, want %v", tc.c, got, tc.want)
+		}
+	}
+}
+
+// The sender and MaySend read a DSN with the same function: it gives the
+// envelope URL, and plain http for this computer only.
+func TestParseDSN(t *testing.T) {
+	for dsn, want := range map[string]string{
+		testDSN:                                 "https://collector.example/api/7/envelope/",
+		"https://k@host.example:8443/sentry/12": "https://host.example:8443/sentry/api/12/envelope/",
+		"http://k@127.0.0.1:9/1":                "http://127.0.0.1:9/api/1/envelope/",
+		"http://k@[::1]:9/1":                    "http://[::1]:9/api/1/envelope/",
+		"http://k@localhost/1":                  "http://localhost/api/1/envelope/",
+		"http://k@collector.example/1":          "",
+		"ftp://k@localhost/1":                   "",
+	} {
+		if got, _, _ := ParseDSN(dsn); got != want {
+			t.Errorf("%q: %q, want %q", dsn, got, want)
 		}
 	}
 }

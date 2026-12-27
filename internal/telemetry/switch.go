@@ -1,11 +1,5 @@
 package telemetry
 
-import (
-	"net/url"
-	"strconv"
-	"strings"
-)
-
 // The person's files, all in ~/.orch.
 const (
 	// ChoiceFile is their choice on this computer (Choice).
@@ -45,21 +39,6 @@ func (c Choice) Off() bool { return c.Enabled != nil && !*c.Enabled }
 
 // UsageOn reports whether the person asked for the usage ping.
 func (c Choice) UsageOn() bool { return c.Usage && !c.Off() }
-
-// ValidDSN reports whether s is where error reports can be sent:
-// https://<key>@<host>/<project number>, with nothing else in it.
-func ValidDSN(s string) bool {
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "" ||
-		u.User == nil || u.User.Username() == "" {
-		return false
-	}
-	if _, secret := u.User.Password(); secret {
-		return false
-	}
-	_, err = strconv.ParseUint(u.Path[strings.LastIndex(u.Path, "/")+1:], 10, 64)
-	return err == nil
-}
 
 // Conditions is everything that decides whether an error report may leave.
 type Conditions struct {
