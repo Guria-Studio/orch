@@ -35,7 +35,12 @@ func TestAllowedRetryLeavesOtherBlocks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := taskOf(t, b); res.Next != "blocked" || got.Status != model.StatusBlocked {
+			// A hold the run was asked for is a person's.
+			want := "blocked"
+			if name == "the engine's hold" {
+				want = "held"
+			}
+			if got := taskOf(t, b); res.Next != want || got.Status != model.StatusBlocked {
 				t.Errorf("next %q, status %s", res.Next, got.Status)
 			}
 		})
