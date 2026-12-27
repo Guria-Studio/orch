@@ -1,15 +1,15 @@
 // Package grants is the person's record of the claude allow rules they
 // approved, one per project folder and origin: ~/.orch/claude-grants.json.
 //
-// The record only filters. A claude dispatch passes an allow rule when the
-// project's own settings have it and the record approves it; a rule that is
-// new to the record is left out and shown to the person, who approves or
-// removes it. What a folder allows the first time orch sees it is the starting
-// point.
+// An Item is an allow rule of the project's claude settings, or a setting of
+// them that widens what an agent may do. A claude dispatch passes an item when
+// the project has it, with that exact value, and the record approves it.
+// Everything else waits for the person. A rule the person was shown and did
+// not approve, or refused, is also denied, when that shuts nothing approved.
 //
-// The record is written by `orch claude-permissions`, by the desktop app's
-// window (on a server, by the app's component there), and once per folder by
-// the first run (the starting point). No MCP tool and no HTTP route of the
+// The record is written by `orch claude-permissions` and by the desktop app's
+// window (on a server, by the app's component there). A run only drops the
+// entries whose line left the settings. No MCP tool and no HTTP route of the
 // dashboard writes it. On a machine without a sandbox an agent runs as the
 // person, so the record is no boundary against what that agent itself can
 // write.
@@ -17,10 +17,13 @@ package grants
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -28,6 +31,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Guria-Studio/orch/internal/approvals"
 )
@@ -44,8 +48,8 @@ func Path() (string, error) {
 	return filepath.Join(dir, Name), nil
 }
 
-// Entry is one rule, when the person decided, and through which door: cli,
-// desktop, or first-run.
+// Entry is one item by its id (a rule is its own id), when the person decided,
+// and through which door: cli or desktop.
 type Entry struct {
 	Rule string `json:"rule"`
 	At   string `json:"at"`
@@ -55,6 +59,8 @@ type Entry struct {
 type record struct {
 	Approved []Entry `json:"approved"`
 	Refused  []Entry `json:"refused,omitempty"`
+	// Shown are the items the person was asked about and left.
+	Shown []Entry `json:"shown,omitempty"`
 }
 
 // file is the record on disk: by project folder, then by origin.
@@ -63,92 +69,257 @@ type file struct {
 	Projects map[string]map[string]*record `json:"projects"`
 }
 
-// Runners are programs whose job is to run another command.
-var Runners = words("sudo su doas env xargs nohup timeout nice time watch sh bash zsh dash fish ksh parallel npx pnpx bunx " +
-	"find arch setsid caffeinate script stdbuf exec eval command builtin noglob")
+// Why an item cannot be approved.
+const (
+	ReasonClaudeReads = "claude_reads_it"
+	ReasonSkips       = "skips_permissions"
+	ReasonNoProgram   = "names_no_program"
+	ReasonHidden      = "hidden_characters"
+)
 
-func words(s string) map[string]bool {
-	out := map[string]bool{}
-	for _, w := range strings.Fields(s) {
-		out[w] = true
+const (
+	KindRule    = "rule"
+	KindSetting = "setting"
+)
+
+// Keys of the settings items that are not top-level keys.
+const (
+	keyDirectories = "permissions.additionalDirectories"
+	keyMode        = "permissions.defaultMode"
+	mcpPrefix      = ".mcp.json."
+)
+
+// Item is one thing of the project's claude settings that needs a yes: an
+// allow rule, or a key with its exact value as compact JSON.
+type Item struct {
+	ID    string
+	Kind  string
+	Rule  string
+	Key   string
+	Value string
+	// Files are the settings files of the project's folder that have it.
+	Files []string
+	// Reason is why it cannot be approved, or "".
+	Reason string
+}
+
+// SettingID is the id of a setting with its value. The value is hashed: the id
+// travels further than the value should.
+func SettingID(key, value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return "setting:" + key + "#" + hex.EncodeToString(sum[:8])
+}
+
+func hidden(s string) bool {
+	return approvals.Printable(s) != s || strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// source is one copy of one of the project's files.
+type source struct {
+	name      string
+	committed bool
+	raw       []byte
+}
+
+func sources(root string) []source {
+	var out []source
+	for _, name := range []string{".claude/settings.json", ".claude/settings.local.json", ".mcp.json"} {
+		if raw, err := os.ReadFile(filepath.Join(root, name)); err == nil { // #nosec G304 -- the project's own settings file
+			out = append(out, source{path.Base(name), false, raw})
+		}
+		if raw, err := exec.Command("git", "-C", root, "show", "HEAD:./"+name).Output(); err == nil { // #nosec G204 -- fixed git argv and file names
+			out = append(out, source{path.Base(name), true, raw})
+		}
 	}
 	return out
 }
 
-// Unbounded reports whether an allow rule names no particular program: any
-// command (`Bash`, `Bash(*)`), or a program that runs other commands with
-// nothing but options after it, or orch itself. Such a rule is never passed to
-// a dispatch.
-func Unbounded(rule string) bool {
-	rule = strings.TrimSpace(rule)
-	if rule == "" || rule == "*" || rule == "Bash" {
-		return true
-	}
-	inner, ok := strings.CutPrefix(rule, "Bash(")
-	if !ok {
-		return false
-	}
-	inner = strings.TrimSuffix(inner, ")")
-	if p, cut := strings.CutSuffix(inner, ":*"); cut {
-		inner = p
-	} else {
-		inner, _ = strings.CutSuffix(inner, " *")
-	}
-	f := strings.Fields(inner)
-	if len(f) == 0 || strings.Contains(f[0], "*") || path.Base(f[0]) == "orch" {
-		return true
-	}
-	return Runners[path.Base(f[0])] && !slices.ContainsFunc(f[1:], func(a string) bool { return !strings.HasPrefix(a, "-") })
+type found struct {
+	Item
+	committed bool
+	// committedFile says git has the file the folder's copy is of.
+	committedFile bool
 }
 
-var settingsNames = []string{"settings.json", "settings.local.json"}
+// scan is every item of the project's files, each once; ok is false when one
+// of them could not be read as JSON.
+func scan(root string) (items []*found, ok bool) {
+	ok = true
+	all := sources(root)
+	hasCommitted := map[string]bool{}
+	for _, s := range all {
+		hasCommitted[s.name] = hasCommitted[s.name] || s.committed
+	}
+	byID := map[string]*found{}
+	for _, s := range all {
+		var doc map[string]any
+		if json.Unmarshal(s.raw, &doc) != nil {
+			ok = ok && len(strings.TrimSpace(string(s.raw))) == 0
+			continue
+		}
+		add := func(it Item) {
+			f := byID[it.ID]
+			if f == nil {
+				f = &found{Item: it}
+				byID[it.ID] = f
+				items = append(items, f)
+			}
+			if s.committed {
+				f.committed = true
+				return
+			}
+			f.Files = append(f.Files, s.name)
+			f.committedFile = f.committedFile || hasCommitted[s.name]
+		}
+		setting := func(key string, v any) {
+			b, err := json.Marshal(v)
+			if err != nil {
+				return
+			}
+			add(Item{ID: SettingID(key, string(b)), Kind: KindSetting, Key: key, Value: string(b)})
+		}
+		if s.name == ".mcp.json" {
+			servers, _ := doc["mcpServers"].(map[string]any)
+			for _, n := range slices.Sorted(maps.Keys(servers)) {
+				setting(mcpPrefix+n, servers[n])
+			}
+			continue
+		}
+		for _, k := range slices.Sorted(maps.Keys(doc)) {
+			if k != "permissions" && k != "$schema" && doc[k] != nil {
+				setting(k, doc[k])
+				continue
+			}
+			perms, isMap := doc[k].(map[string]any)
+			if k != "permissions" {
+				continue
+			}
+			if !isMap {
+				setting(k, doc[k])
+				continue
+			}
+			for _, pk := range slices.Sorted(maps.Keys(perms)) {
+				list, isList := perms[pk].([]any)
+				switch {
+				// What only restricts needs no yes.
+				case pk == "deny" || pk == "ask" || perms[pk] == nil:
+				case pk == "allow" && isList:
+					for _, r := range list {
+						if rule, isString := r.(string); isString {
+							add(Item{ID: rule, Kind: KindRule, Rule: rule})
+						}
+					}
+				case pk == "additionalDirectories" && isList:
+					for _, d := range list {
+						setting(keyDirectories, d)
+					}
+				// orch dispatches with its own permission mode, so only one
+				// that skips permissions is worth saying.
+				case pk == "defaultMode":
+					if perms[pk] == "bypassPermissions" {
+						setting(keyMode, perms[pk])
+					}
+				default:
+					setting("permissions."+pk, perms[pk])
+				}
+			}
+		}
+	}
+	return items, ok
+}
+
+// place is why claude or orch decides what becomes of a setting, in a run that
+// works in worktrees or in the project's folder; listed is false for one no
+// dispatch would see.
+func place(f *found, worktrees bool) (reason string, listed bool) {
+	mcp := strings.HasPrefix(f.Key, mcpPrefix)
+	switch {
+	case f.Key == keyMode:
+		return ReasonSkips, true
+	// Claude honours a folder's directories only once it is trusted, except
+	// those of the personal file: orch passing the others is what counts.
+	case f.Key == keyDirectories:
+		if slices.Contains(f.Files, "settings.local.json") {
+			return ReasonClaudeReads, true
+		}
+		return "", true
+	case !worktrees:
+		return ReasonClaudeReads, len(f.Files) > 0
+	// A worktree has the committed files, and claude reads them there.
+	case f.committed:
+		return ReasonClaudeReads, true
+	// An edit of a committed file that is not committed reaches no worktree,
+	// and nothing but claude reads .mcp.json.
+	case mcp || f.committedFile:
+		return "", false
+	}
+	return "", true
+}
+
+// Items are the items of the project's claude settings.
+func Items(root string, worktrees bool) []Item {
+	all, _ := scan(root)
+	var out []Item
+	for _, f := range all {
+		it := f.Item
+		if it.Kind == KindRule {
+			switch {
+			case hidden(it.Rule):
+				it.Reason = ReasonHidden
+			case Unbounded(it.Rule):
+				it.Reason = ReasonNoProgram
+			}
+		} else {
+			reason, listed := place(f, worktrees)
+			if !listed {
+				continue
+			}
+			if hidden(it.Value) || hidden(it.Key) {
+				reason = ReasonHidden
+			}
+			it.Reason = reason
+		}
+		out = append(out, it)
+	}
+	return out
+}
 
 // ProjectRules are the allow rules of the project's own claude settings, as
 // they are in its folder and as HEAD has them, each once.
 func ProjectRules(root string) []string {
 	var out []string
-	add := func(raw []byte) {
-		var doc struct {
-			Permissions struct{ Allow []string }
-		}
-		if json.Unmarshal(raw, &doc) != nil {
-			return
-		}
-		for _, r := range doc.Permissions.Allow {
-			if !slices.Contains(out, r) {
-				out = append(out, r)
-			}
-		}
-	}
-	for _, name := range settingsNames {
-		raw, err := os.ReadFile(filepath.Join(root, ".claude", name)) // #nosec G304 -- the project's own settings file
-		if err == nil {
-			add(raw)
-		}
-	}
-	for _, name := range settingsNames {
-		raw, err := exec.Command("git", "-C", root, "show", "HEAD:./.claude/"+name).Output() // #nosec G204 -- fixed git argv and file names
-		if err == nil {
-			add(raw)
+	for _, it := range Items(root, true) {
+		if it.Kind == KindRule {
+			out = append(out, it.Rule)
 		}
 	}
 	return out
 }
 
-// Pending is an allow rule that is not passed to any dispatch and waits for
-// the person. Source is "project" (the settings have it) or "record" (an entry
-// of the record that is not accepted); Approvable is false for a rule that
-// bounds nothing.
+// Pending is an item that is not approved. Source is "project" (the settings
+// have it) or "record" (an entry of the record that is not accepted).
+// Unblockable says orch cannot deny it without shutting something approved, so
+// claude may apply it by itself.
 type Pending struct {
-	Rule       string `json:"rule"`
-	Source     string `json:"source"`
-	Approvable bool   `json:"approvable"`
+	Item
+	Source      string
+	Approvable  bool
+	Unblockable bool
 }
 
-// State is the project's allow rules, split by what the record says.
+// Approval is an approved item.
+type Approval struct {
+	Item
+	At, Via string
+}
+
+// State is the project's items, split by what the record says. Approved are
+// their ids; Deny the rules a dispatch is denied.
 type State struct {
 	Approved []string
+	Entries  []Approval
 	Pending  []Pending
+	Deny     []string
 }
 
 type folderID struct{ key, origin string }
@@ -168,16 +339,17 @@ func projectOf(recordPath, root string) (folderID, error) {
 	return folderID{key, origin}, nil
 }
 
-// load is the record file; no file is an empty one.
+// load is the record file; no file is an empty one. A file without its
+// version and projects is damaged.
 func load(p string) (file, error) {
-	f := file{Version: 1, Projects: map[string]map[string]*record{}}
 	raw, err := approvals.ReadPrivate(p, 0o077)
 	if errors.Is(err, fs.ErrNotExist) {
-		return f, nil
+		return file{Version: 1, Projects: map[string]map[string]*record{}}, nil
 	}
 	if err != nil {
 		return file{}, err
 	}
+	var f file
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return file{}, fmt.Errorf("%s cannot be read: %w", approvals.Printable(p), err)
 	}
@@ -185,7 +357,7 @@ func load(p string) (file, error) {
 		return file{}, fmt.Errorf("%s has version %d, which this orch does not read", approvals.Printable(p), f.Version)
 	}
 	if f.Projects == nil {
-		f.Projects = map[string]map[string]*record{}
+		return file{}, fmt.Errorf("%s is damaged: it has no projects", approvals.Printable(p))
 	}
 	return f, nil
 }
@@ -208,10 +380,18 @@ func (f file) folder(key string) (string, map[string]*record) {
 	return key, nil
 }
 
-// Check reads the record and writes nothing. A folder the record has never
-// seen has its bounded rules approved, as the first run will record them; a
-// folder seen with another origin has none.
-func Check(recordPath, root string) (State, error) {
+func entry(list []Entry, id string) (Entry, bool) {
+	for _, e := range list {
+		if e.Rule == id {
+			return e, true
+		}
+	}
+	return Entry{}, false
+}
+
+// Check reads the record and writes nothing. worktrees says where a run works:
+// in worktrees, or in the project's folder.
+func Check(recordPath, root string, worktrees bool) (State, error) {
 	p, err := projectOf(recordPath, root)
 	if err != nil {
 		return State{}, err
@@ -225,98 +405,159 @@ func Check(recordPath, root string) (State, error) {
 	if r == nil {
 		r = &record{}
 	}
-	has := func(list []Entry, rule string) bool {
-		return slices.ContainsFunc(list, func(e Entry) bool { return e.Rule == rule })
-	}
 	var s State
-	rules := ProjectRules(root)
-	for _, rule := range rules {
-		switch {
-		case has(r.Refused, rule):
-		case !Unbounded(rule) && (origins == nil || has(r.Approved, rule)):
-			s.Approved = append(s.Approved, rule)
-		default:
-			s.Pending = append(s.Pending, Pending{Rule: rule, Source: "project", Approvable: !Unbounded(rule)})
+	var allowed []string
+	items := Items(root, worktrees)
+	for _, it := range items {
+		if e, ok := entry(r.Approved, it.ID); ok && it.Reason != ReasonNoProgram && it.Reason != ReasonHidden && it.Reason != ReasonSkips {
+			s.Approved = append(s.Approved, it.ID)
+			s.Entries = append(s.Entries, Approval{it, e.At, e.Via})
+			if it.Kind == KindRule {
+				allowed = append(allowed, it.Rule)
+			}
+		}
+	}
+	deny := func(rule string) bool {
+		if !denyable(rule, allowed) {
+			return false
+		}
+		if !slices.Contains(s.Deny, rule) {
+			s.Deny = append(s.Deny, rule)
+		}
+		return true
+	}
+	seen := map[string]bool{}
+	for _, it := range items {
+		seen[it.ID] = true
+		if slices.Contains(s.Approved, it.ID) {
+			continue
+		}
+		if _, refused := entry(r.Refused, it.ID); refused {
+			if it.Kind == KindRule {
+				deny(it.Rule)
+			}
+			continue
+		}
+		pend := Pending{Item: it, Source: "project", Approvable: it.Reason == ""}
+		if it.Kind == KindRule {
+			if slices.ContainsFunc(allowed, func(a string) bool { return Covers(a, it.Rule) }) {
+				continue
+			}
+			if !denyable(it.Rule, allowed) {
+				pend.Unblockable = true
+			} else if _, shown := entry(r.Shown, it.ID); shown {
+				deny(it.Rule)
+			}
+		}
+		s.Pending = append(s.Pending, pend)
+	}
+	// What the person refused stays denied once its line is gone.
+	for _, e := range r.Refused {
+		if !seen[e.Rule] && !strings.HasPrefix(e.Rule, "setting:") {
+			deny(e.Rule)
 		}
 	}
 	for _, e := range r.Approved {
-		if Unbounded(e.Rule) && !slices.Contains(rules, e.Rule) {
-			s.Pending = append(s.Pending, Pending{Rule: e.Rule, Source: "record"})
+		if !seen[e.Rule] && !strings.HasPrefix(e.Rule, "setting:") && Unbounded(e.Rule) {
+			s.Pending = append(s.Pending, Pending{Item: Item{ID: e.Rule, Kind: KindRule, Rule: e.Rule, Reason: ReasonNoProgram}, Source: "record"})
 		}
 	}
 	return s, nil
 }
 
-// Adopt records the starting point of a folder the record has never seen: the
-// bounded rules its settings have now. A folder it has seen is left as it is.
-func Adopt(recordPath, root string, now time.Time) error {
+// Approve records that the person allows the items with these ids, each one of
+// the project's and approvable. Only a person's command or screen may call it.
+func Approve(recordPath, root string, ids []string, worktrees bool, via string, now time.Time) error {
+	items := Items(root, worktrees)
+	for _, id := range ids {
+		i := slices.IndexFunc(items, func(it Item) bool { return it.ID == id })
+		if i < 0 || items[i].Reason != "" {
+			return fmt.Errorf("%q is not something of this project that can be approved", id)
+		}
+	}
+	return update(recordPath, root, func(r *record) bool {
+		for _, id := range ids {
+			r.Refused, r.Shown = drop(r.Refused, id), drop(r.Shown, id)
+			r.Approved = append(drop(r.Approved, id), Entry{id, stamp(now), via})
+		}
+		return true
+	})
+}
+
+// Refuse records that the person does not want the items: they are not passed
+// and not asked about again.
+func Refuse(recordPath, root string, ids []string, via string, now time.Time) error {
+	return update(recordPath, root, func(r *record) bool {
+		for _, id := range ids {
+			r.Approved, r.Shown = drop(r.Approved, id), drop(r.Shown, id)
+			r.Refused = append(drop(r.Refused, id), Entry{id, stamp(now), via})
+		}
+		return true
+	})
+}
+
+// Left records that the person was shown the items and approved none of these.
+func Left(recordPath, root string, ids []string, via string, now time.Time) error {
+	items := Items(root, true)
+	items = append(items, Items(root, false)...)
+	return update(recordPath, root, func(r *record) bool {
+		for _, id := range ids {
+			_, approved := entry(r.Approved, id)
+			_, refused := entry(r.Refused, id)
+			if !approved && !refused && slices.ContainsFunc(items, func(it Item) bool { return it.ID == id }) {
+				r.Shown = append(drop(r.Shown, id), Entry{id, stamp(now), via})
+			}
+		}
+		return true
+	})
+}
+
+// Prune drops the approvals and questions whose line left the settings, so a
+// line that comes back is asked about again. A refusal stays. Nothing is
+// dropped while a settings file cannot be read.
+func Prune(recordPath, root string) error {
+	all, ok := scan(root)
 	p, err := projectOf(recordPath, root)
-	if err != nil {
+	if err != nil || !ok {
 		return err
 	}
 	f, err := load(recordPath)
 	if err != nil {
 		return err
 	}
-	if _, origins := f.folder(p.key); origins != nil {
+	_, origins := f.folder(p.key)
+	gone := func(e Entry) bool {
+		return !slices.ContainsFunc(all, func(it *found) bool { return it.ID == e.Rule })
+	}
+	if r := origins[p.origin]; r == nil || (!slices.ContainsFunc(r.Approved, gone) && !slices.ContainsFunc(r.Shown, gone)) {
 		return nil
 	}
-	return update(recordPath, root, p, now, func(*record) {})
-}
-
-// Approve records that the person allows rules. Only a person's command or
-// screen may call it.
-func Approve(recordPath, root string, rules []string, via string, now time.Time) error {
-	for _, r := range rules {
-		if Unbounded(r) {
-			return fmt.Errorf("%q names no particular program, so it is not approved", r)
-		}
-	}
-	p, err := projectOf(recordPath, root)
-	if err != nil {
-		return err
-	}
-	return update(recordPath, root, p, now, func(r *record) {
-		for _, rule := range rules {
-			r.Refused = drop(r.Refused, rule)
-			r.Approved = append(drop(r.Approved, rule), Entry{rule, stamp(now), via})
-		}
-	})
-}
-
-// Refuse records that the person does not want rules: they are not passed and
-// not asked about again.
-func Refuse(recordPath, root string, rules []string, via string, now time.Time) error {
-	p, err := projectOf(recordPath, root)
-	if err != nil {
-		return err
-	}
-	return update(recordPath, root, p, now, func(r *record) {
-		for _, rule := range rules {
-			r.Approved = drop(r.Approved, rule)
-			r.Refused = append(drop(r.Refused, rule), Entry{rule, stamp(now), via})
-		}
+	return update(recordPath, root, func(r *record) bool {
+		r.Approved, r.Shown = slices.DeleteFunc(r.Approved, gone), slices.DeleteFunc(r.Shown, gone)
+		return true
 	})
 }
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-func drop(list []Entry, rule string) []Entry {
-	return slices.DeleteFunc(list, func(e Entry) bool { return e.Rule == rule })
+func drop(list []Entry, id string) []Entry {
+	return slices.DeleteFunc(list, func(e Entry) bool { return e.Rule == id })
 }
 
-// update changes the project's record under the file's lock, starting it from
-// the folder's rules when the folder is new. A file that cannot be trusted or
-// read is left as it is.
-func update(recordPath, root string, p folderID, now time.Time, change func(*record)) error {
+// update changes the project's record under the file's lock. A file that
+// cannot be trusted or read is left as it is.
+func update(recordPath, root string, change func(*record) bool) error {
+	p, err := projectOf(recordPath, root)
+	if err != nil {
+		return err
+	}
 	return approvals.Replace(recordPath, func() ([]byte, error) {
 		f, err := load(recordPath)
 		if err != nil {
 			return nil, err
 		}
 		key, origins := f.folder(p.key)
-		first := origins == nil
-		if first {
+		if origins == nil {
 			origins = map[string]*record{}
 			f.Projects[key] = origins
 		}
@@ -324,13 +565,6 @@ func update(recordPath, root string, p folderID, now time.Time, change func(*rec
 		if r == nil {
 			r = &record{Approved: []Entry{}}
 			origins[p.origin] = r
-		}
-		if first {
-			for _, rule := range ProjectRules(root) {
-				if !Unbounded(rule) {
-					r.Approved = append(r.Approved, Entry{rule, stamp(now), "first-run"})
-				}
-			}
 		}
 		change(r)
 		return json.MarshalIndent(f, "", "  ")

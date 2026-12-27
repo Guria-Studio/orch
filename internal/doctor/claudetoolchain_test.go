@@ -96,7 +96,7 @@ func TestToolchainGaps(t *testing.T) {
 	}{
 		"nothing allowed": {
 			commands: three,
-			missing:  []string{"Bash(pnpm:*)", "Bash(docker:*)", "Bash(uv:*)"},
+			missing:  []string{"Bash(pnpm test)", "Bash(docker compose up -d)", "Bash(uv run pytest)"},
 		},
 		"prefix, subcommand and space-form rules allow what they name": {
 			commands: three,
@@ -106,7 +106,7 @@ func TestToolchainGaps(t *testing.T) {
 		"a rule for a longer name is not a rule for this one": {
 			commands: three,
 			project:  `{"permissions":{"allow":["Bash(pnpmx:*)","Bash(docker:*)","Bash(uvx:*)"]}}`,
-			missing:  []string{"Bash(pnpm:*)", "Bash(uv:*)"},
+			missing:  []string{"Bash(pnpm test)", "Bash(uv run pytest)"},
 		},
 		"all of Bash": {
 			commands: three,
@@ -116,12 +116,12 @@ func TestToolchainGaps(t *testing.T) {
 		"a subcommand rule does not allow another subcommand": {
 			commands: []string{"docker run --rm imagen"},
 			project:  `{"permissions":{"allow":["Bash(docker compose:*)"]}}`,
-			missing:  []string{"Bash(docker:*)"},
+			missing:  []string{"Bash(docker run --rm imagen)"},
 		},
 		"an exact rule allows that command only": {
 			commands: []string{"pnpm test", "pnpm test --coverage"},
 			project:  `{"permissions":{"allow":["Bash(pnpm test)"]}}`,
-			missing:  []string{"Bash(pnpm:*)"},
+			missing:  []string{"Bash(pnpm test --coverage)"},
 		},
 		"grouping and redirections are not part of the command": {
 			commands: []string{"(docker compose up -d --wait >/dev/null 2>&1)"},
@@ -159,7 +159,7 @@ func TestToolchainGaps(t *testing.T) {
 		"an allow rule this check cannot read certifies nothing": {
 			commands: []string{"docker compose up"},
 			project:  `{"permissions":{"allow":["Bash(docker * up)"]}}`,
-			missing:  []string{"Bash(docker:*)"},
+			missing:  []string{"Bash(docker compose up)"},
 		},
 		"a deny rule this check cannot read is taken as denying": {
 			commands: []string{"docker run --privileged imagen"},
@@ -210,8 +210,8 @@ func TestCheckClaudeToolchain(t *testing.T) {
 		t.Errorf("no commands: %+v, want skip", c)
 	}
 	c := CheckClaudeToolchain(root, cfg, true)
-	if c.Status != StatusWarn || !strings.Contains(c.Detail, "Bash(pnpm:*)") || !strings.Contains(c.Remediation, ClaudePermissionsCommand) {
-		t.Errorf("missing rule: %+v, want warn naming Bash(pnpm:*) and %s", c, ClaudePermissionsCommand)
+	if c.Status != StatusWarn || !strings.Contains(c.Detail, "Bash(pnpm build)") || !strings.Contains(c.Remediation, ClaudePermissionsCommand) {
+		t.Errorf("missing rule: %+v, want warn naming Bash(pnpm build) and %s", c, ClaudePermissionsCommand)
 	}
 	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(pnpm:*)"]}}`)
 	if c := CheckClaudeToolchain(root, cfg, true); c.Status != StatusOK {

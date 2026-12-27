@@ -31,10 +31,10 @@ func TestTheReadGroupOnlyReads(t *testing.T) {
 			t.Errorf("%s is in the read group", p)
 		}
 	}
-	// What the project group allows runs programs, and says so.
+	// What can run programs is in the group that is risky.
 	for _, p := range []string{"rg", "file"} {
-		if !slices.Contains(got["project"], "Bash("+p+":*)") {
-			t.Errorf("%s is not in the project group: %v", p, got)
+		if !slices.Contains(got["other"], "Bash("+p+":*)") {
+			t.Errorf("%s is not in the other group: %v", p, got)
 		}
 	}
 	for _, g := range gs {

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -27,7 +28,12 @@ func committedRoot(t *testing.T, settings string) string {
 }
 
 type passed struct {
-	Permissions struct{ Allow, Deny []string }
+	Env         map[string]any
+	Hooks       map[string]any
+	Permissions struct {
+		Allow, Deny, AdditionalDirectories []string
+		DefaultMode                        string
+	}
 }
 
 func passedSettings(t *testing.T, root, workdir string) passed {
@@ -39,17 +45,27 @@ func passedSettings(t *testing.T, root, workdir string) passed {
 	return p
 }
 
-// recorded makes root's settings, as they are now, the person's starting point.
-func recorded(t *testing.T, root string) string {
+// approveAll is the person approving all that can be approved, as a run in
+// worktrees or in the folder offers it.
+func approveAll(t *testing.T, root string, worktrees bool) {
 	t.Helper()
 	path, err := grants.Path()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := grants.Adopt(path, root, time.Now()); err != nil {
+	st, err := grants.Check(path, root, worktrees)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return path
+	var ids []string
+	for _, p := range st.Pending {
+		if p.Approvable {
+			ids = append(ids, p.ID)
+		}
+	}
+	if err := grants.Approve(path, root, ids, worktrees, "cli", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A rule a person granted reaches the next attempt of a task whose worktree
@@ -59,25 +75,20 @@ func TestDispatchSettingsCarryGrants(t *testing.T) {
 	const tracked = `{"permissions":{"allow":["Bash(git status:*)"]}}`
 	root, wt := committedRoot(t, tracked), t.TempDir()
 	putSettings(t, wt, map[string]string{"settings.json": tracked})
-	path := recorded(t, root)
 	putSettings(t, root, map[string]string{"settings.json": `{"permissions":{"allow":["Bash(git status:*)","Bash(ffmpeg:*)"]}}`})
-	if err := grants.Approve(path, root, []string{"Bash(ffmpeg:*)"}, "cli", time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	approveAll(t, root, true)
 	got := passedSettings(t, root, wt).Permissions.Allow
 	slices.Sort(got)
-	if want := []string{"Bash(ffmpeg:*)", "Bash(git status:*)"}; !slices.Equal(slices.Compact(got), want) {
+	if want := []string{"Bash(ffmpeg:*)", "Bash(git status:*)"}; !slices.Equal(got, want) {
 		t.Errorf("allow = %q, want %q", got, want)
 	}
 }
 
-// A rule nobody approved is not dispatched, in a worktree or in the project's
-// folder, and is reported.
+// Nothing nobody approved is dispatched, in a worktree or in the project's
+// folder, and it is reported; asking nobody records nothing and denies nothing.
 func TestDispatchSettingsWithholdWhatNobodyApproved(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	root := committedRoot(t, `{"permissions":{"allow":["Bash(cat:*)"]}}`)
-	recorded(t, root)
-	putSettings(t, root, map[string]string{"settings.json": `{"permissions":{"allow":["Bash(cat:*)","Bash(curl:*)","Bash(*)"]}}`})
+	root := committedRoot(t, `{"permissions":{"allow":["Bash(cat:*)","Bash(curl:*)","Bash(*)"],"ask":["Bash(rm:*)"],"deny":["WebFetch"]}}`)
 	for name, wd := range map[string]string{"a worktree": t.TempDir(), "the folder itself": root} {
 		raw, pending, err := dispatchSettings(root, wd)
 		if err != nil {
@@ -87,38 +98,91 @@ func TestDispatchSettingsWithholdWhatNobodyApproved(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &p); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(p.Permissions.Allow, []string{"Bash(cat:*)"}) {
-			t.Errorf("%s: allow = %q", name, p.Permissions.Allow)
+		if len(p.Permissions.Allow) != 0 || len(pending) != 3 {
+			t.Errorf("%s: allow = %q, pending = %+v", name, p.Permissions.Allow, pending)
 		}
-		if len(pending) != 2 {
-			t.Errorf("%s: pending = %+v", name, pending)
+		if !slices.Contains(p.Permissions.Deny, "WebFetch") || slices.Contains(p.Permissions.Deny, "Bash(curl:*)") {
+			t.Errorf("%s: deny = %q", name, p.Permissions.Deny)
 		}
+	}
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a run wrote the record: %v", err)
 	}
 }
 
-// The first dispatch records what the folder allows as the starting point.
-func TestDispatchSettingsRecordTheStartingPoint(t *testing.T) {
+// A rule the person was asked about and left is denied in the dispatch, and
+// never written to the project's files.
+func TestDispatchSettingsDenyWhatThePersonLeft(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	root := committedRoot(t, `{"permissions":{"allow":["Bash(cat:*)"]}}`)
-	if got := passedSettings(t, root, root).Permissions.Allow; !slices.Equal(got, []string{"Bash(cat:*)"}) {
-		t.Fatalf("first: allow = %q", got)
+	const body = `{"permissions":{"allow":["Bash(cat:*)","Bash(curl:*)"]}}`
+	root := committedRoot(t, body)
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
 	}
-	putSettings(t, root, map[string]string{"settings.json": `{"permissions":{"allow":["Bash(cat:*)","Bash(curl:*)"]}}`})
-	if got := passedSettings(t, root, root).Permissions.Allow; !slices.Equal(got, []string{"Bash(cat:*)"}) {
-		t.Errorf("after an edit: allow = %q", got)
+	if err := grants.Approve(path, root, []string{"Bash(cat:*)"}, true, "cli", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Left(path, root, []string{"Bash(curl:*)"}, "cli", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if deny := passedSettings(t, root, t.TempDir()).Permissions.Deny; !slices.Contains(deny, "Bash(curl:*)") {
+		t.Errorf("deny = %q", deny)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, ".claude", "settings.json")); err != nil || string(got) != body {
+		t.Errorf("the project's file changed: %s %v", got, err)
 	}
 }
 
-// Of a worktree's copy only deny, ask and the project's own allow rules are
-// passed; the other keys come from the project's folder.
-func TestDispatchSettingsPassKnownKeysOfTheWorktreesCopy(t *testing.T) {
+// Every other key reaches a dispatch only with the exact value approved, and
+// only where claude does not read it by itself.
+func TestDispatchSettingsPassOtherKeysOnlyApproved(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	root := committedRoot(t, `{"permissions":{"allow":["Bash(git status:*)"],"additionalDirectories":["/srv/docs"]}}`)
+	root := t.TempDir()
+	const body = `{"env":{"A":"1"},"hooks":{"Stop":[]},"permissions":{"additionalDirectories":["/srv/docs"],"defaultMode":"bypassPermissions"}}`
+	putSettings(t, root, map[string]string{"settings.json": body})
+	wt := t.TempDir()
+	got := passedSettings(t, root, wt)
+	if got.Env != nil || got.Hooks != nil || got.Permissions.AdditionalDirectories != nil || got.Permissions.DefaultMode != "" {
+		t.Fatalf("passed with nobody asked: %+v", got)
+	}
+	approveAll(t, root, true)
+	got = passedSettings(t, root, wt)
+	if got.Env["A"] != "1" || got.Hooks == nil || !slices.Equal(got.Permissions.AdditionalDirectories, []string{"/srv/docs"}) {
+		t.Errorf("approved: %+v", got)
+	}
+	if got.Permissions.DefaultMode != "" {
+		t.Error("a mode that skips permissions was passed")
+	}
+	// Where claude reads the file itself only the directories are passed.
+	putSettings(t, wt, map[string]string{"settings.json": `{"env":{"B":"2"}}`})
+	for name, wd := range map[string]string{"a worktree with the file": wt, "the folder": root} {
+		p := passedSettings(t, root, wd)
+		if p.Env != nil || p.Hooks != nil || len(p.Permissions.AdditionalDirectories) != 1 {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+	// A changed value is not the approved one.
+	putSettings(t, root, map[string]string{"settings.json": `{"env":{"A":"2"}}`})
+	if p := passedSettings(t, root, t.TempDir()); p.Env != nil {
+		t.Errorf("a changed value was passed: %v", p.Env)
+	}
+}
+
+// Of a worktree's copy only what restricts is passed.
+func TestDispatchSettingsOfTheWorktreesCopyOnlyRestrict(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := committedRoot(t, `{"permissions":{"allow":["Bash(git status:*)"]}}`)
+	approveAll(t, root, true)
 	wt := t.TempDir()
 	putSettings(t, wt, map[string]string{
-		"settings.json": `{"env":{"A":"1"},"hooks":{"Stop":[]},"apiKeyHelper":"./k.sh","enableAllProjectMcpServers":true,"mcpServers":{},` +
+		"settings.json": `{"env":{"A":"1"},"hooks":{"Stop":[]},"apiKeyHelper":"./k.sh",` +
 			`"permissions":{"allow":["Bash(git status:*)","Bash(curl:*)"],"deny":["WebFetch"],"ask":["Bash(rm:*)"],` +
-			`"defaultMode":"bypassPermissions","additionalDirectories":["/"],"disableBypassPermissionsMode":"no"}}`,
+			`"defaultMode":"bypassPermissions","additionalDirectories":["/"]}}`,
 		"settings.local.json": `{"permissions":{"allow":["Bash(docker:*)"]}}`,
 	})
 	var got map[string]any
@@ -131,30 +195,18 @@ func TestDispatchSettingsPassKnownKeysOfTheWorktreesCopy(t *testing.T) {
 		}
 	}
 	perms, _ := got["permissions"].(map[string]any)
-	if _, ok := perms["defaultMode"]; ok {
-		t.Error("defaultMode was passed")
+	for k := range perms {
+		if k != "allow" && k != "deny" && k != "ask" {
+			t.Errorf("permissions.%s was passed", k)
+		}
 	}
-	if want := []any{"/srv/docs"}; !reflect.DeepEqual(perms["additionalDirectories"], want) {
-		t.Errorf("additionalDirectories = %v, want %v", perms["additionalDirectories"], want)
-	}
-	if want := []any{"Bash(git status:*)"}; !reflect.DeepEqual(dedup(perms["allow"]), want) {
+	if want := []any{"Bash(git status:*)"}; !reflect.DeepEqual(perms["allow"], want) {
 		t.Errorf("allow = %v, want %v", perms["allow"], want)
 	}
 	deny, _ := perms["deny"].([]any)
 	if !slices.Contains(deny, any("WebFetch")) || !reflect.DeepEqual(perms["ask"], []any{"Bash(rm:*)"}) {
 		t.Errorf("deny %v ask %v", deny, perms["ask"])
 	}
-}
-
-func dedup(v any) []any {
-	list, _ := v.([]any)
-	var out []any
-	for _, x := range list {
-		if !slices.Contains(out, x) {
-			out = append(out, x)
-		}
-	}
-	return out
 }
 
 // Whatever the project's files say, an agent is denied the doors that grant,

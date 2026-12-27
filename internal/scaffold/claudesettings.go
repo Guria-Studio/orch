@@ -23,30 +23,31 @@ import (
 // checks out, and the engine passes its permissions to every claude dispatch
 // (#361).
 func AllowOrchTools(root string) ([]string, error) {
-	return addAllowRules(filepath.Join(root, ".claude", "settings.json"), doctor.MissingOrchRules(root))
+	return addAllowRules(filepath.Join(root, ".claude", "settings.json"), root, doctor.MissingOrchRules(root))
 }
 
 // AllowClaudeRules adds rules the caller found missing to the project's
 // .claude/settings.json the same way, such as doctor.MissingToolchainRules
 // (#618).
 func AllowClaudeRules(root string, rules []string) ([]string, error) {
-	return addAllowRules(filepath.Join(root, ".claude", "settings.json"), rules)
+	return addAllowRules(filepath.Join(root, ".claude", "settings.json"), root, rules)
 }
 
 // AllowAgyTools adds the rules that are missing to agy's settings file at
 // path, the same way (#383).
 func AllowAgyTools(path string, rules []string) ([]string, error) {
-	return addAllowRules(path, doctor.MissingAgyRules(path, rules))
+	return addAllowRules(path, "", doctor.MissingAgyRules(path, rules))
 }
 
 // addAllowRules appends missing to permissions.allow in the JSON settings
-// file at path, creating it when there is none.
-func addAllowRules(path string, missing []string) ([]string, error) {
+// file at path, creating it when there is none. root, when set, is the folder
+// the file has to stay inside.
+func addAllowRules(path, root string, missing []string) ([]string, error) {
 	if len(missing) == 0 {
 		return nil, nil
 	}
 	var added []string
-	err := editFile(path, "", true, func(raw []byte) ([]byte, error) {
+	err := editFile(path, root, true, func(raw []byte) ([]byte, error) {
 		out, got, err := MergeAllowRules(raw, missing)
 		if errors.Is(err, ErrNotAnObject) {
 			return nil, fmt.Errorf("%s %w; add %v to permissions.allow by hand", path, err, missing)
@@ -295,6 +296,11 @@ func (o *orderedObject) set(key string, v json.RawMessage) {
 		o.keys = append(o.keys, key)
 	}
 	o.vals[key] = v
+}
+
+func (o *orderedObject) remove(key string) {
+	delete(o.vals, key)
+	o.keys = slices.DeleteFunc(o.keys, func(k string) bool { return k == key })
 }
 
 func (o *orderedObject) encode() json.RawMessage {

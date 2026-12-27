@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,7 +66,7 @@ func TestProposalGroups(t *testing.T) {
 			t.Errorf("group %s has no text", g.ID)
 		}
 	}
-	if want := []string{"read", "project", "web", "delete"}; !slices.Equal(ids, want) {
+	if want := []string{"read", "project", "web", "other", "delete"}; !slices.Equal(ids, want) {
 		t.Fatalf("groups = %q, want %q", ids, want)
 	}
 	got := byGroup(gs)
@@ -100,27 +101,84 @@ func TestProposalFromPastDenials(t *testing.T) {
 // commands that stay on this machine. git as a whole is never recommended.
 func TestProposalProjectTools(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
 	cfg := config.Config{}
-	cfg.Verify.Commands = []string{"pnpm test && docker compose up && git push"}
-	got := byGroup(Proposal(root, cfg, nil))
-	for _, want := range []string{"Bash(pnpm:*)", "Bash(git status:*)", "Bash(git commit:*)"} {
-		if !slices.Contains(got["project"], want) {
-			t.Errorf("project misses %s: %q", want, got["project"])
+	cfg.Verify.Commands = []string{"cd web && pnpm test 2>&1 && docker compose up && git push"}
+	rules := func(on bool) map[string]PermissionRule {
+		cfg.Verify.Enabled, cfg.Dispatch.WorktreeMode = on, true
+		out := map[string]PermissionRule{}
+		for _, g := range Proposal(root, cfg, nil) {
+			for _, r := range g.Rules {
+				if r.Group != g.ID || g.Checked != (g.ID == "project" || g.ID == "read") {
+					t.Errorf("%s in %s, checked %v", r.Rule, g.ID, g.Checked)
+				}
+				out[r.Rule] = r
+			}
+		}
+		return out
+	}
+	for _, on := range []bool{true, false} {
+		got := rules(on)
+		exact, group, note := got["Bash(pnpm test)"], "project", NoteOrchRuns
+		if !on {
+			group, note = "checks", ""
+		}
+		if exact.Group != group || exact.Note != note {
+			t.Errorf("verify %v: %+v", on, exact)
+		}
+		other := got["Bash(pnpm test *)"]
+		if other.Group != "checks" || other.Risk != RiskDecide || other.Note != NoteOtherOptions || other.Action != "use pnpm test with other options" {
+			t.Errorf("verify %v: %+v", on, other)
+		}
+		for rule, group := range map[string]string{"Bash(docker compose up)": "outside", "Bash(git push)": "outside"} {
+			if got[rule].Group != group || got[rule].Risk != RiskRisky {
+				t.Errorf("%s: %+v", rule, got[rule])
+			}
+			if _, ok := got[strings.TrimSuffix(rule, ")")+" *)"]; ok {
+				t.Errorf("%s is offered with any options", rule)
+			}
+		}
+		if _, ok := got["Bash(pnpm:*)"]; ok {
+			t.Error("the whole program is offered")
 		}
 	}
-	if slices.Contains(got["project"], "Bash(docker:*)") || slices.Contains(got["project"], "Bash(git push:*)") ||
-		!slices.Contains(got["outside"], "Bash(docker:*)") || !slices.Contains(got["outside"], "Bash(git push:*)") {
-		t.Errorf("groups = %v", got)
+}
+
+// Only what is known to do no more than it says is below risky, however it is
+// spelled.
+func TestRisk(t *testing.T) {
+	risky := []string{
+		"Bash(BASH:*)", "Bash(CURL:*)", "Bash(RM -rf x)", "Bash(/bin/RM:*)", "Bash(nice -n 5 curl:*)", "Bash(timeout 60 rm x)",
+		"Bash(env A=1 curl:*)", "Bash(sudo -u root ls)", "Bash(xcrun swift x)", "Bash(gtimeout 5 rm x)", "Bash(gxargs rm)",
+		"Bash(flock /tmp/l rm x)", "Bash(busybox sh x)", "Bash(tee:*)", "Bash(python:*)", "Bash(node -e x)", "Bash(npm run x)",
+		"Bash(pnpm:*)", "Bash(npx playwright:*)", "Bash(git config:*)", "Bash(git clean:*)", "Bash(git -C /x status)",
+		"Bash(GIT status:*)", "Bash(env cat:*)", "Bash(rg:*)", "Bash(file:*)", "Bash(someprogram:*)", "Bash(*)", "Bash",
+		"Edit(//**)", "Read(//**)", "Read(~/**)", "Edit(**)", "Edit(../x)", "Write(/etc/x)", "Read", "Write", "Edit",
+		"mcp__*", "mcp__github", "mcp__github__create_issue", "mcp__orch__*", "Task", "SomethingNew",
+	}
+	for _, rule := range risky {
+		if _, risk := groupOf(rule); risk != RiskRisky {
+			t.Errorf("%s: %s", rule, risk)
+		}
+	}
+	for rule, want := range map[string]Risk{
+		"Bash(cat:*)": RiskRecommended, "Bash(timeout 60 cat:*)": RiskRecommended, "Bash(git status:*)": RiskRecommended,
+		"mcp__orch": RiskRecommended, "Read(./src/**)": RiskRecommended, "Edit(./src/**)": RiskDecide, "WebFetch": RiskDecide,
+	} {
+		if _, risk := groupOf(rule); risk != want {
+			t.Errorf("%s: %s, want %s", rule, risk, want)
+		}
 	}
 }
 
 // Only what is missing is shown, and when nothing is missing nothing is asked.
 func TestProposalShowsOnlyWhatIsMissing(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	var all []string
 	for _, g := range Proposal(root, config.Config{}, nil) {
@@ -133,12 +191,25 @@ func TestProposalShowsOnlyWhatIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, root, ".claude/settings.json", string(b))
+	approveProject(t, root)
 	if gs := Proposal(root, config.Config{}, nil); len(gs) != 0 {
 		t.Errorf("still asks for %v", byGroup(gs))
 	}
 }
 
-// A rule added to the settings after orch first saw the folder is not
+// approveProject is the person approving all of root's rules.
+func approveProject(t *testing.T, root string) {
+	t.Helper()
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Approve(path, root, grants.ProjectRules(root), false, "cli", testNow); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A rule added after the person approved the others is not
 // dispatched, so it is still asked for, and listed as waiting.
 func TestProposalAsksForAnUnapprovedRule(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -149,7 +220,7 @@ func TestProposalAsksForAnUnapprovedRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := grants.Adopt(path, root, testNow); err != nil {
+	if err := grants.Approve(path, root, []string{"Bash(cat:*)"}, false, "cli", testNow); err != nil {
 		t.Fatal(err)
 	}
 	put(t, root, ".claude/settings.json", `{"permissions":{"allow":["Bash(cat:*)","Bash(ls:*)","Bash(rm:*)","Bash(*)"]}}`)
@@ -157,10 +228,16 @@ func TestProposalAsksForAnUnapprovedRule(t *testing.T) {
 	if slices.Contains(got["read"], "Bash(cat:*)") || !slices.Contains(got["read"], "Bash(ls:*)") {
 		t.Errorf("read = %q, want ls still asked and cat not", got["read"])
 	}
+	rule := func(rule, action string, risk Risk, group, reason string) UnapprovedRule {
+		return UnapprovedRule{ClaudeItem: ClaudeItem{ID: rule, Kind: grants.KindRule, Rule: rule, Action: action, Risk: risk, Group: group},
+			Source: "project", Approvable: reason == "", Reason: reason}
+	}
+	all := rule("Bash(*)", "use *", RiskRisky, "outside", grants.ReasonNoProgram)
+	all.Unblockable = true
 	want := []UnapprovedRule{
-		{Rule: "Bash(ls:*)", Action: "use ls", Risk: RiskRecommended, Group: "read", Source: "project", Approvable: true},
-		{Rule: "Bash(rm:*)", Action: "delete files with rm", Risk: RiskRisky, Group: "delete", Source: "project", Approvable: true},
-		{Rule: "Bash(*)", Action: "use *", Risk: RiskRisky, Group: "outside", Source: "project"},
+		rule("Bash(ls:*)", "use ls", RiskRecommended, "read", ""),
+		rule("Bash(rm:*)", "delete files with rm", RiskRisky, "delete", ""),
+		all,
 	}
 	if u := Unapproved(root, config.Config{}); !slices.Equal(u, want) {
 		t.Errorf("unapproved = %+v", u)
@@ -187,8 +264,10 @@ func TestProposalSaysWhatStaysBlocked(t *testing.T) {
 // A task's refusals: what would unblock them, and what no rule can.
 func TestDeniedPermissions(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	put(t, root, ".claude/settings.json", `{"permissions":{"allow":["Bash(cat:*)"]}}`)
+	approveProject(t, root)
 	rules, unfixable := DeniedPermissions(root, config.Config{}, []string{"Bash(cat a; ffmpeg x)", "Bash(sudo make)", "Bash"})
 	if len(rules) != 2 || rules[0].Rule != "Bash(cat:*)" || !rules[0].Granted || rules[1].Rule != "Bash(ffmpeg:*)" || rules[1].Granted {
 		t.Errorf("rules = %+v", rules)

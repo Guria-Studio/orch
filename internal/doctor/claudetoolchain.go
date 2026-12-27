@@ -194,8 +194,8 @@ func isLetter(r rune) bool { return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 
 
 // ToolchainCoverage is how the claude allow-list covers toolchainCommands.
 type ToolchainCoverage struct {
-	// Missing are the `Bash(<program>:*)` rules to allow, one per program
-	// with a command no rule allows.
+	// Missing are the exact `Bash(<command>)` rules to allow, one per command
+	// no rule allows.
 	Missing []string
 	// Refused are the commands a deny or an ask rule refuses, each with the
 	// rule: an allow rule cannot fix them, and a headless agent cannot answer
@@ -240,7 +240,12 @@ func ToolchainGaps(root string, cfg config.Config) ToolchainCoverage {
 		if allowed(allow, c.Line) {
 			continue
 		}
-		if rule := "Bash(" + c.Program + ":*)"; !seen[rule] {
+		rule := "Bash(" + c.Line + ")"
+		if strings.ContainsAny(c.Line, "*$`()\\") {
+			out.Unread = append(out.Unread, c.Raw)
+			continue
+		}
+		if !seen[rule] {
 			seen[rule] = true
 			out.Missing = append(out.Missing, rule)
 		}

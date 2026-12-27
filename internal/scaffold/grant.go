@@ -1,13 +1,17 @@
 package scaffold
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/doctor"
 	"github.com/Guria-Studio/orch/internal/grants"
 )
@@ -30,6 +34,8 @@ func (e *GrantError) Error() string {
 // maxRule caps a rule's length.
 const maxRule = 512
 
+const settingPrefix = "setting:"
+
 // GrantClaudeRules is a person allowing claude agents rules: they are added to
 // the project's .claude/settings.json and approved in the person's record
 // (internal/grants). It returns the rules the settings file did not have. Only
@@ -43,16 +49,28 @@ func GrantClaudeRules(root string, rules []string, via string) ([]string, error)
 	return GrantClaudeRulesAt(record, root, rules, via)
 }
 
-// GrantClaudeRulesAt is GrantClaudeRules with the record at path record.
-func GrantClaudeRulesAt(record, root string, rules []string, via string) ([]string, error) {
-	// A rule orch would not write itself is approved only when a person
-	// already wrote it in the project, and it names a program.
+// GrantClaudeRulesAt is GrantClaudeRules with the record at path record. ids
+// name rules, or settings of the project as internal/grants names them
+// (grants.SettingID), which are approved and not written.
+func GrantClaudeRulesAt(record, root string, ids []string, via string) ([]string, error) {
+	worktrees := doctor.WorktreeMode(root)
 	have := grants.ProjectRules(root)
-	for _, r := range rules {
-		if len(r) > maxRule || strings.ContainsFunc(r, unicode.IsControl) || grants.Unbounded(r) ||
-			(doctor.IsBlanketRule(r) && !slices.Contains(have, r)) {
-			return nil, &GrantError{Code: "claude.blanket_rule", Rule: r, Reason: fmt.Sprintf("orch does not add %q: it would allow more than one program", r)}
+	items := grants.Items(root, worktrees)
+	var rules []string
+	for _, id := range ids {
+		if strings.HasPrefix(id, settingPrefix) {
+			if !slices.ContainsFunc(items, func(it grants.Item) bool { return it.ID == id && it.Reason == "" }) {
+				return nil, &GrantError{Code: "claude.settings_invalid", Reason: "that setting is not in the project's files as it was shown, or cannot be approved"}
+			}
+			continue
 		}
+		// A rule orch would not write itself is approved only when a person
+		// already wrote it in the project, and it names a program.
+		if len(id) > maxRule || approvals.Printable(id) != id || strings.ContainsFunc(id, unicode.IsControl) || grants.Unbounded(id) ||
+			(doctor.IsBlanketRule(id) && !slices.Contains(have, id)) {
+			return nil, &GrantError{Code: "claude.blanket_rule", Rule: id, Reason: fmt.Sprintf("orch does not add %q: it would allow more than one program", id)}
+		}
+		rules = append(rules, id)
 	}
 	if err := checkProject(record, root); err != nil {
 		return nil, err
@@ -61,44 +79,88 @@ func GrantClaudeRulesAt(record, root string, rules []string, via string) ([]stri
 	if err != nil {
 		return nil, &GrantError{Code: "claude.settings_invalid", Reason: err.Error()}
 	}
-	if err := grants.Approve(record, root, rules, via, time.Now()); err != nil {
+	if err := grants.Approve(record, root, ids, worktrees, via, time.Now()); err != nil {
 		return added, &GrantError{Code: "claude.grants_not_recorded", Reason: fmt.Sprintf(
 			"the rules are in .claude/settings.json but were not recorded, so agents do not get them: %v", err)}
 	}
 	return added, nil
 }
 
-// RemoveClaudeRules is a person refusing allow rules: the record keeps them
-// refused and they are taken out of the project's settings files. It returns
-// the rules that were in one. Only a person's command or screen may call it.
-func RemoveClaudeRules(root string, rules []string, via string) ([]string, error) {
+// LeaveClaudeRules records that the person was shown ids and approved none of
+// them: from here on the rules among them are denied to claude dispatches.
+// Only a person's command or screen may call it.
+func LeaveClaudeRules(root string, ids []string, via string) error {
+	record, err := grants.Path()
+	if err != nil {
+		return &GrantError{Code: "claude.grants_invalid", Reason: err.Error()}
+	}
+	return LeaveClaudeRulesAt(record, root, ids, via)
+}
+
+// LeaveClaudeRulesAt is LeaveClaudeRules with the record at path record.
+func LeaveClaudeRulesAt(record, root string, ids []string, via string) error {
+	if err := grants.Left(record, root, ids, via, time.Now()); err != nil {
+		return &GrantError{Code: "claude.grants_invalid", Reason: err.Error()}
+	}
+	return nil
+}
+
+// RemoveClaudeRules is a person refusing or revoking rules and settings: the
+// record keeps them refused and they are taken out of the project's files. It
+// returns those that were in one. Only a person's command or screen may call
+// it.
+func RemoveClaudeRules(root string, ids []string, via string) ([]string, error) {
 	record, err := grants.Path()
 	if err != nil {
 		return nil, &GrantError{Code: "claude.grants_invalid", Reason: err.Error()}
 	}
-	return RemoveClaudeRulesAt(record, root, rules, via)
+	return RemoveClaudeRulesAt(record, root, ids, via)
 }
 
 // RemoveClaudeRulesAt is RemoveClaudeRules with the record at path record.
-func RemoveClaudeRulesAt(record, root string, rules []string, via string) ([]string, error) {
+func RemoveClaudeRulesAt(record, root string, ids []string, via string) ([]string, error) {
 	if err := checkProject(record, root); err != nil {
 		return nil, err
 	}
+	items := grants.Items(root, doctor.WorktreeMode(root))
 	// Refused first: from here on no dispatch gets them.
-	if err := grants.Refuse(record, root, rules, via, time.Now()); err != nil {
+	if err := grants.Refuse(record, root, ids, via, time.Now()); err != nil {
 		return nil, &GrantError{Code: "claude.grants_invalid", Reason: err.Error()}
 	}
 	var removed []string
-	for _, name := range []string{"settings.json", "settings.local.json"} {
-		path := filepath.Join(root, ".claude", name)
+	gone := func(list []string) {
+		for _, id := range list {
+			if !slices.Contains(removed, id) {
+				removed = append(removed, id)
+			}
+		}
+	}
+	for _, name := range []string{".claude/settings.json", ".claude/settings.local.json", ".mcp.json"} {
+		path := filepath.Join(root, name)
 		err := editFile(path, root, false, func(raw []byte) ([]byte, error) {
-			out, gone, err := RemoveAllowRules(raw, rules)
-			for _, r := range gone {
-				if !slices.Contains(removed, r) {
-					removed = append(removed, r)
+			var settings []grants.Item
+			for _, it := range items {
+				if it.Kind == grants.KindSetting && slices.Contains(ids, it.ID) && slices.Contains(it.Files, filepath.Base(name)) {
+					settings = append(settings, it)
 				}
 			}
-			return out, err
+			out, took, err := RemoveAllowRules(raw, ids)
+			if err != nil {
+				return nil, err
+			}
+			gone(took)
+			if out != nil {
+				raw = out
+			}
+			cut, took, err := removeSettings(raw, settings)
+			if err != nil {
+				return nil, err
+			}
+			gone(took)
+			if cut != nil {
+				return cut, nil
+			}
+			return out, nil
 		})
 		if err != nil {
 			return removed, &GrantError{Code: "claude.settings_invalid", Reason: err.Error()}
@@ -107,12 +169,81 @@ func RemoveClaudeRulesAt(record, root string, rules []string, via string) ([]str
 	return removed, nil
 }
 
+// removeSettings is raw, a settings file or .mcp.json, without the settings
+// items that still have the value shown, and their ids; a nil out means
+// nothing to write.
+func removeSettings(raw []byte, items []grants.Item) (out []byte, removed []string, err error) {
+	if len(items) == 0 || len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil, nil
+	}
+	top, err := decodeOrdered(raw)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w (%w)", ErrNotAnObject, err)
+	}
+	same := func(v json.RawMessage, value string) bool {
+		var a, b any
+		return json.Unmarshal(v, &a) == nil && json.Unmarshal([]byte(value), &b) == nil && reflect.DeepEqual(a, b)
+	}
+	for _, it := range items {
+		parent, key := "", it.Key
+		if k, ok := strings.CutPrefix(key, "permissions."); ok {
+			parent, key = "permissions", k
+		} else if k, ok := strings.CutPrefix(key, ".mcp.json."); ok {
+			parent, key = "mcpServers", k
+		}
+		obj := top
+		if parent != "" {
+			p, ok := top.get(parent)
+			if !ok {
+				continue
+			}
+			if obj, err = decodeOrdered(p); err != nil {
+				return nil, nil, fmt.Errorf("%s is not an object (%w)", parent, err)
+			}
+		}
+		v, ok := obj.get(key)
+		if !ok {
+			continue
+		}
+		var list []json.RawMessage
+		switch {
+		case it.Key == "permissions.additionalDirectories" && json.Unmarshal(v, &list) == nil:
+			kept := slices.DeleteFunc(slices.Clone(list), func(e json.RawMessage) bool { return same(e, it.Value) })
+			if len(kept) == len(list) {
+				continue
+			}
+			b, err := json.Marshal(kept)
+			if err != nil {
+				return nil, nil, err
+			}
+			obj.set(key, b)
+		case same(v, it.Value):
+			obj.remove(key)
+		default:
+			continue
+		}
+		if parent != "" {
+			top.set(parent, obj.encode())
+		}
+		removed = append(removed, it.ID)
+	}
+	if len(removed) == 0 {
+		return nil, nil, nil
+	}
+	var b bytes.Buffer
+	if err := json.Indent(&b, top.encode(), "", "  "); err != nil {
+		return nil, nil, fmt.Errorf("format the settings: %w", err)
+	}
+	b.WriteByte('\n')
+	return b.Bytes(), removed, nil
+}
+
 // checkProject is why the project's settings or the record cannot be written.
 func checkProject(record, root string) error {
 	if code, reason := doctor.ClaudeFileProblem(root); code != "" {
 		return &GrantError{Code: code, Reason: reason}
 	}
-	if _, err := grants.Check(record, root); err != nil {
+	if _, err := grants.Check(record, root, doctor.WorktreeMode(root)); err != nil {
 		return &GrantError{Code: "claude.grants_invalid", Reason: err.Error()}
 	}
 	return nil

@@ -1,7 +1,6 @@
 package doctor
 
 import (
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -102,5 +101,5 @@ func IsBlanketRule(rule string) bool {
 	}
 	program, _, _ := strings.Cut(prefix, " ")
 	// An agent that may run orch may grant itself rules with it.
-	return grants.Runners[path.Base(program)] || path.Base(program) == "orch"
+	return grants.Runners[grants.Program(program)] || grants.Program(program) == "orch"
 }

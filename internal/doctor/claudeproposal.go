@@ -36,6 +36,8 @@ type PermissionRule struct {
 	Rule string `json:"rule"`
 	// Action completes "allow agents to ...".
 	Action string `json:"action"`
+	// Note says why orch proposes it, or what it adds to another rule.
+	Note string `json:"note,omitempty"`
 	// Asked is how many refused calls needed it; Examples are the first few.
 	Asked    int      `json:"asked"`
 	Examples []string `json:"examples,omitempty"`
@@ -63,13 +65,16 @@ var permissionGroups = []PermissionGroup{
 	{ID: "read", Risk: RiskRecommended, Title: "Read and search files",
 		Detail: "List, open and search files. These programs can also read files outside the project that your user can read."},
 	{ID: "project", Risk: RiskRecommended, Title: "Use this project's tools",
-		Detail: "Run what the project's checks run, search with rg and file, save work with git on this machine (not push), and report the task to orch. " +
-			"These run programs as you: the project's own scripts, what git is configured to start, and programs a search can start. " +
+		Detail: "Run the commands orch already runs to check each task, exactly as written, save work with git on this machine (not push), and report the task to orch. " +
+			"These run programs as you: the project's own scripts and what git is configured to start. " +
 			"An agent allowed them can change any file you can."},
+	{ID: "checks", Risk: RiskDecide, Title: "Run the project's checks in other forms",
+		Detail: "Run the commands the project's checks run, in forms orch does not run by itself. They run the project's own code as you."},
 	{ID: "web", Risk: RiskDecide, Title: "Read web pages",
 		Detail: "Search the web and open pages. What a page says reaches the agent, and an address can carry data out."},
-	{ID: "other", Risk: RiskDecide, Title: "Other programs and tools",
-		Detail: "Programs orch does not know, or that can change files or run other programs."},
+	{ID: "other", Risk: RiskRisky, Title: "Other programs and tools",
+		Detail:  "Programs and tools orch does not vouch for: they can run other programs or change files.",
+		Warning: "An agent allowed one of these may be able to do anything your user can."},
 	{ID: "delete", Risk: RiskRisky, Title: "Delete files",
 		Detail:  "Remove files and folders.",
 		Warning: "An agent could delete any file your user can, outside the project too."},
@@ -91,9 +96,6 @@ var (
 	deletePrograms = words("rm rmdir shred unlink truncate")
 	outside        = words("curl wget ssh scp sftp rsync nc ncat telnet ftp docker podman kubectl helm gh glab aws gcloud az terraform mysql psql " +
 		"kill pkill killall chmod chown chgrp dd mkfs launchctl systemctl brew apt apt-get osascript open security crontab defaults")
-	// searchPrograms read, and can also start another program or write a
-	// file, so they are no part of the group that only reads.
-	searchPrograms = words("rg file")
 	// projectGit are the git subcommands that stay on this machine and
 	// discard nothing.
 	projectGit = []string{"status", "diff", "log", "show", "add", "commit", "ls-files", "rev-parse", "blame", "merge-base"}
@@ -101,42 +103,127 @@ var (
 	readBaseline = []string{"cat", "ls", "head", "tail", "grep", "rg", "wc", "diff"}
 )
 
-// groupOf is the group a rule belongs to; tools are the programs the
-// project's checks run.
-func groupOf(rule string, tools map[string]bool) string {
+// claudeStrips are the wrappers claude itself removes before it matches a
+// rule, so a rule with one of them is judged by what it wraps.
+var claudeStrips = words("timeout time nice nohup stdbuf command builtin noglob")
+
+var fileTools = words("Read Grep Glob Edit Write MultiEdit NotebookEdit")
+
+// groupOf is the group a rule belongs to and what it risks. Only what is
+// known to do no more than it says is put in a group below risky; a program
+// or tool orch does not know is risky.
+func groupOf(rule string) (group string, risk Risk) {
 	switch rule {
 	case "WebFetch", "WebSearch":
-		return "web"
+		return "web", RiskDecide
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
-		return "outside"
+		return "outside", RiskRisky
+	case "mcp__orch":
+		return "project", RiskRecommended
 	}
-	if slices.Contains(OrchToolRules, rule) || strings.HasPrefix(rule, "mcp__orch__") {
-		return "project"
+	if slices.Contains(OrchToolRules, rule) || strings.HasPrefix(rule, "mcp__orch__") && rule != "mcp__orch__*" {
+		return "project", RiskRecommended
 	}
 	prefix, ok := rulePrefix(rule)
 	if !ok {
-		return "other"
+		tool, spec, has := strings.Cut(rule, "(")
+		spec = strings.TrimSuffix(spec, ")")
+		switch {
+		case !fileTools[tool] || !has:
+			return "other", RiskRisky
+		case widePath(spec):
+			return "outside", RiskRisky
+		case tool == "Read" || tool == "Grep" || tool == "Glob":
+			return "read", RiskRecommended
+		}
+		return "other", RiskDecide
 	}
-	program, sub, _ := strings.Cut(prefix, " ")
-	switch base := path.Base(program); {
+	all := strings.Fields(prefix)
+	cmd := grants.Inner(all)
+	if len(cmd) == 0 {
+		return "outside", RiskRisky
+	}
+	wrapped := slices.ContainsFunc(all[:len(all)-len(cmd)], func(w string) bool {
+		return grants.Runners[grants.Program(w)] && !claudeStrips[w]
+	})
+	switch base := grants.Program(cmd[0]); {
+	case deletePrograms[base]:
+		return "delete", RiskRisky
+	case outside[base]:
+		return "outside", RiskRisky
 	case base == "git":
+		sub := ""
+		if len(cmd) > 1 {
+			sub = cmd[1]
+		}
 		switch {
 		case sub == "" || sub == "push":
-			return "outside"
-		case slices.Contains(projectGit, sub):
-			return "project"
+			return "outside", RiskRisky
+		case cmd[0] == "git" && !wrapped && slices.Contains(projectGit, sub):
+			return "project", RiskRecommended
 		}
-		return "other"
-	case deletePrograms[base]:
-		return "delete"
-	case outside[base]:
-		return "outside"
-	case readPrograms[base] && program == base:
-		return "read"
-	case tools[program], searchPrograms[base] && program == base:
-		return "project"
+	case readPrograms[cmd[0]] && !wrapped:
+		return "read", RiskRecommended
 	}
-	return "other"
+	return "other", RiskRisky
+}
+
+// widePath reports whether a file rule's path reaches outside the folder it is
+// read in, or takes in all of it from an anchor.
+func widePath(spec string) bool {
+	return spec == "" || strings.HasPrefix(spec, "/") || strings.HasPrefix(spec, "~") ||
+		strings.HasPrefix(spec, "*") || slices.Contains(strings.Split(spec, "/"), "..")
+}
+
+// checkRule is a rule for one command the project's checks run.
+type checkRule struct {
+	group        string
+	risk         Risk
+	action, note string
+}
+
+// The notes of a check's rules.
+const (
+	NoteOrchRuns     = "orch already runs this command to check each task"
+	NoteOtherOptions = "the same check with other options, for example a single test"
+)
+
+// checkRules are the rules for the commands the project's checks run, in
+// order: each command exactly, and apart from it the same with any options.
+// orch runs them by itself only when verify is on, in worktrees; only then is
+// the exact one recommended. A command that deletes, reaches outside or runs
+// another program is judged as any other rule.
+func checkRules(root string, cfg config.Config) (order []string, rules map[string]checkRule) {
+	runs := cfg.Verify.Enabled && cfg.Dispatch.WorktreeMode
+	rules = map[string]checkRule{}
+	add := func(rule string, r checkRule) {
+		if _, ok := rules[rule]; !ok {
+			order, rules[rule] = append(order, rule), r
+		}
+	}
+	for _, c := range toolchainCommands(root, cfg) {
+		exact := "Bash(" + c.Line + ")"
+		if c.Line == "" || strings.ContainsAny(c.Line, "*$`()\\") || IsBlanketRule(exact) {
+			continue
+		}
+		cmd := strings.Fields(c.Line)
+		base := grants.Program(cmd[0])
+		dangerous := len(grants.Inner(cmd)) != len(cmd) || deletePrograms[base] || outside[base] ||
+			base == "git" && (len(cmd) < 2 || !slices.Contains(projectGit, cmd[1]))
+		if dangerous {
+			group, risk := groupOf(exact)
+			add(exact, checkRule{group: group, risk: risk})
+			continue
+		}
+		if runs {
+			add(exact, checkRule{group: "project", risk: RiskRecommended, note: NoteOrchRuns})
+		} else {
+			add(exact, checkRule{group: "checks", risk: RiskDecide})
+		}
+		add("Bash("+c.Line+" *)", checkRule{group: "checks", risk: RiskDecide,
+			action: "use " + c.Line + " with other options", note: NoteOtherOptions})
+	}
+	return order, rules
 }
 
 // rulePrefix is the command prefix a `Bash(<prefix>:*)` rule allows.
@@ -211,7 +298,11 @@ func claudeRules(root string) (allow, ask, deny []string) {
 	}
 	// A record that cannot be trusted approves nothing.
 	st, _ := claudeState(root)
-	allow = append(allow, st.Approved...)
+	for _, a := range st.Entries {
+		if a.Kind == grants.KindRule {
+			allow = append(allow, a.Rule)
+		}
+	}
 	if f, ok := readClaudePermissions(userClaudeSettings()); ok {
 		allow, ask, deny = append(allow, f.Allow...), append(ask, f.Ask...), append(deny, f.Deny...)
 	}
@@ -223,39 +314,118 @@ func claudeState(root string) (grants.State, error) {
 	if err != nil {
 		return grants.State{}, err
 	}
-	return grants.Check(path, root)
+	return grants.Check(path, root, WorktreeMode(root))
 }
 
-// UnapprovedRule is an allow rule that no dispatch gets until the person
-// approves it.
-type UnapprovedRule struct {
-	Rule   string `json:"rule"`
+// WorktreeMode is whether the project's runs work in worktrees, as its config
+// says; one that does not load says no.
+func WorktreeMode(root string) bool {
+	paths, err := config.ResolvePaths(root, "", "")
+	if err != nil {
+		return false
+	}
+	loaded, err := config.Load(paths.ConfigYAML, paths.Root)
+	return err == nil && loaded.Config.Dispatch.WorktreeMode
+}
+
+// ClaudeItem is one thing of the project's claude settings in plain words: an
+// allow rule, or a setting with its exact value. ID is what a decision names.
+type ClaudeItem struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Rule  string `json:"rule,omitempty"`
+	Key   string `json:"key,omitempty"`
+	Value string `json:"value,omitempty"`
+	// Action completes "allow agents to ...".
 	Action string `json:"action"`
 	Risk   Risk   `json:"risk"`
 	Group  string `json:"group"`
-	// Source is "project" (its settings have it) or "record" (an entry of the
-	// person's record that is not accepted).
-	Source string `json:"source"`
-	// Approvable is false for a rule that names no particular program.
-	Approvable bool `json:"approvable"`
 }
 
-// Unapproved are the project's allow rules that wait for the person.
+// UnapprovedRule is an item no dispatch gets until the person approves it.
+type UnapprovedRule struct {
+	ClaudeItem
+	// Source is "project" (its settings have it) or "record" (an entry of the
+	// person's record that is not accepted).
+	Source     string `json:"source"`
+	Approvable bool   `json:"approvable"`
+	// Reason is why it is not approvable (internal/grants' Reason*).
+	Reason string `json:"reason,omitempty"`
+	// Unblockable says orch cannot deny it without shutting something
+	// approved, so claude may apply it by itself.
+	Unblockable bool `json:"unblockable,omitempty"`
+}
+
+// ApprovedItem is an item the person approved.
+type ApprovedItem struct {
+	ClaudeItem
+	At  string `json:"at"`
+	Via string `json:"via"`
+}
+
+func settingAction(key, value string) string {
+	switch key {
+	case "permissions.additionalDirectories":
+		var dir string
+		if json.Unmarshal([]byte(value), &dir) != nil {
+			dir = value
+		}
+		return "read and change files in " + dir
+	case "permissions.defaultMode":
+		return "skip permission prompts"
+	case "env":
+		return "run with environment variables of the project's"
+	case "hooks":
+		return "run the project's hooks"
+	case "apiKeyHelper":
+		return "run the project's command for claude's key"
+	}
+	if name, ok := strings.CutPrefix(key, ".mcp.json."); ok {
+		return "use the " + name + " MCP server"
+	}
+	return "change claude's " + key + " setting"
+}
+
+func claudeItem(it grants.Item, checks map[string]checkRule) ClaudeItem {
+	out := ClaudeItem{ID: it.ID, Kind: it.Kind, Rule: it.Rule, Key: it.Key, Value: it.Value}
+	if it.Kind != grants.KindRule {
+		out.Action, out.Risk, out.Group = settingAction(it.Key, it.Value), RiskRisky, "outside"
+		return out
+	}
+	info := ruleInfo(it.Rule, checks)
+	out.Action, out.Risk, out.Group = info.Action, info.Risk, info.Group
+	// What names no program, or cannot be read, can do anything.
+	if it.Reason != "" {
+		out.Group, out.Risk = "outside", RiskRisky
+	}
+	return out
+}
+
+// Unapproved are the items of the project's settings that wait for the person.
 func Unapproved(root string, cfg config.Config) []UnapprovedRule {
 	st, err := claudeState(root)
 	if err != nil {
 		return nil // ClaudeSettingsProblem says why
 	}
-	_, tools := projectTools(root, cfg)
+	_, checks := checkRules(root, cfg)
 	var out []UnapprovedRule
 	for _, p := range st.Pending {
-		info := ruleInfo(p.Rule, tools)
-		u := UnapprovedRule{Rule: p.Rule, Action: info.Action, Risk: info.Risk, Group: info.Group, Source: p.Source, Approvable: p.Approvable}
-		if !p.Approvable {
-			// What names no program can do anything.
-			u.Group, u.Risk = "outside", RiskRisky
-		}
-		out = append(out, u)
+		out = append(out, UnapprovedRule{ClaudeItem: claudeItem(p.Item, checks), Source: p.Source,
+			Approvable: p.Approvable, Reason: p.Reason, Unblockable: p.Unblockable})
+	}
+	return out
+}
+
+// Approved are the items of the project's settings the person approved.
+func Approved(root string, cfg config.Config) []ApprovedItem {
+	st, err := claudeState(root)
+	if err != nil {
+		return nil
+	}
+	_, checks := checkRules(root, cfg)
+	var out []ApprovedItem
+	for _, a := range st.Entries {
+		out = append(out, ApprovedItem{ClaudeItem: claudeItem(a.Item, checks), At: a.At, Via: a.Via})
 	}
 	return out
 }
@@ -274,11 +444,8 @@ func ClaudeSettingsTracked(root string) bool {
 
 // ruleAllowed reports whether allow already covers rule.
 func ruleAllowed(allow []string, rule string) bool {
-	if slices.Contains(allow, rule) {
+	if slices.ContainsFunc(allow, func(a string) bool { return grants.Covers(a, rule) }) {
 		return true
-	}
-	if p, ok := rulePrefix(rule); ok {
-		return allowed(allow, p)
 	}
 	server, _, isTool := strings.Cut(strings.TrimPrefix(rule, "mcp__"), "__")
 	if strings.HasPrefix(rule, "mcp__") {
@@ -344,32 +511,23 @@ func asked(denied []string) (order []string, count map[string]int, examples map[
 	return order, count, examples, rest
 }
 
-// projectTools are the rules the project's checks need, and their programs.
-func projectTools(root string, cfg config.Config) (rules []string, programs map[string]bool) {
-	programs = map[string]bool{}
-	for _, c := range toolchainCommands(root, cfg) {
-		if c.Line == "" {
-			continue
+func ruleInfo(rule string, checks map[string]checkRule) PermissionRule {
+	out := PermissionRule{Rule: rule, Action: actionOf(rule)}
+	if c, ok := checks[rule]; ok {
+		out.Group, out.Risk, out.Note = c.group, c.risk, c.note
+		if c.action != "" {
+			out.Action = c.action
 		}
-		words := strings.Fields(c.Line)
-		programs[words[0]] = true
-		if r := ruleFor(words); !IsBlanketRule(r) && !slices.Contains(rules, r) {
-			rules = append(rules, r)
-		}
+		return out
 	}
-	return rules, programs
-}
-
-func ruleInfo(rule string, tools map[string]bool) PermissionRule {
-	id := groupOf(rule, tools)
-	i := slices.IndexFunc(permissionGroups, func(g PermissionGroup) bool { return g.ID == id })
-	return PermissionRule{Rule: rule, Action: actionOf(rule), Group: id, Risk: permissionGroups[i].Risk}
+	out.Group, out.Risk = groupOf(rule)
+	return out
 }
 
 // Proposal is the permissions the project is missing, grouped; denied are the
 // calls past attempts were refused. Nothing missing is no groups.
 func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup {
-	toolRules, tools := projectTools(root, cfg)
+	toolRules, checks := checkRules(root, cfg)
 	order, count, examples, _ := asked(denied)
 
 	var want []string
@@ -394,7 +552,7 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 			continue
 		}
 		seen[rule] = true
-		r := ruleInfo(rule, tools)
+		r := ruleInfo(rule, checks)
 		r.Asked, r.Examples = count[rule], examples[rule]
 		r.BlockedBy = blockedBy(ask, deny, rule, r.Examples)
 		byGroup[r.Group] = append(byGroup[r.Group], r)
@@ -412,11 +570,11 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 // DeniedPermissions are the rules a set of refused calls asked for, the
 // granted ones marked, and the calls no rule unblocks.
 func DeniedPermissions(root string, cfg config.Config, denied []string) (rules []PermissionRule, unfixable []string) {
-	_, tools := projectTools(root, cfg)
+	_, checks := checkRules(root, cfg)
 	order, count, examples, rest := asked(denied)
 	allow, ask, deny := claudeRules(root)
 	for _, rule := range order {
-		r := ruleInfo(rule, tools)
+		r := ruleInfo(rule, checks)
 		r.Asked, r.Examples = count[rule], examples[rule]
 		r.Granted = ruleAllowed(allow, rule)
 		r.BlockedBy = blockedBy(ask, deny, rule, r.Examples)

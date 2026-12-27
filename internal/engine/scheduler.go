@@ -967,7 +967,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 			Cwd:       workdir,
 			SessionID: providers.NewSessionID(),
 			BudgetUSD: s.Opts.BudgetUSD,
-			Settings:  s.claudeSettings(workdir, route.Backend),
+			Settings:  s.claudeSettings(ctx, task.ID, workdir, route.Backend),
 			// The agent reports its task by writing orch.db, outside its
 			// worktree: a sandboxed CLI has to be told it may (#387).
 			WritableDirs: []string{s.dbDir()},
