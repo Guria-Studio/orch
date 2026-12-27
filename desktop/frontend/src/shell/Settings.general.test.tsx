@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   about: vi.fn(),
   setPrefs: vi.fn(),
   checkNow: vi.fn(),
+  check: vi.fn(),
   installed: vi.fn(),
   orchSkills: vi.fn(),
   installSkills: vi.fn(),
@@ -13,7 +14,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} }, Browser: { OpenURL: vi.fn() } }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
-  Projects: { About: h.about, SetPrefs: h.setPrefs, CheckForUpdateNow: h.checkNow },
+  Projects: { About: h.about, SetPrefs: h.setPrefs, CheckForUpdate: h.check, CheckForUpdateNow: h.checkNow },
   Servers: {},
   ChatService: { InstalledAgents: h.installed },
   Skills: { OrchSkills: h.orchSkills, InstallOrchSkills: h.installSkills },
@@ -35,8 +36,9 @@ const skills = (claude: string, codex: string) => [
   { target: "codex", dir: "/h/.codex/skills", state: codex, current: codex === "installed" ? 9 : 0, different: 0, total: 9 },
 ];
 
-function mount(over: Record<string, unknown> = {}, { a = about, onSaved = () => {}, agents = [agent("claude-acp", "Claude", "claude"), agent("codex-acp", "Codex", "codex"), agent("pi-acp", "Pi", "pi")], state = skills("missing", "installed") } = {}) {
+function mount(over: Record<string, unknown> = {}, { a = about, onSaved = () => {}, agents = [agent("claude-acp", "Claude", "claude"), agent("codex-acp", "Codex", "codex"), agent("pi-acp", "Pi", "pi")], state = skills("missing", "installed"), update = { current: "v0.31.0" } as Record<string, unknown> } = {}) {
   h.about.mockResolvedValue(a);
+  h.check.mockResolvedValue(update);
   h.setPrefs.mockResolvedValue(undefined);
   h.installed.mockResolvedValue(agents);
   h.orchSkills.mockResolvedValue(state);
@@ -46,6 +48,32 @@ function mount(over: Record<string, unknown> = {}, { a = about, onSaved = () => 
 }
 
 describe("Settings > General", () => {
+  it("shows the last update check, and that it failed", async () => {
+    const url = "https://github.com/Guria-Studio/orch/releases/tag/v0.32.0";
+    mount({}, { update: { current: "v0.31.0", latest: "v0.32.0", url, checkedAt: "2026-12-16T12:00:00Z", checkFailed: true } });
+    expect(await screen.findByText("The last check failed")).toBeTruthy();
+    expect(screen.getByText(/^Last successful check: Dec 16/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "v0.32.0 is out" })).toBeTruthy();
+    expect(screen.queryByText("Up to date")).toBeNull();
+    expect(h.checkNow).not.toHaveBeenCalled();
+  });
+
+  it("does not call a failed Check now up to date", async () => {
+    h.checkNow.mockResolvedValue({ current: "v0.31.0", checkFailed: true });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("The last check failed")).toBeTruthy();
+    expect(screen.queryByText("Up to date")).toBeNull();
+  });
+
+  it("says up to date after a Check now that found nothing newer", async () => {
+    h.checkNow.mockResolvedValue({ current: "v0.31.0" });
+    mount();
+    expect(screen.queryByText("Up to date")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("Up to date")).toBeTruthy();
+  });
+
   it("lists General first in the nav", () => {
     mount();
     const nav = screen.getByRole("navigation");

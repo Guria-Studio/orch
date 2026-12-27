@@ -357,8 +357,7 @@ func Check(ctx context.Context, c Client, path string, now time.Time) ([]Release
 	return check(ctx, c.Releases, path, now)
 }
 
-// check is Check over any list of releases: the CLI's (Releases) or the
-// desktop app's (DesktopReleases), each with its own cache file.
+// check is Check over any list of releases.
 func check(ctx context.Context, fetch func(context.Context) ([]Release, error), path string, now time.Time) ([]Release, error) {
 	var old cache
 	if data, err := os.ReadFile(path); err == nil { // #nosec G304 -- orch's own cache file
