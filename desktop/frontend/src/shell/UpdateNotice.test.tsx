@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ check: vi.fn(), open: vi.fn() }));
@@ -22,6 +22,19 @@ describe("UpdateNotice", () => {
     render(<UpdateNotice />);
     fireEvent.click(await screen.findByRole("button", { name: "orch v0.31.0 is available" }));
     expect(h.open).toHaveBeenCalledWith(url);
+  });
+
+  // The app's first check ends after the window has asked once.
+  it("shows a release found after the window opened within a minute", async () => {
+    vi.useFakeTimers();
+    try {
+      h.check.mockResolvedValueOnce({ current: "v0.30.0" }).mockResolvedValue({ current: "v0.30.0", latest: "v0.31.0", url });
+      render(<UpdateNotice />);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.getByRole("button", { name: "orch v0.31.0 is available" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("hides a dismissed version", async () => {

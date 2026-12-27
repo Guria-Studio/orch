@@ -8,6 +8,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"io/fs"
 	"log"
@@ -29,9 +30,17 @@ var dist embed.FS
 var version = "dev"
 
 func main() {
+	// Run as the update helper, the app swaps itself and exits here: no
+	// window, no service, no settings (updateswap.go).
+	runUpdateHelperIfRequested()
 	// Run by ssh as its askpass helper, the app answers the prompt and
 	// exits here, before any window, tray or settings (askpass.go).
 	runAskpassIfRequested()
+	// A release app holds the running lock for its life; one replaced while
+	// it was starting has opened the new one and ends.
+	if holdUpdateLock(version) {
+		return
+	}
 	useLoginShellPath()
 
 	settings, loadErr := loadSettings(settingsPath())
@@ -204,6 +213,13 @@ func main() {
 		label: func(label string) { tray.SetLabel(label) }, findings: findings.check,
 	}
 	go watching.run(ticker.C)
+	// The daily look for a newer app (updates.go), until the app ends.
+	updatesCtx, stopUpdates := context.WithCancel(context.Background())
+	app.OnShutdown(stopUpdates)
+	updateTicker := time.NewTicker(updateWake)
+	defer updateTicker.Stop()
+	go desktopUpdates.run(updatesCtx, time.After(updateFirstCheck), updateTicker.C, version,
+		func() bool { return projects.Prefs().UpdateCheckOff })
 	// Keep awake: a run started outside the app is held at the next tick.
 	awakeTicker := time.NewTicker(watchInterval)
 	defer awakeTicker.Stop()
