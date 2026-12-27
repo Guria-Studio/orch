@@ -1,3 +1,4 @@
+import { copyOrSay } from "../clipboard";
 import { useState, useSyncExternalStore } from "react";
 import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Copy, Info, TriangleAlert, X } from "lucide-react";
 import { useT } from "../i18n";
@@ -78,10 +79,7 @@ function Details({ toast }: { toast: Toast }) {
   const [copied, setCopied] = useState(false);
   const params = paramsOf(toast.params);
   const copy = () => {
-    void navigator.clipboard?.writeText(detailText(toast)).then(
-      () => setCopied(true),
-      () => {},
-    );
+    void copyOrSay(detailText(toast)).then((ok) => ok && setCopied(true));
   };
   const row = "grid grid-cols-[4.5rem_1fr] gap-x-2";
   return (

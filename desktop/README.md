@@ -686,8 +686,8 @@ and `build/config.yml` keep `0.0.0`).
 
 Releases: on every `v*` tag, `.github/workflows/release-desktop.yml` packages
 the app universal, makes a DMG and attaches it to that tag's GitHub release
-(`orch-desktop_<tag>_macos_universal.dmg`, or `..._UNSIGNED.dmg` until the
-signing secrets exist). See [docs/RELEASING.md](../docs/RELEASING.md#desktop-app-macos),
+(`orch-desktop_<tag>_macos_universal.dmg`, or `..._UNSIGNED.dmg` when the
+signing secrets are missing, as in a fork). See [docs/RELEASING.md](../docs/RELEASING.md#desktop-app-macos),
 which also has the dry run.
 
 ## Signing and notarization (CI)

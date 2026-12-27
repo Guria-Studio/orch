@@ -12,7 +12,7 @@ import { PersonalSettings } from "./shell/SettingsPersonal";
 const api = vi.hoisted(() => ({ Read: vi.fn(), ApproveOCR: vi.fn(), ApproveHook: vi.fn() }));
 vi.mock("../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Personal: api }));
 const copied = vi.hoisted(() => vi.fn(() => Promise.resolve()));
-vi.mock("./clipboard", () => ({ copyText: copied }));
+vi.mock("./clipboard", () => ({ copyOrSay: copied }));
 
 const ocr = (over = {}) => ({ folder: "/work/app", origin: "git@host:me/app", provider: "openrouter", model: "acme/one", approved: false, problem: "", ...over });
 const hook = (hash: string, over = {}) => ({ hash, events: ["run_ended"], command: ['"/bin/say"', `"${hash}"`], covers: [], timeoutS: 30, approved: false, problem: "", result: "", at: "", ...over });

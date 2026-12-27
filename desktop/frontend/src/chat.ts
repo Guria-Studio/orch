@@ -100,6 +100,11 @@ export function withState(c: Conversation, raw: unknown): Conversation {
   return { ...c, options: st.options, modes: st.modes, usage: st.usage, model: st.model };
 }
 
+// The commands of an answer about a session, as a patch: an empty list there
+// means none arrived yet, so it changes nothing. Only the agent's own update
+// (apply) says it has none.
+export const heard = (commands?: AvailableCommand[] | null): { commands?: AvailableCommand[] } => (commands?.length ? { commands } : {});
+
 // The last request id (a permission's, or a show's that waits) still without
 // an answer, -1 for none. Ids are a counter of each agent process, which the
 // thread outlives: an older one, or a show that never waits, can have the same.

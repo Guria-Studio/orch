@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { Events } from "@wailsio/runtime";
-import { copyText } from "../clipboard";
+import { copyOrSay } from "../clipboard";
 import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, FolderOpen, GitBranch, LoaderCircle, Monitor, Square, X } from "lucide-react";
 import { ChatService, Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Workspace } from "../api";
@@ -16,10 +17,11 @@ import { splitSpec } from "../agentPicker";
 import { fromCode, useT } from "../i18n";
 import { toast, toastError } from "../toasts";
 import {
-  completeCommand,
+  insertCommand,
   draftExtra,
   imageProblem,
   insertMention,
+  leads,
   MAX_IMAGES,
   mentionAt,
   PATH_DRAG_TYPE,
@@ -27,7 +29,9 @@ import {
   rankCommands,
   readPathDrag,
   relInRoot,
-  slashQuery,
+  slashAt,
+  strayCommand,
+  unsent,
   splitDataURL,
   type Cmd,
   type SendExtra,
@@ -80,7 +84,8 @@ export function Thread({
 }) {
   const t = useT();
   // A component's Adjust puts a draft in the composer, focused, not sent.
-  const [draft, setDraft] = useState<string | undefined>();
+  const [draft, setDraft] = useState<{ id: string; text: string }>();
+  if (draft && draft.id !== conversation.id) setDraft(undefined);
   const can = servers ? canAct(conversation.root, servers) : ({ ok: true } as const);
   const blocked = can.ok ? "" : fromCode(can.code, can.code, can.params);
   const actions = useMemo<ShowActions>(
@@ -91,7 +96,7 @@ export function Thread({
       blocked,
       openTask: (p, task) => onOpenTask?.(p, task),
       runRequest: (root) => onRunRequest?.(root),
-      draft: (text) => setDraft(text),
+      draft: (text) => setDraft({ id: conversation.id, text }),
     }),
     [conversation.id, conversation.root, project, blocked, onOpenTask, onRunRequest],
   );
@@ -119,6 +124,13 @@ export function Thread({
     pinnedRef.current = near;
     setPinned(near);
     if (near) setFresh(false);
+  };
+  // A message opened or folded by hand: stop following the end, so its growth
+  // does not pull the view there, then see where that leaves it.
+  const hold = (change: () => void) => {
+    pinnedRef.current = false;
+    change();
+    onScroll();
   };
   useLayoutEffect(repin, [conversation.id]);
   useLayoutEffect(() => {
@@ -164,20 +176,20 @@ export function Thread({
   return (
     <div className="flex h-full flex-col">
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto">
+        <div ref={scroller} onScroll={onScroll} data-thread-scroller className="h-full overflow-y-auto">
           <ShowActionsContext.Provider value={actions}>
           <div ref={content} className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-6 select-text">
             {segments.map((seg) =>
               seg.type === "item" ? (
                 <Fragment key={seg.index}>
-                  <ItemView item={items[seg.index]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} />
+                  <ItemView item={items[seg.index]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} hold={hold} />
                   {tail(seg.index)}
                 </Fragment>
               ) : (
                 <Fragment key={seg.indexes[0]}>
                   <ToolRun items={seg.indexes.map((i) => items[i])} busy={conversation.busy && seg.indexes[seg.indexes.length - 1] === items.length - 1}>
                     {seg.indexes.map((i) => (
-                      <ItemView key={i} item={items[i]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} />
+                      <ItemView key={i} item={items[i]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} hold={hold} />
                     ))}
                   </ToolRun>
                   {tail(seg.indexes[seg.indexes.length - 1])}
@@ -201,13 +213,14 @@ export function Thread({
         )}
       </div>
       <Composer
+        key={conversation.id}
         conversation={conversation}
         busy={conversation.busy}
         root={conversation.root}
-        commands={conversation.commands ?? []}
+        commands={conversation.commands ?? null}
         imagesAllowed={!!conversation.capabilities?.image}
         imagesReason={t("chat.images.unsupported")}
-        initialText={draft}
+        initialText={draft?.id === conversation.id ? draft.text : undefined}
         disabled={noSend}
         queue={conversation.queue}
         onQueue={onQueue}
@@ -251,7 +264,7 @@ function StatusLine({ user, running }: { user: { at?: number; end?: { at: number
   );
 }
 
-function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conversation: Conversation; onOpenFile: (path: string) => void; onCode?: (text: string, run: boolean) => void }) {
+function ItemView({ item, conversation, onOpenFile, onCode, hold }: { item: Item; conversation: Conversation; onOpenFile: (path: string) => void; onCode?: (text: string, run: boolean) => void; hold: (change: () => void) => void }) {
   const t = useT();
   switch (item.kind) {
     case "user":
@@ -265,7 +278,7 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
             </div>
           )}
           {!!item.imagesLeftOut && <div className="text-xs text-muted-fg">{t("chat.thread.images_left_out", { count: item.imagesLeftOut })}</div>}
-          {item.text && <div className="rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-sm whitespace-pre-wrap">{item.text}</div>}
+          {item.text && <UserText key={conversation.id} text={item.text} hold={hold} />}
           <Actions text={item.text} at={item.at} />
         </div>
       );
@@ -283,7 +296,7 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
             <Brain className="size-3.5" /> {t("chat.thread.thinking")}
             <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
           </summary>
-          <div className="mt-1.5 border-l border-line pl-3 whitespace-pre-wrap">{item.text}</div>
+          <div className="mt-1.5 border-l border-line pl-3 break-words whitespace-pre-wrap">{item.text}</div>
         </details>
       );
     case "tool":
@@ -295,10 +308,64 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
     case "plan":
       return <PlanList entries={item.entries} />;
     case "note":
-      return <div className="text-xs text-muted-fg">{item.text}</div>;
+      return <div className="text-xs break-words text-muted-fg">{item.text}</div>;
     case "error":
-      return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{item.text}</div>;
+      return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs break-words text-red-300">{item.text}</div>;
   }
+}
+
+// The person's own text. Taller than 14 lines as drawn at this width, it shows
+// 10 and a button for the rest (the gap: never fold to hide a line or two). The
+// whole text stays in the page, so a screen reader and a selection get all of it.
+function UserText({ text, hold }: { text: string; hold: (change: () => void) => void }) {
+  const t = useT();
+  const id = useId();
+  const bubble = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const [tall, setTall] = useState(false);
+  const [open, setOpen] = useState(false);
+  // Before the first paint, so a long one never shows whole and then folds;
+  // again when its width or height changes (the window, the panels).
+  useLayoutEffect(() => {
+    const el = body.current!;
+    const measure = () => setTall(el.offsetHeight > 14 * (parseFloat(getComputedStyle(el).lineHeight) || 20));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text]);
+  // Opened, the message stays where it was; folded again, its start is in view.
+  const toggle = () =>
+    hold(() => {
+      const el = bubble.current!;
+      const scroller = el.closest("[data-thread-scroller]")!;
+      const top = () => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      const before = top();
+      flushSync(() => setOpen(!open));
+      scroller.scrollTop += top() - (open ? Math.max(before, 8) : before);
+    });
+  return (
+    <div ref={bubble} className="max-w-full rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-sm">
+      {/* clip, not hidden: dragging a selection must not scroll the fold */}
+      <div id={id} className={tall && !open ? "max-h-50 overflow-clip [mask-image:linear-gradient(to_bottom,black_70%,transparent)]" : undefined}>
+        <div ref={body} className="break-words whitespace-pre-wrap">
+          {text}
+        </div>
+      </div>
+      {tall && (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={toggle}
+          className="mt-1.5 rounded text-xs font-medium text-muted-fg select-none hover:text-fg focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none"
+        >
+          {t(open ? "chat.thread.show_less" : "chat.thread.show_all")}
+        </button>
+      )}
+    </div>
+  );
 }
 
 // What can be done with a message: copy it, and when it was written. (Forking
@@ -313,7 +380,7 @@ function Actions({ text, at }: { text: string; at?: number }) {
         type="button"
         aria-label={t("common.copy")}
         title={t("common.copy")}
-        onClick={() => void copyText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), () => {})}
+        onClick={() => void copyOrSay(text).then((ok) => ok && (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
         className="hover:text-fg"
       >
         {copied ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
@@ -343,11 +410,11 @@ function Changes({ changes, root, onOpenFile }: { changes: FileChange[]; root: s
                 type="button"
                 title={t("chat.thread.open_file", { path: f.path })}
                 onClick={(e) => (e.preventDefault(), onOpenFile(f.path))}
-                className="shrink-0 font-medium hover:underline"
+                className="min-w-0 truncate font-medium hover:underline"
               >
                 {name}
               </button>
-              <span className="ml-auto min-w-0 truncate font-mono text-2xs text-muted-fg" dir="rtl">
+              <span className="ml-auto min-w-0 shrink-[999] truncate font-mono text-2xs text-muted-fg" dir="rtl">
                 <bdi>{dir}</bdi>
               </span>
               <span className="shrink-0 font-mono text-2xs text-emerald-500">+{f.added}</span>
@@ -374,7 +441,7 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
     kind.startsWith("allow") ? "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10" : "border-red-500/40 text-red-300 hover:bg-red-500/10";
   return (
     <div className={`rounded-lg border p-3 ${item.done ? "border-line opacity-60" : "border-accent/50 bg-accent/5"}`}>
-      <div className="mb-2 text-[13px] font-medium">{item.title}</div>
+      <div className="mb-2 text-[13px] font-medium break-words">{item.title}</div>
       {replayedOn && <div className="mb-2 text-2xs text-muted-fg">{t("remote.chat.permission_replayed", { server: replayedOn })}</div>}
       <div className="flex flex-wrap gap-2">
         {item.options.map((o) => (
@@ -384,7 +451,7 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
             disabled={item.done}
             title={o.kind === "allow_always" ? t("chat.permission.always_hint") : undefined}
             onClick={() => ChatService.Answer(conversation.id, item.id, o.optionId).catch((e) => toastError(e))}
-            className={`rounded-md border px-3 py-1 text-xs font-medium disabled:cursor-default ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
+            className={`max-w-full rounded-md border px-3 py-1 text-xs font-medium break-words disabled:cursor-default ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
           >
             {o.name}
           </button>
@@ -409,8 +476,8 @@ type FinderDrop = { files?: string[]; details?: { attributes?: Record<string, st
 const boxPad = "px-4 pt-3 pb-1 text-sm";
 
 // The composer: Enter sends, Shift+Enter is a new line; Stop while a turn
-// runs, and Enter then queues the message when the thread has a queue. "/" at
-// the start lists the agent's commands; "@" finds a file or folder to mention
+// runs, and Enter then queues the message when the thread has a queue. "/"
+// lists the agent's commands (only one that starts the message runs); "@" finds a file or folder to mention
 // (or drag one from the file tree); images paste or drop in when the agent
 // takes them; ↑/↓ recall the prompts sent in this folder.
 export function Composer({
@@ -441,7 +508,7 @@ export function Composer({
   noAgent?: boolean;
   initialText?: string; // put in the box (a first prompt that did not go)
   root?: string; // the folder: what @ finds, whose prompts ↑ recalls
-  commands?: Cmd[] | null; // the agent's slash commands; null: no agent yet; undefined: no "/" menu
+  commands?: Cmd[] | null; // the agent's slash commands; null: not received yet; undefined: no "/" menu
   imagesAllowed?: boolean; // the agent takes images
   imagesReason?: string; // why not, when it does not
   queue?: QueueState;
@@ -452,14 +519,22 @@ export function Composer({
   const offline = servers ? offlineSend(conversation?.root ?? root ?? "", servers) : null;
   const disabled = !!disabledProp || !!offline;
   const disabledReason = offline ? t("remote.chat.composer_offline", { server: offline.server }) : reasonProp;
-  const [text, setText] = useState(initialText ?? "");
+  // Kept by conversation (unsent): the box starts with what was left in it.
+  const [kept] = useState(() => (conversation ? unsent.get(conversation.id) : undefined));
+  const [text, setText] = useState(kept?.text ?? initialText ?? "");
   useEffect(() => void (initialText && setText(initialText)), [initialText]);
-  const [mentions, setMentions] = useState<string[]>([]);
-  const [images, setImages] = useState<Img[]>([]);
+  const [mentions, setMentions] = useState<string[]>(kept?.mentions ?? []);
+  const [images, setImages] = useState<Img[]>(kept?.images ?? []);
+  const id = conversation?.id;
+  useEffect(() => {
+    if (!id) return;
+    if (text || images.length) unsent.set(id, { text, mentions, images });
+    else unsent.delete(id);
+  }, [id, text, mentions, images]);
   const [caret, setCaret] = useState(0);
   const pendingCaret = useRef<number | null>(null);
   const [active, setActive] = useState(0);
-  const [dismissed, setDismissed] = useState<string | null>(null); // the text the menu was closed on
+  const [dismissed, setDismissed] = useState<string | null>(null); // the token the menu was closed on
   const [dragOver, setDragOver] = useState(false);
   // Why an image or a mention was not taken: a toast that goes by itself.
   const flash = (msg: string) => void toast("warning", msg);
@@ -510,18 +585,25 @@ export function Composer({
     saveHistory(root, next);
   };
 
-  // The "/" and "@" menus.
-  const slash = commands !== undefined ? slashQuery(text) : null;
-  const mention = slash === null && root ? mentionAt(text, caret) : null;
-  const menuOpen = (slash !== null || mention !== null) && dismissed !== text;
-  const cmdList = slash !== null && commands ? rankCommands(commands, slash) : [];
-  const { hits, loading } = useMentionSearch(root ?? "", menuOpen && mention ? mention.query : null);
-  const rows = slash !== null ? commandRows(cmdList) : mention ? pathRows(hits) : [];
-  useEffect(() => setActive(0), [slash, mention?.query, hits]);
+  // The "/" and "@" menus, for the token at the caret.
+  const slash = commands !== undefined ? slashAt(text, caret) : null;
+  const mention = !slash && root ? mentionAt(text, caret) : null;
+  const token = slash ?? mention;
+  const tokenKey = token && `${slash ? "/" : "@"}${token.start}:${token.query}`;
+  const cmdList = slash && commands ? rankCommands(commands, slash.query, !leads(text, slash.start)) : [];
+  // A command nothing matches leaves no menu, so Enter sends; a prompt just
+  // recalled with ↑ leaves the arrows to the history.
+  const menuOpen = tokenKey !== null && dismissed !== tokenKey && recalled.current !== text && !(slash && commands?.length && !cmdList.length);
+  useEffect(() => void (tokenKey === null && setDismissed(null)), [tokenKey]);
+  const { hits, loading, partial, failed } = useMentionSearch(root ?? "", menuOpen && mention ? mention.query : null);
+  const rows = slash ? commandRows(cmdList) : mention ? pathRows(hits) : [];
+  useEffect(() => setActive(0), [slash?.query, mention?.query, hits]);
   const pick = (i: number) => {
-    if (slash !== null) {
+    if (slash) {
       const c = cmdList[i];
-      if (c) put(completeCommand(c.name), mentions);
+      if (!c) return;
+      const r = insertCommand(text, slash, c.name);
+      put(r.text, mentions, r.caret);
     } else if (mention) {
       const h = hits[i];
       if (!h) return;
@@ -542,6 +624,7 @@ export function Composer({
     const m = /^\/(\S+)\s$/.exec(text);
     return m ? commands?.find((c) => c.name === m[1])?.input?.hint : undefined;
   })();
+  const stray = commands ? strayCommand(text, commands) : undefined;
 
   // Images: pasted or dropped, checked here as the Go side checks them again.
   const addImages = async (files: { blob: Blob; name: string; type: string; size: number }[]) => {
@@ -641,6 +724,8 @@ export function Composer({
     try {
       await onSend(msg, draftExtra(msg, m, imgs));
     } catch (err) {
+      // Kept too: another conversation may be on screen by now.
+      if (id) unsent.set(id, { text: msg, mentions: m, images: imgs });
       setText(msg);
       setMentions(m);
       setImages(imgs);
@@ -663,7 +748,7 @@ export function Composer({
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        setDismissed(text);
+        setDismissed(tokenKey);
         return;
       }
     }
@@ -702,12 +787,12 @@ export function Composer({
       {queue && onQueue && <QueuePanel queue={queue} onAction={onQueue} />}
       <div className="relative">
       {menuOpen &&
-        (slash !== null ? (
+        (slash ? (
           <ComposerMenu
             title={t("chat.commands.title")}
             rows={rows}
             active={active}
-            empty={t(commands === null ? "chat.commands.not_started" : !commands?.length ? "chat.commands.none" : "chat.commands.no_match")}
+            empty={t(commands ? "chat.commands.none" : "chat.commands.not_started")}
             onPick={pick}
             onHover={setActive}
           />
@@ -717,7 +802,8 @@ export function Composer({
             rows={rows}
             active={active}
             loading={loading}
-            empty={t(loading ? "chat.mentions.searching" : "chat.mentions.none")}
+            empty={t(loading ? "chat.mentions.searching" : failed ? "chat.mentions.failed" : "chat.mentions.none")}
+            note={partial ? t("chat.mentions.partial") : undefined}
             onPick={pick}
             onHover={setActive}
           />
@@ -762,6 +848,7 @@ export function Composer({
           />
         </div>
         {cmdHint && <div className="px-4 pb-1 font-mono text-2xs text-accent-soft">{t("chat.commands.input", { hint: cmdHint })}</div>}
+        {stray && <div role="status" className="px-4 pb-1 text-2xs text-muted-fg">{t("chat.commands.stray", { name: stray })}</div>}
         <div className="flex items-center gap-2 px-3 pb-2.5">
           <AttachButton
             allowed={!!imagesAllowed && !disabled}

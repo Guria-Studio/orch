@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { Servers as ServersApi } from "../../../bindings/github.com/Guria-Studio/orch/desktop";
 import { visible } from "../../agentTrust";
 import type { AcpAgent } from "../../claudePerms";
-import { copyText } from "../../clipboard";
+import { copyOrSay } from "../../clipboard";
 import { hostLabel, parseRoot } from "../../hosts";
 import { useT, type MessageKey } from "../../i18n";
 import type { ServerInfo } from "../../servers";
@@ -67,7 +67,7 @@ function Command({ text, label }: { text: string; label: string }) {
       </code>
       {/* A command that hides characters is not one to paste. */}
       {visible(text) === text && (
-        <button type="button" aria-label={label} onClick={() => void copyText(text).then(() => setCopied(true), () => {})} className={button}>
+        <button type="button" aria-label={label} onClick={() => void copyOrSay(text).then((ok) => ok && setCopied(true))} className={button}>
           {t(copied ? "perms.acp.copied" : "perms.acp.copy")}
         </button>
       )}

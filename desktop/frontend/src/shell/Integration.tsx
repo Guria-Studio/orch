@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { projectBase, type ProjectRef } from "../api";
-import { copyText } from "../clipboard";
+import { copyOrSay } from "../clipboard";
 import { useT } from "../i18n";
 import "../i18n/integration";
 import { readIntegration, type Work } from "../integration";
@@ -76,7 +76,7 @@ export function IntegrationSection({ project, stamp = "" }: { project: ProjectRe
           {commands.map((c) => (
             <div key={c.cmd} className="flex items-center gap-2">
               <code className="min-w-0 flex-1 rounded border border-line bg-bg px-2 py-1 font-mono text-2xs break-all">{c.cmd}</code>
-              <button type="button" onClick={() => void copyText(c.cmd)} className={button}>
+              <button type="button" onClick={() => void copyOrSay(c.cmd)} className={button}>
                 {c.label}
               </button>
             </div>

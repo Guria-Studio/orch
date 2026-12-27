@@ -84,7 +84,7 @@ export function PlanList({ entries }: { entries: { content: string; status: stri
         return (
           <li
             key={i}
-            className={`flex items-start gap-2 ${state === "completed" ? "text-muted-fg line-through" : state === "in_progress" ? "font-medium text-fg" : "text-fg/80"}`}
+            className={`flex items-start gap-2 wrap-anywhere ${state === "completed" ? "text-muted-fg line-through" : state === "in_progress" ? "font-medium text-fg" : "text-fg/80"}`}
           >
             {state === "completed" ? (
               <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />

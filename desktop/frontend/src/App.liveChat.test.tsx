@@ -191,6 +191,24 @@ describe("after the page was reloaded", () => {
   });
 });
 
+describe("the commands of a resumed conversation", () => {
+  it("keeps the list that arrived while Resume was answering", async () => {
+    Element.prototype.scrollIntoView = () => {};
+    h.answers["ChatService.Live"] = () => [];
+    h.answers["ChatService.Resume"] = () => {
+      const update = { sessionUpdate: "available_commands_update", availableCommands: [{ name: "web", description: "Search" }] };
+      queueMicrotask(() => h.listeners.forEach((f) => f({ data: { session: ID, event: { kind: "update", update: { update } } } })));
+      return new Promise((r) => setTimeout(() => r(live(false).chat), 0));
+    };
+    await start();
+    await show("Earlier");
+    await say("and now?");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toHaveLength(1));
+    fireEvent.change(await composer(), { target: { value: "then /w" } });
+    expect(screen.getByRole("option").textContent).toContain("/web");
+  });
+});
+
 describe("a conversation on a server", () => {
   const SID = "ab12cd34";
   const ROOT = `remote://${SID}/srv/far`;

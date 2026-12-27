@@ -2,7 +2,7 @@ import type { ProjectTasks } from "../api";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Personal } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { PersonalHook, PersonalState } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
-import { copyText } from "../clipboard";
+import { copyOrSay } from "../clipboard";
 import { fmt, useT } from "../i18n";
 import { errorText } from "../taskApi";
 import { Press, button } from "./Press";
@@ -189,7 +189,7 @@ function OnServer({ commands }: { commands: string[] }) {
       {commands.map((command) => (
         <div key={command} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
           <p className="min-w-0 flex-1 break-all select-text">{t("personal.server", { command })}</p>
-          <button type="button" onClick={() => void copyText(command)} className={button}>
+          <button type="button" onClick={() => void copyOrSay(command)} className={button}>
             {t("personal.copy")}
           </button>
         </div>

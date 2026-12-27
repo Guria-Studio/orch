@@ -1,3 +1,4 @@
+import { copyOrSay } from "../clipboard";
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { Play, ShieldCheck } from "lucide-react";
 import { projectBase, type ProjectRef } from "../api";
@@ -62,13 +63,9 @@ export function Artifacts({ project, run, items, title }: { project: ProjectRef;
   const url = (a: Artifact) => fileURL(project, run, a.path);
   const images = items.filter((a) => a.kind === "image");
   const copy = async (a: Artifact) => {
-    try {
-      await navigator.clipboard.writeText(traceCommand(a.source));
-      setCopied(a.path);
-      window.setTimeout(() => setCopied(""), 1500);
-    } catch {
-      // the command is on screen to copy by hand
-    }
+    if (!(await copyOrSay(traceCommand(a.source)))) return;
+    setCopied(a.path);
+    window.setTimeout(() => setCopied(""), 1500);
   };
   return (
     <div className="space-y-2">

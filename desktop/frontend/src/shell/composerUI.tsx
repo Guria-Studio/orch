@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, File, Folder, LoaderCircle, Pencil, Play, SquareSlash, Trash2, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { mentionRanges, rankPaths, type Cmd, type PathHit } from "../composer";
+import { parseRoot } from "../hosts";
 import { useT } from "../i18n";
 import type { Img, QueueAction, QueueState } from "../promptQueue";
 
@@ -14,7 +15,7 @@ export type MenuRow = { key: string; icon: React.ReactNode; label: string; detai
 
 // A list above the box: the active row follows the arrows (the composer's
 // keys drive it), a click picks. `empty` is what shows when there is no row.
-export function ComposerMenu({ title, rows, active, empty, loading, onPick, onHover }: { title: string; rows: MenuRow[]; active: number; empty?: string; loading?: boolean; onPick: (i: number) => void; onHover: (i: number) => void }) {
+export function ComposerMenu({ title, rows, active, empty, loading, note, onPick, onHover }: { title: string; rows: MenuRow[]; active: number; empty?: string; loading?: boolean; note?: string; onPick: (i: number) => void; onHover: (i: number) => void }) {
   return (
     <div role="listbox" aria-label={title} className="absolute bottom-full left-0 z-30 mb-2 max-h-72 w-full overflow-y-auto rounded-xl border border-line-strong bg-sidebar p-1 text-[13px] shadow-xl shadow-black/40">
       <div className="flex items-center gap-1.5 px-2 pt-1 pb-1.5 text-2xs text-muted-fg">
@@ -43,6 +44,7 @@ export function ComposerMenu({ title, rows, active, empty, loading, onPick, onHo
           </button>
         ))
       )}
+      {note && <div className="px-2 pt-1 pb-1.5 text-2xs text-muted-fg">{note}</div>}
     </div>
   );
 }
@@ -61,13 +63,23 @@ export const pathRows = (hits: PathHit[]): MenuRow[] =>
     };
   });
 
+// What listing a path that is no folder answers (Go's ENOENT and ENOTDIR, as a
+// server's orch passes them on).
+const NO_FOLDER = /no such file or directory|not a directory/;
+
 // The files and folders to mention for query (null: no @ being typed): the
-// folder's top level for an empty query, else Files.FindMentions, debounced,
-// ranked, at most 20.
-export function useMentionSearch(root: string, query: string | null): { hits: PathHit[]; loading: boolean } {
+// folder's top level for an empty query, else a search, debounced, ranked, at
+// most 20. This Mac searches with Files.FindMentions. A server's orch has no
+// such search: there a query with a "/" lists the folder before it, and any
+// other finds files by name (Files.Find), so it is partial. failed: the search
+// did not run, which is not the same as finding nothing.
+export function useMentionSearch(root: string, query: string | null): { hits: PathHit[]; loading: boolean; partial: boolean; failed: boolean } {
   const [hits, setHits] = useState<PathHit[]>([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const remote = !!root && parseRoot(root).host !== "local";
   useEffect(() => {
+    setFailed(false);
     if (query === null || !root) {
       setHits([]);
       setLoading(false);
@@ -75,23 +87,35 @@ export function useMentionSearch(root: string, query: string | null): { hits: Pa
     }
     let cancelled = false;
     setLoading(true);
-    const timer = window.setTimeout(() => {
-      const q = query.trim();
-      (q ? Files.FindMentions(root, q) : Files.List(root, "")).then(
-        (found) => {
-          if (cancelled) return;
-          setHits(rankPaths((found ?? []).map((e) => ({ path: e.path, name: e.name, dir: e.dir })), q));
-          setLoading(false);
-        },
-        () => !cancelled && (setHits([]), setLoading(false)),
-      );
-    }, 120);
+    const timer = window.setTimeout(
+      () => {
+        const q = query.trim();
+        const slash = q.lastIndexOf("/");
+        const search = !q ? Files.List(root, "") : !remote ? Files.FindMentions(root, q) : slash < 0 ? Files.Find(root, q) : Files.List(root, q.slice(0, slash));
+        search.then(
+          (found) => {
+            if (cancelled) return;
+            setHits(rankPaths((found ?? []).map((e) => ({ path: e.path, name: e.name, dir: e.dir })), q));
+            setLoading(false);
+          },
+          (err) => {
+            if (cancelled) return;
+            setHits([]);
+            // A folder that is not there has nothing in it: the search did run.
+            setFailed(!(slash >= 0 && NO_FOLDER.test(String(err))));
+            setLoading(false);
+          },
+        );
+      },
+      remote ? 250 : 120, // a server walks its whole tree over ssh
+    );
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [root, query]);
-  return { hits, loading };
+  }, [root, query, remote]);
+  const q = query?.trim() ?? "";
+  return { hits, loading, failed, partial: remote && !!q && !q.includes("/") };
 }
 
 // ---- Mentions in the box ----------------------------------------------------
@@ -201,7 +225,7 @@ export function QueuePanel({ queue, onAction }: { queue: QueueState; onAction: (
             ) : (
               <div className="flex items-start gap-2">
                 <span className="mt-px shrink-0 text-2xs text-muted-fg tabular-nums">{i + 1}</span>
-                <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap text-fg/90">{q.text || " "}</span>
+                <span className="line-clamp-2 min-w-0 flex-1 break-words whitespace-pre-wrap text-fg/90">{q.text || " "}</span>
                 {q.images.length > 0 && <span className="shrink-0 text-2xs text-muted-fg">{t("chat.queue.images", { count: q.images.length })}</span>}
                 <span className="flex shrink-0 items-center gap-0.5 text-muted-fg">
                   <IconAction label={t("chat.queue.up")} disabled={i === 0} onClick={() => onAction({ type: "move", id: q.id, to: i - 1 })}>
