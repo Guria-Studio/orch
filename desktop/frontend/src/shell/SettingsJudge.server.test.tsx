@@ -310,6 +310,10 @@ describe("what the server screen says", () => {
     const box = screen.getByRole("group", { name: "Change address" });
     expect(box.textContent).toContain("The address becomes https://a-rather-long-host.example.internal:8443/v1/systemone.");
     expect(box.textContent).toContain("the approvals of every project on Lab that uses it");
+    // Neither button is stretched: a column would give Cancel the whole width.
+    const row = within(box).getByRole("button", { name: "Cancel" }).parentElement!;
+    expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-wrap", "items-start"]));
+    expect(row.className).not.toContain("flex-col");
     expect(win.setAddress).not.toHaveBeenCalled();
   });
 });
