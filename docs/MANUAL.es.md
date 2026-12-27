@@ -233,7 +233,8 @@ por su cuenta los settings del propio proyecto, y orch no puede impedir lo que
 aplica de ellos. Sin sandbox, un agente que puede correr las herramientas del
 proyecto corre código con tu usuario: las reglas no son un muro a su alrededor.
 Un agente que puede editar archivos y correr los checks del proyecto puede
-correr cualquier cosa que esos archivos digan; el sandbox es lo que limita eso.
+correr cualquier cosa que esos archivos digan; el sandbox es lo que limita eso. Los agentes de una ruta `acp` no usan estos permisos: orch permite cada pedido
+una vez.
 
 Un proyecto nuevo trae `report_findings.enabled: false`: el wizard y
 `orch start` lo preguntan una vez, con **no** por defecto, y dicen cómo

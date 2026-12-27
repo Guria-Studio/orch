@@ -227,7 +227,8 @@ project's own settings files by itself, and orch cannot stop what it applies
 from them. Without a sandbox, an agent allowed to run the project's tools runs
 code as you: the rules are not a wall around it. An agent that can edit files
 and run the project's checks can run anything those files say; the sandbox is
-what limits that.
+what limits that. Agents on an `acp` route do not use these permissions: orch allows each request
+once.
 
 A new project has `report_findings.enabled: false`: the wizard and `orch start`
 ask once, **no** by default, and say how to turn it on

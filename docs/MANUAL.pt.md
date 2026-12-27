@@ -235,7 +235,8 @@ própria os settings do próprio projeto, e o orch não consegue impedir o que e
 aplica deles. Sem sandbox, um agente que pode rodar as ferramentas do projeto
 roda código com o seu usuário: as regras não são um muro em volta dele. Um
 agente que pode editar arquivos e rodar os checks do projeto pode rodar tudo o
-que esses arquivos disserem; é o sandbox que limita isso.
+que esses arquivos disserem; é o sandbox que limita isso. Os agentes de uma rota `acp` não usam essas permissões: o orch permite cada
+pedido uma vez.
 
 Um projeto novo vem com `report_findings.enabled: false`: o wizard e o
 `orch start` perguntam uma vez, com **não** por padrão, e dizem como ligá-lo

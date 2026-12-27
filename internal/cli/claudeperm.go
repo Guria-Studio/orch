@@ -49,6 +49,9 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if slices.Contains(projectBackends(paths.Root), "acp") {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Note: %s.\n", doctor.ACPPermissionsNote)
+			}
 			if approved {
 				printApproved(cmd.OutOrStdout(), doctor.Approved(paths.Root, cfg))
 				return nil

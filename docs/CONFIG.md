@@ -365,8 +365,8 @@ project's settings files, which always win, and what you approved.
 A task's dispatch and the plan `orch welcome` starts get these settings. The
 reviewer, `orch verify` and the report summary run claude with no tools. A
 session you sit at (`orch start`, a chat, a terminal) is claude's own: claude
-asks you there. `orch acp run` passes no settings and allows each thing its
-agent asks, once.
+asks you there. Agents on an `acp` route do not use these permissions: orch
+(`orch acp run`) passes them no settings and allows each request once.
 
 **Approvals.** What only restricts (deny, ask) passes as it is. Everything else
 in `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` needs
@@ -377,7 +377,8 @@ server `orch init` writes is not asked about. A mode that skips permission
 prompts is never approved, nor is a rule that names no program (`Bash(*)`,
 `Bash(npx:*)`), one with characters that do not show, or a key with a dot in it,
 which is never read as the nested key it spells. A directory is approved as the
-place it leads to, links followed.
+place it leads to, links followed; one inside the project is not passed, since
+the agent's working folder covers its own copy of it.
 
 Approvals are kept in your own `~/.orch/claude-grants.json`, one record per
 project folder and git origin, never inside the project. A folder you have not

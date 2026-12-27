@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/doctor"
 	"github.com/Guria-Studio/orch/internal/grants"
 )
 
@@ -114,5 +115,23 @@ func TestYesAndRecommendedApproveWhatIsAlreadyThere(t *testing.T) {
 				t.Errorf("approved = %q\n%s", got, out)
 			}
 		})
+	}
+}
+
+// A project with an acp route is told its agents do not use these permissions.
+func TestClaudePermissionsSaysACPDoesNotUseThem(t *testing.T) {
+	outsideAnAgent(t)
+	dir := bareProject(t)
+	cmd := []string{"claude-permissions", "--project-root", dir, "--dry-run"}
+	out, err := runOrch(t, "", cmd...)
+	if err != nil || strings.Contains(out, doctor.ACPPermissionsNote) {
+		t.Fatalf("no acp route: %v\n%s", err, out)
+	}
+	tasks := `{"meta":{"default_cheap_model":"acp/demo"},"phases":[],"tasks":[]}`
+	if err := os.WriteFile(filepath.Join(dir, "tasks.json"), []byte(tasks), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = runOrch(t, "", cmd...); err != nil || !strings.Contains(out, doctor.ACPPermissionsNote) {
+		t.Errorf("acp route: %v\n%s", err, out)
 	}
 }

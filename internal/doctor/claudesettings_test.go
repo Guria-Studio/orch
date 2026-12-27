@@ -84,3 +84,11 @@ func TestCheckClaudePermissions(t *testing.T) {
 		t.Errorf("approved: %+v, want ok", c)
 	}
 }
+
+// An acp route's agents are not bound by these rules, and doctor says so.
+func TestCheckPermissionsSaysACPDoesNotUseThem(t *testing.T) {
+	c := CheckPermissions([]string{"acp"}, t.TempDir(), "", nil)
+	if len(c) != 1 || !strings.Contains(c[0].Detail, ACPPermissionsNote) || !strings.Contains(c[0].Detail, "do not use these permissions: orch allows each request once") {
+		t.Errorf("checks = %+v", c)
+	}
+}
