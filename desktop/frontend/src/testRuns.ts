@@ -139,6 +139,29 @@ export interface EvidenceReview {
   second_reviewer?: string;
 }
 
+/** The judge's opinion (contract.JudgeOpinion): yes or no questions about the change. */
+export interface JudgeOpinion {
+  provider?: string;
+  model?: string;
+  answers?:
+    | {
+        id: string;
+        /** "criterion", "tests", "finding" or "steer". */
+        kind: string;
+        text: string;
+        /** The probability of yes. */
+        p?: number;
+        /** "yes", "no", "unsure" or "not_seen". */
+        answer: string;
+        confidence?: number;
+      }[]
+    | null;
+  /** It saw only a part of the change. */
+  partial?: boolean;
+  /** orch's own words for why there is no answer. */
+  unavailable?: string;
+}
+
 /** An E2E test tagged @evidence: its steps, in the client's language, and its video. */
 export interface Walkthrough {
   title: string;
@@ -162,6 +185,7 @@ export interface Evidence {
   /** verify.app.probes: what the app served, path by path. */
   probes?: { path: string; status: number; ok: boolean; detail?: string }[] | null;
   review?: EvidenceReview | null;
+  judge?: JudgeOpinion | null;
   diff?: { files: number; insertions: number; deletions: number } | null;
   e2e?: { passed: number; failed: number; suite?: string; walkthroughs?: Walkthrough[] | null } | null;
 }

@@ -17,6 +17,7 @@ const FAILURES: Record<string, keyof typeof judge.en> = {
   "refused the key": "judge.fail_key",
   "over its quota or budget": "judge.fail_quota",
   "no endpoint for this model": "judge.fail_endpoint",
+  "this model does not answer questions": "judge.fail_questions",
   "service down": "judge.fail_down",
   "answered nonsense": "judge.fail_nonsense",
   "nothing to ask": "judge.fail_nothing",
