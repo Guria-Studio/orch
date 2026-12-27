@@ -123,7 +123,7 @@ func openAddress(address string) bool {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+	if host == "localhost" {
 		return false
 	}
 	ip := net.ParseIP(host)

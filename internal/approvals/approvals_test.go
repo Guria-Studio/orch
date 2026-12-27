@@ -641,7 +641,7 @@ func TestJudgeSentence(t *testing.T) {
 func TestJudgeSentenceSaysWhenTheAddressIsNotEncrypted(t *testing.T) {
 	for url, open := range map[string]bool{
 		"https://addr.example/v1/systemone": false, "https://192.168.1.20/v1": false,
-		"http://localhost:20128": false, "http://box.localhost": false, "http://127.0.0.1:11434": false, "http://[::1]:8000": false,
+		"http://localhost:20128": false, "http://box.localhost": true, "http://127.0.0.1:11434": false, "http://[::1]:8000": false,
 		"http://192.168.1.20:8000/v1/systemone": true, "http://10.0.0.4": true, "HTTP://100.101.2.3:8000": true,
 		"http://localhost.example": true,
 	} {

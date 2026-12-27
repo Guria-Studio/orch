@@ -91,11 +91,12 @@ func TestSeamCodesAreTranslated(t *testing.T) {
 
 // langBlock is the `export const <lang> = { … }` object of a part, or "".
 func langBlock(part, lang string) string {
-	start := strings.Index(part, "export const "+lang+" = {")
-	if start < 0 {
+	// With or without a type: "export const es = {", "export const es: Shape<typeof en> = {".
+	at := regexp.MustCompile(`export const ` + lang + `(: [^=\n]+)? = \{`).FindStringIndex(part)
+	if at == nil {
 		return ""
 	}
-	block := part[start:]
+	block := part[at[0]:]
 	if end := strings.Index(block, "\n}"); end >= 0 {
 		block = block[:end]
 	}

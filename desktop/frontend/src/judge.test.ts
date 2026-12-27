@@ -47,7 +47,7 @@ describe("the window's calls", () => {
     bound.Read.mockResolvedValue({ server: false, keys: null, destinations: [{ id: "own", models: null }] });
     expect(await judgeWindow.read("/work/app")).toMatchObject({ keys: {}, destinations: [{ id: "own", models: [] }] });
     bound.Test.mockResolvedValue({ answers: null, failure: "no key" });
-    expect(await judgeWindow.test("/work/app", "own", "m")).toEqual({ answers: [], failure: "no key" });
+    expect(await judgeWindow.test("/work/app", "own", "m", "http://localhost:8000")).toEqual({ answers: [], failure: "no key" });
     bound.Commands.mockResolvedValue(null);
     expect(await judgeWindow.commands("remote://a/p", "own", "m", "")).toEqual([]);
     bound.SetOn.mockResolvedValue({ keys: {}, destinations: null });

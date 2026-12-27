@@ -530,10 +530,16 @@ export interface JudgeShown {
  */
 export interface JudgeState {
     /**
-     * Server: the folder is on a server, where Commands set the judge up;
-     * nothing is written here.
+     * Server: the folder is on a server: every other field is the server's,
+     * and nothing is written on this Mac.
      */
     "server": boolean;
+
+    /**
+     * Supported is false only for a server whose orch is too old: the window
+     * then shows the commands to run there.
+     */
+    "supported": boolean;
     "folder": string;
     "origin": string;
 
