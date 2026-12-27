@@ -84,3 +84,10 @@ func TestACPIsRegistered(t *testing.T) {
 		t.Fatalf("Get(acp) = %v, %v", p, err)
 	}
 }
+
+func TestACPArgvHandsTheCheckedPin(t *testing.T) {
+	got := ACPProvider{}.Argv(Request{ACPPin: "abc", Route: model.RouteEntry{Backend: model.BackendACP, CLIModel: "codex-acp"}})
+	if want := []string{"orch", "acp", "run", "--agent", "codex-acp", "--approved-pin", "abc"}; !slices.Equal(got, want) {
+		t.Errorf("argv = %q, want %q", got, want)
+	}
+}

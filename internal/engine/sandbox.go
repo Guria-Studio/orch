@@ -17,9 +17,9 @@ import (
 // (config.yaml, the .claude settings passed with --settings), its prompt and
 // orch itself, which the agent runs for `orch done` and `orch mcp`. The
 // system and toolchain paths are sandbox.For's.
-func (s *Scheduler) sandboxPolicy(ctx context.Context, backend model.Backend, workdir, promptPath string) *sandbox.Policy {
+func (s *Scheduler) sandboxPolicy(ctx context.Context, backend model.Backend, workdir, promptPath, runnerDir string) *sandbox.Policy {
 	home, _ := os.UserHomeDir()
-	writable := []string{s.dbDir()}
+	writable := []string{s.dbDir(), runnerDir}
 	if dir := gitCommonDir(ctx, workdir); dir != "" {
 		writable = append(writable, dir)
 	}

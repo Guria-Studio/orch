@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/Guria-Studio/orch/internal/doctor"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -127,5 +128,19 @@ func TestClaudePermissionsListsAndRevokes(t *testing.T) {
 	out, err = runOrch(t, "", append(cmd, "--dry-run")...)
 	if err != nil || strings.ContainsRune(out, 0x202e) || !strings.Contains(out, `\u202e`) {
 		t.Errorf("printed as it is: %v\n%q", err, out)
+	}
+}
+
+// Taking back a rule that no deny can hold says so right there.
+func TestRevokeSaysWhatCannotBeDenied(t *testing.T) {
+	outsideAnAgent(t)
+	dir := bareProject(t)
+	cmd := []string{"claude-permissions", "--project-root", dir}
+	out, err := runOrch(t, "", append(cmd, "--revoke", "Read", "--revoke", "Bash(curl:*)")...)
+	if err != nil {
+		t.Fatalf("--revoke: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Still with claude: Read. "+doctor.NoteUndenied) {
+		t.Errorf("out = %s", out)
 	}
 }

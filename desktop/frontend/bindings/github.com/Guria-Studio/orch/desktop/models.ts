@@ -6,6 +6,9 @@
 import * as json$0 from "../../../../encoding/json/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as acpgate$0 from "../internal/acpgate/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as chat$0 from "../internal/chat/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -13,6 +16,15 @@ import * as judge$0 from "../internal/judge/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as workspace$0 from "../internal/workspace/models.js";
+
+/**
+ * ACPAnswer is an approval's. Changed: what was shown is not what is there
+ * now, so nothing was written.
+ */
+export interface ACPAnswer {
+    "agent": acpgate$0.Agent;
+    "changed": boolean;
+}
 
 /**
  * About is what the Settings page says about this copy of the app.

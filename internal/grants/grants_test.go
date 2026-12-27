@@ -185,8 +185,8 @@ func TestCoveredAndOverlappingRules(t *testing.T) {
 	}
 }
 
-// Approving a wider rule ends the denial of a narrower one, left or refused:
-// a denial never shuts what was approved.
+// Approving a wider rule ends the denial of a narrower one that was left. One
+// the person refused or took back stays denied until it is approved itself.
 func TestApprovingAWiderRule(t *testing.T) {
 	path, root := project(t, "Bash(npm test:*)", "Bash(npm run:*)", "Bash(npm:*)")
 	left(t, path, root, "Bash(npm test:*)")
@@ -195,7 +195,7 @@ func TestApprovingAWiderRule(t *testing.T) {
 	}
 	approve(t, path, root, "Bash(npm:*)")
 	s := check(t, path, root)
-	if len(s.Pending) != 0 || len(s.Deny) != 0 {
+	if len(s.Pending) != 0 || !slices.Equal(s.Deny, []string{"Bash(npm run:*)"}) {
 		t.Errorf("state = %+v", s)
 	}
 }

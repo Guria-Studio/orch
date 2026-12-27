@@ -78,7 +78,7 @@ func TestSandboxPolicyCoversTheWorktreeAndItsGitDir(t *testing.T) {
 		Cfg:      config.Config{Dispatch: config.Dispatch{SandboxAllow: []string{"~/.orca"}}},
 	}}
 	prompt := filepath.Join(s.Opts.StateDir, "prompts", "run", "F1.T1.txt")
-	p := s.sandboxPolicy(context.Background(), model.BackendClaude, wt, prompt)
+	p := s.sandboxPolicy(context.Background(), model.BackendClaude, wt, prompt, "")
 
 	for _, path := range []string{wt, filepath.Join(repo, ".git"), s.Opts.StateDir, filepath.Join(home, ".orca"), filepath.Join(home, ".claude")} {
 		if !covered(p.RW, path) {
@@ -93,7 +93,7 @@ func TestSandboxPolicyCoversTheWorktreeAndItsGitDir(t *testing.T) {
 	if covered(p.RW, filepath.Join(home, ".codex")) || covered(p.RO, filepath.Join(home, ".codex")) {
 		t.Errorf("a claude agent reaches ~/.codex; RW = %v", p.RW)
 	}
-	codex := s.sandboxPolicy(context.Background(), model.BackendCodex, wt, prompt)
+	codex := s.sandboxPolicy(context.Background(), model.BackendCodex, wt, prompt, "")
 	if !covered(codex.RW, filepath.Join(home, ".codex")) || covered(codex.RW, filepath.Join(home, ".claude")) {
 		t.Errorf("codex's policy has the wrong CLI config; RW = %v", codex.RW)
 	}

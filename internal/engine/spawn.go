@@ -63,6 +63,8 @@ type Spawned struct {
 	cmd      *exec.Cmd
 	logFile  *os.File
 	promptFh *os.File
+	// onClose releases what was made for this child, once it is waited for.
+	onClose func()
 	// watchStop releases the context watcher when the dispatch is over, so
 	// a long-lived ctx does not leak one goroutine per dispatch.
 	watchStop     chan struct{}
@@ -325,6 +327,10 @@ func (s *Spawned) stopWatch() {
 
 // closeHandles releases the file handles Spawn opened. Safe to call twice.
 func (s *Spawned) closeHandles() {
+	if s.onClose != nil {
+		s.onClose()
+		s.onClose = nil
+	}
 	if s.logFile != nil {
 		_ = s.logFile.Close()
 		s.logFile = nil

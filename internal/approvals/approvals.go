@@ -46,6 +46,13 @@ type File struct {
 	Origins map[string]Approved `json:"origins,omitempty"`
 	// Judge is keyed by ProjectKey, then by destination.
 	Judge map[string]map[string]Judge `json:"judge,omitempty"`
+	// ACP is keyed by ProjectKey, then by agent id.
+	ACP map[string]map[string]ACP `json:"acp,omitempty"`
+	// ACPLeft are the commands the person left unapproved, keyed as ACP.
+	ACPLeft map[string]map[string]ACP `json:"acp_left,omitempty"`
+	// ACPDecided maps a ProjectKey to the person's last decision there on any
+	// ACP agent.
+	ACPDecided map[string]string `json:"acp_decided,omitempty"`
 }
 
 // Judge is what the judge may be sent to for one project and destination.

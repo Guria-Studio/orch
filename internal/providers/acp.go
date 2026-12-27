@@ -36,6 +36,12 @@ func (ACPProvider) Argv(req Request) []string {
 	if req.Route.Effort != nil && *req.Route.Effort != "" {
 		argv = append(argv, "--effort", *req.Route.Effort)
 	}
+	if req.ACPPin != "" {
+		argv = append(argv, "--approved-pin", req.ACPPin)
+	}
+	if req.ACPRunnerDir != "" {
+		argv = append(argv, "--runner-dir", req.ACPRunnerDir)
+	}
 	return argv
 }
 

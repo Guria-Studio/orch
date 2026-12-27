@@ -334,6 +334,11 @@ type Scheduler struct {
 	approved map[string]string // by task id, approvalOf what was approved
 	// saidRules are the claude rules already reported as left out.
 	saidRules map[string]bool
+	// waiting is why each held task is held, worktreeHeld the tasks whose
+	// worktree was taken away again, warned what was warned about (hold.go).
+	waiting      map[string]string
+	worktreeHeld map[string]string
+	warned       map[string]bool
 	// slots numbers the running tasks for ORCH_TASK_SLOT (#343).
 	slots *TaskSlots
 	// now is the clock, injectable so the backoff tests do not wait.
@@ -567,7 +572,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 
 		if s.Opts.Mode == ModeSemi && s.Gate != nil && (s.approved[task.ID] == "" || s.approved[task.ID] != approvalOf(task, route)) && IsCritical(gated, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
 			// The operator is not asked about a task that cannot go yet.
-			if s.serverHolds(ctx, task, route) {
+			if s.holds(ctx, task, route) || s.serverHolds(ctx, task, route) {
 				continue
 			}
 			stop, dispatch := s.askOperator(gated)
@@ -658,7 +663,7 @@ func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
 			gated := item.Task
 			gated.Model = s.keyOf(ctx, item.Task)
 			if IsCritical(gated, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
-				if s.serverHolds(ctx, item.Task, s.routeFor(item.Route)) {
+				if s.holds(ctx, item.Task, s.routeFor(item.Route)) || s.serverHolds(ctx, item.Task, s.routeFor(item.Route)) {
 					remaining = append(remaining, item)
 					continue
 				}
@@ -783,6 +788,12 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		}
 	}
 
+	// (1b0) Something only the person can do holds the task (hold.go).
+	if s.holds(ctx, task, route) {
+		lock.Release()
+		return false, nil
+	}
+
 	// (1b) A provider the operator turned off: the task waits, like a capped
 	// budget, and goes once it is back on.
 	if s.Providers != nil && s.providerOff(ctx, task, backend) {
@@ -895,6 +906,16 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		}
 	}
 
+	if s.Worktree != nil && s.Opts.WorktreeMode && s.worktreeHolds(ctx, task.ID, route, workdir, retried) {
+		release()
+		if retried {
+			s.retryWorktree[task.ID] = workdir
+		} else if err := s.Worktree.Remove(ctx, task.ID); err != nil {
+			s.logger().Warn("removing the worktree of a held task failed", "task", task.ID, "err", err)
+		}
+		return false, nil
+	}
+
 	// The spec preflight (#341, #342): the prompt is about to tell the agent
 	// to READ FIRST a file, so look for it where the agent will be.
 	specState, blockReason := s.checkSpec(ctx, task, route, workdir)
@@ -959,6 +980,18 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	}
 	s.recordLessonsUsed(ctx, task.ID, route.Backend, append(rules, lessons...))
 
+	pin, runner, err := s.acpHandOver(ctx, route, workdir)
+	if err != nil {
+		release()
+		s.logger().Error("acp dispatch refused", "task", task.ID, "err", err)
+		s.blockAtDispatch(ctx, task, route, err.Error())
+		return false, nil
+	}
+	runnerPath, closeRunner := "", func() {}
+	if runner != nil {
+		runnerPath, closeRunner = runner.Path, runner.Close
+	}
+
 	d := Dispatch{
 		Provider: provider,
 		Req: providers.Request{
@@ -972,6 +1005,8 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 			// worktree: a sandboxed CLI has to be told it may (#387).
 			WritableDirs: []string{s.dbDir()},
 			ConfigPath:   s.Opts.ConfigPath,
+			ACPPin:       pin,
+			ACPRunnerDir: runnerPath,
 		},
 		PromptPath: promptPath,
 		LogPath:    LogPathFor(s.Opts.StateDir, task.ID),
@@ -989,7 +1024,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Env:        d.Env,
 	}
 	if s.Opts.Cfg.Dispatch.Sandbox {
-		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath)
+		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath, runnerPath)
 	}
 	d.BaseCommit, d.StartCommit = s.dispatchCommits(task.ID) // before the agent can move a ref
 	d.OriginID, d.OriginLocal = s.dispatchOrigin()
@@ -997,6 +1032,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	server := serverOf(route)     // as the child finds it
 	sp, err := Spawn(ctx, sr)
 	if err != nil {
+		closeRunner()
 		release()
 		// A spawn failure is this task's problem, not the run's: block it
 		// and carry on, which is what Python does.
@@ -1005,6 +1041,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		return false, nil
 	}
 
+	sp.onClose = closeRunner // the runner's folder goes when the child is reaped
 	if err := s.Queue.MarkInFlight(task.ID); err != nil {
 		s.logger().Error("mark in-flight failed", "task", task.ID, "err", err)
 	}

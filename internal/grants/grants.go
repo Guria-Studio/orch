@@ -192,9 +192,9 @@ func scan(root string) (items []*found, ok bool) {
 	type same struct{ kind, key, value, rule string }
 	seen := map[same]*found{}
 	for _, s := range all {
-		var doc map[string]any
-		if json.Unmarshal(s.raw, &doc) != nil {
-			ok = ok && len(strings.TrimSpace(string(s.raw))) == 0
+		doc, err := settingsDoc(s.raw)
+		if err != nil {
+			ok = false
 			continue
 		}
 		add := func(it Item) {
@@ -436,6 +436,8 @@ type State struct {
 	// Refused the rules the person refused or took back.
 	Own     []string
 	Refused []string
+	// Undenied are those of Refused that no deny of orch's can hold.
+	Undenied []string
 	// RefusedAt is when the person refused or took back each of Refused.
 	RefusedAt map[string]string
 	// Answered says the person has answered something for the folder: every
@@ -669,7 +671,7 @@ func read(recordPath, root, workdir string, worktrees bool) (State, error) {
 		}
 		if _, refused := entry(r.Refused, it.ID); refused {
 			if it.Kind == KindRule {
-				s.deny(it.Rule)
+				s.denyTaken(it.Rule)
 			}
 			continue
 		}
@@ -692,7 +694,7 @@ func read(recordPath, root, workdir string, worktrees bool) (State, error) {
 	// What the person refused stays denied once its line is gone.
 	for _, e := range r.Refused {
 		if !seen[e.Rule] && !strings.HasPrefix(e.Rule, settingMark) {
-			s.deny(RuleOf(e.Rule))
+			s.denyTaken(RuleOf(e.Rule))
 		}
 	}
 	for _, e := range r.Approved {

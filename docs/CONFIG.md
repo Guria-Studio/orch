@@ -366,8 +366,10 @@ A task's dispatch and the plan `orch welcome` starts get these settings. The
 reviewer, `orch verify` and the report summary run claude with no tools. A
 session you sit at (`orch start`, a chat, a terminal) is claude's own: claude
 asks you there. Agents on an `acp` route do not use these permissions: orch
-(`orch acp run`) passes them no settings and allows each request once;
-`orch run`, `orch doctor` and `orch claude-permissions` say so.
+(`orch acp run`) passes them no settings and allows each request once, so where
+you answered these permissions an ACP agent needs your approval first
+([Approving an ACP agent](#approving-an-acp-agent)); `orch run`, `orch doctor`
+and `orch claude-permissions` say so.
 
 **Approvals.** What only restricts (deny, ask) passes as it is. Everything else
 in `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` needs
@@ -394,7 +396,21 @@ then reads them from the project's own file, which `orch claude-permissions`
 says: a rule whose denial would shut something you approved, one of orch's own
 or something your own claude settings allow; and, so that an agent keeps its
 tools, a glob of tool names or a bare `Read`, `Grep`, `Glob`, `Edit`, `Write` or
-`Bash`. What you took back stays denied over your own settings too. A damaged record approves nothing and denies
+`Bash`. What you took back stays denied over your own settings, and out of a
+wider rule you approved; when it cannot be (one of the tools above named bare,
+a glob, or a rule that would shut something approved that is no wider than it),
+`--revoke` and the run say so, and the window lists it. Approving a wider rule afterwards does not lift
+it: it stays denied until you approve that rule itself. Approving a wider rule
+does lift the denial of a narrower one you only left unapproved.
+
+**A settings file orch cannot read.** When `.claude/settings.json` or
+`settings.local.json`, in the project or in a task's worktree, does not parse as
+a JSON object (a byte order mark is read past), orch cannot tell what claude
+takes from it. In a folder where you have answered about permissions, tasks on
+claude then wait: not started, not failed, no attempt spent, the other tasks go
+on, and the run names the file and why. Fix it and they start; when the file is
+in the branch a worktree starts from, fix it there and run again. A folder never
+answered is warned once and runs as before. A damaged record approves nothing and denies
 the project's rules, and so does an origin that became another repository (the
 same one through ssh or https is not another).
 
@@ -2290,9 +2306,8 @@ command and asks before a chat first runs a folder's own command, per folder,
 and asks again when the command changes (see `desktop/README.md`, *Agent
 commands from a folder's config*; the question names the folder files the
 command runs, which it trusts by name, not by content, and a linked worktree
-shares its repository's answers). `orch run` and `orch acp run` do not ask:
-running them in a project is trusting its config, as running its `make`
-targets is. A folder on a server is asked about the same way: the server's
+shares its repository's answers). `orch run` and `orch acp run` do not ask;
+they hold to [your approval](#approving-an-acp-agent) instead. A folder on a server is asked about the same way: the server's
 daemon starts a folder's own command only once the desktop sends it as
 allowed. Registry agents (`npx`, `uvx`) are never asked about although they
 run in the folder; that README section lists what is not covered.
@@ -2311,6 +2326,88 @@ session's updates go to the task's log; the run succeeds when the turn ends
 with `end_turn`. ACP reports no token counts, so the budget window estimates
 them from the prompt and the output; a cost the agent reports in USD is
 recorded as spend.
+
+#### Approving an ACP agent
+
+In an unattended run orch allows **everything** an ACP agent asks for,
+including what you refused for claude, and the project's files choose both
+which tasks go to an agent (the router) and the command that runs it
+(`acp.agents`). So, in a folder where you have answered the
+[claude permissions](#what-claude-agents-may-do), or decided anything about an
+ACP agent (approved, removed or left one), orch starts an ACP agent only once
+you approved it. A decision on an agent does not answer the claude permissions.
+
+```bash
+orch approve acp <agent>            # shows what you approve; type yes
+orch approve acp <agent> --revoke   # takes the approval back
+orch approve acp <agent> --leave    # leaves it unapproved: its tasks wait
+```
+
+An agent that cannot be approved can still be left; it stays left until its
+command can be approved.
+
+Until then its tasks wait: no attempt is spent, nothing is marked as failed,
+the other tasks go on, and a run with nothing else left ends saying which
+command approves it. That holds for a first attempt, a retry, a hand-over, an
+escalation and `orch acp run` itself. In a folder where you have answered
+nothing, the run only warns, as before. `orch doctor` and
+`orch claude-permissions` list the agents; the approval is kept in
+`~/.orch/approvals.json`, and no flag, `orch init` or `orch start` gives it.
+For a project on a server, approve on the server.
+
+**Chat is not held.** A conversation with an ACP agent (the app's chat) shows
+you each request the agent makes and waits for your answer. What you refused
+for claude is not applied there either: you answer. Planning runs on claude,
+and reviews do not run on ACP.
+
+**Sandboxed dispatches.** With `dispatch.sandbox` the agent's process cannot
+read your approvals. The run checks them itself and hands the bridge the pin of
+the command it checked; the bridge starts only that command.
+
+**What the approval covers**: the agent's id; the command as resolved, from
+`acp.agents` or the registry snapshot; the project's folder and `origin`; the
+content of the files outside the project that the command names; and, for
+`npx`, `npm`, `pnpm`, `yarn` and `bun`, the `.npmrc` of the project's folder.
+Any change asks again. A command that runs a file of the project (`./agent.sh`,
+`node agent.js`) cannot be approved: the file could change after your yes, and
+each task runs its own checkout's copy.
+
+An interpreter, a shell, a build tool, a package manager or a wrapper such as
+`env` can be approved only when orch can tell that what it runs is outside the
+project:
+
+- a file outside the project, given by its absolute path as the first argument
+  (`node /opt/agent/main.js`, `sh /opt/agent/run.sh`, `java -jar /opt/a.jar`);
+  the approval pins its content;
+- a package of an exact version through `npx`, `uvx`, `pnpm dlx` or `bunx`.
+
+`bun`, `deno`, `tsx`, `ts-node` and `lua` load code that their working folder
+names, so they cannot be approved in either form.
+
+**Where a package runner starts.** orch starts `npx`, `uvx`, `pnpm dlx` and
+`bunx` in an empty folder of its own, `~/.orch/acp-run/<random>`, with a
+`package.json` of `{}`, so they take no package or setting from the project's
+folder or from a shared temporary one. orch removes it at the end, and at a
+later start those a crash left. It refuses to use `acp-run` when it is a link,
+belongs to another user or others can write it. With `dispatch.sandbox` the
+agent is given its own folder only. The agent's session still works in the
+task's folder, and chat starts these runners the same way. So a relative path
+among their arguments cannot be approved.
+
+So `node .`, `npm start`, `make agent`, `go run .` or `env NODE_OPTIONS=... node`
+cannot be approved. **For any other program orch cannot know whether it reads or
+runs files of the project**; what you approve says so.
+
+**What it does not cover**:
+
+- A registry agent run with `npx` or `uvx` is pinned to a package **version,
+  not to its content**: it is downloaded when it runs, its dependencies are
+  not pinned.
+- A program found on `PATH`, a registry binary agent included: its name, not
+  its content.
+- What a command loads by itself: a script that calls another, a module named
+  with `-m`, the text of `sh -c`, and the settings the agent reads from the
+  folder.
 
 ### Misc
 

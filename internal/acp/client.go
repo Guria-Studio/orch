@@ -17,7 +17,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -28,7 +30,9 @@ const ProtocolVersion = 1
 
 // Client is one running agent process and its JSON-RPC connection.
 type Client struct {
-	cmd      *exec.Cmd
+	cmd *exec.Cmd
+	// runner is the folder a package runner was started in, nil for others.
+	runner   *RunnerDir
 	in       io.WriteCloser
 	ownGroup bool
 
@@ -96,10 +100,14 @@ type StartOptions struct {
 	// it. Otherwise (a desktop chat) the agent gets its own group, which
 	// Close stops whole.
 	SameGroup bool
+	// RunnerDir is the folder the engine made for a package runner to start
+	// in; "" and the client makes and removes its own.
+	RunnerDir string
 }
 
 // Start runs the agent under ctx — cancelling it stops the agent — and
-// connects to it.
+// connects to it. A package runner starts in a folder of orch's, not in Dir,
+// which Close removes: the session is what names the folder to work in.
 func Start(ctx context.Context, o StartOptions) (*Client, error) {
 	if len(o.Argv) == 0 {
 		return nil, errors.New("acp: no agent command")
@@ -122,7 +130,22 @@ func Start(ctx context.Context, o StartOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if PackageRunner(o.Argv) {
+		if o.RunnerDir != "" {
+			c.runner, err = OpenRunnerDir(o.RunnerDir)
+		} else {
+			c.runner, err = NewRunnerDir()
+		}
+		if err != nil {
+			return nil, fmt.Errorf("acp: a folder to start %s in: %w", o.Argv[0], err)
+		}
+		cmd.Dir, cmd.ExtraFiles = c.runner.Path, []*os.File{c.runner.Lock()}
+		if cmd.Env != nil {
+			cmd.Env = append(slices.Clip(cmd.Env), "PWD="+c.runner.Path)
+		}
+	}
 	if err := cmd.Start(); err != nil {
+		c.closeRunner()
 		return nil, fmt.Errorf("acp: starting %s: %w", o.Argv[0], err)
 	}
 	c.in = in
@@ -179,12 +202,19 @@ func (c *Client) Exit() error {
 	return c.exit
 }
 
+func (c *Client) closeRunner() {
+	if c.runner != nil {
+		c.runner.Close()
+	}
+}
+
 // Close ends the agent's process group and waits for it.
 func (c *Client) Close() error {
 	_ = c.in.Close()
 	_ = c.signal(syscall.SIGTERM)
 	<-c.done
 	err := c.cmd.Wait()
+	c.closeRunner()
 	c.mu.Lock()
 	c.exit = err
 	c.mu.Unlock()

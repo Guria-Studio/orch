@@ -97,6 +97,14 @@ type Request struct {
 	// takes the agents pinned in acp.agents from that file.
 	ConfigPath string
 
+	// ACPPin is the pin of the ACP command the engine checked the approval
+	// of, for a bridge that cannot read the records. Only acp reads it.
+	ACPPin string
+
+	// ACPRunnerDir is the folder the engine made for an ACP package runner to
+	// start in (acp.NewRunnerDir). Only acp reads it.
+	ACPRunnerDir string
+
 	// StreamJSON asks the CLI for its structured output. Only gemini reads
 	// it (`--output-format stream-json`, #543): a gemini that predates the
 	// flag rejects it, so the engine sets this from a probe of the installed

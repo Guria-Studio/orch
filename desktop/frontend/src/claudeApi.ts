@@ -1,4 +1,4 @@
-import { Files } from "../bindings/github.com/Guria-Studio/orch/desktop";
+import { Files, Personal } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { postJSON } from "./taskApi";
 
 // The engine's permissions contract, all of it: what GET
@@ -25,7 +25,11 @@ export const isOwn = (r: { via: string }) => r.via === "orch";
 const OWN_RULES = new Set(["mcp__orch", "Bash(scripts/task-finish.sh:*)", "Bash(scripts/task-block.sh:*)"]);
 export const lostOwn = (p: Perms): Rule[] => p.groups.flatMap((g) => g.rules).filter((r) => r.group === "revoked" && !r.granted && OWN_RULES.has(r.rule));
 export type Problem = { code: string; reason: string };
-export type Perms = { uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; approved: Approved[]; settings_tracked: boolean };
+/** An agent orch runs over ACP, as internal/acpgate says it; pin is what an approval is of. */
+export type AcpAgent = { agent: string; command: string; approved: boolean; required: boolean; blocked_tasks: string[]; sentence: string; pin: string; approve_command: string; left?: boolean; may_run_project_files?: boolean; problem?: string; problem_code?: string; problem_params?: Record<string, string> };
+/** Taken back, and no deny of orch's holds it; absent on an older server. */
+export type Undenied = { id: string; rule: string; note: string };
+export type Perms = { undenied: Undenied[]; acp: AcpAgent[]; uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; approved: Approved[]; settings_tracked: boolean };
 
 const list = <T,>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
 // An orch that names no ids takes the rule's own text.
@@ -38,6 +42,8 @@ export function parsePermissions(raw: unknown): Perms | null {
   if (!d || d.version !== 1) return null;
   return {
     uses_claude: d.uses_claude === true,
+    undenied: list<Undenied>((d as { undenied?: unknown }).undenied),
+    acp: list<AcpAgent>((d as { acp?: unknown }).acp).map((a) => ({ ...a, blocked_tasks: list<string>(a.blocked_tasks) })),
     ...(d.problem?.code ? { problem: d.problem } : {}),
     groups: list<Group>(d.groups).map((g) => ({ ...g, rules: named<Rule>(g.rules) })).filter((g) => g.rules.length),
     unapproved: named<Unapproved>(d.unapproved).map((r) => ({ ...r, kind: r.kind ?? "rule" })),
@@ -70,23 +76,34 @@ export async function grant(root: string, items: readonly { id: string; granted?
 /** Refuses an item, or revokes an approved one. */
 export const removeRules = (root: string, ids: string[]) => Files.RemoveClaudeRules(root, ids);
 
-// Bound with the engine's work; typed here until the bindings carry it.
-type Leaver = { LeaveClaudeRules(root: string, ids: string[]): Promise<unknown> };
 const LEAVE_MS = 5000;
 
-/** Records what the person saw and left out, which forbids it to the agents. A server that does not answer in time is a failure. */
-export async function leave(root: string, ids: string[]): Promise<void> {
-  if (!ids.length) return;
+// A record that is not made in time is a failure.
+async function inTime(record: PromiseLike<unknown>): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, fail) => {
     timer = setTimeout(() => fail(new Error("timed out")), LEAVE_MS);
   });
   try {
-    await Promise.race([(Files as unknown as Leaver).LeaveClaudeRules(root, ids), late]);
+    await Promise.race([record, late]);
   } finally {
     clearTimeout(timer);
   }
 }
+
+/** Records what the person saw and left out, which forbids it to the agents. */
+export async function leave(root: string, ids: string[]): Promise<void> {
+  if (ids.length) await inTime(Files.LeaveClaudeRules(root, ids));
+}
+
+/** Records the agents the person did not allow, whose tasks then wait; this Mac's folders only. */
+export async function leaveAcp(root: string, agents: string[]): Promise<void> {
+  if (agents.length) await inTime(Personal.LeaveACP(root, agents));
+}
+
+/** Approves the agent as shown; false when it is no longer that, and nothing was written. */
+export const approveAcp = async (root: string, a: AcpAgent) => !(await Personal.ApproveACP(root, a.agent, a.pin))?.changed;
+export const revokeAcp = (root: string, a: AcpAgent) => Personal.RevokeACP(root, a.agent);
 
 export type RetryReply = { task_id: string; next: string; waiting_for?: string[]; message: string };
 

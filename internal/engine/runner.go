@@ -322,10 +322,13 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		// backend this binary cannot drive — keeps the ready set non-empty
 		// and the loop never ends and never says why.
 		if stuck := r.permanentlyStuck(ctx); len(stuck) > 0 {
+			advice := " Check the model_router.yaml entries and the concurrency caps for these tasks"
+			if !slices.ContainsFunc(stuck, func(t string) bool { id, _, _ := strings.Cut(t, " "); return s.waiting[id] == "" }) {
+				advice = ""
+			}
 			return endedBy(endStuck, fmt.Errorf(
-				"nothing can be dispatched and nothing is running: %s. "+
-					"Check the model_router.yaml entries and the concurrency caps for these tasks",
-				strings.Join(stuck, ", ")))
+				"nothing can be dispatched and nothing is running: %s.%s",
+				strings.Join(stuck, ", "), advice))
 		}
 
 		if r.workIsDone(ctx) {
@@ -932,11 +935,15 @@ func (r *Runner) permanentlyStuck(ctx context.Context) []string {
 		return nil
 	}
 	ready := s.startableReady(ReadyOpts{Only: s.Opts.Only, Deferred: s.deferred})
-	if len(ready) == 0 {
-		return nil
-	}
 
+	// A held retry is not progress.
 	var stuck []string
+	for _, item := range s.retryQueue {
+		why := s.waiting[item.Task.ID]
+		if why != "" && !slices.ContainsFunc(ready, func(t model.Task) bool { return t.ID == item.Task.ID }) {
+			stuck = append(stuck, item.Task.ID+" ("+why+")")
+		}
+	}
 	for _, task := range ready {
 		reason := dispatchBlocker(ctx, task, s)
 		if reason == "" {
@@ -958,6 +965,9 @@ func dispatchBlocker(ctx context.Context, task model.Task, s *Scheduler) string 
 	}
 	if !ok {
 		return "no route for model " + pyfmt.Quote(key)
+	}
+	if why := s.holdReason(ctx, task, route); why != "" {
+		return why
 	}
 	backend := string(route.Backend)
 	if !s.Sems.Knows(backend) {

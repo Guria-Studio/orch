@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/acpgate"
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
@@ -167,6 +168,10 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 			checks = append(checks, doctor.CheckClaudeToolchain(paths.Root, cfg, slices.Contains(used, "claude")))
 			checks = append(checks, doctor.CheckRunReviewer(cmd.Context(), paths.Root, cfg, used, cliOnPath))
 			checks = append(checks, doctor.CheckJudge(cmd.Context(), paths.Root, cfg))
+			if c, ok := doctor.CheckACPApproval(cmd.Context(), paths.Root, paths.ConfigYAML,
+				acpgate.Uses(hydrateForDoctor(cmd.Context(), paths, cfg, tasks), rtr, cfg.Supervision.HandoverTo)); ok {
+				checks = append(checks, c)
+			}
 			checks = append(checks, doctor.CheckRetry(cfg))
 			if c, ok := doctor.CheckHandover(cfg, rtr); ok {
 				checks = append(checks, c)

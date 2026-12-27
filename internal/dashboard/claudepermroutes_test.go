@@ -3,8 +3,10 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"github.com/Guria-Studio/orch/internal/doctor"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/model"
@@ -129,5 +131,32 @@ func TestRetryAllowedNeedsTheTasksRules(t *testing.T) {
 	rec := steerPost(t, s, path, `{"rules":["Bash(ffmpeg:*)","Bash(curl:*)"],"client":"desktop"}`, local, "")
 	if rt, _ := b.Task(ctx, "T-1"); rec.Code != http.StatusOK || rt.Status != model.StatusTodo {
 		t.Errorf("= %d %s, status %s", rec.Code, rec.Body, rt.Status)
+	}
+}
+
+// What was taken back and no deny holds is listed, and the field is a list
+// when there is none.
+func TestClaudePermissionsListWhatCannotBeDenied(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	s, b := newSteerServer(t, ProfileOperator, "")
+	if err := b.AppendEvent(context.Background(), "r1", state.Event{EventType: "fail", TaskID: "T-1", TS: "2026-01-01T00:01:00Z",
+		Backend: "claude", Extra: map[string]any{"permission_denials": []string{"Bash(ffmpeg x)"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if body := permGet(t, s, local).Body.String(); !strings.Contains(body, `"undenied":[]`) {
+		t.Errorf("body = %s", body)
+	}
+	if _, err := scaffold.RemoveClaudeRules(s.paths.Root, []string{"Read", "Bash(curl:*)"}, "desktop"); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Undenied []map[string]string `json:"undenied"`
+	}
+	if err := json.Unmarshal(permGet(t, s, local).Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Undenied) != 1 || got.Undenied[0]["id"] != "Read" || got.Undenied[0]["rule"] != "Read" || got.Undenied[0]["note"] != doctor.NoteUndenied {
+		t.Errorf("undenied = %v", got.Undenied)
 	}
 }

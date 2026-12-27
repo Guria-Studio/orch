@@ -27,7 +27,7 @@ func readSettings(path string) (map[string]any, bool) {
 		return nil, false
 	}
 	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
+	if json.Unmarshal(grants.Text(raw), &doc) != nil {
 		return nil, false
 	}
 	return doc, true
@@ -40,6 +40,9 @@ var readingDenials = []string{
 	"Bash(git log*--output*)", "Bash(git diff*--output*)", "Bash(git show*--output*)",
 	"Bash(rg*--pre *)", "Bash(rg*--pre=*)", "Bash(rg*--hostname-bin*)",
 }
+
+// takenBack marks what the person took back and no deny holds.
+const takenBack = "taken_back"
 
 var errOriginChanged = errors.New("the repository's origin is not the one you approved in: approve again")
 
@@ -181,7 +184,21 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 	if err == nil && st.OriginChanged {
 		err = errOriginChanged
 	}
-	return string(out), st.Pending, err
+	// What claude may still take from the files though nobody gave it.
+	pending = st.Pending
+	left := func(source string, rules []string) {
+		for _, rule := range rules {
+			if !slices.ContainsFunc(pending, func(p grants.Pending) bool { return p.Rule == rule }) {
+				pending = append(pending, grants.Pending{Item: grants.Item{ID: grants.RuleID(rule), Kind: grants.KindRule, Rule: rule},
+					Source: source, Unblockable: true})
+			}
+		}
+	}
+	left(takenBack, st.Undenied)
+	if workdir != root {
+		left("worktree", st.UndeniedIn(workdir))
+	}
+	return string(out), pending, err
 }
 
 // literalPath is path as a file rule's pattern. claude's rules follow
@@ -297,19 +314,21 @@ func (s *Scheduler) claudeSettings(ctx context.Context, taskID, workdir string, 
 	}
 	var fresh []string
 	for _, p := range pending {
-		if !p.Approvable && !p.Unblockable || s.saidRules[p.ID] {
+		if s.saidRules[p.ID] {
 			continue
 		}
 		s.saidRules[p.ID] = true
-		if p.Unblockable || !p.Approvable {
-			s.logger().Warn("claude applies this of the project's settings by itself: orch cannot deny it",
-				"item", approvals.Printable(cmp.Or(p.Rule, p.Key+" "+p.Value)))
-			fresh = append(fresh, p.ID)
-			continue
-		}
 		fresh = append(fresh, p.ID)
-		s.logger().Warn("claude agents do not get something of the project's settings that nobody approved",
-			"item", approvals.Printable(cmp.Or(p.Rule, p.Key+" "+p.Value)))
+		msg := "claude agents do not get something of the project's settings that nobody approved"
+		switch {
+		case p.Source == takenBack:
+			msg = "claude may still have what you took back: orch cannot deny it"
+		case p.Unblockable:
+			msg = "claude applies this of the project's settings by itself: orch cannot deny it"
+		case !p.Approvable:
+			msg = "something of the project's settings is not one orch can approve"
+		}
+		s.logger().Warn(msg, "item", approvals.Printable(cmp.Or(p.Rule, p.Key+" "+p.Value)))
 	}
 	if len(fresh) == 0 {
 		return out

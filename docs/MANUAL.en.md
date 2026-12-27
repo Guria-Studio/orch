@@ -222,14 +222,20 @@ Agents get only what you approved (recorded in your own
 `~/.orch/claude-grants.json`): the project's settings approve nothing by
 themselves, so after an upgrade run `orch claude-permissions` once. Once you
 have answered, what you did not approve is forbidden to claude agents (never
-the basic tools named bare, nor what your own claude settings allow), and
-`--approved` and `--revoke` list what you approved and take it back. claude also reads the
+the basic tools named bare, nor what your own claude settings allow).
+`--approved` and `--revoke` list what you approved and take it back. While
+claude's settings files do not parse, tasks on claude wait and the run says why. claude also reads the
 project's own settings files by itself, and orch cannot stop what it applies
 from them. Without a sandbox, an agent allowed to run the project's tools runs
 code as you: the rules are not a wall around it. An agent that can edit files
 and run the project's checks can run anything those files say; the sandbox is
 what limits that. Agents on an `acp` route do not use these permissions: orch allows each request
-once.
+once, what you refused included. So where you have answered them, or decided on
+any ACP agent, an unattended
+run starts an ACP agent only after `orch approve acp <agent>`; its tasks wait
+until then. A chat is not held: it asks you for each request. See
+[CONFIG.md](CONFIG.md#approving-an-acp-agent) for what the approval does not
+cover (a package pinned by version, not content).
 
 A new project has `report_findings.enabled: false`: the wizard and `orch start`
 ask once, **no** by default, and say how to turn it on

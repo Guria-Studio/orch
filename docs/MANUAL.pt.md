@@ -231,13 +231,22 @@ Os agentes recebem só o que você aprovou (fica no seu próprio
 sozinhos, então depois de atualizar rode `orch claude-permissions` uma vez.
 Depois que você respondeu, o que não aprovou fica proibido para os agentes
 claude (nunca as ferramentas básicas sem argumentos, nem o que os seus
-próprios settings do claude permitem), e `--approved` e `--revoke` listam o aprovado e o retiram. O claude também lê por conta
+próprios settings do claude permitem).
+`--approved` e `--revoke` listam o aprovado e o retiram. Enquanto um arquivo de
+settings do claude não puder ser lido, as tarefas do claude esperam e a execução
+diz por quê. O claude também lê por conta
 própria os settings do próprio projeto, e o orch não consegue impedir o que ele
 aplica deles. Sem sandbox, um agente que pode rodar as ferramentas do projeto
 roda código com o seu usuário: as regras não são um muro em volta dele. Um
 agente que pode editar arquivos e rodar os checks do projeto pode rodar tudo o
 que esses arquivos disserem; é o sandbox que limita isso. Os agentes de uma rota `acp` não usam essas permissões: o orch permite cada
-pedido uma vez.
+pedido uma vez, inclusive o que você recusou. Por isso, onde você já respondeu ou
+decidiu algo sobre um agente ACP,
+uma execução desassistida só inicia um agente ACP depois de
+`orch approve acp <agente>`; as tarefas dele esperam até lá. O chat não é
+segurado: ele pergunta cada pedido a você. Em
+[CONFIG.md](CONFIG.md#approving-an-acp-agent) está o que a aprovação não cobre
+(um pacote fixado pela versão, não pelo conteúdo).
 
 Um projeto novo vem com `report_findings.enabled: false`: o wizard e o
 `orch start` perguntam uma vez, com **não** por padrão, e dizem como ligá-lo
