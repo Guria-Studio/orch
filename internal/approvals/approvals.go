@@ -82,11 +82,16 @@ func JudgeSentence(destination, model, address string) string {
 		"openrouter": "OpenRouter",
 		"typesafe":   "TypeSafe",
 		"own":        "your own address",
-		"9router":    "your 9router, which passes them to whatever provider you connected there,",
+		"9router":    "your 9router",
 	}[destination]
-	said := fmt.Sprintf("The judge will send this project's changes to %s at %s (model %s). "+
+	// 9router's address is not the provider's: who that is comes after it.
+	passes := ""
+	if destination == "9router" {
+		passes = ", which passes them to the provider you connected there"
+	}
+	said := fmt.Sprintf("The judge will send this project's changes to %s at %s (model %s)%s. "+
 		"Each time it can send the whole change, with its file names, the task's title and criteria, and the reviewer's blocking findings.",
-		to, Printable(address), model)
+		to, Printable(address), model, passes)
 	if openAddress(address) {
 		said += " That address is not encrypted: others on the network can read what is sent, your key included."
 	}

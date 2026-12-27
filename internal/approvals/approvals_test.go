@@ -623,7 +623,7 @@ func TestJudgeApprovalRefusals(t *testing.T) {
 // What the person reads names where the code goes, the address and the model.
 func TestJudgeSentence(t *testing.T) {
 	for destination, want := range map[string]string{
-		"openrouter": "OpenRouter", "typesafe": "TypeSafe", "own": "your own address", "9router": "whatever provider you connected there",
+		"openrouter": "OpenRouter", "typesafe": "TypeSafe", "own": "your own address", "9router": "to your 9router at https://addr.example/v1/systemone (model a/model-x), which passes them to the provider you connected there.",
 	} {
 		got := JudgeSentence(destination, "a/model-x", "https://addr.example/v1/systemone")
 		for _, part := range []string{
