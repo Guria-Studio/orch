@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Play, SquareTerminal } from "lucide-react";
-import { copyText } from "../clipboard";
+import { copyOrSay } from "../clipboard";
 import { commandOf, isShell, needsConfirm, sanitize } from "../codeToTerminal";
 import { asks } from "../confirmPrefs";
 import { useT } from "../i18n";
 import { Code } from "./Code";
 
 // A code block in a chat (Markdown's codeBlock, given only by Thread): Copy on
-// every block; on a shell's (bash, sh, zsh, shell, console or no language)
-// Send to terminal and Run too. The buttons show on hover and on focus, as a
-// message's Actions do. Run asks first, inline, showing exactly what it will
+// every block, always on screen; on a shell's (bash, sh, zsh, shell, console
+// or no language) Send to terminal and Run too, shown on hover and on focus, as
+// a message's Actions are. Run asks first, inline, showing exactly what it will
 // write, when the command has several lines (unless Settings turned that
 // off) or control characters (codeToTerminal.ts says what is written and why).
 export function ChatCodeBlock({ code, lang, onTerminal }: { code: string; lang: string | null; onTerminal?: (text: string, run: boolean) => void }) {
@@ -23,7 +23,12 @@ export function ChatCodeBlock({ code, lang, onTerminal }: { code: string; lang: 
   const shell = isShell(lang) && !!onTerminal;
   const command = commandOf(code, lang);
   const clean = sanitize(command);
-  const copy = () => void copyText(code).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), () => {});
+  const copy = () =>
+    void copyOrSay(code).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
   const run = () => (needsConfirm(command, { lines: asks("codeRun") }) ? setAsking(true) : onTerminal?.(command, true));
   const btn = "rounded p-1 hover:bg-white/8 hover:text-fg";
   return (
@@ -34,20 +39,20 @@ export function ChatCodeBlock({ code, lang, onTerminal }: { code: string; lang: 
       <div
         role="toolbar"
         aria-label={t("chat.code.actions")}
-        className="absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-md bg-[#0d1117]/90 text-muted-fg opacity-0 transition-opacity group-hover/code:opacity-100 focus-within:opacity-100"
+        className="absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-md bg-[#0d1117]/90 text-muted-fg"
       >
         <button type="button" aria-label={t(copied ? "common.copied" : "common.copy")} title={t("common.copy")} onClick={copy} className={btn}>
           {copied ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
         </button>
         {shell && (
-          <>
+          <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/code:opacity-100 group-focus-within/code:opacity-100">
             <button type="button" aria-label={t("chat.code.send")} title={t("chat.code.send")} onClick={() => onTerminal?.(command, false)} className={btn}>
               <SquareTerminal className="size-3.5" />
             </button>
             <button type="button" aria-label={t("chat.code.run")} title={t("chat.code.run")} onClick={run} className={btn}>
               <Play className="size-3.5" />
             </button>
-          </>
+          </span>
         )}
       </div>
       {asking && (

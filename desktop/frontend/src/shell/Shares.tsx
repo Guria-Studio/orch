@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Copy, ExternalLink, LoaderCircle, Radio, X } from "lucide-react";
 import { Events } from "@wailsio/runtime";
-import { copyText } from "../clipboard";
+import { copyOrSay } from "../clipboard";
 import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Share, ShareCapability, ShareFacts } from "../models";
 import { activeShares, openableURL, pollDelay, shareErrorText, shareWarnings } from "../shares";
@@ -50,7 +50,8 @@ function CopyButton({ text, label }: { text: string; label: string }) {
       aria-label={label}
       title={label}
       onClick={() => {
-        void copyText(text).then(() => {
+        void copyOrSay(text).then((ok) => {
+          if (!ok) return;
           setDone(true);
           setTimeout(() => setDone(false), 1200);
         });

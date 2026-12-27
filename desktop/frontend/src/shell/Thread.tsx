@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { Events } from "@wailsio/runtime";
-import { copyText } from "../clipboard";
+import { copyOrSay } from "../clipboard";
 import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, FolderOpen, GitBranch, LoaderCircle, Monitor, Square, X } from "lucide-react";
 import { ChatService, Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Workspace } from "../api";
@@ -375,7 +375,7 @@ function Actions({ text, at }: { text: string; at?: number }) {
         type="button"
         aria-label={t("common.copy")}
         title={t("common.copy")}
-        onClick={() => void copyText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), () => {})}
+        onClick={() => void copyOrSay(text).then((ok) => ok && (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
         className="hover:text-fg"
       >
         {copied ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}

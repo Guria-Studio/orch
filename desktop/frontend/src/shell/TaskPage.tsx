@@ -1,3 +1,4 @@
+import { copyOrSay } from "../clipboard";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { decide, useDecision, type DecisionKind } from "../decision";
 import { DecisionLine } from "./DecisionLine";
@@ -90,13 +91,9 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
   const arrow = "flex size-7 items-center justify-center rounded-md border border-line-strong bg-card text-fg/80 hover:text-fg disabled:opacity-40";
 
   const copyId = async () => {
-    try {
-      await navigator.clipboard.writeText(task.id);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // the id is on screen to copy by hand
-    }
+    if (!(await copyOrSay(task.id))) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
   };
 
   return (

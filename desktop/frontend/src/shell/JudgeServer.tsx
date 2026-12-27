@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { copyText } from "../clipboard";
+import { copyOrSay } from "../clipboard";
 import { useT } from "../i18n";
 import "../i18n/judge";
 import { judgeWindow, type JudgeState, type JudgeStatus } from "../judge";
@@ -81,7 +81,7 @@ function Commands({ title, text, copy }: { title: string; text: string; copy?: b
           {title}
         </p>
         {copy && (
-          <button type="button" onClick={() => void copyText(text)} className={button}>
+          <button type="button" onClick={() => void copyOrSay(text)} className={button}>
             {t("judge.copy")}
           </button>
         )}

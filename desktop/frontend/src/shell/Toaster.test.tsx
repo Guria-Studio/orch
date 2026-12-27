@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createToastStore, errorToast, type Scheduler } from "../toasts";
 import { Toaster } from "./Toaster";
 
+const clip = vi.hoisted(() => ({ setText: vi.fn(() => Promise.resolve()) }));
+vi.mock("@wailsio/runtime", async (original) => ({ ...(await original<object>()), Clipboard: { SetText: clip.setText } }));
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -49,8 +52,6 @@ describe("Toaster", () => {
   });
 
   it("opens the details: code, English message and params, and copies them", async () => {
-    const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const store = mount();
     act(() => void store.push(errorToast(thrown("ssh: connect to host box: refused", { code: "remote.unreachable_x", params: { server: "box" } }))));
     const toggle = screen.getByRole("button", { name: "Details" });
@@ -65,7 +66,7 @@ describe("Toaster", () => {
     expect(screen.getAllByText("ssh: connect to host box: refused")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
-    expect(writeText).toHaveBeenCalledWith('code: remote.unreachable_x\nmessage: ssh: connect to host box: refused\nparams: {"server":"box"}');
+    expect(clip.setText).toHaveBeenCalledWith('code: remote.unreachable_x\nmessage: ssh: connect to host box: refused\nparams: {"server":"box"}');
     expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
   });
 
