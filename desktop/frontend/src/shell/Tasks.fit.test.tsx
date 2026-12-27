@@ -136,6 +136,31 @@ describe("the header in a narrow window", () => {
   });
 });
 
+describe("the run panel's title in a narrow window", () => {
+  it("gives the words and where it runs away, never the time", async () => {
+    h.projects.AttachRunOutput.mockResolvedValue(undefined);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const body = String(url).includes("/api/now")
+          ? { run: { run_id: "r1", started_at: "2026-12-27T23:17:00", status: "live" }, summary: { total: 5, done: 1 }, waiting_for_budget: [] }
+          : String(url).includes("/api/estimate") ? { tasks: [], cost_usd: 0, wall_s: 0 } : { events: [] };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+    await mount("List");
+    const time = await screen.findByText(/^· .*(11|23):17/);
+    expect(classes(time)).toContain("shrink-0");
+    expect(classes(time)).not.toContain("truncate");
+    const short = time.parentElement as Element;
+    expect(classes(short)).toEqual(expect.arrayContaining(["hidden", "@max-[600px]:flex"]));
+    const heading = short.closest("h3") as Element;
+    expect(classes(heading.firstElementChild)).toContain("@max-[600px]:hidden");
+    expect(heading.textContent).toContain("started");
+    expect(classes(heading.nextElementSibling)).toContain("@max-[600px]:hidden");
+  });
+});
+
 describe("the list in a narrow window", () => {
   it("gives phase, model and dependencies away before the title", async () => {
     await mount("List");

@@ -188,7 +188,8 @@ export function RunPanel({
   const reason = live ? undefined : said?.end_reason;
   const end = reason ? own(END, reason) : undefined;
   const whereIs = (at: string) => (hostOf(at) === "local" ? t("runfeed.where_local") : t("runfeed.where", { server: hostLabel(hostOf(at), servers.servers) }));
-  const title = summary.startedAt ? t("runfeed.title_started", { time: fmt.time(summary.startedAt) }) : t("remote.run.title");
+  const startedTime = summary.startedAt ? fmt.time(summary.startedAt) : "";
+  const title = startedTime ? t("runfeed.title_started", { time: startedTime }) : t("remote.run.title");
   const tip = [summary.runId && t("runfeed.title_tip", { run: summary.runId }), summary.startedAt && fmt.dateTime(summary.startedAt), !local && server].filter(Boolean).join(" · ");
 
   // The root whose sheet is open. With no project there is nothing to read,
@@ -199,12 +200,18 @@ export function RunPanel({
   const btn = "shrink-0 whitespace-nowrap rounded border border-line-strong px-2 py-0.5 hover:bg-white/8";
   return (
     <section aria-label={t("remote.run.title")} className="@container shrink-0 border-b border-line px-5 py-2 text-xs @max-[380px]:[&>*]:-mx-3">
-      {/* One line at any width: where it runs and the title shorten, the buttons never do. */}
+      {/* One line at any width. Narrow, where it runs and the words "started at" go; the time and the buttons are never cut. */}
       <div className="flex items-center gap-2">
-        <h3 className="min-w-0 truncate font-medium" title={tip || title}>
-          {title}
+        <h3 aria-label={title} className="flex min-w-0 font-medium" title={tip || title}>
+          <span className={`truncate ${startedTime ? "@max-[600px]:hidden" : ""}`}>{title}</span>
+          {startedTime && (
+            <span className="hidden min-w-0 @max-[600px]:flex">
+              <span className="truncate">{t("remote.run.title")}</span>
+              <span className="shrink-0 whitespace-pre"> · {startedTime}</span>
+            </span>
+          )}
         </h3>
-        <span title={whereIs(root)} className="min-w-0 shrink-[3] truncate text-muted-fg @max-[380px]:hidden">{whereIs(root)}</span>
+        <span title={whereIs(root)} className="min-w-0 shrink-[3] truncate text-muted-fg @max-[600px]:hidden">{whereIs(root)}</span>
         <span className={"shrink-0 whitespace-nowrap @max-[340px]:sr-only " + (end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg"))}>
           {t(end?.key ?? (!live ? "remote.run.state.stopped" : panel.stopping ? "remote.run.stopping" : "remote.run.state.running"))}
         </span>
