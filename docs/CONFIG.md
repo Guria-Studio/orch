@@ -201,8 +201,15 @@ reaches agents that never installed it. With [`verify`](#verify--new) on, a
 change that touches no test file is sent back to its agent before anything
 runs. A test file is one named the way its ecosystem names tests
 (`*_test.go`, `*.test.ts`, `*.spec.tsx`, `test_*.py`, `*Test.java`, …) or
-under a `tests/`, `test/`, `__tests__/` or `spec/` directory. Off, the prompt
-is unchanged.
+under a `tests/`, `test/`, `__tests__/` or `spec/` directory. A change made
+only of documentation needs no test (the other checks and the review still
+run): a README, changelog, license, notice, contributing, code of conduct,
+security or authors file; other `.md`, `.markdown`, `.rst` or `.adoc` files at
+the repository root or under `docs/` or `doc/`; and images under those two. It
+never counts a file under a dot, `testdata/`, `fixtures/`, `golden/`,
+`prompts/`, `skills/`, `templates/` or `content/` directory, `AGENTS.md`,
+`CLAUDE.md`, `GEMINI.md`, `SKILL.md`, `.mdx`, or a `.txt` with another name
+(`requirements.txt`). Off, the prompt is unchanged.
 
 **`worktree_setup`** is a shell command orch runs inside each fresh worktree
 before the agent starts, and again when a CI retry recreates it. A worktree is
