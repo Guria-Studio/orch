@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -34,6 +35,9 @@ func newAgyPermissionsCmd() *cobra.Command {
 			"without asking, in every agy session: what a task that runs its tests needs.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !dryRun && startedByOrch() {
+				return errors.New("only a person grants permissions, and this is running inside something orch started (ORCH_TASK_ID, ORCH_HOOK_EVENT or ORCH_IN_RUN is set); run it from your own terminal, or add --dry-run to look")
+			}
 			in := bufio.NewReader(cmd.InOrStdin())
 			ask := func(q string) (bool, error) { return askYesNo(in, cmd.OutOrStdout(), q, true) }
 			if yes {

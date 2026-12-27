@@ -94,7 +94,7 @@ func grantPermissions(ask func(question string) (bool, error), out io.Writer, ro
 		}
 		var err error
 		if b == "claude" {
-			err = offerClaudePermissions(ask, out, root, nil, false)
+			_, err = offerClaudePermissions(ask, out, root, nil, false, scaffold.AllowClaudeRules)
 		} else {
 			err = offerAgyPermissions(ask, out, false, false)
 		}

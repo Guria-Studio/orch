@@ -25,6 +25,7 @@ func runOrch(t *testing.T, stdin string, args ...string) (string, error) {
 // #361: the rules are shown before anything is written, and written only on
 // a yes.
 func TestClaudePermissionsAsksBeforeWriting(t *testing.T) {
+	outsideAnAgent(t)
 	dir := filepath.Join(t.TempDir(), "proj")
 	// init would grant them itself (#400).
 	if out, err := runOrch(t, "", "init", dir, "--no-permissions"); err != nil {
@@ -52,6 +53,7 @@ func TestClaudePermissionsAsksBeforeWriting(t *testing.T) {
 }
 
 func TestClaudePermissionsYesDoesNotAsk(t *testing.T) {
+	outsideAnAgent(t)
 	dir := filepath.Join(t.TempDir(), "proj")
 	if out, err := runOrch(t, "", "init", dir, "--no-permissions"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -67,6 +69,7 @@ func TestClaudePermissionsYesDoesNotAsk(t *testing.T) {
 // The wizard offers the rules once the project is written, Enter accepts;
 // batch init writes them without asking (#400).
 func TestInitWizardOffersClaudePermissions(t *testing.T) {
+	outsideAnAgent(t)
 	fakeCLIs(t, "claude")
 	// The wizard scaffolds into the current directory (#376).
 	dir := filepath.Join(t.TempDir(), "wiz")
@@ -105,7 +108,7 @@ func fileExists(p string) bool {
 // #618: the programs the project's checks run are offered with orch's own
 // rules, and written on the same yes.
 func TestClaudePermissionsOffersTheToolchain(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	outsideAnAgent(t)
 	dir := filepath.Join(t.TempDir(), "proj")
 	if out, err := runOrch(t, "", "init", dir, "--no-permissions"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
