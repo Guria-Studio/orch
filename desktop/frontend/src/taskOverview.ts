@@ -40,7 +40,7 @@ export function overviewSummary(counts: Record<OverviewStatus, number>): string 
 }
 
 // An operator's own words to the agent, not the task's account of itself.
-export const NOTE_KINDS = new Set(["operator_note", "operator_answer"]);
+export const NOTE_KINDS = new Set(["operator_note", "operator_answer", "permissions_allowed"]);
 
 // A task's comments that say something.
 export const taskComments = (task: Task): TaskComment[] => (task.comments ?? []).filter((c) => typeof c.body === "string" && c.body.trim() !== "");

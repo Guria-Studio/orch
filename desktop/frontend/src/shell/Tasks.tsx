@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { CircleCheck, CircleX, Columns3, GitFork, GitMerge, Hourglass, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles, TriangleAlert } from "lucide-react";
-import { ago, canInitOrch, type Task, type TaskStatus, type Workspace } from "../api";
+import { ago, canInitOrch, type ProjectTasks, type Task, type TaskStatus, type Workspace } from "../api";
 import { onceLoader } from "../chunkLoad";
 import { COLUMNS, filterTasks, kanban, phases, statusLabel } from "../board";
 import { errorText } from "../coded";
@@ -12,7 +12,9 @@ import { adviceLines, isSmall } from "../taskSize";
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { refuseOffline, toast, toastError } from "../toasts";
 import { columnFolded, useFold } from "../viewFold";
+import { decide, useDecision } from "../decision";
 import { ModelName, StatusDot } from "./bits";
+import { DecisionLine } from "./DecisionLine";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 // The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
@@ -122,8 +124,10 @@ export function Tasks({
   const actions: CardActions = {
     unblock: async (task) => {
       if (!guard()) return;
+      const url = taskBase(p, task.id);
       try {
-        toast("success", replyMessage(await postJSON(`${taskBase(p, task.id)}/status`, { status: "todo", note: "" }), t("tasks.steer.unblocked")));
+        const reply = await decide(url, task, "unblocked", "", () => postJSON(`${url}/status`, { status: "todo", note: "", client: "desktop" }));
+        toast("success", replyMessage(reply, t("tasks.steer.unblocked")));
         onChanged?.();
       } catch (err) {
         toastError(err, (error) => t("tasks.steer.send_failed", { error }));
@@ -133,6 +137,14 @@ export function Tasks({
       if (guard()) setAllowing(task);
     },
   };
+  // The rules are written by now, so the card says so whatever the record does;
+  // an orch older than the route has nowhere to put it.
+  const recordAllowed = (url: string, task: Task, rules: string[]) =>
+    decide(url, task, "allowed", rules.join("\n"), () =>
+      postJSON(`${url}/allowed`, { rules, client: "desktop" }).catch((err) => {
+        if (!/^not found\s*$/i.test(errorText(err))) toastError(err, (error) => t("tasks.allow.unrecorded", { error }));
+      }),
+    ).then(() => onChanged?.());
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-2.5">
@@ -183,9 +195,9 @@ export function Tasks({
             <p className="mt-4 text-2xs text-muted-fg/80">{t("tasks.empty.cli")}</p>
           </Empty>
         ) : tab === "list" ? (
-          <TaskTable tasks={p.tasks} selected={selected} onSelect={onSelect} />
+          <TaskTable project={p} tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : tab === "kanban" ? (
-          <Kanban tasks={p.tasks} selected={selected} onSelect={onSelect} actions={actions} />
+          <Kanban project={p} tasks={p.tasks} selected={selected} onSelect={onSelect} actions={actions} />
         ) : tab === "phases" ? (
           <Phases tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : (
@@ -196,7 +208,13 @@ export function Tasks({
       </div>
       {allowing && (
         <Suspense fallback={null}>
-          <AllowClaudeDialog root={root} taskId={allowing.id} calls={denials(allowing)?.calls ?? []} onClose={() => setAllowing(null)} />
+          <AllowClaudeDialog
+            root={root}
+            taskId={allowing.id}
+            calls={denials(allowing)?.calls ?? []}
+            onAllowed={(rules) => void recordAllowed(taskBase(p, allowing.id), allowing, rules)}
+            onClose={() => setAllowing(null)}
+          />
         </Suspense>
       )}
     </div>
@@ -291,9 +309,10 @@ function StateChips({ task }: { task: Task }) {
 // actions that fix what they show — Unblock for a blocked task, Allow… for
 // calls claude refused. A done task still waiting on its PR's CI keeps a
 // border that does not read as done.
-function TaskCard({ task, selected, onSelect, actions }: { task: Task; selected: boolean; onSelect: (id: string) => void; actions: CardActions }) {
+function TaskCard({ task, project, selected, onSelect, actions }: { task: Task; project: ProjectTasks; selected: boolean; onSelect: (id: string) => void; actions: CardActions }) {
   const t = useT();
-  const blocked = blockedLine(task);
+  const decision = useDecision(taskBase(project, task.id), task);
+  const blocked = decision ? null : blockedLine(task);
   const den = denials(task);
   const [busy, setBusy] = useState(false);
   const border = selected ? "border-accent" : awaitingCI(task) ? "border-sky-500/50" : statusBorder[task.status];
@@ -320,6 +339,7 @@ function TaskCard({ task, selected, onSelect, actions }: { task: Task; selected:
             {blocked.line}
           </div>
         )}
+        {decision && <DecisionLine task={task} decision={decision} project={project} layout="card" />}
       </button>
       {(chips || task.status === "blocked") && (
         // A click beside the buttons opens the task, as the card above does.
@@ -342,7 +362,7 @@ function TaskCard({ task, selected, onSelect, actions }: { task: Task; selected:
 }
 
 // The main view: every task as a row, searchable, done ones on request.
-function TaskTable({ tasks, selected, onSelect }: ViewProps) {
+function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project: ProjectTasks }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [showDone, setShowDone] = useState(false);
@@ -389,7 +409,7 @@ function TaskTable({ tasks, selected, onSelect }: ViewProps) {
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="truncate">{x.title}</span>
                       <StateChips task={x} />
-                      <BlockedHint task={x} />
+                      <BlockedHint task={x} project={project} />
                     </div>
                   </td>
                   <td className="w-14 border-b border-line px-2 py-1.5 text-2xs tabular-nums text-muted-fg">{x.phase}</td>
@@ -409,7 +429,10 @@ function TaskTable({ tasks, selected, onSelect }: ViewProps) {
 }
 
 // The list's one line of why a blocked task is blocked, all of it on hover.
-function BlockedHint({ task }: { task: Task }) {
+// A person's decision takes its place, until the task's next outcome.
+function BlockedHint({ task, project }: { task: Task; project: ProjectTasks }) {
+  const decision = useDecision(taskBase(project, task.id), task);
+  if (decision) return <DecisionLine task={task} decision={decision} project={project} layout="row" />;
   const b = blockedLine(task);
   return b ? (
     <span title={b.full} className="min-w-0 truncate text-2xs text-red-300/90">
@@ -420,14 +443,14 @@ function BlockedHint({ task }: { task: Task }) {
 
 // All five columns, always, sharing the width: a folded one is a narrow
 // strip, and the board scrolls sideways only when the open ones do not fit.
-function Kanban({ tasks, selected, onSelect, actions }: ViewProps & { actions: CardActions }) {
+function Kanban({ project, tasks, selected, onSelect, actions }: ViewProps & { project: ProjectTasks; actions: CardActions }) {
   const cols = kanban(tasks);
   return (
     <div className="flex h-full gap-2 overflow-x-auto p-3">
       {COLUMNS.map(({ status }) => (
         <Column key={status} status={status} count={cols[status].length}>
           {cols[status].map((x) => (
-            <TaskCard key={x.id} task={x} selected={selected === x.id} onSelect={onSelect} actions={actions} />
+            <TaskCard key={x.id} task={x} project={project} selected={selected === x.id} onSelect={onSelect} actions={actions} />
           ))}
         </Column>
       ))}

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTasks, Task } from "../api";
+import { clearDecisions } from "../decision";
 import { setLanguage } from "../i18n";
 
 // What a task's card and its list row say beyond the column: the PR's CI
@@ -40,6 +41,7 @@ async function mount(tasks: Task[], view: "List" | "Kanban", opts: { onChanged?:
 
 const fetchMock = vi.fn();
 beforeEach(() => {
+  clearDecisions();
   h.servers.List.mockResolvedValue([]);
   h.projects.AttachRunOutput.mockResolvedValue(undefined);
   vi.stubGlobal("fetch", fetchMock);
@@ -95,7 +97,7 @@ describe("a blocked card", () => {
     await mount([blocked], "Kanban", { onChanged });
     fireEvent.click(screen.getByRole("button", { name: "Unblock" }));
     await act(async () => {});
-    expect(fetchMock).toHaveBeenCalledWith("/p/app/api/task/T3/status", expect.objectContaining({ method: "POST", body: JSON.stringify({ status: "todo", note: "" }) }));
+    expect(fetchMock).toHaveBeenCalledWith("/p/app/api/task/T3/status", expect.objectContaining({ method: "POST", body: JSON.stringify({ status: "todo", note: "", client: "desktop" }) }));
     expect(onChanged).toHaveBeenCalled();
   });
 });
@@ -189,5 +191,33 @@ describe("the board", () => {
     setLanguage("es");
     await mount([task("A", "blocked")], "Lista" as "List", { counts: { blocked: 1 } });
     expect(screen.getByText(/1 bloqueada$/)).toBeTruthy();
+  });
+});
+
+describe("a task a person decided about", () => {
+  const blocked = task("T3", "blocked", { comments: [{ author: "orch", body: "needs ffmpeg" }] });
+
+  it("shows what was decided and what happens now, in the card and the list, in place of the reason", async () => {
+    const answered = task("T3", "todo", { comments: [{ author: "operator", body: "answered by the operator", decision: "answered", via: "desktop", at: "2026-12-26T22:51:00" }] });
+    await mount([answered], "Kanban");
+    expect(screen.getByText("You answered · 22:51")).toBeTruthy();
+    expect(screen.getByText("Back in the queue")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const row = screen.getByText("Title of T3").closest("tr") as HTMLElement;
+    expect(within(row).getByText("You answered · 22:51")).toBeTruthy();
+  });
+
+  it("changes the card on click, and puts the reason back when the call fails", async () => {
+    let answer = (_: Response) => {};
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? new Promise<Response>((r) => (answer = r)) : Promise.resolve(new Response("{}", { status: 404 })),
+    );
+    await mount([blocked], "Kanban");
+    fireEvent.click(screen.getByRole("button", { name: "Unblock" }));
+    expect(screen.getByText(/^You unblocked it · /)).toBeTruthy();
+    expect(screen.queryByText("needs ffmpeg")).toBeNull();
+    await act(async () => answer(new Response(JSON.stringify({ detail: "no" }), { status: 409 })));
+    expect(screen.queryByText(/^You unblocked it/)).toBeNull();
+    expect(screen.getByText("needs ffmpeg")).toBeTruthy();
   });
 });
