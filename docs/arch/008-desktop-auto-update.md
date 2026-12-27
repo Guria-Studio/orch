@@ -249,8 +249,15 @@ Read in the module source (`pkg/updater/`).
   an hour after a failure and the 404 rounds of D11, the last error and time, and later the bound
   `Updates` service.
 - **C5 Stager** (`desktop/updatestage.go`). `pkg/updater` with orch's provider,
-  the recorded staging folder, the move into `updates/<version>/orch.app`, and
-  `state.json` (written with `writeFileAtomic`).
+  one `updater.New` per download (`app.Updater` takes `Init` only once, so the
+  app's own stays unused). The rest is `internal/appupdate`, outside the desktop
+  module so that `go test ./...` runs it, as are C6 to C8 behind their
+  `desktop/update*.go` files: the bounded download into `updates/partial-*`,
+  the look over the archive before it is unpacked (only a plain `orch.app`: no
+  link, so a bundle that ever gains one needs this changed first), the recorded
+  staging folder, the move into `updates/<version>/orch.app` and `state.json`
+  (written with `writeFileAtomic`). `updates/download.lock` lets one process
+  download or clean at a time and `state.lock` one write the state.
 - **C6 Trust** (`desktop/updatetrust.go`), D5, over an injected runner.
 - **C7 Eligibility and space** (`desktop/updatelocation.go`, `_darwin.go`,
   `_other.go`). Reasons: `off-env`, `off-setting`, `dev`, `not-bundle`, `dmg`
@@ -285,12 +292,16 @@ announce only (the release workflow publishes none without one).
 `updates/state.json`:
 
 ```json
-{"checkedAt":"…","checkError":"…","round":{"start":"…","tries":2},
+{"checkedAt":"…","triedAt":"…","checkError":"…",
+ "round":{"start":"…","tries":2},
+ "manifest":{"version":"v0.42.0","url":"…","archive":{"url":"…","size":75000000,"sha256":"<64 hex>"}},
  "staging":"/Applications/wails-update-123",
  "ready":{"version":"v0.42.0","sha256":"…"},
  "builds":{"<sha256>":{"networkFailures":1,"refused":"team","cancelled":false,"installFailures":0}}}
 ```
 
+`triedAt` is the last request made and `manifest` the last one read, checked
+again on every read, as is `ready.version`. The updates folder is mode 0700.
 An unreadable `state.json` is an empty one (the files are verified anyway).
 
 ## Interfaces
