@@ -26,7 +26,7 @@ export function TelemetryGroup() {
           <>
             {t(setting.destination ? "telemetry.hint" : "telemetry.nowhere")}
             {why && <span className="mt-1 block text-yellow-300">{why}</span>}
-            <span className="mt-1 block">{t("telemetry.computer")}</span>
+            <span className="mt-1 block">{t("telemetry.servers")}</span>
           </>
         }
       >

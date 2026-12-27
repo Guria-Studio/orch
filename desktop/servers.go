@@ -330,6 +330,25 @@ func (s *Servers) readHost(c *conn, lk *remote.Link) {
 	s.mu.Unlock()
 	if cl, err := lk.Client(); err == nil {
 		_, _, _ = s.syncFolders(ctx, c.id, cl) // after every connect (FR-31); a failure is retried by the next
+		_ = cl.ShareChoice(ctx, consentNow)    // a failure is retried by the watcher's next look
+	}
+}
+
+// shareChoice tells every connected server what the person chose about error
+// reports, without waiting for any: one already told is not told again.
+func (s *Servers) shareChoice() {
+	s.mu.Lock()
+	var links []*remote.Link
+	for _, c := range s.conns {
+		if c.lk != nil && c.st.State == remote.StateConnected {
+			links = append(links, c.lk)
+		}
+	}
+	s.mu.Unlock()
+	for _, lk := range links {
+		if cl, err := lk.Client(); err == nil {
+			go func() { _ = cl.ShareChoice(s.ctx, consentNow) }() // ditto
+		}
 	}
 }
 

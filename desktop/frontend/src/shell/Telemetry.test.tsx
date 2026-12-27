@@ -92,6 +92,8 @@ describe("the notice card", () => {
   });
 });
 
+const SERVERS = "orch on your servers follows this while the app is connected to them. If any connected computer, or the server itself, says no, nothing is sent from there.";
+
 describe("Settings > General, error reports", () => {
   const mount = async (s: object) => {
     h.setting.mockResolvedValue(s);
@@ -99,10 +101,13 @@ describe("Settings > General, error reports", () => {
     return screen.findByRole("switch", { name: "Send anonymous error reports" });
   };
 
-  it("switches them off, saying this computer only", async () => {
+  it("switches them off, saying what servers follow", async () => {
     const sw = await mount(sending);
     expect(sw.getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText(/orch on a server you connect to keeps its own choice/)).toBeTruthy();
+    expect(screen.getByText(SERVERS)).toBeTruthy();
+    // And again under what is sent.
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getAllByText(SERVERS)).toHaveLength(2);
     h.setOn.mockResolvedValue({ ...sending, on: false, reason: "off", installId: "" });
     fireEvent.click(sw);
     expect(await screen.findByText("Nothing is sent: you turned it off.")).toBeTruthy();

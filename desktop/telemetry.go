@@ -4,13 +4,29 @@ import (
 	"github.com/Guria-Studio/orch/internal/telemetry"
 	"github.com/Guria-Studio/orch/internal/telemetry/choice"
 	"github.com/Guria-Studio/orch/internal/update"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
 // Telemetry is bound: the notice about error reports and their setting. It
 // reads and writes the files `orch telemetry` does, so both always agree. It
-// is the person's choice on this computer; a server's orch keeps its own.
+// is the person's choice on this computer, which the servers the app connects
+// to are told (Servers.shareChoice).
 type Telemetry struct {
 	conditions func() telemetry.Conditions
+	// changed, when set, tells the connected servers at once.
+	changed func()
+}
+
+// consentNow is what this computer tells a server.
+func consentNow() wire.Consent {
+	c := choice.Current(update.IsRelease(version), false, nil)
+	return wire.Consent{Answer: string(c.Answer()), NoticeVersion: c.Choice.NoticeVersion}
+}
+
+func (t *Telemetry) tell() {
+	if t.changed != nil {
+		t.changed()
+	}
 }
 
 // newTelemetry is the app's: no project is asked, since the choice and the
@@ -31,12 +47,14 @@ func (t *Telemetry) SetOn(on bool) (choice.Setting, error) {
 		set = choice.TurnOn
 	}
 	err := set()
+	t.tell()
 	return t.Setting(), err
 }
 
 // CloseNotice is the card's "Got it" (off false) and "Turn off".
 func (t *Telemetry) CloseNotice(off bool) (choice.Setting, error) {
 	err := choice.CloseNotice(off)
+	t.tell()
 	return t.Setting(), err
 }
 
