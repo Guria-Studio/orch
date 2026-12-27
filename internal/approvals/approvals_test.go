@@ -626,10 +626,28 @@ func TestJudgeSentence(t *testing.T) {
 		"openrouter": "OpenRouter", "typesafe": "TypeSafe", "own": "your own address", "9router": "whatever provider you connected there",
 	} {
 		got := JudgeSentence(destination, "a/model-x", "https://addr.example/v1/systemone")
-		for _, part := range []string{"parts of this project's changes", want, "https://addr.example/v1/systemone", "(model a/model-x)"} {
+		for _, part := range []string{
+			"this project's changes", "the whole change", "file names", "title and criteria", "blocking findings",
+			want, "https://addr.example/v1/systemone", "(model a/model-x)",
+		} {
 			if !strings.Contains(got, part) {
 				t.Errorf("%s: %q lacks %q", destination, got, part)
 			}
+		}
+	}
+}
+
+// An address over http that is not this computer is said not to be encrypted.
+func TestJudgeSentenceSaysWhenTheAddressIsNotEncrypted(t *testing.T) {
+	for url, open := range map[string]bool{
+		"https://addr.example/v1/systemone": false, "https://192.168.1.20/v1": false,
+		"http://localhost:20128": false, "http://box.localhost": false, "http://127.0.0.1:11434": false, "http://[::1]:8000": false,
+		"http://192.168.1.20:8000/v1/systemone": true, "http://10.0.0.4": true, "HTTP://100.101.2.3:8000": true,
+		"http://localhost.example": true,
+	} {
+		got := JudgeSentence("own", "m", url)
+		if strings.Contains(got, "not encrypted") != open {
+			t.Errorf("%s: %q", url, got)
 		}
 	}
 }

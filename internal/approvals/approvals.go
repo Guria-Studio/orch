@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -73,16 +74,37 @@ func ValidJudge(destination, model string) error {
 	return nil
 }
 
-// JudgeSentence is what the person approves: where the code goes, at which
-// address and to which model.
-func JudgeSentence(destination, model, url string) string {
+// JudgeSentence is what the person approves: everything that is sent, where it
+// goes, at which address and to which model, and when that address is not
+// encrypted.
+func JudgeSentence(destination, model, address string) string {
 	to := map[string]string{
 		"openrouter": "OpenRouter",
 		"typesafe":   "TypeSafe",
 		"own":        "your own address",
 		"9router":    "your 9router, which passes them to whatever provider you connected there,",
 	}[destination]
-	return fmt.Sprintf("The judge will send parts of this project's changes to %s at %s (model %s).", to, Printable(url), model)
+	said := fmt.Sprintf("The judge will send this project's changes to %s at %s (model %s). "+
+		"Each time it can send the whole change, with its file names, the task's title and criteria, and the reviewer's blocking findings.",
+		to, Printable(address), model)
+	if openAddress(address) {
+		said += " That address is not encrypted: others on the network can read what is sent, your key included."
+	}
+	return said
+}
+
+// openAddress reports whether address is http to another computer.
+func openAddress(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
 }
 
 // ApproveJudge writes the approval of the project's destination. e.At is set
