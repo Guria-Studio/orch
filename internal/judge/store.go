@@ -71,7 +71,7 @@ func Load(path string) (Person, error) {
 }
 
 // edit changes the file and writes it in one rename, 0600.
-func edit(path string, change func(map[string]any)) error {
+func edit(path string, change func(map[string]any) error) error {
 	return approvals.Replace(path, func() ([]byte, error) {
 		p, err := Load(path)
 		if err != nil {
@@ -80,7 +80,9 @@ func edit(path string, change func(map[string]any)) error {
 		if p.raw == nil {
 			p.raw = map[string]any{}
 		}
-		change(p.raw)
+		if err := change(p.raw); err != nil {
+			return nil, err
+		}
 		return json.MarshalIndent(p.raw, "", "  ")
 	})
 }
@@ -90,22 +92,65 @@ func editDestination(path, destination string, change func(map[string]any)) erro
 	if _, ok := Info(destination); !ok {
 		return fmt.Errorf("%q is not a destination: openrouter, typesafe, own or 9router", destination)
 	}
-	return edit(path, func(raw map[string]any) {
+	return edit(path, func(raw map[string]any) error {
 		e, _ := raw[destination].(map[string]any)
 		if e == nil {
 			e = map[string]any{}
 		}
 		change(e)
 		raw[destination] = e
+		return nil
 	})
 }
 
 // SetKey writes destination's key. No error holds it.
 func SetKey(path, destination, key string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	return editDestination(path, destination, func(e map[string]any) { e["key"] = key })
+}
+
+func checkKey(key string) error {
 	if key == "" || len(key) > maxKey || strings.IndexFunc(key, func(r rune) bool { return r > unicode.MaxASCII || !unicode.IsPrint(r) || r == ' ' }) >= 0 {
 		return errors.New("that is not a key: it is one word of printable characters")
 	}
-	return editDestination(path, destination, func(e map[string]any) { e["key"] = key })
+	return nil
+}
+
+// AddressChanged refuses a key or a test meant for an address that is no
+// longer the destination's.
+type AddressChanged struct {
+	// Address is the one there now, safe to show.
+	Address string
+}
+
+func (e *AddressChanged) Error() string {
+	return "the address of that destination changed, it is now " + e.Address + ": nothing was saved or sent"
+}
+
+// SetKeyAt is SetKey for the address the person was shown.
+func SetKeyAt(path, destination, key, address string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	if _, ok := Info(destination); !ok {
+		return errors.New("that is not a destination")
+	}
+	// Compared under the lock the address is written under.
+	return edit(path, func(raw map[string]any) error {
+		p := Person{raw}
+		if now := p.Access(destination).URL; now != address {
+			return &AddressChanged{Address: approvals.Printable(now)}
+		}
+		e := p.entry(destination)
+		if e == nil {
+			e = map[string]any{}
+		}
+		e["key"] = key
+		raw[destination] = e
+		return nil
+	})
 }
 
 // RemoveKey removes destination's key.
@@ -167,7 +212,7 @@ var sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
 
 // local reports whether host is this machine or a private network's.
 func local(host string) bool {
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+	if host == "localhost" {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)

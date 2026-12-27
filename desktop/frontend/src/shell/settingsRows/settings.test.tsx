@@ -148,3 +148,43 @@ describe("DrillIn", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("a TextInput and a value that changes under it", () => {
+  const field = () => screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement;
+  const at = (value: string, revision = 0) => <TextInput label="Address" value={value} revision={revision} onSave={() => {}} />;
+  const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
+
+  it("keeps what is being typed while the field has the focus", () => {
+    const view = render(at("one"));
+    field().focus();
+    type("one mo");
+    view.rerender(at("two"));
+    view.rerender(at("two", 1));
+    expect(field().value).toBe("one mo");
+  });
+
+  it("follows the value while focused and untouched", () => {
+    const view = render(at("one"));
+    field().focus();
+    view.rerender(at("two"));
+    expect(field().value).toBe("two");
+  });
+
+  it("takes the value once the focus has left, over what was typed", () => {
+    const view = render(at("one"));
+    field().focus();
+    type("http://x/");
+    field().blur();
+    view.rerender(at("http://x"));
+    expect(field().value).toBe("http://x");
+  });
+
+  it("takes it on a new answer too, when the value is the same as before", () => {
+    const view = render(at("http://x"));
+    field().focus();
+    type("http://x/");
+    field().blur();
+    view.rerender(at("http://x", 1));
+    expect(field().value).toBe("http://x");
+  });
+});

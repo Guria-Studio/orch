@@ -34,6 +34,7 @@ export enum Failure {
      */
     NotApproved = "not approved",
     NoKey = "no key",
+    BadAddress = "address not allowed",
     HoldsSecret = "the change holds a secret",
     WroteTheTask = "the judge model wrote this task",
     TimedOut = "timed out",

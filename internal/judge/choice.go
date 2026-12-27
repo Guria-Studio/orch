@@ -37,13 +37,14 @@ func SetChoice(path, key string, c Choice) error {
 	if err := approvals.ValidJudge(c.Destination, c.Model); err != nil {
 		return err
 	}
-	return edit(path, func(raw map[string]any) {
+	return edit(path, func(raw map[string]any) error {
 		all, _ := raw[projects].(map[string]any)
 		if all == nil {
 			all = map[string]any{}
 		}
 		all[key] = map[string]any{"on": c.On, "destination": c.Destination, "model": c.Model}
 		raw[projects] = all
+		return nil
 	})
 }
 

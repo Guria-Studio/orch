@@ -75,7 +75,7 @@ func approvedJudge(t *testing.T) (*Judge, string) {
 	t.Helper()
 	s, root := judgeEnv(t, judgeSuggests)
 	ctx := context.Background()
-	st, err := s.SetKey(ctx, root, judge.OpenRouter, judgeSecret)
+	st, err := s.SetKey(ctx, root, judge.OpenRouter, judgeSecret, shownAt(judge.OpenRouter))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestAnotherAddressDropsTheKeyAndTheApproval(t *testing.T) {
 	if _, err := s.Choose(ctx, root, judge.NineRouter, "oc/jev-1.13-free"); err != nil {
 		t.Fatal(err)
 	}
-	st, err := s.SetKey(ctx, root, judge.NineRouter, judgeSecret)
+	st, err := s.SetKey(ctx, root, judge.NineRouter, judgeSecret, shownAt(judge.NineRouter))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,10 +194,10 @@ func TestJudgeRefusesAServerFolderAndATasksAgent(t *testing.T) {
 		_, a := s.Choose(ctx, root, judge.OpenRouter, "m")
 		_, b := s.SetOn(ctx, root, false)
 		_, c := s.Approve(ctx, root, JudgeShown{})
-		_, d := s.SetKey(ctx, root, judge.OpenRouter, judgeSecret)
+		_, d := s.SetKey(ctx, root, judge.OpenRouter, judgeSecret, shownAt(judge.OpenRouter))
 		_, e := s.RemoveKey(ctx, root, judge.OpenRouter)
 		_, f := s.SetAddress(ctx, root, judge.Own, "http://127.0.0.1:1")
-		_, g := s.Test(ctx, root, judge.OpenRouter, "m")
+		_, g := s.Test(ctx, root, judge.OpenRouter, "m", shownAt(judge.OpenRouter))
 		_, h := s.Revoke(ctx, root)
 		return []error{a, b, c, d, e, f, g, h}
 	}
@@ -231,7 +231,7 @@ func TestJudgeRefusesAServerFolderAndATasksAgent(t *testing.T) {
 func TestJudgeServerCommandsQuoteThePath(t *testing.T) {
 	s, _ := judgeEnv(t, "")
 	root := "remote://ab12cd34/srv/it's here"
-	if st := judgeRead(t, s, root); !st.Server || len(st.Keys) != 0 {
+	if st := judgeRead(t, s, root); !st.Server || st.Supported || st.Folder != "/srv/it's here" || len(st.Destinations) == 0 || len(st.Keys) != 0 {
 		t.Fatalf("state = %+v", st)
 	}
 	got, err := s.Commands(root, judge.NineRouter, "oc/jev-1.13-free", "http://127.0.0.1:20128")
@@ -269,8 +269,14 @@ func TestJudgeTestAsksTheExampleWithoutTheKeyInTheAnswer(t *testing.T) {
 	if _, err := s.SetAddress(ctx, root, judge.Own, server.URL); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Test(ctx, root, judge.Own, "kev-latest")
+	got, err := s.Test(ctx, root, judge.Own, "kev-latest", judgeRead(t, s, root).Destinations[2].Address)
 	if err != nil || got.Failure != "" || len(got.Answers) != 2 || got.Answers[0].P != 0.97 {
 		t.Fatalf("test = %+v, %v", got, err)
 	}
+}
+
+// shownAt is the address a window shows for destination with nothing saved.
+func shownAt(destination string) string {
+	info, _ := judge.Info(destination)
+	return info.Address
 }

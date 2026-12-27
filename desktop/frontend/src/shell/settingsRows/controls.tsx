@@ -30,6 +30,7 @@ export function TextInput({
   type = "text",
   mono,
   list,
+  revision,
   onSave,
 }: {
   value: string;
@@ -38,13 +39,24 @@ export function TextInput({
   type?: "text" | "number";
   mono?: boolean;
   list?: string;
+  /** A new one takes the value again, when it is the same as before too. */
+  revision?: number;
   onSave: (v: string) => void;
 }) {
   const ids = useRowIds();
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  // The value wins, except over what is being typed in the focused field.
+  const field = useRef<HTMLInputElement>(null);
+  const last = useRef(value);
+  useEffect(() => {
+    const was = last.current;
+    last.current = value;
+    const typing = document.activeElement === field.current;
+    setDraft((d) => (typing && d !== was ? d : value));
+  }, [value, revision]);
   return (
     <input
+      ref={field}
       value={draft}
       type={type}
       list={list}

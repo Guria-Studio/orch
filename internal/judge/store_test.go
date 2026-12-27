@@ -1,6 +1,7 @@
 package judge
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,7 +160,7 @@ func TestAnAddressChangeDropsKeyAndApproval(t *testing.T) {
 func TestAddressRule(t *testing.T) {
 	for _, ok := range []string{
 		"https://kev.example.com", "http://localhost:11434", "http://127.0.0.1:20128/v1", "http://[::1]:8000",
-		"http://192.168.1.20:8000/v1/systemone", "http://10.0.0.4", "http://100.101.2.3:8000", "http://box.localhost",
+		"http://192.168.1.20:8000/v1/systemone", "http://10.0.0.4", "http://100.101.2.3:8000",
 	} {
 		if err := CheckAddress(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
@@ -168,6 +169,8 @@ func TestAddressRule(t *testing.T) {
 	for _, bad := range []string{
 		"http://kev.example.com", "http://8.8.8.8", "http://169.254.169.254", "ftp://localhost", "localhost:8000",
 		"https://user:" + fakeKey + "@host", "https://host/?key=" + fakeKey, "https://host/#x", "https://", "http://0.0.0.0:80", "https://ho st",
+		// A name under localhost can be answered by DNS.
+		"http://box.localhost", "http://x.localhost:8000", "http://localhost.",
 	} {
 		if err := CheckAddress(bad); err == nil || strings.Contains(err.Error(), fakeKey) {
 			t.Errorf("%s: %v, want a refusal that quotes no secret", bad, err)
@@ -217,5 +220,23 @@ func TestSetAddressReachesNoApprovalOfThePersonUnderGoTest(t *testing.T) {
 	f, err := approvals.Load(approved)
 	if err != nil || !f.JudgeApproved(root, "", "own", "m", "http://127.0.0.1:1") {
 		t.Errorf("the approval was dropped: %v", err)
+	}
+}
+
+// A key is saved only for the address the person was shown.
+func TestSetKeyAt(t *testing.T) {
+	store, _ := home(t)
+	if err := SetAddress(store, Own, "http://127.0.0.1:2"); err != nil {
+		t.Fatal(err)
+	}
+	var changed *AddressChanged
+	if err := SetKeyAt(store, Own, fakeKey, "http://127.0.0.1:1"); !errors.As(err, &changed) || changed.Address != "http://127.0.0.1:2" || strings.Contains(err.Error(), fakeKey) {
+		t.Fatalf("err = %v", err)
+	}
+	if got := access(t, store, Own).Key; got != "" {
+		t.Error("the key was saved for another address")
+	}
+	if err := SetKeyAt(store, Own, fakeKey, "http://127.0.0.1:2"); err != nil || access(t, store, Own).Key != fakeKey {
+		t.Fatalf("err = %v", err)
 	}
 }

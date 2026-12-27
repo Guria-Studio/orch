@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/approvals"
-	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/judge"
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // Judge is the person's side of the optional judge in Settings (F32): their
@@ -19,15 +19,21 @@ import (
 // Bound to the window only: no HTTP route and no MCP tool reaches it. No value
 // it returns holds a key. Wails logs a call's arguments only at Debug, which
 // the app's logger does not print.
-type Judge struct{ projects *Projects }
+type Judge struct {
+	projects *Projects
+	servers  *Servers
+}
 
 // JudgeState is what the section shows for one folder.
 type JudgeState struct {
-	// Server: the folder is on a server, where Commands set the judge up;
-	// nothing is written here.
-	Server bool   `json:"server"`
-	Folder string `json:"folder"`
-	Origin string `json:"origin"`
+	// Server: the folder is on a server: every other field is the server's,
+	// and nothing is written on this Mac.
+	Server bool `json:"server"`
+	// Supported is false only for a server whose orch is too old: the window
+	// then shows the commands to run there.
+	Supported bool   `json:"supported"`
+	Folder    string `json:"folder"`
+	Origin    string `json:"origin"`
 	// Destination and Model are the person's choice, else the project's
 	// suggestion (Suggested), else "".
 	Destination string `json:"destination"`
@@ -58,76 +64,107 @@ type JudgeApproval struct {
 	Changed bool       `json:"changed"`
 }
 
-func emptyJudgeState() JudgeState {
-	return JudgeState{Keys: map[string]bool{}, Destinations: judge.Destinations()}
-}
+func emptyJudgeState() JudgeState { return JudgeState(judge.EmptyWindowState()) }
 
-// local is root as a folder of this Mac, with what its config suggests.
-func (s *Judge) local(root string) (paths config.Paths, suggested config.Judge, err error) {
+// local is root as a folder of this Mac, one of this window's.
+func (s *Judge) local(root string) error {
 	if !slices.Contains(s.projects.folders(), root) {
-		return paths, suggested, fmt.Errorf("%s is not a folder of this window", approvals.Printable(root))
+		return fmt.Errorf("%s is not a folder of this window", approvals.Printable(root))
 	}
-	if paths, err = config.ResolvePaths(root, "", ""); err != nil {
-		return paths, suggested, err
-	}
-	res, err := config.Load(paths.ConfigYAML, paths.Root)
-	if err != nil {
-		return paths, suggested, fmt.Errorf("config: %s", approvals.Printable(err.Error()))
-	}
-	return paths, res.Config.Verify.Judge, nil
+	return nil
 }
 
 // asPerson is local for a write, which only a person of this Mac makes.
-func (s *Judge) asPerson(root string) (config.Paths, config.Judge, error) {
-	switch _, inTask := os.LookupEnv("ORCH_TASK_ID"); {
-	case inTask:
-		return config.Paths{}, config.Judge{}, errors.New("this is for a person: ORCH_TASK_ID is set, so this is a task's agent")
-	case onServer(root):
-		return config.Paths{}, config.Judge{}, errors.New("this folder is on a server: set the judge up there")
+func (s *Judge) asPerson(root string) error {
+	if _, inTask := os.LookupEnv("ORCH_TASK_ID"); inTask {
+		return errors.New("this is for a person: ORCH_TASK_ID is set, so this is a task's agent")
+	}
+	if onServer(root) {
+		return nil
 	}
 	return s.local(root)
 }
 
-// onServer: root's judge belongs to a server. The window writes nothing there.
+// onServer: root's judge belongs to a server, whose daemon reads and writes it.
 func onServer(root string) bool { return strings.HasPrefix(root, remotePrefix) }
+
+// judgeHost is a server's part of the judge (internal/workspace/remote).
+type judgeHost interface {
+	JudgeRead(ctx context.Context, root string) (judge.WindowState, error)
+	JudgeChoose(ctx context.Context, root, destination, model string) (judge.WindowState, error)
+	JudgeSetOn(ctx context.Context, root string, on bool) (judge.WindowState, error)
+	JudgeApprove(ctx context.Context, root string, shown judge.WindowShown) (judge.WindowApproval, error)
+	JudgeRevoke(ctx context.Context, root string) (judge.WindowState, error)
+	JudgeSetKey(ctx context.Context, root, destination, key, address string) (judge.WindowState, error)
+	JudgeRemoveKey(ctx context.Context, root, destination string) (judge.WindowState, error)
+	JudgeSetAddress(ctx context.Context, root, destination, address string) (judge.WindowState, error)
+	JudgeTest(ctx context.Context, root, destination, model, address string) (judge.TestResult, error)
+}
+
+// server is the part that serves root, a folder on a server, and its path.
+func (s *Judge) server(root string) (judgeHost, string, error) {
+	h, path, _, err := newRouter(nil, s.servers).folder(root)
+	if err != nil {
+		return nil, "", err
+	}
+	host, ok := h.(judgeHost)
+	if !ok {
+		return nil, "", badTarget(root)
+	}
+	return host, path, nil
+}
+
+// there runs one call of a server folder's part and marks its state.
+func (s *Judge) there(root string, call func(judgeHost, string) (judge.WindowState, error)) (JudgeState, error) {
+	host, path, err := s.server(root)
+	if err != nil {
+		return emptyJudgeState(), err
+	}
+	got, err := call(host, path)
+	if err != nil {
+		return emptyJudgeState(), err
+	}
+	return fromServer(got), nil
+}
+
+func fromServer(st judge.WindowState) JudgeState {
+	st.Server, st.Supported = true, true
+	return JudgeState(st)
+}
+
+// state runs one write on this Mac or on root's server.
+func (s *Judge) state(root string, here func() (judge.WindowState, error), there func(judgeHost, string) (judge.WindowState, error)) (JudgeState, error) {
+	if err := s.asPerson(root); err != nil {
+		return emptyJudgeState(), err
+	}
+	if onServer(root) {
+		return s.there(root, there)
+	}
+	st, err := here()
+	return JudgeState(st), err
+}
 
 // Read is bound: the state of root. It writes and sends nothing.
 func (s *Judge) Read(ctx context.Context, root string) (JudgeState, error) {
-	st := emptyJudgeState()
-	if onServer(root) {
-		_, path, _, err := workspace.ParseRoot(root)
-		if err != nil {
+	if !onServer(root) {
+		if err := s.local(root); err != nil {
+			return emptyJudgeState(), err
+		}
+		st, err := local.JudgeRead(ctx, root)
+		return JudgeState(st), err
+	}
+	if s.servers != nil {
+		st, err := s.there(root, func(h judgeHost, path string) (judge.WindowState, error) { return h.JudgeRead(ctx, path) })
+		if code, _ := codeOf(err); code != "judge.server_unsupported" {
 			return st, err
 		}
-		st.Server, st.Folder = true, approvals.Printable(path)
-		return st, nil
 	}
-	paths, suggested, err := s.local(root)
+	// A server's part from before the judge's methods: its commands only.
+	_, path, _, err := workspace.ParseRoot(root)
 	if err != nil {
-		return st, err
+		return emptyJudgeState(), err
 	}
-	now, err := judge.Resolve(ctx, paths.Root, suggested.Destination, suggested.Model)
-	if err != nil {
-		return st, err
-	}
-	store, err := judge.Path()
-	if err != nil {
-		return st, err
-	}
-	person, err := judge.Load(store)
-	if err != nil {
-		return st, err
-	}
-	st.Folder, st.Origin = approvals.Printable(now.Folder), approvals.Printable(now.Origin)
-	st.Destination, st.Model, st.On = now.Choice.Destination, now.Choice.Model, now.Choice.On
-	st.Suggested = !now.Chosen && now.Choice.Destination != ""
-	st.Approved = now.Approved
-	for i, d := range st.Destinations {
-		access := person.Access(d.ID)
-		st.Destinations[i].Address = access.URL
-		st.Keys[d.ID] = access.Key != ""
-	}
-	return st, nil
+	return JudgeState(judge.OlderServerWindowState(approvals.Printable(path))), nil
 }
 
 // Commands is bound: what to run on the server of a folder that is on one, for
@@ -166,158 +203,97 @@ func (s *Judge) Commands(root, destination, model, address string) ([]string, er
 }
 
 // Choose is bound: saves where and with which model. Another of either leaves
-// it off until it is turned on again (judge.Use would turn it on). It approves
-// nothing.
+// it off until it is turned on again. It approves nothing.
 func (s *Judge) Choose(ctx context.Context, root, destination, model string) (JudgeState, error) {
-	if _, _, err := s.asPerson(root); err != nil {
-		return emptyJudgeState(), err
-	}
-	now, err := s.Read(ctx, root)
-	if err != nil {
-		return now, err
-	}
-	paths, _, err := s.local(root)
-	if err != nil {
-		return now, err
-	}
-	store, err := judge.Path()
-	if err != nil {
-		return now, err
-	}
-	key, err := approvals.ProjectKey(paths.Root)
-	if err != nil {
-		return now, err
-	}
-	on := now.On && destination == now.Destination && model == now.Model
-	if err := judge.SetChoice(store, key, judge.Choice{On: on, Destination: destination, Model: model}); err != nil {
-		return now, err
-	}
-	return s.Read(ctx, root)
+	return s.state(root,
+		func() (judge.WindowState, error) { return local.JudgeChoose(ctx, root, destination, model) },
+		func(h judgeHost, path string) (judge.WindowState, error) {
+			return h.JudgeChoose(ctx, path, destination, model)
+		})
 }
 
 // SetOn is bound. Off keeps the choice, the key and the approval. On needs what
 // is chosen to be approved already, with its key where one is needed.
 func (s *Judge) SetOn(ctx context.Context, root string, on bool) (JudgeState, error) {
-	paths, suggested, err := s.asPerson(root)
-	if err != nil {
-		return emptyJudgeState(), err
-	}
-	if on {
-		now, err := s.Read(ctx, root)
-		if err != nil {
-			return now, err
-		}
-		if !now.Approved || !now.ready() {
-			return now, errors.New("approve it first: the judge is not ready to be turned on")
-		}
-	}
-	if err := judge.SetOn(ctx, paths.Root, on, suggested.Destination, suggested.Model); err != nil {
-		return emptyJudgeState(), err
-	}
-	return s.Read(ctx, root)
-}
-
-// ready: what is chosen has an address, and a key where one is needed.
-func (st JudgeState) ready() bool {
-	for _, d := range st.Destinations {
-		if d.ID == st.Destination {
-			return d.Address != "" && (!d.KeyRequired || st.Keys[d.ID])
-		}
-	}
-	return false
+	return s.state(root,
+		func() (judge.WindowState, error) { return local.JudgeSetOn(ctx, root, on) },
+		func(h judgeHost, path string) (judge.WindowState, error) { return h.JudgeSetOn(ctx, path, on) })
 }
 
 // Approve is bound: approves what the window showed and turns it on, only if
 // that is still what is there.
 func (s *Judge) Approve(ctx context.Context, root string, shown JudgeShown) (JudgeApproval, error) {
-	answer := func(changed bool, err error) (JudgeApproval, error) {
-		st, readErr := s.Read(ctx, root)
-		return JudgeApproval{State: st, Changed: changed}, errors.Join(err, readErr)
+	none := JudgeApproval{State: emptyJudgeState()}
+	if err := s.asPerson(root); err != nil {
+		return none, err
 	}
-	paths, suggested, err := s.asPerson(root)
+	if !onServer(root) {
+		got, err := local.JudgeApprove(ctx, root, judge.WindowShown(shown))
+		return JudgeApproval{State: JudgeState(got.State), Changed: got.Changed}, err
+	}
+	host, path, err := s.server(root)
 	if err != nil {
-		return JudgeApproval{State: emptyJudgeState()}, err
+		return none, err
 	}
-	now, err := judge.Resolve(ctx, paths.Root, suggested.Destination, suggested.Model)
+	got, err := host.JudgeApprove(ctx, path, judge.WindowShown(shown))
 	if err != nil {
-		return answer(false, err)
+		return none, err
 	}
-	// With nothing chosen or suggested, what was shown is the choice.
-	if now.Choice.Destination == "" {
-		if now, err = judge.Resolve(ctx, paths.Root, shown.Destination, shown.Model); err != nil {
-			return answer(false, err)
-		}
-	}
-	if shown.Destination != now.Choice.Destination || shown.Model != now.Choice.Model || shown.Address != now.Access.URL ||
-		shown.Folder != approvals.Printable(now.Folder) || shown.Origin != approvals.Printable(now.Origin) {
-		return answer(true, nil)
-	}
-	if info, _ := judge.Info(shown.Destination); info.KeyRequired && now.Access.Key == "" {
-		return answer(false, errors.New("there is no key: add it first"))
-	}
-	return answer(false, judge.Approve(now))
+	return JudgeApproval{State: fromServer(got.State), Changed: got.Changed}, nil
 }
 
 // Revoke is bound: removes the project's approval of every destination.
 func (s *Judge) Revoke(ctx context.Context, root string) (JudgeState, error) {
-	paths, _, err := s.asPerson(root)
-	if err != nil {
-		return emptyJudgeState(), err
-	}
-	if err := judge.Revoke(paths.Root); err != nil {
-		return emptyJudgeState(), err
-	}
-	return s.Read(ctx, root)
+	return s.state(root,
+		func() (judge.WindowState, error) { return local.JudgeRevoke(ctx, root) },
+		func(h judgeHost, path string) (judge.WindowState, error) { return h.JudgeRevoke(ctx, path) })
 }
 
-// write runs one write of the person's files and reads the state again.
-func (s *Judge) write(ctx context.Context, root string, do func(store string) error) (JudgeState, error) {
-	if _, _, err := s.asPerson(root); err != nil {
-		return emptyJudgeState(), err
-	}
-	store, err := judge.Path()
-	if err != nil {
-		return emptyJudgeState(), err
-	}
-	if err := do(store); err != nil {
-		return emptyJudgeState(), err
-	}
-	return s.Read(ctx, root)
-}
-
-// SetKey is bound: the key goes in and never comes back.
-func (s *Judge) SetKey(ctx context.Context, root, destination, key string) (JudgeState, error) {
-	return s.write(ctx, root, func(store string) error { return judge.SetKey(store, destination, key) })
+// SetKey is bound: the key goes in and never comes back. address is the one
+// shown beside the field: another one there now, and it is not saved.
+func (s *Judge) SetKey(ctx context.Context, root, destination, key, address string) (JudgeState, error) {
+	return s.state(root,
+		func() (judge.WindowState, error) { return local.JudgeSetKey(ctx, root, destination, key, address) },
+		func(h judgeHost, path string) (judge.WindowState, error) {
+			return h.JudgeSetKey(ctx, path, destination, key, address)
+		})
 }
 
 // RemoveKey is bound.
 func (s *Judge) RemoveKey(ctx context.Context, root, destination string) (JudgeState, error) {
-	return s.write(ctx, root, func(store string) error { return judge.RemoveKey(store, destination) })
+	return s.state(root,
+		func() (judge.WindowState, error) { return local.JudgeRemoveKey(ctx, root, destination) },
+		func(h judgeHost, path string) (judge.WindowState, error) {
+			return h.JudgeRemoveKey(ctx, path, destination)
+		})
 }
 
 // SetAddress is bound. A different address drops its key and its approvals.
 func (s *Judge) SetAddress(ctx context.Context, root, destination, address string) (JudgeState, error) {
-	return s.write(ctx, root, func(store string) error {
-		return judge.SetAddress(store, destination, strings.TrimSpace(address))
-	})
+	return s.state(root,
+		func() (judge.WindowState, error) { return local.JudgeSetAddress(ctx, root, destination, address) },
+		func(h judgeHost, path string) (judge.WindowState, error) {
+			return h.JudgeSetAddress(ctx, path, destination, address)
+		})
 }
 
-// Test is bound: asks the built-in example. It sends nothing of the project.
-func (s *Judge) Test(ctx context.Context, root, destination, model string) (judge.TestResult, error) {
+// Test is bound: asks the built-in example, from the machine that holds the
+// folder, at the address shown. It sends nothing of the project.
+func (s *Judge) Test(ctx context.Context, root, destination, model, address string) (judge.TestResult, error) {
 	none := judge.TestResult{Answers: []judge.TestAnswer{}}
-	if _, _, err := s.asPerson(root); err != nil {
+	if err := s.asPerson(root); err != nil {
 		return none, err
 	}
-	if err := approvals.ValidJudge(destination, model); err != nil {
-		return none, err
+	if !onServer(root) {
+		return local.JudgeTest(ctx, root, destination, model, address)
 	}
-	store, err := judge.Path()
+	host, path, err := s.server(root)
 	if err != nil {
 		return none, err
 	}
-	person, err := judge.Load(store)
+	got, err := host.JudgeTest(ctx, path, destination, model, address)
 	if err != nil {
 		return none, err
 	}
-	return judge.Test(ctx, destination, model, person.Access(destination)), nil
+	return got, nil
 }

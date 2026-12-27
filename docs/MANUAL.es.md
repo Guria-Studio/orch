@@ -711,7 +711,7 @@ Un modelo de decisión pequeño contesta sí o no sobre cada tarea terminada: si
 **Encendelo** (app de escritorio, *Ajustes > Juez*; viene apagado, y la elección es tuya, por carpeta de proyecto):
 
 1. En *Configuración del proyecto*, dejá encendidos **Verificar antes del push** (`verify.enabled`) y **Un worktree por tarea** (`dispatch.worktree_mode`); sin los dos el juez no corre nunca, y *Ajustes > Juez* dice cuál falta. El segundo cambia cómo trabaja orch: cada tarea corre en su propia carpeta y rama.
-2. Elegí dónde usarlo: **OpenRouter** (pide tu clave de OpenRouter), **TypeSafe** (tu clave de TypeSafe), **Tu propio modelo** (la dirección de un servidor que hable el protocolo *System One*; un endpoint de chat común no sirve; clave opcional) o **9router** (su dirección, por defecto `http://localhost:20128`; clave opcional; necesita una versión que sirva `/v1/systemone`). La dirección es `https`, o `http` en tu computadora o en una red privada.
+2. Elegí dónde usarlo: **OpenRouter** (pide tu clave de OpenRouter), **TypeSafe** (tu clave de TypeSafe), **Tu propio modelo** (la dirección de un servidor que hable el protocolo *System One*; un endpoint de chat común no sirve; clave opcional) o **9router** (su dirección, por defecto `http://localhost:20128`; clave opcional; necesita una versión que sirva `/v1/systemone`). La dirección es `https`, o `http` en `localhost`, en tu computadora o en una red privada por su IP (un nombre como `x.localhost` pide `https`).
 3. Escribí un modelo o tocá una sugerencia, y poné la clave o la dirección. Cambiar una dirección borra su clave y sus aprobaciones.
 4. Tocá **Probar con un ejemplo**. No envía nada de tu proyecto, y puede costar algo.
 5. Encendé el interruptor, leé qué se va a enviar y tocá **Aprobar**.
@@ -724,7 +724,9 @@ Un modelo de decisión pequeño contesta sí o no sobre cada tarea terminada: si
 
 **Leé las respuestas** en la página de la tarea. *Revisar* es un criterio no cumplido o una prueba debilitada; *Bien* lo contrario; *Dato* un sí o no sobre lo que señala el revisor; *No sabe* junta "no está seguro" y "no visto". "Parcial" significa que vio solo una parte. Un aviso de texto dirigido a una IA significa: creele menos. *Revisar* también marca la tarjeta de la tarea. Ajustes dice cuántas veces coincidió con lo que pasó (revisión bloqueante, CI fallida o tu devolución), a partir de 20 tareas comparadas. Si casi nunca avisa de los problemas, marca trabajo que estaba bien o no lo leés, apagalo.
 
-**Terminal**, y por ahora la forma para un proyecto en un servidor (corré esto allí, en la carpeta del proyecto; Ajustes muestra los comandos). `orch judge test` y `orch judge status` comprueban el resultado.
+**Un proyecto en un servidor** se configura desde la misma pantalla. La clave, la elección y la aprobación son del usuario del servidor, en su `~/.orch`, y el servidor hace el pedido de prueba y los de la ejecución. Una clave va al servidor solo cuando la escribís ahí; clave y dirección sirven para todos los proyectos de ese usuario, y quienes comparten el usuario del servidor las comparten. *Máquina propia* y *9router* en `localhost` son los del servidor, no los de tu Mac. Con un orch más viejo en el servidor, Ajustes muestra los comandos de abajo.
+
+**Terminal** (en un servidor: allí, en la carpeta del proyecto). `orch judge test` y `orch judge status` comprueban el resultado.
 
 ```sh
 orch judge use openrouter          # también: typesafe, own, 9router; --model, --address

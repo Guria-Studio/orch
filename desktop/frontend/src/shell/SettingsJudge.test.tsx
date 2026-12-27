@@ -21,7 +21,7 @@ const destinations = [
   { id: "own", keyRequired: false, editable: true, address: "", models: [{ id: "kev-latest" }] },
   { id: "9router", keyRequired: false, editable: true, address: "http://localhost:20128", models: [{ id: "openrouter/typesafe/jev-1.13" }, { id: "oc/jev-1.13-free" }] },
 ];
-const state = (over: Partial<JudgeState> = {}): JudgeState => ({ server: false, folder: "/work/app", origin: "git@host:me/app", destination: "", model: "", on: false, suggested: false, approved: false, keys: {}, destinations, ...over });
+const state = (over: Partial<JudgeState> = {}): JudgeState => ({ server: false, supported: true, folder: "/work/app", origin: "git@host:me/app", destination: "", model: "", on: false, suggested: false, approved: false, keys: {}, destinations, ...over });
 
 // The project's dashboard: verify and /api/judge. Nothing is written to it.
 let verify = "true";
@@ -135,6 +135,7 @@ describe("choosing", () => {
     expect(within(suggestions).getAllByRole("button").map((b) => b.textContent)).toEqual(["openrouter/typesafe/jev-1.13", "oc/jev-1.13-free"]);
     fireEvent.click(within(suggestions).getByRole("button", { name: "oc/jev-1.13-free" }));
     await vi.waitFor(() => expect(chosen()[chosen().length - 1]).toEqual(["9router", "oc/jev-1.13-free"]));
+    modelField().focus();
     fireEvent.change(modelField(), { target: { value: " my/model " } });
     fireEvent.blur(modelField());
     await vi.waitFor(() => expect(chosen()[chosen().length - 1]).toEqual(["9router", "my/model"]));
@@ -147,6 +148,7 @@ describe("choosing", () => {
     const address = (await screen.findByRole("textbox", { name: "Address" })) as HTMLInputElement;
     expect(address.value).toBe("http://localhost:20128");
     win.setAddress.mockImplementation(() => Promise.resolve(now));
+    address.focus();
     fireEvent.change(address, { target: { value: "http://10.0.0.2:20128" } });
     fireEvent.blur(address);
     await vi.waitFor(() => expect(win.setAddress).toHaveBeenCalledWith("/work/app", "9router", "http://10.0.0.2:20128"));
@@ -205,7 +207,7 @@ describe("the key", () => {
     const view = await open();
     await type(KEY);
     await vi.waitFor(() => expect(screen.getByText("Saved")).toBeTruthy());
-    expect(win.setKey).toHaveBeenCalledWith("/work/app", "openrouter", KEY);
+    expect(win.setKey).toHaveBeenCalledWith("/work/app", "openrouter", KEY, "https://openrouter.ai/api/v1/decisions");
     expect(view.container.innerHTML).not.toContain(KEY);
     expect(screen.queryByLabelText("Key for OpenRouter")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Change key" }));
@@ -232,7 +234,7 @@ describe("test with an example", () => {
     await screen.findByRole("radiogroup");
     await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Probar con un ejemplo" }));
-    expect(win.test).toHaveBeenCalledWith("/work/app", "openrouter", "typesafe/jev-1.16");
+    expect(win.test).toHaveBeenCalledWith("/work/app", "openrouter", "typesafe/jev-1.16", destinations[0].address);
     const list = await screen.findByRole("list", { name: "Respuestas al ejemplo" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "¿El cambio hace que add devuelva la suma de a y b?sí · 94\u00a0% de certeza",
@@ -414,7 +416,7 @@ describe("a project on a server", () => {
   const remote = "remote://ab12/srv/demo";
   const onIt = { destination: "openrouter", model: "typesafe/jev-1.16", url: "https://openrouter.ai/api/v1/decisions", on: true, approved: true, key_set: true };
   const openServer = async (configured: object) => {
-    now = state({ server: true, folder: "/srv/demo" });
+    now = state({ server: true, supported: false, folder: "/srv/demo" });
     status = { configured, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 }, tasks: {} };
     render(<JudgeSettings folders={[{ root: remote, name: "demo", project: { ...project, root: remote, server: "ab12" } }]} root={remote} servers={[{ id: "ab12", name: "Lab" } as ServerInfo]} />);
     await screen.findByRole("switch", { name: "Judge" });
@@ -462,7 +464,8 @@ describe("a project on a server", () => {
     expect(code.className).not.toMatch(/break-/);
     const words = [...code.querySelectorAll("span")];
     expect(words.map((w) => w.textContent)).toContain("--project-root");
-    expect(words.every((w) => w.className === "inline-block max-w-full [overflow-wrap:anywhere]")).toBe(true);
+    // A word is a box of its own, and a flag never breaks inside.
+    expect(words.every((w) => w.className === `inline-block max-w-full ${w.textContent?.startsWith("-") ? "whitespace-nowrap" : "[overflow-wrap:anywhere]"}`)).toBe(true);
     expect(within(block).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(within(block).getByRole("button", { name: "Copy command" }));
     expect(copied).toHaveBeenCalledWith(lines.join("\n"));
@@ -493,7 +496,7 @@ describe("a project on a server", () => {
   });
 
   it("says to update an older orch", async () => {
-    now = state({ server: true });
+    now = state({ server: true, supported: false });
     status = null;
     show();
     expect(await screen.findByText(/older than the judge\. Update it there/)).toBeTruthy();
