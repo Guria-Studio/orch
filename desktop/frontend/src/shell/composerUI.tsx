@@ -63,6 +63,10 @@ export const pathRows = (hits: PathHit[]): MenuRow[] =>
     };
   });
 
+// What listing a path that is no folder answers (Go's ENOENT and ENOTDIR, as a
+// server's orch passes them on).
+const NO_FOLDER = /no such file or directory|not a directory/;
+
 // The files and folders to mention for query (null: no @ being typed): the
 // folder's top level for an empty query, else a search, debounced, ranked, at
 // most 20. This Mac searches with Files.FindMentions. A server's orch has no
@@ -94,7 +98,13 @@ export function useMentionSearch(root: string, query: string | null): { hits: Pa
             setHits(rankPaths((found ?? []).map((e) => ({ path: e.path, name: e.name, dir: e.dir })), q));
             setLoading(false);
           },
-          () => !cancelled && (setHits([]), setFailed(true), setLoading(false)),
+          (err) => {
+            if (cancelled) return;
+            setHits([]);
+            // A folder that is not there has nothing in it: the search did run.
+            setFailed(!(slash >= 0 && NO_FOLDER.test(String(err))));
+            setLoading(false);
+          },
         );
       },
       remote ? 250 : 120, // a server walks its whole tree over ssh

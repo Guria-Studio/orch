@@ -118,6 +118,13 @@ describe("@ in the composer", () => {
     expect(options()).toEqual(["main.gosrc"]);
   });
 
+  it("reads a server folder that is not there as no match", async () => {
+    Files.List.mockRejectedValue(new Error("openat nope: no such file or directory"));
+    type(view({ root: "remote://ab12cd34/srv/app" }), "@nope/");
+    await search();
+    expect(screen.getByRole("listbox").textContent).toContain("No file or folder matches");
+  });
+
   it("does not report a search that did not run as no match", async () => {
     Files.FindMentions.mockRejectedValue(new Error("offline"));
     type(view(), "@ma");
