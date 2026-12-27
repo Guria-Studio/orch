@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -374,5 +376,57 @@ func TestDesktopReleaseWorkflow(t *testing.T) {
 	}
 	if strings.Contains(wf, "gh release upload") {
 		t.Error("release-desktop.yml uploads by itself: publish-release.sh keeps the manifest last")
+	}
+}
+
+type workflowStep struct {
+	Name string `yaml:"name"`
+	ID   string `yaml:"id"`
+	If   string `yaml:"if"`
+	Uses string `yaml:"uses"`
+	Run  string `yaml:"run"`
+}
+
+type releaseWorkflow struct {
+	Concurrency struct {
+		Group string `yaml:"group"`
+	} `yaml:"concurrency"`
+	Jobs map[string]struct {
+		If    string         `yaml:"if"`
+		Steps []workflowStep `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+func readReleaseWorkflow(t *testing.T) releaseWorkflow {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "release-desktop.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf releaseWorkflow
+	if err := yaml.Unmarshal(b, &wf); err != nil {
+		t.Fatal(err)
+	}
+	return wf
+}
+
+// step returns the package job's step of that name, and its position.
+func (wf releaseWorkflow) step(t *testing.T, name string) (int, workflowStep) {
+	t.Helper()
+	for i, s := range wf.Jobs["package"].Steps {
+		if s.Name == name || (s.Name == "" && strings.HasPrefix(s.Uses, name)) {
+			return i, s
+		}
+	}
+	t.Fatalf("the package job has no step %q", name)
+	return 0, workflowStep{}
+}
+
+// A tag's own run and a repair dispatched for it write the same release, so
+// they queue behind each other.
+func TestDesktopReleaseOneRunPerTag(t *testing.T) {
+	// ref_name is the tag name on a tag push, as the dispatch's `ref` is.
+	if got, want := readReleaseWorkflow(t).Concurrency.Group, "release-desktop-${{ inputs.ref || github.ref_name }}"; got != want {
+		t.Errorf("concurrency group %q, want %q", got, want)
 	}
 }

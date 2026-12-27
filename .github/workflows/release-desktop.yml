@@ -59,7 +59,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-desktop-${{ inputs.ref || github.ref }}
+  # By tag name on both roads: a tag's own run and a repair dispatched for it
+  # write the same release, so one waits for the other.
+  group: release-desktop-${{ inputs.ref || github.ref_name }}
   # A newer push to the same PR supersedes its dry run; a release never is.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
