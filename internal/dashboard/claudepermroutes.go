@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Guria-Studio/orch/internal/acpgate"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
 	"github.com/Guria-Studio/orch/internal/model"
@@ -34,6 +35,9 @@ type claudePermissionsPayload struct {
 	// SettingsTracked says git tracks .claude/settings.json, so a change to it
 	// shows in the project's diff.
 	SettingsTracked bool `json:"settings_tracked"`
+	// ACP are the ACP agents the tasks use (internal/acpgate). Nothing
+	// approves one over HTTP.
+	ACP []acpgate.Agent `json:"acp"`
 }
 
 type settingsProblem struct {
@@ -100,6 +104,9 @@ func (s *Server) handleClaudePermissions(w http.ResponseWriter, r *http.Request)
 		out.Unapproved = append(out.Unapproved, doctor.Unapproved(root, cfg.Config)...)
 		out.Approved = append(out.Approved, doctor.Approved(root, cfg.Config)...)
 	}
+	// A router that does not load names no acp route.
+	rtr, _ := router.Load(s.paths.RouterYAML())
+	out.ACP = acpgate.Agents(r.Context(), root, s.paths.ConfigYAML, acpgate.Uses(view.Tasks, rtr, cfg.Config.Supervision.HandoverTo))
 	latest := project.LatestDenials(events)
 	for _, t := range view.Tasks {
 		e, ok := latest[t.ID]

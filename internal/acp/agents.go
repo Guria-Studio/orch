@@ -87,13 +87,13 @@ func Command(agent string, configured map[string][]string, reg *Registry, lookPa
 		if _, ok := d.Binary[platformKey()]; ok {
 			platforms = []string{platformKey()}
 		}
-		for _, p := range platforms {
-			b := d.Binary[p]
+		if len(platforms) > 0 {
+			b := d.Binary[platforms[0]]
 			name := filepath.Base(b.Cmd)
-			if _, err := lookPath(name); err == nil {
-				return append([]string{name}, b.Args...), nil
+			if _, err := lookPath(name); err != nil {
+				return nil, fmt.Errorf("acp agent %q ships a binary, %s, which is not on PATH: install it, or set acp.agents.%s", agent, name, agent)
 			}
-			return nil, fmt.Errorf("acp agent %q ships a binary, %s, which is not on PATH: install it, or set acp.agents.%s", agent, name, agent)
+			return append([]string{name}, b.Args...), nil
 		}
 		return nil, fmt.Errorf("acp agent %q has no distribution orch can run: set acp.agents.%s", agent, agent)
 	}
