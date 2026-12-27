@@ -2,6 +2,7 @@
 // a draft into the prompt blocks the Go side sends (ChatService.SendBlocks).
 import type { PromptBlock } from "./models";
 import { t } from "./i18n";
+import type { Img } from "./promptQueue";
 
 // ---- Fuzzy matching ---------------------------------------------------------
 
@@ -38,31 +39,75 @@ function rank<T>(list: T[], score: (x: T) => number | null): T[] {
 
 export type Cmd = { name: string; description: string; input?: { hint: string } | null };
 
-// The command name being typed: the text is a "/" at the very start and no
-// space yet. null when the menu should not show.
-export function slashQuery(text: string): string | null {
-  const m = /^\/(\S*)$/.exec(text);
-  return m ? m[1] : null;
+// What is being typed at the caret: where its "/" or "@" sits, where the token
+// ends, and what was typed after the sign.
+export type Token = { start: number; end: number; query: string };
+
+// The command being typed at caret: a "/" at the start of the text or after
+// whitespace, with no other "/" in the token, so a path, a URL or "and/or" is
+// not one.
+export function slashAt(text: string, caret: number): Token | null {
+  let start = caret;
+  while (start > 0 && !/\s/.test(text[start - 1])) start--;
+  if (start === caret || text[start] !== "/") return null;
+  const query = text.slice(start + 1, caret);
+  let end = caret;
+  while (end < text.length && !/[\s/]/.test(text[end])) end++;
+  return query.includes("/") || text[end] === "/" ? null : { start, end, query };
 }
 
-// The agent's commands matching query, by name, best first.
-export function rankCommands(cmds: Cmd[], query: string): Cmd[] {
-  return rank(cmds, (c) => fuzzyScore(query, c.name));
+// Whether only blank space precedes start: what an ACP agent runs as a command
+// (the message is sent trimmed).
+export const leads = (text: string, start: number) => !text.slice(0, start).trim();
+
+// The agent's commands matching query, by name, best first. In the middle of a
+// text (mid) a name has to hold the query as typed: letters in order would let
+// Enter swap a word such as "/tmp" for a command.
+export function rankCommands(cmds: Cmd[], query: string, mid = false): Cmd[] {
+  const q = query.toLowerCase();
+  return rank(cmds, (c) => (mid && !c.name.toLowerCase().includes(q) ? null : fuzzyScore(query, c.name)));
 }
 
-// What the box holds once a command is picked: ACP agents take a command as a
-// prompt whose text starts with "/name".
-export const completeCommand = (name: string) => `/${name} `;
+// The text with the command token at the caret replaced by "/name", and the
+// caret past the space after it. The rest of the text stays.
+export function insertCommand(text: string, at: Token, name: string): { text: string; caret: number } {
+  return insertToken(text, at.start, at.end, `/${name}`);
+}
+
+// A command of the agent written after the start of the message: it goes as
+// text, it is not run, and the composer says so. A message that starts with a
+// command takes the rest as its input.
+export function strayCommand(text: string, cmds: Cmd[]): string | undefined {
+  if (text.trimStart().startsWith("/")) return undefined;
+  for (const m of text.matchAll(/\s\/([^\s/]+)(?=\s|$)/g)) {
+    const name = m[1].replace(/[.,;:!?)]+$/, "");
+    if (cmds.some((c) => c.name === name)) return name;
+  }
+  return undefined;
+}
+
+// text with start..end replaced by token and a space after it unless one
+// follows; the caret past that space, so the menu does not open again.
+function insertToken(text: string, start: number, end: number, token: string): { text: string; caret: number } {
+  const after = text.slice(end);
+  const sep = /^\s/.test(after) ? "" : " ";
+  return { text: text.slice(0, start) + token + sep + after, caret: start + token.length + 1 };
+}
 
 // ---- @-mentions -------------------------------------------------------------
 
-// The mention being typed at caret: an "@" at the start of the text or after
-// whitespace (never inside an email address), up to the caret, no space in it.
-export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
+// What an "@" can follow: blank space, an opening bracket or a quote. Never a
+// letter, so an email address is not a mention.
+const BEFORE_AT = /[\s([{<"'`\u00AB\u201C\u2018\u00BF\u00A1]/;
+const atStartsMention = (text: string, i: number) => i === 0 || BEFORE_AT.test(text[i - 1]);
+
+// The mention being typed at caret: an "@" (see BEFORE_AT) up to the caret, no
+// space in it.
+export function mentionAt(text: string, caret: number): Token | null {
   for (let i = caret - 1; i >= 0; i--) {
     const ch = text[i];
     if (/\s/.test(ch)) return null;
-    if (ch === "@") return i === 0 || /\s/.test(text[i - 1]) ? { start: i, query: text.slice(i + 1, caret) } : null;
+    if (ch === "@") return atStartsMention(text, i) ? { start: i, end: caret, query: text.slice(i + 1, caret) } : null;
   }
   return null;
 }
@@ -81,24 +126,20 @@ export function rankPaths(hits: PathHit[], query: string, limit = 20): PathHit[]
 }
 
 // The text with what was typed from start to caret replaced by the mention's
-// token, "@path", and a space after it unless one follows; the caret after.
+// token, "@path".
 export function insertMention(text: string, start: number, caret: number, path: string): { text: string; caret: number } {
-  const after = text.slice(caret);
-  const token = `@${path}`;
-  const sep = /^\s/.test(after) ? "" : " ";
-  return { text: text.slice(0, start) + token + sep + after, caret: start + token.length + sep.length };
+  return insertToken(text, start, caret, `@${path}`);
 }
 
 const boundary = (ch: string | undefined) => ch === undefined || /[\s,.;:!?)\]}"'`]/.test(ch);
 
-// Where the tracked mentions sit in text: an "@" at the start or after
-// whitespace, then a tracked path (the longest that fits), then the end, a
+// Where the tracked mentions sit in text: an "@" (see BEFORE_AT), then a tracked path (the longest that fits), then the end, a
 // space or punctuation.
 export function mentionRanges(text: string, mentions: string[]): { start: number; end: number; path: string }[] {
   const paths = [...new Set(mentions)].filter(Boolean).sort((a, b) => b.length - a.length);
   const out: { start: number; end: number; path: string }[] = [];
   for (let i = 0; i < text.length; i++) {
-    if (text[i] !== "@" || (i > 0 && !/\s/.test(text[i - 1]))) continue;
+    if (text[i] !== "@" || !atStartsMention(text, i)) continue;
     const path = paths.find((p) => text.startsWith(p, i + 1) && boundary(text[i + 1 + p.length]));
     if (!path) continue;
     out.push({ start: i, end: i + 1 + path.length, path });
@@ -129,6 +170,13 @@ export function splitDataURL(url: string): { mimeType: string; data: string } | 
   const m = /^data:([^;,]+);base64,(.*)$/s.exec(url);
   return m ? { mimeType: m[1], data: m[2] } : null;
 }
+
+// ---- Unsent drafts ----------------------------------------------------------
+
+// What was typed and not sent, per conversation, while the app is open: the
+// pane reuses the composer for whichever conversation it shows.
+export type Unsent = { text: string; mentions: string[]; images: Img[] };
+export const unsent = new Map<string, Unsent>();
 
 // ---- Dragging a path from the file tree -------------------------------------
 

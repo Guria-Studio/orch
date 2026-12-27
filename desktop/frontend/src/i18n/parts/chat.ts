@@ -112,13 +112,15 @@ export const en = {
 
   "chat.commands.title": "Commands",
   "chat.commands.none": "This agent exposes no commands",
-  "chat.commands.not_started": "The agent's commands are listed once it has started",
-  "chat.commands.no_match": "No command matches",
+  "chat.commands.not_started": "The agent has not sent its commands yet. They are listed once it has started.",
+  "chat.commands.stray": "/{name} is not at the start, so it goes as part of your message and is not run as a command.",
   "chat.commands.input": "Input: {hint}",
 
   "chat.mentions.title": "Files and folders",
   "chat.mentions.searching": "Searching…",
   "chat.mentions.none": "No file or folder matches",
+  "chat.mentions.failed": "The files could not be searched.",
+  "chat.mentions.partial": "On a server, this search finds files by name, not folders. Type a folder and / to look inside it.",
   "chat.mentions.no_folder": "Pick a folder first",
   "chat.mentions.other_folder": "That file is in another folder",
 
@@ -290,13 +292,15 @@ export const es = {
 
   "chat.commands.title": "Comandos",
   "chat.commands.none": "Este agente no ofrece comandos",
-  "chat.commands.not_started": "Los comandos del agente aparecen cuando ha arrancado",
-  "chat.commands.no_match": "Ningún comando coincide",
+  "chat.commands.not_started": "El agente aún no ha enviado sus comandos. Aparecen cuando ha arrancado.",
+  "chat.commands.stray": "/{name} no está al principio: va como parte de tu mensaje y no se ejecuta como comando.",
   "chat.commands.input": "Entrada: {hint}",
 
   "chat.mentions.title": "Archivos y carpetas",
   "chat.mentions.searching": "Buscando…",
   "chat.mentions.none": "Ningún archivo o carpeta coincide",
+  "chat.mentions.failed": "No se pudo buscar en los archivos.",
+  "chat.mentions.partial": "En un servidor, esta búsqueda encuentra archivos por nombre, no carpetas. Escribe una carpeta y / para ver lo que hay dentro.",
   "chat.mentions.no_folder": "Primero elige una carpeta",
   "chat.mentions.other_folder": "Ese archivo está en otra carpeta",
 
@@ -467,13 +471,15 @@ export const pt = {
 
   "chat.commands.title": "Comandos",
   "chat.commands.none": "Este agente não oferece comandos",
-  "chat.commands.not_started": "Os comandos do agente aparecem quando ele tiver iniciado",
-  "chat.commands.no_match": "Nenhum comando corresponde",
+  "chat.commands.not_started": "O agente ainda não enviou os comandos. Eles aparecem quando ele tiver iniciado.",
+  "chat.commands.stray": "/{name} não está no início: vai como parte da sua mensagem e não é executado como comando.",
   "chat.commands.input": "Entrada: {hint}",
 
   "chat.mentions.title": "Arquivos e pastas",
   "chat.mentions.searching": "Buscando…",
   "chat.mentions.none": "Nenhum arquivo ou pasta corresponde",
+  "chat.mentions.failed": "Não foi possível pesquisar os arquivos.",
+  "chat.mentions.partial": "Em um servidor, esta pesquisa encontra arquivos pelo nome, não pastas. Digite uma pasta e / para ver o que há dentro.",
   "chat.mentions.no_folder": "Escolha uma pasta primeiro",
   "chat.mentions.other_folder": "Esse arquivo está em outra pasta",
 

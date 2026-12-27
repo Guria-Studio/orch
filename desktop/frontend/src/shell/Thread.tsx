@@ -17,10 +17,11 @@ import { splitSpec } from "../agentPicker";
 import { fromCode, useT } from "../i18n";
 import { toast, toastError } from "../toasts";
 import {
-  completeCommand,
+  insertCommand,
   draftExtra,
   imageProblem,
   insertMention,
+  leads,
   MAX_IMAGES,
   mentionAt,
   PATH_DRAG_TYPE,
@@ -28,7 +29,9 @@ import {
   rankCommands,
   readPathDrag,
   relInRoot,
-  slashQuery,
+  slashAt,
+  strayCommand,
+  unsent,
   splitDataURL,
   type Cmd,
   type SendExtra,
@@ -81,7 +84,8 @@ export function Thread({
 }) {
   const t = useT();
   // A component's Adjust puts a draft in the composer, focused, not sent.
-  const [draft, setDraft] = useState<string | undefined>();
+  const [draft, setDraft] = useState<{ id: string; text: string }>();
+  if (draft && draft.id !== conversation.id) setDraft(undefined);
   const can = servers ? canAct(conversation.root, servers) : ({ ok: true } as const);
   const blocked = can.ok ? "" : fromCode(can.code, can.code, can.params);
   const actions = useMemo<ShowActions>(
@@ -92,7 +96,7 @@ export function Thread({
       blocked,
       openTask: (p, task) => onOpenTask?.(p, task),
       runRequest: (root) => onRunRequest?.(root),
-      draft: (text) => setDraft(text),
+      draft: (text) => setDraft({ id: conversation.id, text }),
     }),
     [conversation.id, conversation.root, project, blocked, onOpenTask, onRunRequest],
   );
@@ -209,13 +213,14 @@ export function Thread({
         )}
       </div>
       <Composer
+        key={conversation.id}
         conversation={conversation}
         busy={conversation.busy}
         root={conversation.root}
-        commands={conversation.commands ?? []}
+        commands={conversation.commands ?? null}
         imagesAllowed={!!conversation.capabilities?.image}
         imagesReason={t("chat.images.unsupported")}
-        initialText={draft}
+        initialText={draft?.id === conversation.id ? draft.text : undefined}
         disabled={noSend}
         queue={conversation.queue}
         onQueue={onQueue}
@@ -471,8 +476,8 @@ type FinderDrop = { files?: string[]; details?: { attributes?: Record<string, st
 const boxPad = "px-4 pt-3 pb-1 text-sm";
 
 // The composer: Enter sends, Shift+Enter is a new line; Stop while a turn
-// runs, and Enter then queues the message when the thread has a queue. "/" at
-// the start lists the agent's commands; "@" finds a file or folder to mention
+// runs, and Enter then queues the message when the thread has a queue. "/"
+// lists the agent's commands (only one that starts the message runs); "@" finds a file or folder to mention
 // (or drag one from the file tree); images paste or drop in when the agent
 // takes them; ↑/↓ recall the prompts sent in this folder.
 export function Composer({
@@ -503,7 +508,7 @@ export function Composer({
   noAgent?: boolean;
   initialText?: string; // put in the box (a first prompt that did not go)
   root?: string; // the folder: what @ finds, whose prompts ↑ recalls
-  commands?: Cmd[] | null; // the agent's slash commands; null: no agent yet; undefined: no "/" menu
+  commands?: Cmd[] | null; // the agent's slash commands; null: not received yet; undefined: no "/" menu
   imagesAllowed?: boolean; // the agent takes images
   imagesReason?: string; // why not, when it does not
   queue?: QueueState;
@@ -514,14 +519,22 @@ export function Composer({
   const offline = servers ? offlineSend(conversation?.root ?? root ?? "", servers) : null;
   const disabled = !!disabledProp || !!offline;
   const disabledReason = offline ? t("remote.chat.composer_offline", { server: offline.server }) : reasonProp;
-  const [text, setText] = useState(initialText ?? "");
+  // Kept by conversation (unsent): the box starts with what was left in it.
+  const [kept] = useState(() => (conversation ? unsent.get(conversation.id) : undefined));
+  const [text, setText] = useState(kept?.text ?? initialText ?? "");
   useEffect(() => void (initialText && setText(initialText)), [initialText]);
-  const [mentions, setMentions] = useState<string[]>([]);
-  const [images, setImages] = useState<Img[]>([]);
+  const [mentions, setMentions] = useState<string[]>(kept?.mentions ?? []);
+  const [images, setImages] = useState<Img[]>(kept?.images ?? []);
+  const id = conversation?.id;
+  useEffect(() => {
+    if (!id) return;
+    if (text || images.length) unsent.set(id, { text, mentions, images });
+    else unsent.delete(id);
+  }, [id, text, mentions, images]);
   const [caret, setCaret] = useState(0);
   const pendingCaret = useRef<number | null>(null);
   const [active, setActive] = useState(0);
-  const [dismissed, setDismissed] = useState<string | null>(null); // the text the menu was closed on
+  const [dismissed, setDismissed] = useState<string | null>(null); // the token the menu was closed on
   const [dragOver, setDragOver] = useState(false);
   // Why an image or a mention was not taken: a toast that goes by itself.
   const flash = (msg: string) => void toast("warning", msg);
@@ -572,18 +585,25 @@ export function Composer({
     saveHistory(root, next);
   };
 
-  // The "/" and "@" menus.
-  const slash = commands !== undefined ? slashQuery(text) : null;
-  const mention = slash === null && root ? mentionAt(text, caret) : null;
-  const menuOpen = (slash !== null || mention !== null) && dismissed !== text;
-  const cmdList = slash !== null && commands ? rankCommands(commands, slash) : [];
-  const { hits, loading } = useMentionSearch(root ?? "", menuOpen && mention ? mention.query : null);
-  const rows = slash !== null ? commandRows(cmdList) : mention ? pathRows(hits) : [];
-  useEffect(() => setActive(0), [slash, mention?.query, hits]);
+  // The "/" and "@" menus, for the token at the caret.
+  const slash = commands !== undefined ? slashAt(text, caret) : null;
+  const mention = !slash && root ? mentionAt(text, caret) : null;
+  const token = slash ?? mention;
+  const tokenKey = token && `${slash ? "/" : "@"}${token.start}:${token.query}`;
+  const cmdList = slash && commands ? rankCommands(commands, slash.query, !leads(text, slash.start)) : [];
+  // A command nothing matches leaves no menu, so Enter sends; a prompt just
+  // recalled with ↑ leaves the arrows to the history.
+  const menuOpen = tokenKey !== null && dismissed !== tokenKey && recalled.current !== text && !(slash && commands?.length && !cmdList.length);
+  useEffect(() => void (tokenKey === null && setDismissed(null)), [tokenKey]);
+  const { hits, loading, partial, failed } = useMentionSearch(root ?? "", menuOpen && mention ? mention.query : null);
+  const rows = slash ? commandRows(cmdList) : mention ? pathRows(hits) : [];
+  useEffect(() => setActive(0), [slash?.query, mention?.query, hits]);
   const pick = (i: number) => {
-    if (slash !== null) {
+    if (slash) {
       const c = cmdList[i];
-      if (c) put(completeCommand(c.name), mentions);
+      if (!c) return;
+      const r = insertCommand(text, slash, c.name);
+      put(r.text, mentions, r.caret);
     } else if (mention) {
       const h = hits[i];
       if (!h) return;
@@ -604,6 +624,7 @@ export function Composer({
     const m = /^\/(\S+)\s$/.exec(text);
     return m ? commands?.find((c) => c.name === m[1])?.input?.hint : undefined;
   })();
+  const stray = commands ? strayCommand(text, commands) : undefined;
 
   // Images: pasted or dropped, checked here as the Go side checks them again.
   const addImages = async (files: { blob: Blob; name: string; type: string; size: number }[]) => {
@@ -703,6 +724,8 @@ export function Composer({
     try {
       await onSend(msg, draftExtra(msg, m, imgs));
     } catch (err) {
+      // Kept too: another conversation may be on screen by now.
+      if (id) unsent.set(id, { text: msg, mentions: m, images: imgs });
       setText(msg);
       setMentions(m);
       setImages(imgs);
@@ -725,7 +748,7 @@ export function Composer({
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        setDismissed(text);
+        setDismissed(tokenKey);
         return;
       }
     }
@@ -764,12 +787,12 @@ export function Composer({
       {queue && onQueue && <QueuePanel queue={queue} onAction={onQueue} />}
       <div className="relative">
       {menuOpen &&
-        (slash !== null ? (
+        (slash ? (
           <ComposerMenu
             title={t("chat.commands.title")}
             rows={rows}
             active={active}
-            empty={t(commands === null ? "chat.commands.not_started" : !commands?.length ? "chat.commands.none" : "chat.commands.no_match")}
+            empty={t(commands ? "chat.commands.none" : "chat.commands.not_started")}
             onPick={pick}
             onHover={setActive}
           />
@@ -779,7 +802,8 @@ export function Composer({
             rows={rows}
             active={active}
             loading={loading}
-            empty={t(loading ? "chat.mentions.searching" : "chat.mentions.none")}
+            empty={t(loading ? "chat.mentions.searching" : failed ? "chat.mentions.failed" : "chat.mentions.none")}
+            note={partial ? t("chat.mentions.partial") : undefined}
             onPick={pick}
             onHover={setActive}
           />
@@ -824,6 +848,7 @@ export function Composer({
           />
         </div>
         {cmdHint && <div className="px-4 pb-1 font-mono text-2xs text-accent-soft">{t("chat.commands.input", { hint: cmdHint })}</div>}
+        {stray && <div role="status" className="px-4 pb-1 text-2xs text-muted-fg">{t("chat.commands.stray", { name: stray })}</div>}
         <div className="flex items-center gap-2 px-3 pb-2.5">
           <AttachButton
             allowed={!!imagesAllowed && !disabled}
