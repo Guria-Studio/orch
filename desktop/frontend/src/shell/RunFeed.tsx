@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { fmt, useT } from "../i18n";
-import { deniedTasks, rowText, type FeedRow, type Severity } from "../runFeed";
+import { deniedTasks, failedTasks, rowText, type FeedRow, type Severity } from "../runFeed";
 import { useFold } from "../viewFold";
 
 // The run panel's activity feed (runFeed.ts builds the rows). Folded, the
@@ -77,16 +77,18 @@ const IN_SIGHT = new Set(["verify_failed"]);
 
 const stamp = (at: number | null) => (at !== null ? fmt.time(at) : "");
 
-export function RunFeed({ rows, onOpenTask, logShown = false }: { rows: readonly FeedRow[]; onOpenTask?: (taskId: string) => void; logShown?: boolean }) {
+export function RunFeed({ rows, onOpenTask, logShown = false, onHideLog }: { rows: readonly FeedRow[]; onOpenTask?: (taskId: string) => void; logShown?: boolean; onHideLog?: () => void }) {
   const t = useT();
   const [choice, choose] = useFold("feed");
-  const open = choice === "open";
+  // The log takes the open list's place: the toggle says open only when it is.
+  const open = choice === "open" && !logShown;
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
   if (rows.length === 0) return <p className="mt-1.5 px-1.5 py-0.5 text-muted-fg">{t("remote.run.output.empty")}</p>;
 
-  // The denials are summed up at the right, so the line tells what else happened last.
+  // Failures and denials are summed up at the right, so the line tells what else happened last.
   const latest = [...rows].reverse().find((r) => r.kind !== "denied") ?? rows[rows.length - 1];
   const denied = deniedTasks(rows);
+  const failed = failedTasks(rows);
   const Chevron = open ? ChevronDown : ChevronRight;
   const shown = rows.slice(-MAX_ROWS).reverse();
   const hidden = rows.length - shown.length;
@@ -102,7 +104,10 @@ export function RunFeed({ rows, onOpenTask, logShown = false }: { rows: readonly
         type="button"
         data-testid="run-feed-toggle"
         aria-expanded={open}
-        onClick={() => choose(open ? "folded" : "open")}
+        onClick={() => {
+          if (logShown) onHideLog?.();
+          choose(open ? "folded" : "open");
+        }}
         className="mt-1.5 flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left hover:bg-white/5"
       >
         <Chevron className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} aria-hidden />
@@ -115,9 +120,14 @@ export function RunFeed({ rows, onOpenTask, logShown = false }: { rows: readonly
           </span>
         )}
         <span className={`min-w-0 truncate ${WORDS[latest.severity]}`}>{rowText(latest)}</span>
-        {denied > 0 && <span className="ml-auto shrink-0 text-2xs text-amber-300">{t("runfeed.denied_tasks", { count: denied })}</span>}
+        {(failed > 0 || denied > 0) && (
+          <span className="ml-auto flex shrink-0 gap-2 text-2xs">
+            {failed > 0 && <span className="text-red-300">{t("runfeed.failed_tasks", { count: failed })}</span>}
+            {denied > 0 && <span className="text-amber-300">{t("runfeed.denied_tasks", { count: denied })}</span>}
+          </span>
+        )}
       </button>
-      {open && !logShown && (
+      {open && (
         <ol aria-label={t("runfeed.feed")} className="mt-1 max-h-[min(12rem,24vh)] space-y-px overflow-y-auto">
           {shown.map((r, i) => {
             const tone = TONE[r.severity];

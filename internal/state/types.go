@@ -102,6 +102,11 @@ type Note struct {
 // question reads it.
 const NoteKindAllowed = "permissions_allowed"
 
+// NoteKindDecision is the `kind` of a decision no transition of the person's
+// records: a stop the run acts on, a merge only queued. Read as
+// NoteKindAllowed is.
+const NoteKindDecision = "operator_decision"
+
 // NoteKindReview is the `kind` of a batch of the operator's comments on lines
 // of a task's change: the prompt has a block for the newest one, and a
 // client's view of the task leaves them out, since they quote code.

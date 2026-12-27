@@ -470,6 +470,22 @@ export function buildFeed({ events, lines, offsetMin }: { events: readonly RunEv
 /** How many tasks of the feed had calls refused. */
 export const deniedTasks = (rows: readonly FeedRow[]): number => new Set(rows.flatMap((r) => (r.kind === "denied" ? r.tasks : []))).size;
 
+// What says a task got past an earlier failure.
+const RECOVERED = new Set(["success", "ci_success", "pr_merged", "merged_locally", "verify_passed", "salvage_accepted"]);
+
+/** How many tasks of the feed failed and have not succeeded since. */
+export function failedTasks(rows: readonly FeedRow[]): number {
+  const failed = new Set<string>();
+  for (const r of rows) {
+    const bad = r.severity === "err" || r.kind === "verify_failed";
+    for (const id of r.tasks) {
+      if (bad) failed.add(id);
+      else if (RECOVERED.has(r.kind)) failed.delete(id);
+    }
+  }
+  return failed.size;
+}
+
 // The events after which a task is not where it was: a dispatch and an outcome.
 const MOVES = new Set([...OUTCOMES, "dispatch", "block", "verify_failed", "ci_blocked", "ci_success", "pr_merged", "pr_auto_merged", "queue_merged", "merged_locally"]);
 

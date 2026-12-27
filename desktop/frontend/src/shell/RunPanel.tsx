@@ -273,7 +273,7 @@ export function RunPanel({
       {preRun.card}
       {trust.question && <RunTrustPrompt question={trust.question} where={whereIs(trust.question.folder)} onAnswer={trust.answer} />}
       {data.now && <Summary s={summary} />}
-      <RunFeed rows={rows} onOpenTask={onOpenTask} logShown={showLog} />
+      <RunFeed rows={rows} onOpenTask={onOpenTask} logShown={showLog} onHideLog={() => setShowLog(false)} />
       {showLog && (
         <pre role="log" className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap rounded border border-line bg-sidebar p-1.5 font-mono text-2xs">
           {text || t("remote.run.output.empty")}
