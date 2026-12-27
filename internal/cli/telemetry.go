@@ -43,35 +43,47 @@ func conditionsHere(flags *projectFlags, version string) (telemetry.Conditions, 
 	if err == nil {
 		off, err = config.TelemetryOff(paths)
 	}
-	return withConnected(telemetryConditions(update.IsRelease(version), off, err)), err == nil && !off
+	return withConnected(telemetryConditions(update.IsRelease(version), off, err), askTimeout), err == nil && !off
 }
 
 // withConnected is c with what the computers connected to this server's daemon
-// said, asked only when it could change the answer.
-func withConnected(c telemetry.Conditions) telemetry.Conditions {
-	if may, why := telemetry.MaySend(c); may || why == telemetry.ReasonNoNotice {
-		if got, ok := connectedComputers(); ok {
-			c.ConnectedOn, c.ConnectedOff = got.On, got.Off
-		}
+// said, asked only when it could change the answer and for at most wait. A
+// daemon that is there and does not answer in time is no permission: one of its
+// computers may have said no.
+func withConnected(c telemetry.Conditions, wait time.Duration) telemetry.Conditions {
+	if may, why := telemetry.MaySend(c); !may && why != telemetry.ReasonNoNotice {
+		return c
+	}
+	got, err := connectedComputers(wait)
+	switch {
+	case err == nil:
+		c.ConnectedOn, c.ConnectedOff = got.On, got.Off
+	case errors.Is(err, context.DeadlineExceeded):
+		c.Choice.NoticeVersion, c.ConnectedOn = 0, false
 	}
 	return c
 }
 
-// askTimeout bounds the question to this user's daemon.
+// askTimeout bounds the question to this user's daemon, after a command and
+// after a failure (capture asks more briefly as one starts).
 const askTimeout = 500 * time.Millisecond
 
 // connectedComputers asks this user's workspace daemon what the computers
-// connected to it said; false with no daemon to answer. Tests replace it.
-var connectedComputers = func() (wire.Connected, bool) {
+// connected to it said. The error is context.DeadlineExceeded when one did not
+// answer in wait. Tests replace it.
+var connectedComputers = func(wait time.Duration) (wire.Connected, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return wire.Connected{}, false
+		return wire.Connected{}, err
 	}
 	exe, _ := os.Executable() // "": not an install, the build is unknown
-	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	got, err := daemon.Ask(ctx, home, sshx.InstalledKey(home, exe))
-	return got, err == nil
+	if err != nil && (ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded)) {
+		err = context.DeadlineExceeded
+	}
+	return got, err
 }
 
 func currentTelemetry(flags *projectFlags, version string) telemetryStatus {

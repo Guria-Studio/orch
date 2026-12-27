@@ -155,8 +155,10 @@ func Run(version string, args []string) int {
 	root, flags := newRootCmd(version)
 	root.SetArgs(args)
 
+	captured := startCapture(root, version, args)
 	start := time.Now()
 	matched, err := root.ExecuteC()
+	captured(matched)
 	reportTelemetry(matched, flags, version, time.Since(start), err == nil)
 	// After everything the command printed, its error included.
 	defer printUpdateNotice(matched, version, os.Stderr)

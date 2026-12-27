@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/telemetry"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/stream"
@@ -204,6 +205,9 @@ func New(opts Options) (*Daemon, error) {
 		d.logf("%v (the daemon admits no folder until a client syncs)", err)
 	}
 	d.folders = folders
+	if opts.Telemetry != nil {
+		capture.Use(d.TelemetryConditions)
+	}
 	d.portfolio = &portfolio{open: opts.Portfolio, logf: d.logf}
 	hopts := hostOptions(home, folders.roots, d.termExited, d.forgetTerm, d.chatEnded)
 	hopts.Portfolio = d.portfolio.get

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/tunnel"
 )
 
@@ -63,7 +64,7 @@ func NewWelcome(cfg Config, static http.Handler, flow WelcomeFlow) (*Welcome, er
 	w.mux.Handle("GET /{$}", http.RedirectHandler("/welcome", http.StatusFound))
 	w.mux.Handle("/", static)
 	w.http = &http.Server{
-		Handler:           w.localOnly(w.mux),
+		Handler:           capture.HTTP(w.localOnly(w.mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

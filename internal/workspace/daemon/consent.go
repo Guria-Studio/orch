@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/Guria-Studio/orch/internal/telemetry"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/telemetry/choice"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
@@ -81,6 +82,11 @@ func (d *Daemon) telemetryChanged(saidNo bool) {
 		if d.opts.TelemetryChanged != nil {
 			d.opts.TelemetryChanged(c)
 		}
+	}
+	// A daemon has no command's end to send at: at each look, and each answer,
+	// what waits goes while it may (capture limits how often).
+	if may {
+		capture.Send()
 	}
 	if saidNo || ended {
 		if err := choice.DropWaiting(); err != nil {

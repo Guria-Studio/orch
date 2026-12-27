@@ -2,6 +2,7 @@ package cli
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/telemetry"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
@@ -38,7 +39,7 @@ func TestConnectedComputersAreAsked(t *testing.T) {
 			}
 			previous := connectedComputers
 			t.Cleanup(func() { connectedComputers = previous })
-			connectedComputers = func() (wire.Connected, bool) { asked = true; return tc.answer, true }
+			connectedComputers = func(time.Duration) (wire.Connected, error) { asked = true; return tc.answer, nil }
 
 			c, _ := conditionsHere(&projectFlags{}, "v1.0.0")
 			if _, why := telemetry.MaySend(c); why != tc.want || asked != tc.asked {

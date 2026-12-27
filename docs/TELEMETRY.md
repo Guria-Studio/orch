@@ -62,8 +62,10 @@ never turns on the other:
 
 - **The usage ping**, described below. It is off unless you write `usage: true`
   and a `usageEndpoint` yourself.
-- **Error reports.** This version has the switch, the commands and the notice
-  for them, but it builds and sends none.
+- **Error reports**, about orch's own failures: a crash or a recovered panic, a
+  `run` that cannot start and an `upgrade` that fails. The desktop app has the
+  switch and the notice, and reports none of its own failures yet. None leaves
+  until the conditions under `orch telemetry` hold.
 
 Your choice is per computer, in `~/.orch/telemetry.json`, and covers every
 project you run orch on here. To get the usage ping at your own collector:
@@ -156,14 +158,33 @@ there.
 - A no deletes the reports waiting on the server and its crash files. So does
   the end of the last yes, unless the server's own file shows the notice.
 - A new daemon has heard nothing: it goes by the server's file until a computer
-  answers, and keeps what was waiting for that first answer.
-- `orch run` and the other orch processes on the server ask its daemon when an
-  error happens. A process of another version than the daemon gets no answer and
-  goes by the server's file, as one does with no daemon running.
+  answers, and keeps what was waiting for that first answer. A crash file of the
+  server's daemon is good for a day: older, it is deleted, whatever the answer.
+- On a server the daemon sends what waits, at each answer and about every 15
+  seconds while a yes is held, with the same limits as below.
+- `orch run` and the other orch processes on the server ask its daemon as they
+  start (waiting at most a tenth of a second) and when an error happens (half a
+  second). A daemon that does not answer in time is no permission. A process of
+  another version than the daemon gets no answer and goes by the server's file,
+  as one does with no daemon running.
 - A program running as your user on the server can change your choice there, as
   it can edit the file; it can never override the server's own off.
 
 An app or a server from before this sends and receives nothing of it.
+
+What a report carries is the kind of failure, a code, orch's own function names
+with their file and line, the version, the system, and the install number.
+Never a message, a path, an argument or anything of a project. A mistake orch
+explains to you is not reported: a bad flag, no project or no tasks yet,
+another run holding the project.
+
+Nothing is queued while reports may not leave. A crash is written by the Go
+runtime to `~/.orch/telemetry/crash/`, a file per process that exists only when
+a report could leave; it holds paths, is never sent, and the next command turns
+it into a report and deletes it. Reports are sent after a command you are
+reading at a terminal (by a running dashboard or daemon after a recovered
+panic, and by a [server's](#servers) daemon on its own), at most once an hour,
+waiting at most 2 seconds.
 
 **A project can only turn telemetry off**, for itself, in its `config.yaml`:
 
@@ -256,4 +277,6 @@ the usage ping, the project is not off, no `DO_NOT_TRACK`, and an endpoint set)
 already resolved. Milestones need a project; a command run outside one reports only
 itself. Whether an
 error report may leave is `telemetry.MaySend`, over what
-`internal/telemetry/choice` reads.
+`internal/telemetry/choice` reads. Failures reach
+`internal/telemetry/report`, which builds, queues and sends the reports, only
+through `internal/telemetry/capture`, which asks that question first.
