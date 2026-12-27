@@ -121,6 +121,7 @@ describe("a new address", () => {
   const change = async (to: string) => {
     fireEvent.click(card(/Your own model/));
     const address = (await screen.findByRole("textbox", { name: "Address" })) as HTMLInputElement;
+    address.focus();
     fireEvent.change(address, { target: { value: to } });
     fireEvent.blur(address);
     return address;
@@ -142,6 +143,61 @@ describe("a new address", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change address" }));
     await vi.waitFor(() => expect(win.setAddress).toHaveBeenCalledWith(remote, "own", "http://10.0.0.2:8000"));
     expect(win.setAddress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("what the fields show after a save", () => {
+  const address = () => screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement;
+  const save = async (field: HTMLInputElement, text: string) => {
+    field.focus();
+    fireEvent.change(field, { target: { value: text } });
+    await act(async () => field.blur());
+  };
+  const saved = (url: string) => (now = { ...now, destinations: destinations.map((d) => (d.id === "own" ? { ...d, address: url } : d)) });
+
+  it.each([
+    ["another address", "http://10.0.0.2:8000/", "http://10.0.0.2:8000"],
+    ["the same one as before", "http://localhost:8000/", "http://localhost:8000"],
+  ])("is the address as the server saved it: %s", async (_, typed, kept) => {
+    now = state({ destination: "own", model: "kev-latest" });
+    win.setAddress.mockImplementation(() => Promise.resolve(saved(kept)));
+    await open();
+    await save(address(), typed);
+    fireEvent.click(screen.getByRole("button", { name: "Change address" }));
+    await act(async () => {});
+    expect(address().value).toBe(kept);
+  });
+
+  it("shows the address waiting to be confirmed, also after a read", async () => {
+    now = state({ destination: "own", model: "kev-latest" });
+    await open();
+    await save(address(), "http://10.0.0.2:8000");
+    await focusWindow();
+    expect(address().value).toBe("http://10.0.0.2:8000");
+  });
+
+  it("is the model as the server saved it", async () => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16" });
+    win.choose.mockImplementation((_: string, destination: string) => Promise.resolve((now = { ...now, destination, model: "acme/judge" })));
+    await open();
+    const model = screen.getByRole("textbox", { name: "Model" }) as HTMLInputElement;
+    await save(model, "Acme/Judge");
+    expect(model.value).toBe("acme/judge");
+  });
+
+  it("is each destination's own after a refused save", async () => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16" });
+    await open();
+    win.choose.mockRejectedValueOnce(new Error("no such model"));
+    await save(screen.getByRole("textbox", { name: "Model" }) as HTMLInputElement, "acme/typo");
+    fireEvent.click(card(/9router/));
+    await act(async () => {});
+    const model = screen.getByRole("textbox", { name: "Model" }) as HTMLInputElement;
+    expect(model.value).toBe("openrouter/typesafe/jev-1.13");
+    const writes = win.choose.mock.calls.length;
+    model.focus();
+    await act(async () => model.blur());
+    expect(win.choose.mock.calls.length).toBe(writes);
   });
 });
 

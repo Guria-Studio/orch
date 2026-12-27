@@ -157,7 +157,8 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
   const [gone, setGone] = useState("");
   // An address a server's person has yet to confirm.
   const [newAddress, setNewAddress] = useState<{ id: string; address: string } | null>(null);
-  const [rewrite, setRewrite] = useState(0);
+  // Counts the answers, so a field takes again what was saved or kept.
+  const [answers, setAnswers] = useState(0);
   const section = useRef<HTMLDivElement>(null);
   // Each read and write counts: a read that a later one passed says nothing.
   const turn = useRef(0);
@@ -181,6 +182,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
       if (mine !== turn.current) return;
       const before = shownRef.current?.state;
       setData(next);
+      setAnswers((n) => n + 1);
       setError("");
       setGone("");
       const moved = !!before && (before.destination !== next.state.destination || before.model !== next.state.model);
@@ -230,6 +232,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
     } catch (err) {
       setFailed(failureRef.current(err));
     } finally {
+      setAnswers((n) => n + 1);
       setBusy(false);
     }
   }, []);
@@ -295,7 +298,9 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
     // No model: nothing to save, but it must not go on with the one before.
     if (!next.model && !state.on) return;
     void act(async () => {
-      show(next.model ? await judgeWindow.choose(folder, next.destination, next.model) : await judgeWindow.setOn(folder, false));
+      const saved = next.model ? await judgeWindow.choose(folder, next.destination, next.model) : await judgeWindow.setOn(folder, false);
+      show(saved);
+      if (next.model && saved.model) setChoice((c) => (c.destination === next.destination && c.model === next.model ? { destination: c.destination, model: saved.model } : c));
     });
   };
   const toggle = (next: boolean) => {
@@ -433,8 +438,8 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
                     hint={server ? t("judge.server_localhost", { server }) : undefined}
                   >
                     <TextInput
-                      key={rewrite}
-                      value={info.address}
+                      value={newAddress?.id === info.id ? newAddress.address : info.address}
+                      revision={answers}
                       mono
                       onSave={(address) => {
                         // A server's is confirmed first: it drops more than this project's.
@@ -459,16 +464,13 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
                     <button
                       type="button"
                       className={button}
-                      onClick={() => {
-                        setNewAddress(null);
-                        setRewrite((n) => n + 1);
-                      }}
+                      onClick={() => setNewAddress(null)}
                     >
                       {t("judge.cancel")}
                     </button>
                   </div>
                 )}
-                <Model key={`model:${info.id}`} info={info} model={choice.model} onChange={(model) => choose({ destination: info.id, model })} />
+                <Model key={`model:${info.id}`} info={info} model={choice.model} revision={answers} onChange={(model) => choose({ destination: info.id, model })} />
                 <Key
                   key={`key:${info.id}`}
                   folder={folder}
@@ -553,12 +555,12 @@ function Cards({ destinations, value, onChange }: { destinations: DestinationInf
 }
 
 // Any model may be written; the suggestions are the engine's.
-function Model({ info, model, onChange }: { info: DestinationInfo; model: string; onChange: (model: string) => void }) {
+function Model({ info, model, revision, onChange }: { info: DestinationInfo; model: string; revision: number; onChange: (model: string) => void }) {
   const t = useT();
   return (
     <div>
       <SettingsRow title={t("judge.model")}>
-        <TextInput value={model} mono onSave={onChange} />
+        <TextInput value={model} revision={revision} mono onSave={onChange} />
       </SettingsRow>
       {info.models.length > 0 && (
         <div role="group" aria-label={t("judge.suggestions")} className="flex flex-wrap justify-end gap-1.5 px-4 pb-3">
