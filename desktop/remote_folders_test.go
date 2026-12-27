@@ -7,14 +7,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/workspace/sshx"
 )
 
 // folderServer is a connected server of the in-process daemon (pipe dialer)
 // and the Files over a router to it.
 func folderServer(t *testing.T) (p *Projects, s *Servers, f *Files, id string) {
 	t.Helper()
+	return folderServerOn(t, pipeDialer(t))
+}
+
+// folderServerOn is folderServer over d, which knows where the daemon's home
+// is: d.Home("devbox").
+func folderServerOn(t *testing.T, d *sshx.PipeDialer) (p *Projects, s *Servers, f *Files, id string) {
+	t.Helper()
 	p, _ = serversEnv(t)
-	s, ev := startServers(t, p, pipeDialer(t), serversOptions{})
+	s, ev := startServers(t, p, d, serversOptions{})
 	info, err := s.Add("devbox", "Dev")
 	if err != nil {
 		t.Fatal(err)

@@ -1702,3 +1702,16 @@ describe("a start refused by a server that is gone", () => {
     expect(said[0]).toMatch(words);
   });
 });
+
+describe("a run asked for on a server's folder", () => {
+  it("starts after the permissions card, with the server list read since the panel opened", async () => {
+    const remote = "remote://ab12cd34/srv/demo";
+    h.servers.List.mockResolvedValue([{ id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" }]);
+    server.perms = view({ groups: groupsOf([rule("Bash(cat:*)", "read")]) });
+    render(<RunPanel root={remote} server="Lab" running={false} project={{ ...project([]), id: "demo", root: remote } as ProjectTasks} confirmRun />);
+    await settle();
+    await click(within(screen.getByRole("dialog", { name: "Before the agents start" })).getByRole("button", { name: "Start without allowing any" }));
+    expect(toasts.snapshot().visible.map((x) => x.text)).toEqual([]);
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+});
