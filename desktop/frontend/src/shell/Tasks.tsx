@@ -18,7 +18,7 @@ import { decide, useDecision } from "../decision";
 import { ModelName, StatusDot } from "./bits";
 import { DecisionLine } from "./DecisionLine";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { JudgeMark } from "./JudgeMark";
+import { JudgeColumnSign, JudgeMark } from "./JudgeMark";
 
 // The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
 const TaskGraph = lazy(() => import("./graph/TaskGraph").then((m) => ({ default: m.TaskGraph })));
@@ -483,7 +483,7 @@ function Kanban({ project, tasks, selected, onSelect, actions }: ViewProps & { p
   return (
     <div ref={measure} className="flex h-full gap-1.5 overflow-hidden p-2">
       {COLUMNS.map(({ status }) => (
-        <Column key={status} status={status} count={cols[status].length} folded={folded.has(status)} choose={(to) => fold(status, to)}>
+        <Column key={status} status={status} count={cols[status].length} folded={folded.has(status)} choose={(to) => fold(status, to)} sign={<JudgeColumnSign tasks={cols[status]} project={project} />}>
           {cols[status].map((x) => (
             <TaskCard key={x.id} task={x} project={project} selected={selected === x.id} onSelect={onSelect} actions={actions} />
           ))}
@@ -494,7 +494,7 @@ function Kanban({ project, tasks, selected, onSelect, actions }: ViewProps & { p
 }
 
 // One column, its header the button that folds and unfolds it.
-function Column({ status, count, folded, choose, children }: { status: TaskStatus; count: number; folded: boolean; choose: (fold: Fold) => void; children: ReactNode }) {
+function Column({ status, count, folded, choose, sign, children }: { status: TaskStatus; count: number; folded: boolean; choose: (fold: Fold) => void; sign: ReactNode; children: ReactNode }) {
   const t = useT();
   const name = statusLabel(status);
   return (
@@ -512,6 +512,7 @@ function Column({ status, count, folded, choose, children }: { status: TaskStatu
           <span className={`tabular-nums text-muted-fg/70 ${folded ? "" : "ml-auto"}`}>{count}</span>
         </button>
       </h3>
+      {folded && sign}
       {!folded && (
         <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-1.5 pb-1.5">
           {count === 0 ? <p className="px-1.5 py-2 text-2xs text-muted-fg">{t("tasks.board.empty")}</p> : children}

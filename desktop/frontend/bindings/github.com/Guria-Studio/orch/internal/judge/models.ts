@@ -58,6 +58,10 @@ export interface Suggestion {
  * TestAnswer is one answer of the built-in example.
  */
 export interface TestAnswer {
+    /**
+     * ID says which question, so a screen can say it in its own language.
+     */
+    "id": string;
     "text": string;
     "answer": string;
 

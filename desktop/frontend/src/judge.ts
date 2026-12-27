@@ -43,7 +43,7 @@ export type JudgeAnswer = "yes" | "no" | "unsure" | "not_seen";
 
 export type TestResult = {
   /** p is the probability of yes. */
-  answers: { text: string; answer: JudgeAnswer; p?: number }[];
+  answers: { id?: string; text: string; answer: JudgeAnswer; p?: number }[];
   /** One of orch's fixed words for no answer; "" when it answered. */
   failure: string;
 };

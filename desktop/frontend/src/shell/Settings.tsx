@@ -127,7 +127,7 @@ export function SettingsPage({
           {section === "language" && <LanguageSettings />}
           {section === "agents" && <AgentsSettings prefs={prefs} workspaces={workspaces} save={save} />}
           {section === "personal" && <PersonalSettings folders={folders} root={root} onTerminal={onTerminal} />}
-          {section === "judge" && <JudgeSettings folders={folders} root={root} />}
+          {section === "judge" && <JudgeSettings folders={folders} root={root} servers={servers.servers} />}
           {section === "usage" && <UsageSettings prefs={prefs} save={save} />}
           {section === "statusbar" && <StatusBarSettings prefs={prefs} save={save} />}
           {section === "terminal" && (

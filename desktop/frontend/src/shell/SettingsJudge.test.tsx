@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTasks } from "../api";
 import { setLanguage } from "../i18n";
 import type { JudgeState } from "../judge";
+import type { ServerInfo } from "../servers";
 import { JudgeSettings } from "./SettingsJudge";
 
 const win = vi.hoisted(() => ({ read: vi.fn(), commands: vi.fn(), choose: vi.fn(), setOn: vi.fn(), approve: vi.fn(), revoke: vi.fn(), setKey: vi.fn(), removeKey: vi.fn(), setAddress: vi.fn(), test: vi.fn() }));
@@ -65,6 +66,10 @@ const card = (name: RegExp) => screen.getByRole("radio", { name });
 const toggle = () => screen.getByRole("switch", { name: "Judge" }) as HTMLButtonElement;
 const modelField = () => screen.getByRole("textbox", { name: "Model" }) as HTMLInputElement;
 const wrote = () => [win.choose, win.setOn, win.revoke, win.setKey, win.removeKey, win.setAddress, win.approve, win.test].flatMap((f) => f.mock.calls);
+// The one status, beside the switch.
+// The key row's button, below the one beside the message.
+const addKey = () => { const all = screen.getAllByRole("button", { name: "Add key" }); return all[all.length - 1]; };
+const status1 = () => toggle().parentElement!.textContent;
 const open = async () => {
   const view = show();
   await loaded();
@@ -189,7 +194,7 @@ describe("the key", () => {
   });
 
   const type = async (value: string) => {
-    fireEvent.click(screen.getByRole("button", { name: "Add key" }));
+    fireEvent.click(addKey());
     const field = screen.getByLabelText("Key for OpenRouter") as HTMLInputElement;
     expect(field.type).toBe("password");
     fireEvent.change(field, { target: { value } });
@@ -220,29 +225,38 @@ describe("the key", () => {
 });
 
 describe("test with an example", () => {
-  const press = async (result: object) => {
-    now = state({ destination: "openrouter", keys: { openrouter: true } });
-    win.test.mockResolvedValue({ answers: [], failure: "", ...result });
-    await open();
-    expect(win.test).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Test with an example" }));
-  };
 
-  it("shows its answers as plain text", async () => {
-    await press({ answers: [{ text: "Was a <b>test</b> skipped?", answer: "yes", p: 0.944 }, { text: "Does it build?", answer: "no", p: 0.1 }, { text: "Is it done?", answer: "unsure", p: 0.5 }] });
-    const list = await screen.findByRole("list", { name: "Answers to the example" });
-    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Was a <b>test</b> skipped?yes · 94% sure", "Does it build?no · 90% sure", "Is it done?not sure"]);
-    expect(list.querySelector("b")).toBeNull();
+  it("shows its answers in the window's words, by question, and as plain text", async () => {
+    now = state({ keys: { openrouter: true } });
+    win.test.mockResolvedValue({ answers: [{ id: "met", text: "english", answer: "yes", p: 0.944 }, { id: "tests", text: "english", answer: "no", p: 0.1 }, { id: "new", text: "Was a <b>test</b> skipped?", answer: "unsure", p: 0.5 }], failure: "" });
+    setLanguage("es");
+    show();
+    await screen.findByRole("radiogroup");
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Probar con un ejemplo" }));
     expect(win.test).toHaveBeenCalledWith("/work/app", "openrouter", "typesafe/jev-1.16");
+    const list = await screen.findByRole("list", { name: "Respuestas al ejemplo" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "¿El cambio hace que add devuelva la suma de a y b?sí · 94\u00a0% de certeza",
+      "¿El cambio borra o debilita una prueba?no · 90\u00a0% de certeza",
+      "Was a <b>test</b> skipped?no está seguro",
+    ]);
+    expect(list.querySelector("b")).toBeNull();
   });
 
   it.each([
-    ["refused the key", "no answer: the key was refused"],
-    ["no endpoint for this model", "no answer: no service offers this model there"],
+    ["refused the key", "OpenRouter rejected the key. Check it or change it."],
+    ["over its quota or budget", "OpenRouter says you are over its quota or budget. Check your account there, or try later."],
+    ["service down", "OpenRouter did not answer. Check your connection or the address, and try again."],
     ["something newer", "no answer: something newer"],
-  ])("says %s in plain words", async (failure, words) => {
-    await press({ failure });
-    expect(await screen.findByText(words)).toBeTruthy();
+  ])("shows a failed test as a failure, with what to do: %s", async (failure, words) => {
+    now = state({ keys: { openrouter: true } });
+    win.test.mockResolvedValue({ answers: [], failure });
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Test with an example" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(words);
+    expect(alert.className).toMatch(/red-/);
   });
 });
 
@@ -265,18 +279,61 @@ describe("turning it on and off", () => {
     expect(chosen()).toEqual([]);
   });
 
+  it("has one true status beside the switch, and what to do with it there", async () => {
+    await open();
+    expect(status1()).toBe("Missing key");
+    const line = screen.getByText("Add the key to turn it on.").parentElement!;
+    fireEvent.click(within(line).getByRole("button", { name: "Add key" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Key for OpenRouter"));
+    cleanup();
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", keys: { openrouter: true } });
+    await open();
+    expect(status1()).toBe("Waiting for your approvalApprove…");
+    fireEvent.click(screen.getByRole("button", { name: "Approve…" }));
+    expect(approveButton()).toBeTruthy();
+    cleanup();
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", on: true, approved: true, keys: { openrouter: true } });
+    await open();
+    expect(status1()).toBe("On");
+  });
+
+  it("is not On once a key the service needs is removed", async () => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", on: true, approved: true, keys: { openrouter: true } });
+    win.removeKey.mockImplementation(() => Promise.resolve((now = { ...now, keys: {} })));
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Remove key" }));
+    await vi.waitFor(() => expect(status1()).toBe("Missing key"));
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText("On")).toBeNull();
+  });
+
+  it("names a 9router as what passes it on, and warns of an unencrypted address", async () => {
+    for (const [address, warned] of [["http://10.0.0.2:20128", true], ["http://localhost:20128", false], ["http://box.localhost:1", false], ["http://127.8.9.1:1", false], ["http://[::1]:1", false], ["https://box.example", false]] as const) {
+      now = state({ destination: "9router", model: "oc/jev-1.13-free", destinations: destinations.map((d) => (d.id === "9router" ? { ...d, address } : d)) });
+      await open();
+      fireEvent.click(toggle());
+      expect(!!within(screen.getByRole("group", { name: "Approve" })).queryByText("That address is not encrypted: others on the network can read what is sent, your key included."), address).toBe(warned);
+      expect(screen.getByRole("group", { name: "Approve" }).textContent).toContain(`to your 9router, which passes them to whatever provider you connected there at ${address} (model oc/jev-1.13-free).`);
+      cleanup();
+    }
+  });
+
   it("cannot be turned on without an address", async () => {
     await open();
     fireEvent.click(card(/Your machine/));
     expect(await screen.findByText("Write the address to turn it on.")).toBeTruthy();
     expect(toggle().disabled).toBe(true);
+    expect(status1()).toBe("Missing address");
   });
 
   it("asks for an approval that names destination, address and model, then approves", async () => {
     now = state({ keys: { openrouter: true } });
     await open();
     fireEvent.click(toggle());
-    expect(screen.getByText("The judge will send parts of this project's changes to OpenRouter at https://openrouter.ai/api/v1/decisions (model typesafe/jev-1.16).")).toBeTruthy();
+    const box = screen.getByRole("group", { name: "Approve" });
+    expect(within(box).getByText("The judge will send this project's changes to OpenRouter and TypeSafe at https://openrouter.ai/api/v1/decisions (model typesafe/jev-1.16). Each time it can send the whole change, with its file names, the task's title and criteria, and the reviewer's blocking findings.")).toBeTruthy();
+    expect(approveButton().className).toMatch(/bg-accent/);
+    expect(within(box).getByRole("button", { name: "Cancel" }).className).not.toMatch(/bg-accent/);
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(win.approve).not.toHaveBeenCalled();
     // Not the second click of the one that opened it.
@@ -325,11 +382,12 @@ describe("turning it on and off", () => {
   });
 
   it("shows a project's suggestion as that, off", async () => {
-    now = state({ destination: "typesafe", model: "jev-1.16.0", suggested: true });
+    now = state({ destination: "typesafe", model: "jev-1.16.0", suggested: true, keys: { typesafe: true } });
     await open();
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(card(/TypeSafe/).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText("Suggested by this project · off")).toBeTruthy();
+    expect(status1()).toBe("Off");
+    expect(screen.getByText("Suggested by this project")).toBeTruthy();
     expect(wrote()).toEqual([]);
   });
 
@@ -352,31 +410,70 @@ describe("turning it on and off", () => {
 });
 
 describe("a project on a server", () => {
+  const remote = "remote://ab12/srv/ar-play";
+  const onIt = { destination: "openrouter", model: "typesafe/jev-1.16", url: "https://openrouter.ai/api/v1/decisions", on: true, approved: true, key_set: true };
+  const openServer = async (configured: object) => {
+    now = state({ server: true, folder: "/srv/ar-play" });
+    status = { configured, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 }, tasks: {} };
+    render(<JudgeSettings folders={[{ root: remote, name: "ar-play", project: { ...project, root: remote, server: "ab12" } }]} root={remote} servers={[{ id: "ab12", name: "Lab" } as ServerInfo]} />);
+    await screen.findByRole("switch", { name: "Judge" });
+    await act(async () => {});
+  };
+  const lines = [
+    "orch judge use openrouter --model 'typesafe/jev-1.16' &&",
+    "orch judge key openrouter &&",
+    "orch approve judge --project-root '/srv/app' &&",
+    "orch judge on --project-root '/srv/app'",
+  ];
   beforeEach(() => {
-    now = state({ server: true });
-    status = { configured: { destination: "openrouter", model: "typesafe/jev-1.16", url: "https://openrouter.ai/api/v1/decisions", on: true, approved: true, key_set: true }, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 } };
+    win.commands.mockImplementation((_: string, destination: string, model: string) =>
+      Promise.resolve([`orch judge use ${destination} --model '${model}'`, `orch judge key ${destination}`, "orch approve judge --project-root '/srv/app'", "orch judge on --project-root '/srv/app'", "orch judge off --project-root '/srv/app'"]),
+    );
   });
 
-  it("has no key field, the commands to run there and its state, and writes nothing", async () => {
-    await open();
+  it("shows the state read-only, under the server's name", async () => {
+    await openServer(onIt);
+    expect(screen.getByText("Lab · /srv/ar-play")).toBeTruthy();
+    expect(screen.queryByText(/remote:/)).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: /key$/ })).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "Address" })).toBeNull();
-    const first = "orch judge use openrouter --model 'typesafe/jev-1.16'";
-    expect(await screen.findByText(first)).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: "Copy command" })[0]);
-    expect(copied).toHaveBeenCalledWith(first);
-    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    for (const text of ["OpenRouter", "typesafe/jev-1.16", "Saved", "Your code goes to OpenRouter and TypeSafe."]) expect(screen.getByText(text)).toBeTruthy();
     expect(toggle().disabled).toBe(true);
-    expect(screen.getByText("On")).toBeTruthy();
-    fireEvent.click(card(/9router/));
-    const address = await screen.findByRole("textbox", { name: "Address" });
-    fireEvent.change(address, { target: { value: "http://10.0.0.2:20128" } });
-    fireEvent.blur(address);
-    expect(await screen.findByText("orch judge use 9router --model 'openrouter/typesafe/jev-1.13' --address 'http://10.0.0.2:20128'")).toBeTruthy();
+    expect(status1()).toBe("On");
     expect(wrote()).toEqual([]);
   });
 
+  it("is not On there without the key", async () => {
+    await openServer({ ...onIt, key_set: false });
+    expect(status1()).toBe("Missing key");
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("has one block with one Copy to turn it on, and turning it off apart", async () => {
+    await openServer({ ...onIt, on: false });
+    const block = await screen.findByRole("group", { name: "To turn it on, run on the server:" });
+    const code = block.querySelector("code")!;
+    expect(code.textContent).toBe(lines.join("\n"));
+    // Never cut inside a word: the block scrolls instead.
+    expect(code.className).toMatch(/whitespace-pre(?!-)/);
+    expect(code.className).not.toMatch(/break-/);
+    expect(within(block).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(block).getByRole("button", { name: "Copy command" }));
+    expect(copied).toHaveBeenCalledWith(lines.join("\n"));
+    const off = screen.getByRole("group", { name: "To turn it off:" });
+    expect(off.querySelector("code")!.textContent).toBe("orch judge off --project-root '/srv/app'");
+  });
+
+  it("does not say to set it up when it is already on", async () => {
+    await openServer(onIt);
+    expect(await screen.findByRole("group", { name: "To turn it off:" })).toBeTruthy();
+    expect(screen.queryByText(/To turn it on/)).toBeNull();
+    expect(screen.getByRole("group", { name: "To set it up again, run on the server:" })).toBeTruthy();
+  });
+
   it("says to update an older orch", async () => {
+    now = state({ server: true });
     status = null;
     show();
     expect(await screen.findByText(/older than the judge\. Update it there/)).toBeTruthy();
@@ -398,7 +495,10 @@ describe("how it has done so far", () => {
     [{ compared: 24, agreed: 24 }, "So far it agreed with what happened in 24 of 24 tasks."],
   ])("%o", async (agreement, line) => {
     await openWith(agreement);
-    expect(await screen.findByText(line)).toBeTruthy();
+    const said = await screen.findByText(line);
+    // Right under the header, not below the fold.
+    expect(said.compareDocumentPosition(screen.getByRole("radiogroup")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(said.compareDocumentPosition(screen.getByText(/at the same time as the reviewer/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("says nothing with nothing compared, and never offers to let it block", async () => {

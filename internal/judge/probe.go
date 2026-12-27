@@ -24,6 +24,8 @@ const testTimeout = 20 * time.Second
 
 // TestAnswer is one answer of the built-in example.
 type TestAnswer struct {
+	// ID says which question, so a screen can say it in its own language.
+	ID     string `json:"id"`
 	Text   string `json:"text"`
 	Answer string `json:"answer"`
 	// P is the probability of yes, as in the opinion's answers.
@@ -73,7 +75,7 @@ func Test(ctx context.Context, destination, model string, a Access) TestResult {
 	}
 	out := TestResult{}
 	for _, one := range questions {
-		a := TestAnswer{Text: one.q.Instructions, Answer: NotSeen}
+		a := TestAnswer{ID: one.id, Text: one.q.Instructions, Answer: NotSeen}
 		if p, ok := reply.Answers[one.id]; ok {
 			a.Answer, a.P = Verdict(p), p
 		}

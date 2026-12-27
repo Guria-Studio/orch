@@ -101,6 +101,18 @@ describe("the judge's mark on a card", () => {
     expect(card("F1").textContent).toBe("F1Title of F1");
   });
 
+  it("signs a folded column that holds a mark, without widening it", async () => {
+    localStorage.setItem("orch.tasks.folds", JSON.stringify({ "column:todo": "folded" }));
+    render(<Tasks workspace={{ root, name: "app", project: project([task("F1"), task("F2")]) }} selected="" onSelect={onSelect} onInit={() => {}} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
+    const column = document.querySelector('[data-column="todo"]') as HTMLElement;
+    const sign = await vi.waitFor(() => within(column).getByRole("img", { name: "Judge: look in this column (1)" }));
+    expect(sign.getAttribute("title")).toBe("Judge: look in this column (1)");
+    expect(column.className).toContain("w-8");
+    expect(within(document.querySelector('[data-column="blocked"]') as HTMLElement).queryByRole("img", { name: /Judge/ })).toBeNull();
+  });
+
   it("asks once for the whole board", async () => {
     await mount();
     expect(fetchFake.mock.calls.filter(([url]) => url.endsWith("/api/judge"))).toHaveLength(1);

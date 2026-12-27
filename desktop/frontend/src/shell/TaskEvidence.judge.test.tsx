@@ -38,12 +38,14 @@ describe("the judge's opinion", () => {
     const view = show({});
     const el = await block();
     expect(rows(el)).toEqual([
-      "Saves the <img src=x> nameyes · 93% sure",
-      "Says why it failedno · 94% sure",
-      "Works offlinenot seen",
-      "Was a test deleted, skipped or weakened?not sure",
-      "Is the reviewer's point visible? Nil map writeyes · 90% sure",
+      "LookSays why it failedno · 94% sure",
+      "FineSaves the <img src=x> nameyes · 93% sure",
+      "No callWorks offlinenot seen: the part of the change that was sent does not show it",
+      "No callWas a test deleted, skipped or weakened?not sure",
+      "No callIs the reviewer's point visible? Nil map writeyes · 90% sure",
     ]);
+    // An icon and a word, not the colour alone.
+    for (const row of within(el).getAllByRole("listitem")) expect(row.querySelector("svg[aria-hidden]")).toBeTruthy();
     expect(view.container.querySelector("img")).toBeNull();
     const text = view.container.textContent ?? "";
     expect(text.indexOf("Reviewed by")).toBeLessThan(text.indexOf("Judge's opinion"));
@@ -59,7 +61,15 @@ describe("the judge's opinion", () => {
 
   it("marks a yes that came from a part of the change", async () => {
     show({ answers: [{ id: "c1", kind: "criterion", text: "Saves", p: 0.9, answer: "yes", partial: true }] });
-    expect(rows(await block())).toEqual(["Savesyes · 90% sure · on part of the change"]);
+    expect(rows(await block())).toEqual(["FineSavesyes · 90% sure · on part of the change"]);
+  });
+
+  it("counts a weakened test as a concern, and a kept one as fine", async () => {
+    show({ answers: [{ id: "c1", kind: "criterion", text: "Saves", p: 0.9, answer: "yes" }, { id: "weakened", kind: "tests", text: "", p: 0.9, answer: "yes" }] });
+    expect(rows(await block())).toEqual(["LookWas a test deleted, skipped or weakened?yes · 90% sure", "FineSavesyes · 90% sure"]);
+    cleanup();
+    show({ answers: [{ id: "weakened", kind: "tests", text: "", p: 0.1, answer: "no" }] });
+    expect(rows(await block())).toEqual(["FineWas a test deleted, skipped or weakened?no · 90% sure"]);
   });
 
   it("says it saw only a part", async () => {
@@ -89,8 +99,8 @@ describe("the judge's opinion", () => {
   });
 
   it.each([
-    ["es", "Opinión del juez (typesafe/jev-1.16) · no bloquea", "no visto"],
-    ["pt", "Opinião do juiz (typesafe/jev-1.16) · não bloqueia", "não visto"],
+    ["es", "Opinión del juez (typesafe/jev-1.16) · no bloquea", "no visto: la parte del cambio que se envió no lo muestra"],
+    ["pt", "Opinião do juiz (typesafe/jev-1.16) · não bloqueia", "não visto: a parte da mudança que foi enviada não mostra isso"],
   ] as const)("speaks %s", async (lang, title, notSeen) => {
     setLanguage(lang);
     show({});

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ProjectTasks } from "../api";
-import { useT } from "../i18n";
+import { hostLabel, parseRoot } from "../hosts";
+import type { ServerInfo } from "../servers";
+import { useT, type MessageKey } from "../i18n";
 import "../i18n/judge";
 import { answerText, noAnswer } from "../i18n/judge";
 import { judgeWindow, readStatus, readVerifyOn, type DestinationInfo, type JudgeState, type JudgeStatus, type Shown, type TestResult } from "../judge";
 import { errorText } from "../taskApi";
-import { ServerCommands, withServerState } from "./JudgeServer";
+import { CodeGoes, useReceiver } from "./JudgeCodeGoes";
+import { ServerCommands, ServerState, withServerState } from "./JudgeServer";
 import { Press, button } from "./Press";
 import { Select, SettingsGroup, SettingsRow, StatusBadge, Switch, TextInput } from "./settingsRows";
 
@@ -19,18 +22,22 @@ const SETTLE = 600;
 type Folder = { root: string; name: string; project?: ProjectTasks | null };
 type Choice = { destination: string; model: string };
 
-export function JudgeSettings({ folders, root }: { folders: Folder[]; root: string }) {
+export function JudgeSettings({ folders, root, servers = [] }: { folders: Folder[]; root: string; servers?: readonly ServerInfo[] }) {
   const t = useT();
   const mine = folders.filter((f) => f.project);
   const [picked, setPicked] = useState(root);
   const folder = mine.find((f) => f.root === picked) ?? mine.find((f) => f.root === root) ?? mine[0];
+  const where = (at: string) => {
+    const { host, path } = parseRoot(at);
+    return host === "local" ? path : `${hostLabel(host, servers)} · ${path}`;
+  };
   return (
     <section className="space-y-6">
       {folder?.project ? (
         <>
           <Judge key={folder.root} folder={folder.root} project={folder.project}>
             <SettingsGroup>
-              <SettingsRow title={t("judge.project")} hint={<span className="font-mono break-all select-text">{folder.root}</span>}>
+              <SettingsRow title={t("judge.project")} hint={<span className="font-mono break-all select-text">{where(folder.root)}</span>}>
                 <Select value={folder.root} options={mine.map((f) => ({ value: f.root, label: f.name }))} onChange={setPicked} />
               </SettingsRow>
             </SettingsGroup>
@@ -95,8 +102,7 @@ function Judge({ folder, project, children }: { folder: string; project: Project
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState(false);
   const [failed, setFailed] = useState("");
-  // A server's address is only written into its command.
-  const [serverAddress, setServerAddress] = useState<Record<string, string>>({});
+  const [keyOpen, setKeyOpen] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -154,21 +160,20 @@ function Judge({ folder, project, children }: { folder: string; project: Project
     );
   }
 
-  const found = state.destinations.find((d) => d.id === choice.destination);
-  const info = found && state.server ? { ...found, address: serverAddress[found.id] ?? found.address } : found;
-  const on = state.on && state.approved;
+  const info = state.destinations.find((d) => d.id === choice.destination);
   const hasKey = !!state.keys[choice.destination];
-  const blocker = !choice.model ? "judge.need_model" : info?.keyRequired && !hasKey ? "judge.need_key" : info?.editable && !info.address ? "judge.need_address" : null;
-  const suggested = !on && state.suggested;
-  const waiting = !on && !suggested && !!state.destination && !state.approved;
+  // What keeps it from sending anything, whatever the file says.
+  const missing = state.server && !state.destination ? null : !choice.model ? "model" : info?.keyRequired && !hasKey ? "key" : info?.editable && !info.address ? "address" : null;
+  const on = state.on && state.approved && !missing;
+  const waiting = !on && !missing && !!state.destination && !state.suggested && !state.approved;
+  const status1 = missing ? (`judge.missing_${missing}` as const) : on ? "judge.state_on" : waiting ? "judge.state_waiting" : "judge.state_off";
   const show = (next: JudgeState) => setData((d) => d && { ...d, state: next });
 
   const choose = (next: Choice) => {
     setChoice(next);
     setAsking(false);
     setChanged(false);
-    // A server's choice is made by its commands.
-    if (state.server) return;
+    setKeyOpen(false);
     // No model: nothing to save, but it must not go on with the one before.
     if (!next.model && !state.on) return;
     void act(async () => {
@@ -195,10 +200,35 @@ function Judge({ folder, project, children }: { folder: string; project: Project
   return (
     <>
       <Header>
-        <StatusBadge tone={on ? "ok" : waiting ? "warn" : "muted"}>{t(on ? "judge.state_on" : waiting ? "judge.state_waiting" : suggested ? "judge.state_suggested" : "judge.state_off")}</StatusBadge>
-        <Switch on={on} label={t("judge.title")} disabled={busy || state.server || (!on && !!blocker)} onChange={toggle} />
+        <StatusBadge tone={missing ? "warn" : on ? "ok" : waiting ? "warn" : "muted"}>{t(status1)}</StatusBadge>
+        {waiting && !state.server && (
+          <button type="button" disabled={busy} onClick={() => setAsking(true)} className={button}>
+            {t("judge.approve_more")}
+          </button>
+        )}
+        <Switch on={on} label={t("judge.title")} disabled={busy || state.server || (!on && !!missing)} onChange={toggle} />
       </Header>
-      {!on && !state.server && blocker && <p className="text-xs text-muted-fg">{t(blocker)}</p>}
+      {agreement && agreement.compared > 0 && (
+        <p className="text-sm">
+          {agreement.compared < agreement.min
+            ? t("judge.few", { n: agreement.compared, min: agreement.min })
+            : [
+                t("judge.agreed", { agreed: agreement.agreed, compared: agreement.compared }),
+                agreement.problems ? t("judge.warned", { problems: agreement.problems, warned: agreement.warned }) : "",
+              ].join(" ").trim()}
+        </p>
+      )}
+      {!on && state.suggested && <p className="text-xs text-muted-fg">{t("judge.state_suggested")}</p>}
+      {!on && !state.server && missing && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-xs text-muted-fg">{t(`judge.need_${missing}`)}</p>
+          {missing === "key" && !keyOpen && (
+            <button type="button" onClick={() => setKeyOpen(true)} className={button}>
+              {t("judge.key_add")}
+            </button>
+          )}
+        </div>
+      )}
       {asking && info && <Consent shown={{ folder: state.folder, origin: state.origin, destination: choice.destination, model: choice.model, address: info.address }} busy={busy} onApprove={approve} onCancel={() => setAsking(false)} />}
       {changed && (
         <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
@@ -213,40 +243,31 @@ function Judge({ folder, project, children }: { folder: string; project: Project
       <p className="text-xs text-muted-fg">{t("judge.when")}</p>
       {verify === false && <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">{t("judge.verify_off")}</p>}
       {children}
-      <Cards destinations={state.destinations} value={choice.destination} onChange={(destination) => choose({ destination, model: modelOf(state, destination) })} />
-      {info && (
-        <SettingsGroup>
-          {info.editable && (
-            <SettingsRow key={`address:${info.id}`} title={t("judge.address")}>
-              <TextInput
-                value={info.address}
-                mono
-                onSave={(address) => {
-                  if (state.server) return setServerAddress((a) => ({ ...a, [info.id]: address }));
-                  void act(async () => show(await judgeWindow.setAddress(folder, info.id, address)));
-                }}
-              />
-            </SettingsRow>
+      {state.server ? (
+        <>
+          <ServerState state={state} />
+          <ServerCommands folder={folder} destination={choice.destination} model={choice.model} address={info?.editable ? info.address : ""} on={on} />
+        </>
+      ) : (
+        <>
+          <Cards destinations={state.destinations} value={choice.destination} onChange={(destination) => choose({ destination, model: modelOf(state, destination) })} />
+          {info && (
+            <SettingsGroup>
+              {info.editable && (
+                <SettingsRow key={`address:${info.id}`} title={t("judge.address")}>
+                  <TextInput value={info.address} mono onSave={(address) => void act(async () => show(await judgeWindow.setAddress(folder, info.id, address)))} />
+                </SettingsRow>
+              )}
+              <Model key={`model:${info.id}`} info={info} model={choice.model} onChange={(model) => choose({ destination: info.id, model })} />
+              <Key key={`key:${info.id}`} folder={folder} info={info} saved={hasKey} editing={keyOpen} setEditing={setKeyOpen} onState={show} />
+              <div className="px-4 py-3 text-[13px]">
+                <CodeGoes destination={info.id} model={choice.model} />
+                <Price info={info} model={choice.model} />
+              </div>
+              <Test key={`${info.id}:${choice.model}:${info.address}:${hasKey}`} folder={folder} destination={info.id} model={choice.model} disabled={!!missing} />
+            </SettingsGroup>
           )}
-          <Model key={`model:${info.id}`} info={info} model={choice.model} onChange={(model) => choose({ destination: info.id, model })} />
-          {!state.server && <Key key={`key:${info.id}`} folder={folder} info={info} saved={hasKey} onState={show} />}
-          <div className="px-4 py-3 text-[13px]">
-            <CodeGoes destination={info.id} model={choice.model} />
-            <Price info={info} model={choice.model} />
-          </div>
-          {!state.server && <Test key={`${info.id}:${choice.model}:${info.address}:${hasKey}`} folder={folder} destination={info.id} model={choice.model} disabled={!!blocker} />}
-        </SettingsGroup>
-      )}
-      {state.server && <ServerCommands folder={folder} destination={choice.destination} model={choice.model} address={info?.editable ? info.address : ""} />}
-      {agreement && agreement.compared > 0 && (
-        <p className="text-xs text-muted-fg">
-          {agreement.compared < agreement.min
-            ? t("judge.few", { n: agreement.compared, min: agreement.min })
-            : [
-                t("judge.agreed", { agreed: agreement.agreed, compared: agreement.compared }),
-                agreement.problems ? t("judge.warned", { problems: agreement.problems, warned: agreement.warned }) : "",
-              ].join(" ").trim()}
-        </p>
+        </>
       )}
       {!state.server && state.approved && (
         <Press onPress={revoke} disabled={busy}>
@@ -329,9 +350,8 @@ function Model({ info, model, onChange }: { info: DestinationInfo; model: string
 
 // Write only: the field is read once, emptied and gone; nothing reads a key
 // back, and an error that echoes it is shown without it.
-function Key({ folder, info, saved, onState }: { folder: string; info: DestinationInfo; saved: boolean; onState: (s: JudgeState) => void }) {
+function Key({ folder, info, saved, editing, setEditing, onState }: { folder: string; info: DestinationInfo; saved: boolean; editing: boolean; setEditing: (on: boolean) => void; onState: (s: JudgeState) => void }) {
   const t = useT();
-  const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const run = async (work: () => Promise<JudgeState>, key?: string) => {
@@ -359,7 +379,7 @@ function Key({ folder, info, saved, onState }: { folder: string; info: Destinati
           </button>
         )}
         {!editing && saved && (
-          <Press onPress={() => void run(() => judgeWindow.removeKey(folder, info.id))}>{t("judge.key_remove")}</Press>
+          <Press tone="quiet" onPress={() => void run(() => judgeWindow.removeKey(folder, info.id))}>{t("judge.key_remove")}</Press>
         )}
       </SettingsRow>
       {editing && (
@@ -388,30 +408,23 @@ function Key({ folder, info, saved, onState }: { folder: string; info: Destinati
   );
 }
 
-const VENDORS: Record<string, string> = { typesafe: "TypeSafe", perplexity: "Perplexity", openrouter: "OpenRouter", oc: "OpenCode" };
-
-// Who receives the code, from the destination and the model's id.
-function CodeGoes({ destination, model }: { destination: string; model: string }) {
-  const t = useT();
-  const vendor = (id: string) => VENDORS[id] ?? id;
-  const and = (a: string, b?: string) => (b ? t("judge.code_and", { a, b }) : a);
-  const parts = model.includes("/") ? model.split("/") : [];
-  let line: string;
-  if (destination === "own") line = t("judge.code_own");
-  else if (destination === "typesafe") line = t("judge.code_to", { who: "TypeSafe" });
-  else if (destination === "9router") {
-    // "openrouter/typesafe/x" passes through OpenRouter to TypeSafe.
-    const who = parts.length > 0 && and(vendor(parts[0]), parts[0] === "openrouter" && parts.length > 2 ? vendor(parts[1]) : undefined);
-    line = who ? t("judge.code_9router", { who }) : t("judge.code_9router_unknown");
-  } else line = t("judge.code_to", { who: and("OpenRouter", parts.length > 0 ? vendor(parts[0]) : undefined) });
-  return <p>{line}</p>;
-}
-
 function Price({ info, model }: { info: DestinationInfo; model: string }) {
   const t = useT();
   const price = info.models.find((m) => m.id === model)?.price;
   return <p className="text-xs text-muted-fg">{t(price === "jev" ? "judge.price_jev" : price === "free" ? "judge.price_free" : "judge.price_unknown")}</p>;
 }
+
+// orch's words for a failed test, each with what to do about it.
+const TEST_FAILURES: Record<string, MessageKey> = {
+  "refused the key": "judge.test_key",
+  "no key": "judge.test_no_key",
+  "over its quota or budget": "judge.test_quota",
+  "service down": "judge.test_down",
+  "timed out": "judge.test_timeout",
+  "no endpoint for this model": "judge.test_endpoint",
+  "this model does not answer questions": "judge.test_questions",
+  "answered nonsense": "judge.test_nonsense",
+};
 
 function Test({ folder, destination, model, disabled }: { folder: string; destination: string; model: string; disabled: boolean }) {
   const t = useT();
@@ -433,14 +446,18 @@ function Test({ folder, destination, model, disabled }: { folder: string; destin
         {result === "asking" ? (
           <p className="text-muted-fg">{t("judge.testing")}</p>
         ) : !result ? null : "error" in result ? (
-          <p className="text-muted-fg">{noAnswer(result.error)}</p>
+          <p role="alert" className="text-red-300">
+            {t("judge.test_error", { error: result.error })}
+          </p>
         ) : result.failure ? (
-          <p className="text-muted-fg">{noAnswer(result.failure)}</p>
+          <p role="alert" className="text-red-300">
+            {TEST_FAILURES[result.failure] ? t(TEST_FAILURES[result.failure], { who: t(`judge.name_${destination}` as "judge.name_own") }) : noAnswer(result.failure)}
+          </p>
         ) : (
           <ul aria-label={t("judge.test_answers")} className="space-y-1">
             {result.answers.map((a, i) => (
               <li key={i} className="flex flex-wrap gap-x-3">
-                <span>{a.text}</span>
+                <span>{a.id === "met" ? t("judge.example_met") : a.id === "tests" ? t("judge.example_tests") : a.text}</span>
                 <span className="font-medium">{answerText(a.answer, a.p)}</span>
               </li>
             ))}
@@ -451,9 +468,20 @@ function Test({ folder, destination, model, disabled }: { folder: string; destin
   );
 }
 
+// Plain http to another computer: anyone on the way can read it.
+function inClear(address: string) {
+  try {
+    const { protocol, hostname } = new URL(address);
+    return protocol === "http:" && !/^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
 // What turning it on approves, as it is on screen.
 function Consent({ shown, busy, onApprove, onCancel }: { shown: Shown; busy: boolean; onApprove: (shown: Shown) => void; onCancel: () => void }) {
   const t = useT();
+  const receiver = useReceiver();
   const [settled, setSettled] = useState(false);
   useEffect(() => {
     setSettled(false);
@@ -462,11 +490,12 @@ function Consent({ shown, busy, onApprove, onCancel }: { shown: Shown; busy: boo
   }, [shown.destination, shown.model, shown.address]);
   return (
     <div role="group" aria-label={t("judge.approve")} className="flex flex-col items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-[13px]">
-      <p className="break-words select-text">{t("judge.consent", { destination: t(`judge.name_${shown.destination}` as "judge.name_own"), address: shown.address, model: shown.model })}</p>
+      <p className="break-words select-text">{t("judge.consent", { destination: receiver(shown.destination, shown.model), address: shown.address, model: shown.model })}</p>
+      {inClear(shown.address) && <p className="font-medium text-amber-300">{t("judge.consent_clear")}</p>}
       <p className="text-xs break-all text-muted-fg select-text">{t("judge.folder", { folder: shown.folder })}</p>
       <p className="text-xs break-all text-muted-fg select-text">{t("judge.origin", { origin: shown.origin || t("judge.no_origin") })}</p>
       <div className="flex gap-2">
-        <Press disabled={busy || !settled} onPress={() => onApprove(shown)}>
+        <Press tone="primary" disabled={busy || !settled} onPress={() => onApprove(shown)}>
           {t("judge.approve")}
         </Press>
         <button type="button" onClick={onCancel} className={button}>

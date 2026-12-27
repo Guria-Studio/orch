@@ -1,19 +1,37 @@
 import { useId } from "react";
+import { Check, Minus, TriangleAlert } from "lucide-react";
 import { useT } from "../i18n";
 import "../i18n/judge";
 import { answerText, noAnswer } from "../i18n/judge";
 import type { JudgeAnswer } from "../judge";
 import type { JudgeOpinion } from "../testRuns";
 
+type Row = NonNullable<JudgeOpinion["answers"]>[number];
+
+// The engine's own rule for a concern (internal/project's callOf): a criterion
+// "no" or a test weakened "yes". Their opposites are fine; the rest is neither.
+const callOf = (a: Row) =>
+  (a.kind === "criterion" && a.answer === "no") || (a.kind === "tests" && a.answer === "yes")
+    ? "look"
+    : (a.kind === "criterion" && a.answer === "yes") || (a.kind === "tests" && a.answer === "no")
+      ? "fine"
+      : "none";
+
+const MARKS = {
+  look: { icon: TriangleAlert, label: "judge.row_look", className: "text-amber-300" },
+  fine: { icon: Check, label: "judge.row_fine", className: "text-emerald-300/90" },
+  none: { icon: Minus, label: "judge.row_none", className: "text-muted-fg" },
+} as const;
+
 // The judge's opinion in a task's evidence (F32.2.T3), a chunk of its own: most
 // tasks have none. Every text of it is shown as plain text, and nothing of it
-// is coloured as a failure: it blocks nothing.
+// is red as a failure is: it blocks nothing. Concerns come first.
 export default function TaskJudge({ judge }: { judge: JudgeOpinion }) {
   const t = useT();
   const title = useId();
   const answers = judge.answers ?? [];
   const steered = answers.some((a) => a.kind === "steer" && a.answer === "yes");
-  const rows = answers.filter((a) => a.kind !== "steer");
+  const rows = answers.filter((a) => a.kind !== "steer").sort((a, b) => Number(callOf(b) === "look") - Number(callOf(a) === "look"));
   return (
     <div role="group" aria-labelledby={title} className="space-y-1 text-xs">
       <p id={title} className="font-medium">
@@ -26,13 +44,22 @@ export default function TaskJudge({ judge }: { judge: JudgeOpinion }) {
           {steered && <p className="text-amber-300">{t("judge.steer")}</p>}
           {judge.partial && <p className="text-muted-fg">{t("judge.partial")}</p>}
           <ul className="space-y-0.5">
-            {rows.map((a) => (
-              <li key={a.id} className="flex gap-3">
-                <span className="min-w-0 flex-1 break-words">{a.kind === "tests" ? t("judge.q_tests") : a.kind === "finding" ? t("judge.q_finding", { text: a.text }) : a.text}</span>
-                <span className="shrink-0 text-muted-fg">{answerText(a.answer as JudgeAnswer, a.p)}
-                  {a.partial ? ` · ${t("judge.partial_row")}` : ""}</span>
-              </li>
-            ))}
+            {rows.map((a) => {
+              const mark = MARKS[callOf(a)];
+              return (
+                <li key={a.id} className="flex gap-2">
+                  <span className={`flex w-20 shrink-0 items-start gap-1 font-medium ${mark.className}`}>
+                    <mark.icon aria-hidden="true" className="mt-0.5 size-3 shrink-0" strokeWidth={2} />
+                    {t(mark.label)}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words">{a.kind === "tests" ? t("judge.q_tests") : a.kind === "finding" ? t("judge.q_finding", { text: a.text }) : a.text}</span>
+                  <span className="max-w-[45%] min-w-0 text-right break-words text-muted-fg">
+                    {a.answer === "not_seen" ? t("judge.not_seen_why") : answerText(a.answer as JudgeAnswer, a.p)}
+                    {a.partial ? ` · ${t("judge.partial_row")}` : ""}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </>
       )}
