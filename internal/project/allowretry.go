@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -66,9 +67,18 @@ func (s Steer) AllowedRetry(ctx context.Context, taskID string, rules []string, 
 		if !denied {
 			return res(NextBlocked, taskID+" is blocked for another reason")
 		}
-		// The operator's plain move, so its attempts start over.
-		if err := s.Backend.Transition(ctx, taskID, model.StatusTodo, state.Note{Author: OperatorAuthor,
-			Body: "queued again with the permissions allowed", Via: s.via()}); err != nil {
+		// The operator's plain move, so its attempts start over. Checked in the
+		// move's own transaction: only the block read there is taken back.
+		err := s.Backend.TransitionWith(ctx, taskID, model.StatusTodo, func(from model.Status, comments []json.RawMessage) ([]state.Note, error) {
+			if from != model.StatusBlocked || !blockedByItsAgent(comments) {
+				return nil, errOtherBlock
+			}
+			return []state.Note{{Author: OperatorAuthor, Body: "queued again with the permissions allowed", Via: s.via()}}, nil
+		})
+		if errors.Is(err, errOtherBlock) {
+			return res(NextBlocked, taskID+" is blocked for another reason")
+		}
+		if err != nil {
 			return RetryResult{}, fmt.Errorf("queueing %s again: %w", taskID, err)
 		}
 	}
@@ -85,6 +95,32 @@ func (s Steer) AllowedRetry(ctx context.Context, taskID string, rules []string, 
 		return res(NextQueued, taskID+" is queued; the running orch run takes it")
 	}
 	return res(NextRunNeeded, taskID+" is queued; start orch run to run it")
+}
+
+var errOtherBlock = errors.New("not blocked by its agent")
+
+// blockedByItsAgent reports whether the block is the task's own agent's: the
+// newest comment past the records of allowed rules and the notes for the agent
+// is neither orch's, nor a person's, nor a decision or a question.
+func blockedByItsAgent(comments []json.RawMessage) bool {
+	for i := len(comments) - 1; i >= 0; i-- {
+		if isAllowedRecord(comments[i]) {
+			continue
+		}
+		var c struct {
+			Author   string `json:"author"`
+			Kind     string `json:"kind"`
+			Decision string `json:"decision"`
+		}
+		if json.Unmarshal(comments[i], &c) != nil {
+			return false
+		}
+		if c.Kind == state.NoteKindOperator {
+			continue
+		}
+		return c.Kind == "" && c.Decision == "" && c.Author != "" && c.Author != "orch" && c.Author != OperatorAuthor
+	}
+	return false
 }
 
 // heldByPerson reports whether the newest note that records a decision, past
