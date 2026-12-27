@@ -25,10 +25,10 @@ var crashes = map[string]struct {
 	"type assertion of nil":      {func() { var v any; _ = v.(int) }, TypeAssertion},
 	"divide by zero":             {func() { n := 0; _ = 1 / n }, DivideByZero},
 	// Nothing in the list names a channel's misuse: a panic.
-	"send on closed channel": {func() { c := make(chan int); close(c); c <- 1 }, Panic},
+	"send on closed channel":  {func() { c := make(chan int); close(c); c <- 1 }, Panic},
 	"close of closed channel": {func() { c := make(chan int); close(c); close(c) }, Panic},
 	"deadlock":                {func() { var c chan int; <-c }, Deadlock},
-	"stack overflow":          {func() { debug.SetMaxStack(1 << 16); deeper(0) }, StackOverflow},
+	"stack overflow":          {func() { debug.SetMaxStack(1 << 16); deeper(0) }, StackOverflow}, //nolint:staticcheck // the crash asked for
 }
 
 func nilMapWrite() {
@@ -42,7 +42,7 @@ func inGoroutine(f func()) {
 	<-done
 }
 
-func deeper(n int) int { return deeper(n+1) + n }
+func deeper(n int) int { return deeper(n+1) + n } //nolint:staticcheck // on purpose
 
 func TestCrashKinds(t *testing.T) {
 	for name, c := range crashes {
