@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -167,6 +168,17 @@ type StopResult struct {
 // With an `orch run` running it writes a request that run acts on. With none,
 // nothing is running, so it is a plain status change, and says so.
 func (s Steer) Stop(ctx context.Context, taskID string, hold bool, note string) (StopResult, error) {
+	return s.stop(ctx, taskID, hold, note, "", "")
+}
+
+// stop is Stop with the decision to record, and the words to record it with;
+// "" for either reads them off the stop itself.
+func (s Steer) stop(ctx context.Context, taskID string, hold bool, note, decision, said string) (StopResult, error) {
+	stopped := "stopped"
+	if hold {
+		stopped = "held"
+	}
+	decision = cmp.Or(decision, stopped)
 	t, err := s.Backend.Task(ctx, taskID)
 	if err != nil {
 		return StopResult{}, fmt.Errorf("reading %s: %w", taskID, err)
@@ -207,6 +219,13 @@ func (s Steer) Stop(ctx context.Context, taskID string, hold bool, note string) 
 			then = "holds it (blocked, \"" + HeldReason + "\")"
 		}
 		res.Message = fmt.Sprintf("stop requested: the running orch run ends %s's attempt and %s", taskID, then)
+		// The run's own note of the stop says nothing of who decided it. The
+		// request is written either way, so a record that fails only says so.
+		record := state.Note{Author: OperatorAuthor, Kind: state.NoteKindDecision,
+			Body: cmp.Or(strings.TrimSpace(said), strings.TrimSpace(note), decision), Decision: decision, Via: s.via()}
+		if err := s.addNote(ctx, taskID, record); err != nil {
+			res.Message += fmt.Sprintf(" (the task does not say who asked: %v)", err)
+		}
 		return res, nil
 	}
 
@@ -219,9 +238,9 @@ func (s Steer) Stop(ctx context.Context, taskID string, hold bool, note string) 
 		res.Message = fmt.Sprintf("no orch run is running and %s is %s: nothing to stop", taskID, t.Status)
 		return res, nil
 	}
-	body, decision := HeldReason, "held"
+	body := HeldReason
 	if !hold {
-		body, decision = "stopped by the operator", "stopped"
+		body = "stopped by the operator"
 	}
 	if err := s.Backend.Transition(ctx, taskID, res.To, state.Note{Author: OperatorAuthor, Body: body, Decision: decision, Via: s.via()}); err != nil {
 		return StopResult{}, fmt.Errorf("moving %s to %s: %w", taskID, res.To, err)
@@ -240,11 +259,12 @@ var ErrRunOwnsTask = errors.New("only orch run starts or finishes a running task
 // blocked it is a Stop (redirect or hold), and nothing moves a task into
 // in-progress or a running one to done but `orch run`.
 func (s Steer) Move(ctx context.Context, taskID string, to model.Status, note string) (StopResult, error) {
-	return s.move(ctx, taskID, to, note, "")
+	return s.move(ctx, taskID, to, note, "", "")
 }
 
-// move is Move with the decision to record; "" reads it off the move itself.
-func (s Steer) move(ctx context.Context, taskID string, to model.Status, note, decision string) (StopResult, error) {
+// move is Move with the decision to record and, for a running task, the words
+// to record it with; "" reads either off the move itself.
+func (s Steer) move(ctx context.Context, taskID string, to model.Status, note, decision, said string) (StopResult, error) {
 	note = strings.TrimSpace(note)
 	if to == model.StatusBlocked && note == "" {
 		return StopResult{}, errors.New("blocking a task needs a reason")
@@ -260,7 +280,7 @@ func (s Steer) move(ctx context.Context, taskID string, to model.Status, note, d
 		if to != model.StatusTodo && to != model.StatusBlocked {
 			return StopResult{}, fmt.Errorf("%s is running: %w; stop it first", taskID, ErrRunOwnsTask)
 		}
-		return s.Stop(ctx, taskID, to == model.StatusBlocked, note)
+		return s.stop(ctx, taskID, to == model.StatusBlocked, note, decision, said)
 	}
 	// Blocking finished work (the Changes tab's Block, #454): done only
 	// reopens to todo, so it goes through there.

@@ -41,7 +41,7 @@ func PendingE2EApproval(events []state.Event, comments []json.RawMessage) (E2EAp
 		if c.Kind == state.NoteKindE2EApproval {
 			break
 		}
-		if c.Kind == state.NoteKindAllowed {
+		if c.Kind == state.NoteKindAllowed || c.Kind == state.NoteKindDecision {
 			continue
 		}
 		if c.Author == OperatorAuthor {
