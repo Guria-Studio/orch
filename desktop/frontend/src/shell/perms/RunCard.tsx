@@ -3,7 +3,7 @@ import { grant, leave, readPermissions, reloadPermissions, type Perms } from "..
 import { causeOf, errorText } from "../../coded";
 import { t as tr, useT, type MessageKey } from "../../i18n";
 import { toastError } from "../../toasts";
-import { ident, informs, recordAnswered, unanswered, type Answered } from "./answered";
+import { ident, informs, recordAnswered, unanswered, unknownKey, type Answered } from "./answered";
 import { Approved } from "./Approved";
 import { useModal } from "./modal";
 import { button, Cut, primary, ProblemLine, useWords } from "./parts";
@@ -53,7 +53,8 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
     { id: "decide", title: "perms.risk.decide", tone: "" },
     { id: "risky", title: "perms.run.apart", tone: "text-amber-300" },
   ].map((s, level) => ({ ...s, rows: rows.filter((r) => r.level === level) }));
-  const read = perms.unapproved.filter(informs);
+  const read = perms.unapproved.filter((r) => informs(r) && !unknownKey(r));
+  const unknown = perms.unapproved.filter(unknownKey);
   const ticked = (r: Row) => !blocked && r.approvable && (r.level === 0) !== flipped.has(r.key);
   const chosen = rows.filter(ticked);
   const toggle = (r: Row) =>
@@ -166,6 +167,18 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
                 ))}
               </ul>
             </details>
+          )}
+          {unknown.length > 0 && (
+            <div className="space-y-0.5 text-muted-fg [overflow-wrap:anywhere]">
+              <p>{t("perms.reason.unknown_key")}</p>
+              <ul>
+                {unknown.map((r, i) => (
+                  <li key={i}>
+                    <Cut text={words(r)} />
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {!run && <Approved root={root} base={base} perms={open.perms} onRead={onChange} />}
         </div>

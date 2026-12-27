@@ -8,6 +8,9 @@ import type { Row } from "./rows";
 // One line per thing: a checkbox with its plain name, what tells it apart, and
 // the rest behind Details.
 
+// The reasons that will never be approved anywhere; any other is only "not here".
+const NEVER = new Set(["skips_permissions", "names_no_program", "hidden_characters"]);
+
 export const reasonKey = (reason = ""): MessageKey => {
   const key = `perms.reason.${reason}`;
   return hasKey(key) ? (key as MessageKey) : "perms.reason.other";
@@ -40,7 +43,7 @@ function Line({ row, ticked, onToggle, disabled, commands }: { row: Row; ticked:
           {/* A risky one is read whole: what makes it risky may be at its end. */}
           <span className={row.level === 2 ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"}>{name}</span>
         </label>
-        {!row.approvable && <span className="shrink-0 text-3xs text-amber-300">{t(row.reason === "no_id" || row.reason === "shared_id" ? "perms.row.not_here" : "perms.row.never")}</span>}
+        {!row.approvable && <span className="shrink-0 text-3xs text-amber-300">{t(NEVER.has(row.reason ?? "") ? "perms.row.never" : "perms.row.not_here")}</span>}
         {row.unblockable && <span className="shrink-0 text-3xs text-amber-300">{t("perms.row.unblockable")}</span>}
         {row.found && <span className={note}>{t("perms.row.found")}</span>}
         {row.level === 2 && <RiskBadge risk="risky" />}

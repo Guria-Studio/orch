@@ -15,7 +15,7 @@ export type Notice = { task_id: string; title: string; status: string; backend: 
 /** A rule, or a setting (key, and value as compact JSON), of the project's own files. */
 export type Item = { id: string; kind: "rule" | "setting"; rule?: string; key?: string; value?: string; action: string; risk: Risk; group: string };
 /** One nobody here approved; not used until approved. unblockable: leaving it does not forbid it. */
-export type Unapproved = Item & { source: string; approvable: boolean; reason?: string; unblockable?: boolean };
+export type Unapproved = Item & { source: string; approvable: boolean; reason?: string; unblockable?: boolean; at?: string };
 export type Approved = Item & { at: string; via: string };
 // orch's own rules pass by themselves: the engine lists them among the
 // approved, with no date, so that they can be taken back.
@@ -25,7 +25,9 @@ export type Perms = { uses_claude: boolean; problem?: Problem; groups: Group[]; 
 
 const list = <T,>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
 // An orch that names no ids takes the rule's own text.
-const named = <T extends { id?: string; rule?: string }>(x: unknown): (T & { id: string })[] => list<T>(x).map((r) => ({ ...r, id: r.id || r.rule || "" }));
+// A text that starts as a setting's or a marked id cannot stand for one.
+const asId = (rule = "") => (/^(setting|rule):/.test(rule) ? "" : rule);
+const named = <T extends { id?: string; rule?: string }>(x: unknown): (T & { id: string })[] => list<T>(x).map((r) => ({ ...r, id: r.id || asId(r.rule) }));
 
 export function parsePermissions(raw: unknown): Perms | null {
   const d = raw as { version?: unknown; uses_claude?: unknown; problem?: Problem; groups?: unknown; tasks?: unknown; unapproved?: unknown; approved?: unknown; settings_tracked?: unknown } | null;

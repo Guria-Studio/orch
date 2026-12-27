@@ -1165,7 +1165,7 @@ describe("the project's checks, notes and orch's own rules", () => {
   it("words the checks group by its id", async () => {
     server.perms = view({ groups: [checks], tasks: [refused(checks.rules)] });
     await refusedPage();
-    expect(screen.getByText("Run the commands the project's checks use, in forms orch does not run by itself.")).toBeTruthy();
+    expect(screen.getByText(/^Run the commands the project's checks use, in forms orch does not run by itself\./)).toBeTruthy();
     expect(screen.queryByText("Engine detail.")).toBeNull();
   });
 
@@ -1189,7 +1189,7 @@ describe("orch's own is the engine's word, and an id is what tells things apart"
   const model = setting("setting:model#1", "model", '"opus"');
   const env = setting("setting:env#abc", "env", '{"A":"1"}');
   const hooks = setting("setting:hooks#2", "hooks", '{"Stop":[]}');
-  const mimic = { id: "setting:env#abc", kind: "rule", rule: "setting:env#abc", action: "use a thing", risk: "risky", group: "other", source: "project", approvable: true };
+  const mimic = { id: "rule:setting:env#abc", kind: "rule", rule: "setting:env#abc", action: "use a thing", risk: "risky", group: "other", source: "project", approvable: true };
   const show = async (perms: object) => {
     server.perms = view(perms);
     render(asked());
@@ -1203,13 +1203,13 @@ describe("orch's own is the engine's word, and an id is what tells things apart"
   it("shows every setting, and approving one sends only its id", async () => {
     await show({ unapproved: [model, env, hooks, mimic] });
     expect(boxes()).toHaveLength(4);
-    // The two that share a name cannot be told apart in a decision: shown, not ticked.
-    expect(boxes().map((b) => b.disabled)).toEqual([false, true, false, true]);
-    fireEvent.click(boxes()[2]);
+    expect(boxes().map((b) => b.disabled)).toEqual([false, false, false, false]);
+    fireEvent.click(boxes()[3]);
     await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
-    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["setting:hooks#2"]);
-    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["setting:model#1", "setting:env#abc"]);
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["rule:setting:env#abc"]);
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["setting:model#1", "setting:env#abc", "setting:hooks#2"]);
   });
+
 
   it("shows two with one id, and ones with no id, without sending an empty one", async () => {
     await show({ unapproved: [{ ...model, id: "" }, { ...hooks, id: "" }, model, model] });
@@ -1220,19 +1220,11 @@ describe("orch's own is the engine's word, and an id is what tells things apart"
     expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["setting:model#1"]);
   });
 
-  it("asks about a second thing under an answered id", async () => {
-    localStorage.setItem(`orch.perms.answered:${root}`, JSON.stringify({ groups: {}, found: [] }));
-    await show({ unapproved: [env] });
-    await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
-    cleanup();
-    clearPermissions();
-    await show({ unapproved: [env, mimic] });
-    expect(boxes().map((b) => [b.name, b.disabled])).toEqual([["setting:env#abc", true]]);
-  });
+
 
   it("lists two approvals that share an id", async () => {
     const at2 = { ...env, at, via: "cli" };
-    server.perms = view({ approved: [at2, { ...mimic, at, via: "cli" }] });
+    server.perms = view({ approved: [at2, { ...at2, value: '{"B":"2"}' }] });
     render(<RunPanel root={root} server="" running={false} project={project([])} />);
     await settle();
     await click(screen.getByRole("button", { name: "2 permissions approved" }));
@@ -1291,5 +1283,65 @@ describe("what the engine adds: editing, what was taken back, orch's own", () =>
     render(<RunPanel root={root} server="" running={false} project={project([])} />);
     await settle();
     expect(screen.queryByRole("button", { name: /approved$/ })).toBeNull();
+  });
+});
+
+// internal/grants and internal/doctor at their final shapes.
+describe("unknown settings, marked ids and what was taken back", () => {
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  const setting = (key: string, more: object = {}) => ({ id: `setting:${key}#${"a".repeat(64)}`, kind: "setting", key, value: '"x"', action: `change claude's ${key} setting`, risk: "risky", group: "outside", source: "project", approvable: false, ...more });
+  const gone = { ...rule("Bash(rm:*)", "delete", "risky"), at: "2020-01-02T12:00:00Z" };
+  const show = async (perms: object) => {
+    server.perms = view(perms);
+    render(asked());
+    await settle();
+  };
+
+  it("says a setting orch does not know, as information only", async () => {
+    await show({ groups: groupsOf([sure]), unapproved: [setting("statusLine", { reason: "unknown_key" })] });
+    expect(within(card()).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(card()).getByText("orch does not know this setting, so it does not pass it to agents.")).toBeTruthy();
+    expect(within(card()).queryByText(/orch cannot forbid/)).toBeNull();
+    await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["g1"]);
+  });
+
+  it.each([false, true])("never ticks a reason it does not know (approvable: %s)", async (approvable) => {
+    await show({ unapproved: [found({ approvable, reason: "something_new" })] });
+    const box = within(card()).getByRole("checkbox") as HTMLInputElement;
+    expect([box.checked, box.disabled]).toEqual([false, true]);
+    expect(within(card()).getByText("cannot be approved here")).toBeTruthy();
+    expect(within(card()).queryByText("never allowed")).toBeNull();
+  });
+
+  it("does not read a setting out of the end of another key", async () => {
+    await show({ unapproved: [setting('"a.defaultMode', { value: '"acceptEdits"', approvable: true }), setting("defaultMode", { value: '"acceptEdits"', approvable: true })] });
+    expect(within(card()).queryByText("Accept edits without asking")).toBeNull();
+  });
+
+  it("sends no text as an id when it would be read as a setting's", async () => {
+    await show({ groups: groupsOf([{ ...rule("setting:env#abc", "other", "risky") }]) });
+    expect((within(card()).getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("says on the row when it was taken back, risky ones in their own group", async () => {
+    await show({ groups: groupsOf([gone]) });
+    expect(within(within(card()).getByRole("region", { name: "Risky: tick only what you need" })).getByText(/^You took this back on \S/)).toBeTruthy();
+  });
+
+  it("says it on a refused task's page and in the chat too", async () => {
+    server.perms = view({ tasks: [refused([gone])], groups: groupsOf([gone]) });
+    await refusedPage();
+    expect(screen.getByText(/^You took this back on \S/)).toBeTruthy();
+    cleanup();
+    server.perms = view({ groups: groupsOf([gone]) });
+    const item = { kind: "show" as const, id: "s1", shown: { id: "s1", component: "permissions", v: 1, at, source: "orch" as const, data: {} } };
+    render(
+      <ShowActionsContext.Provider value={{ conversationId: "c", project: "/p/app", root, blocked: "", openTask: () => {}, runRequest: () => {}, draft: () => {} }}>
+        <ShowItem item={item} />
+      </ShowActionsContext.Provider>,
+    );
+    await settle();
+    expect(screen.getByText(/^You took this back on \S/)).toBeTruthy();
   });
 });

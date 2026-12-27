@@ -47,7 +47,7 @@ export function rowsOf(perms: Perms, all: Perms = perms): Row[] {
   const rows: Row[] = [];
   for (const r of perms.unapproved) {
     if (informs(r)) continue;
-    rows.push({ key: ident(r), id: r.id, item: r, found: true, approvable: r.approvable, level: !r.approvable || r.kind === "setting" ? 2 : levelOf(r), reason: r.reason, unblockable: r.unblockable });
+    rows.push({ key: ident(r), id: r.id, item: r, found: true, approvable: r.approvable && !r.reason, at: r.at, level: !r.approvable || r.reason || r.kind === "setting" ? 2 : levelOf(r), reason: r.reason, unblockable: r.unblockable });
   }
   // What is missing is often what the files already ask for: one line then.
   for (const r of perms.groups.flatMap((g) => g.rules)) {

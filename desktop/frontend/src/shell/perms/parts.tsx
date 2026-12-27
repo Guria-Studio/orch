@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { visible } from "../../agentTrust";
 import { actionMessage, SETTINGS, type Group, type Item, type Problem, type Risk, type Rule } from "../../claudePerms";
 import { codedText } from "../../coded";
-import { hasKey, useT, type MessageKey } from "../../i18n";
+import { fmt, hasKey, useT, type MessageKey } from "../../i18n";
 import "../../i18n/perms";
 
 // The pieces the permission cards share: rules in plain words, their exact
@@ -41,6 +41,7 @@ export function Actions({ rules, badges }: { rules: readonly Rule[]; badges?: bo
         <li key={i} className="break-words">
           <span className="mr-1.5">{action(r)}</span>
           {badges && r.risk === "risky" && <RiskBadge risk={r.risk} />}
+          {r.at && <span className="block text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(r.at) })}</span>}
           {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
         </li>
       ))}
@@ -147,7 +148,8 @@ export function useWords() {
   const action = useAction();
   return (r: Item) => {
     if (r.kind !== "setting") return action({ rule: r.rule ?? "", action: r.action });
-    const name = r.key?.split(".").pop();
+    // The whole key: one that only ends like these is something else.
+    const name = r.key?.startsWith("permissions.") ? r.key.slice("permissions.".length) : "";
     const value = json(r.value ?? "");
     if (name === "additionalDirectories" && Array.isArray(value)) return t("perms.setting.dirs", { dirs: value.join(", ") });
     if (name === "defaultMode" && (value === "acceptEdits" || value === "bypassPermissions" || value === "plan")) return t(`perms.setting.mode.${value}`);

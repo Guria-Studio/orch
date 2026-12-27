@@ -5,7 +5,8 @@ export const textOf = (r: Pick<Item, "rule" | "key" | "value">) => r.rule ?? `${
 /** What tells one item from another: its id, with its kind and text for ids that are missing or shared. */
 export const ident = (r: { id: string; kind?: string; rule?: string; key?: string; value?: string }) => JSON.stringify([r.kind ?? "rule", r.id, textOf(r)]);
 /** What orch cannot stop: said, never asked for. */
-export const informs = (r: Unapproved) => !r.approvable && r.reason === "claude_reads_it";
+export const unknownKey = (r: Unapproved) => r.reason === "unknown_key";
+export const informs = (r: Unapproved) => unknownKey(r) || (!r.approvable && r.reason === "claude_reads_it");
 
 // What the person has already answered on the card before a run, by allowing or
 // by starting without: a personal preference of this window, per project

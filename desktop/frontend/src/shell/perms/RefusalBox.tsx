@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { visible } from "../../agentTrust";
 import { markBehind, useBehind, afterRetry, grant, putPermissions, readPermissions, reloadPermissions, retryAllowed, rulesKey, type Group, type Notice, type Problem, type RetryReply, type Rule } from "../../claudePerms";
 import { causeOf, errorText } from "../../coded";
-import { useT } from "../../i18n";
+import { fmt, useT } from "../../i18n";
 import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction, useNote } from "./parts";
 import { RowList } from "./RowList";
 import { ident } from "./answered";
@@ -165,6 +165,7 @@ export function RefusalBox({
                     <span className="mr-1.5">{action(r)}</span>
                     {level(r.risk) === 2 && <RiskBadge risk={r.risk} />}
                     {unknown(r) && <span className="block text-muted-fg">{t("perms.explain.other", { program: visible(unknown(r)!) })}</span>}
+                    {r.at && <span className="block text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(r.at) })}</span>}
                     {r.note && <span className="block text-muted-fg">{say(r.note)}</span>}
                     {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
                   </li>
