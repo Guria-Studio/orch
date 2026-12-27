@@ -103,12 +103,11 @@ func TestRenderBoxTable(t *testing.T) {
 	}
 }
 
-// TestIsTerminalWriter: only an *os.File backs the TTY check (same pattern
-// as `orch tui`, tui.go); anything else — a bytes.Buffer, any other
-// io.Writer — reads as "not a terminal".
+// TestIsTerminalWriter: only an *os.File backs the TTY check; anything else —
+// a bytes.Buffer, any other io.Writer — reads as "not a terminal".
 func TestIsTerminalWriter(t *testing.T) {
 	var buf bytes.Buffer
-	if isTerminalWriter(&buf) {
+	if isTerminal(&buf) {
 		t.Error("a bytes.Buffer must not read as a terminal")
 	}
 }
