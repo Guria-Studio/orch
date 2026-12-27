@@ -205,7 +205,9 @@ func TestStageCancelledLeavesNothing(t *testing.T) {
 	st, updates := testStager(t, s)
 	m := s.release(t, "v0.31.0", "one")
 	ctx, cancel := context.WithCancelCause(context.Background())
+	s.mu.Lock()
 	s.hang, s.started = true, func() { cancel(appupdate.ErrCancelled) }
+	s.mu.Unlock()
 	if err := st.Fetch(ctx, m, nil); !errors.Is(err, appupdate.ErrCancelled) {
 		t.Errorf("cancelled: %v", err)
 	}
@@ -213,7 +215,9 @@ func TestStageCancelledLeavesNothing(t *testing.T) {
 		t.Errorf("left %v", left(t, updates))
 	}
 	// Cancelled while it is being verified.
+	s.mu.Lock()
 	s.hang = false
+	s.mu.Unlock()
 	ctx, cancel = context.WithCancelCause(context.Background())
 	st.verify = func(context.Context, string, string, string) error {
 		cancel(appupdate.ErrCancelled)
@@ -257,7 +261,9 @@ func TestStageNoRoomStartsNothing(t *testing.T) {
 	st, updates := testStager(t, s)
 	st.free = func(string) (uint64, error) { return 799 << 20, nil }
 	m := s.release(t, "v0.31.0", "one")
+	s.mu.Lock()
 	clear(s.bodies) // a request would answer 404, a network failure
+	s.mu.Unlock()
 	if err := st.Fetch(context.Background(), m, nil); appupdate.Reason(err) != "disk" {
 		t.Errorf("under 800 MB: %v", err)
 	}

@@ -297,11 +297,14 @@ announce only (the release workflow publishes none without one).
  "manifest":{"version":"v0.42.0","url":"…","archive":{"url":"…","size":75000000,"sha256":"<64 hex>"}},
  "staging":"/Applications/wails-update-123",
  "ready":{"version":"v0.42.0","sha256":"…"},
- "builds":{"<sha256>":{"networkFailures":1,"refused":"team","cancelled":false,"installFailures":0}}}
+ "builds":{"<sha256>":{"networkFailures":1,"retryAfter":"…","refused":"team",
+                       "cancelled":false,"installFailures":0}}}
 ```
 
 `triedAt` is the last request made and `manifest` the last one read, checked
-again on every read, as is `ready.version`. The updates folder is mode 0700.
+again on every read, as is `ready.version`. `retryAfter` is 24 h after the
+check before a network failure: the next daily check. A download the person
+asks for ignores it, the three failures and a cancellation, never a refusal. The updates folder is mode 0700.
 An unreadable `state.json` is an empty one (the files are verified anyway).
 
 ## Interfaces

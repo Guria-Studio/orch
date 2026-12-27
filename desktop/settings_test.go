@@ -279,3 +279,24 @@ func TestSettingsRemoteFields(t *testing.T) {
 		t.Errorf("remoteTabs = %+v, want %+v", got, read.RemoteTabs)
 	}
 }
+
+// Updates download by themselves unless the person says no: a settings file
+// without the key has it so, and SetPrefs keeps the choice.
+func TestPrefsUpdateDownload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	if err := os.WriteFile(path, []byte(`{"prefs":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadSettings(path)
+	if err != nil || s.Prefs.UpdateDownloadOff {
+		t.Fatalf("without the key: %+v, %v", s.Prefs, err)
+	}
+	p := &Projects{path: path}
+	if err := p.SetPrefs(Prefs{UpdateDownloadOff: true}); err != nil {
+		t.Fatal(err)
+	}
+	s, err = loadSettings(path)
+	if err != nil || !s.Prefs.UpdateDownloadOff || !p.Prefs().UpdateDownloadOff {
+		t.Errorf("saved prefs = %+v, %v", s.Prefs, err)
+	}
+}

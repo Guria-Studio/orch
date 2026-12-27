@@ -738,10 +738,16 @@ export interface Prefs {
     "language"?: string;
 
     /**
-     * UpdateCheckOff stops the daily look at GitHub's releases for a newer
-     * app (updates.go); a file without the key checks.
+     * UpdateCheckOff stops the daily look for a newer app (updates.go); a
+     * file without the key checks.
      */
     "updateCheckOff"?: boolean;
+
+    /**
+     * UpdateDownloadOff stops a newer app being downloaded by itself
+     * (updatepolicy.go); a file without the key downloads.
+     */
+    "updateDownloadOff"?: boolean;
 
     /**
      * KeepAwake is "run" to keep the Mac from idle sleep while an `orch run`
