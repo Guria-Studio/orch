@@ -252,6 +252,20 @@ func TestStageNewerReplacesOnlyOnceVerified(t *testing.T) {
 	}
 }
 
+func TestStageNoRoomStartsNothing(t *testing.T) {
+	s := newAppSite(t)
+	st, updates := testStager(t, s)
+	st.free = func(string) (uint64, error) { return 799 << 20, nil }
+	m := s.release(t, "v0.31.0", "one")
+	clear(s.bodies) // a request would answer 404, a network failure
+	if err := st.Fetch(context.Background(), m, nil); appupdate.Reason(err) != "disk" {
+		t.Errorf("under 800 MB: %v", err)
+	}
+	if len(left(t, updates)) != 0 {
+		t.Errorf("left %v", left(t, updates))
+	}
+}
+
 // A second download while one runs gets nowhere and disturbs nothing.
 func TestStageSecondDownloadIsBusy(t *testing.T) {
 	s := newAppSite(t)

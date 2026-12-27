@@ -51,6 +51,8 @@ type stager struct {
 	client *http.Client
 	// beside is the folder of the running app, where pkg/updater stages.
 	beside func() (string, error)
+	// free is a volume's free space; nil asks the system.
+	free func(path string) (uint64, error)
 }
 
 // besideApp is pkg/updater's own choice of folder: the one holding the .app
@@ -112,6 +114,17 @@ func (s *stager) Fetch(ctx context.Context, m update.Manifest, progress func(int
 	}
 	if err := k.CleanLocked(); err != nil {
 		return &appupdate.Failure{Reason: appupdate.ReasonDisk, Err: err}
+	}
+	dir, err := s.store.Dir()
+	if err != nil {
+		return &appupdate.Failure{Reason: appupdate.ReasonDisk, Err: err}
+	}
+	free := s.free
+	if free == nil {
+		free = appupdate.FreeBytes
+	}
+	if err := appupdate.RoomFor(free, m.Archive.Size, k.Beside, dir); err != nil {
+		return err
 	}
 	partial, err := k.Partial()
 	if err != nil {
