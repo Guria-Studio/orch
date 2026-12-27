@@ -37,6 +37,7 @@ The Settings section says exactly this.
 | `judge.opt_jev` | Jev. Closed, paid: about US$0.001 per task or less. Your code goes to OpenRouter and TypeSafe, on an endpoint that keeps nothing. | Jev. Cerrado, de pago: unos US$0,001 por tarea o menos. Tu código va a OpenRouter y TypeSafe, por un acceso que no guarda nada. | Jev. Fechado, pago: cerca de US$0,001 por tarefa ou menos. Seu código vai para OpenRouter e TypeSafe, por um acesso que não guarda nada. |
 | `judge.opt_decider` | pplx-decider. Open weights, free on OpenRouter today, with a limit of 50 requests a day (1,000 after buying 10 credits). Your code goes to OpenRouter and Perplexity; we could not find what the free access keeps. | pplx-decider. Pesos abiertos, hoy gratis en OpenRouter, con tope de 50 pedidos por día (1.000 tras comprar 10 créditos). Tu código va a OpenRouter y Perplexity; no encontramos qué guarda el acceso gratuito. | pplx-decider. Pesos abertos, hoje grátis no OpenRouter, com limite de 50 pedidos por dia (1.000 após comprar 10 créditos). Seu código vai para OpenRouter e Perplexity; não encontramos o que o acesso grátis guarda. |
 | `judge.opt_typesafe` | Jev with your own TypeSafe key. Closed, paid: about US$0.001 per task or less. Your code goes to TypeSafe. They say they do not train on it without your consent; they delete it only if you asked them for zero retention. | Jev con tu propia clave de TypeSafe. Cerrado, de pago: unos US$0,001 por tarea o menos. Tu código va a TypeSafe. Dicen que no entrenan con él sin tu permiso; solo no lo conservan si les pediste retención cero. | Jev com sua própria chave da TypeSafe. Fechado, pago: cerca de US$0,001 por tarefa ou menos. Seu código vai para a TypeSafe. Dizem que não treinam com ele sem sua permissão; só não o guardam se você pediu retenção zero. |
+| `judge.opt_9router` | 9router. Your own router passes the questions to the provider the model's name points to; your code goes to whatever provider you connected there. | 9router. Tu propio router pasa las preguntas al proveedor que indica el nombre del modelo; tu código va al proveedor que hayas conectado ahí. | 9router. Seu próprio roteador repassa as perguntas ao provedor indicado pelo nome do modelo; seu código vai para o provedor que você conectou lá. |
 | `judge.opt_own` | My own address. Kev or another decision model on your machine or GPU: the code stays where you point. The small ones are clearly less accurate. An ordinary chat model will not work. | Mi propia dirección. Kev u otro modelo de decisión en tu equipo o GPU: el código se queda donde apuntes. Los pequeños aciertan bastante menos. Un modelo de chat común no sirve. | Meu próprio endereço. Kev ou outro modelo de decisão no seu computador ou GPU: o código fica onde você apontar. Os pequenos acertam bem menos. Um modelo de chat comum não serve. |
 | `judge.consent` | The judge will send parts of this project's changes to {destination} (model {model}). | El juez enviará partes de los cambios de este proyecto a {destination} (modelo {model}). | O juiz enviará partes das mudanças deste projeto para {destination} (modelo {model}). |
 | `judge.few` | Not enough tasks to compare yet ({n} of {min}). | Todavía no hay tareas suficientes para comparar ({n} de {min}). | Ainda não há tarefas suficientes para comparar ({n} de {min}). |
@@ -199,17 +200,16 @@ Verify: `go test ./internal/verify ./internal/contract`
 
 ARCH 009 *Data*. The engine builds `Verifier.Judge` from config, personal file, approvals
 and the budget gate (backend `judge`); records `judge` in the verify events and the
-evidence, `judge_call` and `judge_model` on the attempt (next free migration), and a spend
+evidence, no migration (the events are the record), and a spend
 row under `state.JudgeSpendID`, which is synthetic and counts for its task like a
 review's. A re-verify keeps the first opinion. `orch run` prints one line: who is asked,
 or how to approve.
 
 Done when: these tests pass and were seen failing first —
-in `internal/engine/verifygate_test.go`: the event, the attempt's columns and the spend
+in `internal/engine/verifygate_test.go`: the event and the spend
 row; an unavailable opinion changes no status, attempt count or retry; the re-verify keeps
 it; off writes none of it;
-in `internal/state`: the migration on a copy of an old database; `JudgeSpendID` is
-synthetic;
+in `internal/state`: `JudgeSpendID` is synthetic; the event field is declared;
 in `internal/evidence/evidence_test.go`: kept, and absent when off;
 in `internal/project/metrics_test.go` and `internal/usage`: the cost is the task's and
 it is nobody's attempt.
@@ -224,8 +224,6 @@ Verify: `go test ./internal/engine ./internal/state ./internal/evidence ./intern
   - `internal/engine/fromproject.go`
   - `internal/engine/verifygate.go`
   - `internal/engine/verifygate_test.go`
-  - `internal/state/migrations/019_judge.sql`
-  - `internal/state/attempts.go`
   - `internal/state/syntheticspend.go`
   - `internal/state/eventfields.go`
   - `internal/evidence/evidence.go`
@@ -237,7 +235,7 @@ Verify: `go test ./internal/engine ./internal/state ./internal/evidence ./intern
 
 ### F32.1.T7 — `orch judge` and `orch approve judge`
 
-`orch judge key <openrouter|typesafe|own> [--url]` reads the key from a terminal without echo (or
+`orch judge key <openrouter|typesafe|own|9router> [--url]` reads the key from a terminal without echo (or
 stdin), `orch judge key --remove`, `orch judge test` (a built-in example: a ten-line diff
 that skips a test and two criteria; prints the answers; sends nothing of the project; works for every
 destination),

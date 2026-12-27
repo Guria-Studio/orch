@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strings"
 )
 
 // maxReply is the most of an answer that is read.
@@ -57,6 +59,11 @@ type Reply struct {
 	Answers     map[string]float64
 	InputTokens int
 	CostUSD     float64
+	// CostReported says the answer named a cost; nothing is estimated.
+	CostReported bool
+	// Model is the model the answer names, "" when it names none that can be
+	// shown as it is.
+	Model string
 }
 
 // Failure is why there is no answer.
@@ -76,6 +83,7 @@ const (
 	NoEndpoint   Failure = "no endpoint for this model"
 	Down         Failure = "service down"
 	Nonsense     Failure = "answered nonsense"
+	NoQuestions  Failure = "this model does not answer questions"
 	NothingToAsk Failure = "nothing to ask"
 )
 
@@ -154,6 +162,8 @@ func Ask(ctx context.Context, d Destination, state State, questions map[string]Q
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return Reply{}, rejected(resp.Body)
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return Reply{}, RefusedKey
 	case http.StatusPaymentRequired, http.StatusTooManyRequests:
@@ -180,21 +190,61 @@ func unanswered(ctx context.Context) Failure {
 	return Down
 }
 
+// rejected is why a request was turned down. The service's words are only
+// looked at, never repeated: they can quote the request.
+func rejected(body io.Reader) Failure {
+	var got struct {
+		Error json.RawMessage `json:"error"`
+	}
+	data, err := io.ReadAll(io.LimitReader(body, 64<<10))
+	if err != nil || json.Unmarshal(data, &got) != nil {
+		return Down
+	}
+	var message string
+	if json.Unmarshal(got.Error, &message) != nil {
+		var object struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(got.Error, &object)
+		message = object.Message
+	}
+	message = strings.ToLower(message)
+	// A model that takes `fields` asks for them; a router says of a provider
+	// without this protocol that it does not support it.
+	if strings.Contains(message, "fields") || strings.Contains(message, "does not support system one") {
+		return NoQuestions
+	}
+	return Down
+}
+
+// modelName is a model id that can be shown as it is.
+var modelName = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
+
 // read takes from data one probability per question, and nothing else. A
 // refusal, a question left out, another type or a number that is no
 // probability is no answer at all.
 func read(data []byte, questions map[string]Question) (Reply, error) {
 	var got struct {
+		Model   any                        `json:"model"`
 		Answers map[string]json.RawMessage `json:"answers"`
 		Usage   struct {
-			InputTokens int     `json:"input_tokens"`
-			Cost        float64 `json:"cost"`
+			InputTokens int      `json:"input_tokens"`
+			Cost        *float64 `json:"cost"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal(data, &got) != nil {
 		return Reply{}, Nonsense
 	}
-	spent := Reply{InputTokens: max(got.Usage.InputTokens, 0), CostUSD: max(got.Usage.Cost, 0)}
+	spent := Reply{InputTokens: max(got.Usage.InputTokens, 0)}
+	if c := got.Usage.Cost; c != nil && *c >= 0 {
+		spent.CostUSD, spent.CostReported = *c, true
+	}
+	if name, _ := got.Model.(string); modelName.MatchString(name) {
+		spent.Model = name
+	}
+	if got.Answers == nil {
+		return spent, NoQuestions
+	}
 	answers := make(map[string]float64, len(questions))
 	for id := range questions {
 		var a struct {

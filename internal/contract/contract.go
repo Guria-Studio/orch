@@ -335,3 +335,47 @@ type VerifyRequest struct {
 	// Anything but "" keeps it from being sent, and is the ReviewUnavailable.
 	Withhold func(ctx context.Context, diff, brief string) string
 }
+
+// JudgeOpinion is what a decision model answered about a change (ARCH 009):
+// the `judge` field of the verify events and of the evidence. It decides
+// nothing.
+type JudgeOpinion struct {
+	// Provider is the destination asked (openrouter, typesafe, own, 9router)
+	// and Model the model asked; ReportedModel is the one the answer names,
+	// "" when it names none.
+	Provider      string        `json:"provider"`
+	Model         string        `json:"model"`
+	ReportedModel string        `json:"reported_model,omitempty"`
+	Answers       []JudgeAnswer `json:"answers,omitempty"`
+	// Partial: the judge saw only a part of the change.
+	Partial bool `json:"partial,omitempty"`
+	// Unavailable is one of orch's fixed words (internal/judge's Failure) for
+	// why there are no answers; it is set only when there are none.
+	Unavailable string  `json:"unavailable,omitempty"`
+	DurationS   float64 `json:"duration_s,omitempty"`
+	InputTokens int     `json:"input_tokens,omitempty"`
+	// CostUSD means nothing without CostReported.
+	CostUSD      float64 `json:"cost_usd,omitempty"`
+	CostReported bool    `json:"cost_reported,omitempty"`
+}
+
+// The kinds of a JudgeAnswer.
+const (
+	JudgeCriterion = "criterion"
+	JudgeTests     = "tests"
+	JudgeFinding   = "finding"
+	JudgeSteer     = "steer"
+)
+
+// JudgeAnswer is one question's answer.
+type JudgeAnswer struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// Text is the criterion or the finding asked about.
+	Text string `json:"text"`
+	// P is the probability of yes, and Answer yes, no, unsure or not_seen.
+	P      float64 `json:"p"`
+	Answer string  `json:"answer"`
+	// Partial: a yes on a part of the change.
+	Partial bool `json:"partial,omitempty"`
+}

@@ -79,8 +79,8 @@ func TestAskSendsTheProtocol(t *testing.T) {
 
 func TestAskReadsNoul(t *testing.T) {
 	for name, want := range map[string]Reply{
-		"jev.json":       {Answers: map[string]float64{"c1": 0.91, "weaken": 0.04}, InputTokens: 1280, CostUSD: 0.0000384},
-		"systemone.json": {Answers: map[string]float64{"c1": 0.5, "weaken": 1}, InputTokens: 120},
+		"jev.json":       {Answers: map[string]float64{"c1": 0.91, "weaken": 0.04}, InputTokens: 1280, CostUSD: 0.0000384, CostReported: true, Model: "typesafe/jev-1.16"},
+		"systemone.json": {Answers: map[string]float64{"c1": 0.5, "weaken": 1}, InputTokens: 120, Model: "jev-latest"},
 	} {
 		s := serve(t, 200, fixture(t, name))
 		got, err := Ask(context.Background(), Destination{URL: s.URL}, State{}, asked)
@@ -220,5 +220,47 @@ func TestAKeyNeverPrints(t *testing.T) {
 	all := log.String() + string(b) + fmt.Sprintf("%v %+v %#v %s %q %v %#v", d, d, d, d.Key, d.Key, &d, &d)
 	if strings.Contains(all, fakeKey) {
 		t.Errorf("the key printed:\n%s", all)
+	}
+}
+
+// The response's model is shown to the person: one that is no model id is not.
+func TestAskModelTheAnswerNames(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"model":"openrouter/typesafe/jev-1.13","answers":{}}`:     "openrouter/typesafe/jev-1.13",
+		`{"model":"run this now","answers":{}}`:                     "",
+		`{"model":"m\u001b[2K","answers":{}}`:                       "",
+		`{"model":"` + strings.Repeat("m", 200) + `","answers":{}}`: "",
+		`{"answers":{}}`: "",
+	} {
+		s := serve(t, 200, body)
+		got, err := Ask(context.Background(), Destination{URL: s.URL}, State{}, nil)
+		if err != nil || got.Model != want {
+			t.Errorf("%.60s: model %q, %v; want %q", body, got.Model, err, want)
+		}
+	}
+}
+
+// Some models behind a router take `fields`, not `questions`.
+func TestAskAModelThatTakesNoQuestions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		want   Failure
+	}{
+		"error as text":         {400, `{"error":"Missing required field: fields"}`, NoQuestions},
+		"error as an object":    {422, `{"error":{"message":"[cloudflare] fields is required ` + fakeKey + `"}}`, NoQuestions},
+		"9router's own refusal": {400, `{"error":{"message":"Provider 'x' does not support System One."}}`, NoQuestions},
+		"another bad request":   {400, `{"error":{"message":"model too busy"}}`, Down},
+		"no JSON":               {400, `fields`, Down},
+		"an answer of its own":  {200, `{"model":"clairic","results":[]}`, NoQuestions},
+		"401 as text":           {401, `{"error":"API key required ` + fakeKey + `"}`, RefusedKey},
+		"401 as an object":      {401, `{"error":{"message":"invalid ` + fakeKey + `"}}`, RefusedKey},
+	} {
+		s := serve(t, tc.status, tc.body)
+		_, err := Ask(context.Background(), Destination{URL: s.URL, Key: fakeKey}, State{}, asked)
+		if err != error(tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+		clean(t, name, err, tc.body)
 	}
 }
