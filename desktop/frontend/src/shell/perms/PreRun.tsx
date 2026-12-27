@@ -1,8 +1,9 @@
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { grant, readPermissions, reloadPermissions, rulesKey, type Group, type Perms } from "../../claudePerms";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { grant, readPermissions, reloadPermissions, rulesKey, usePermissions, type Group, type Perms } from "../../claudePerms";
 import { errorText } from "../../coded";
 import { useT } from "../../i18n";
 import { button, Groups, primary, ProblemLine } from "./parts";
+import { Unapproved } from "./Unapproved";
 
 // Before a run: when claude agents would miss a permission, one card with what
 // is missing in groups, asked between the person's Start and the run. A run is
@@ -42,7 +43,19 @@ export function usePreRun(root: string, base: string | undefined) {
       });
     });
   }, [root, base]);
-  const card = perms && base ? <PreRunCard root={root} base={base} perms={perms} onChange={setPerms} onAnswer={answer} /> : null;
+  // What was found in the project and not approved is listed with no run asked for.
+  const project = usePermissions(base ?? "", "");
+  useEffect(() => {
+    if (base) void reloadPermissions(base);
+  }, [base]);
+  const card =
+    perms && base ? (
+      <PreRunCard root={root} base={base} perms={perms} onChange={setPerms} onAnswer={answer} />
+    ) : base && project?.uses_claude && project.unapproved.length ? (
+      <div className="mt-2">
+        <Unapproved root={root} base={base} perms={project} />
+      </div>
+    ) : null;
   return { gate, card };
 }
 
@@ -116,7 +129,8 @@ function PreRunCard({ root, base, perms, onChange, onAnswer }: { root: string; b
           }
         />
       </div>
-      {problem && <ProblemLine problem={problem} />}
+      <Unapproved root={root} base={base} perms={perms} onRead={onChange} />
+      {problem && !perms.unapproved.length && <ProblemLine problem={problem} />}
       {stale && <p role="status">{t("perms.changed")}</p>}
       {error && (
         <p role="alert" className="break-words text-red-300">

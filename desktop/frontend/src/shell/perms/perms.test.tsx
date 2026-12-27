@@ -12,7 +12,7 @@ import { setLanguage } from "../../i18n";
 const h = vi.hoisted(() => ({
   projects: { StartRun: vi.fn(), StopRun: vi.fn(), AttachRunOutput: vi.fn() },
   servers: { List: vi.fn() },
-  files: { ClaudeAllowProposal: vi.fn(), AllowClaude: vi.fn(), Worktrees: () => new Promise(() => {}) },
+  files: { ClaudeAllowProposal: vi.fn(), AllowClaude: vi.fn(), RemoveClaudeRules: vi.fn(), Worktrees: () => new Promise(() => {}) },
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} } }));
 vi.mock("../../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Projects: h.projects, Servers: h.servers, Files: h.files, ChatService: {}, Git: { TaskSource: () => new Promise(() => {}) } }));
@@ -25,6 +25,7 @@ import { Tasks } from "../Tasks";
 import { ShowItem } from "../show/ShowItem";
 import { ShowActionsContext } from "../show/actions";
 import { toasts } from "../../toasts";
+import { RunPanel } from "../RunPanel";
 import { clearPermissions } from "../../claudePerms";
 
 const root = "/Users/me/app";
@@ -50,13 +51,14 @@ const server = {
   reply: { task_id: "T1", next: "queued", message: "" } as { task_id: string; next: string; waiting_for?: string[]; message: string },
   fail: "",
   posts: [] as { url: string; body: unknown }[],
+  status: 500,
   hang: false,
 };
 const answer = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (init?.method === "POST") {
     server.posts.push({ url, body: JSON.parse(String(init.body)) });
-    return server.fail ? answer({ detail: server.fail }, 500) : answer(server.reply);
+    return server.fail ? answer({ detail: server.fail }, server.status) : answer(server.reply);
   }
   if (url.endsWith("/api/claude-permissions")) {
     if (server.hang) return new Promise<Response>(() => {});
@@ -97,12 +99,14 @@ beforeEach(() => {
   server.perms = view({ tasks: [refused([ffmpeg])] });
   server.reply = { task_id: "T1", next: "queued", message: "" };
   server.fail = "";
+  server.status = 500;
   server.hang = false;
   server.posts = [];
   h.servers.List.mockResolvedValue([]);
   h.projects.AttachRunOutput.mockResolvedValue(undefined);
   h.projects.StartRun.mockResolvedValue({ running: true });
   h.files.AllowClaude.mockImplementation(async (_root: string, rules: string[]) => rules);
+  h.files.RemoveClaudeRules.mockImplementation(async (_root: string, rules: string[]) => rules);
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
@@ -425,5 +429,109 @@ describe("the card in the chat", () => {
     await click(screen.getByRole("button", { name: "Allow" }));
     expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)"]);
     expect(screen.getByText("Agents have what they need.")).toBeTruthy();
+  });
+});
+
+describe("rules found in the project that nobody approved", () => {
+  const found = (r: string, risk = "decide", more = {}) => ({ rule: r, action: "x", risk, group: "other", source: "project", approvable: true, ...more });
+  const make = found("Bash(make:*)");
+  const just = found("Bash(just:*)");
+
+  async function panel() {
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+  }
+  const list = () => screen.getByRole("region", { name: "Found in this project, not approved by you" });
+  const button = (name: string) => within(list()).getByRole("button", { name });
+
+  it("lists them once in plain words, and approving one grants exactly it", async () => {
+    server.perms = view({ unapproved: [make, just] });
+    await panel();
+    expect(within(list()).getByText("use make")).toBeTruthy();
+    await click(button("Approve: use make"));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(make:*)"]);
+  });
+
+  it("removes one", async () => {
+    server.perms = view({ unapproved: [make] });
+    await panel();
+    await click(button("Remove: use make"));
+    expect(h.files.RemoveClaudeRules).toHaveBeenCalledWith(root, ["Bash(make:*)"]);
+    expect(h.files.AllowClaude).not.toHaveBeenCalled();
+  });
+
+  it("approves all at once only when none is risky", async () => {
+    server.perms = view({ unapproved: [make, just] });
+    await panel();
+    await click(button("Approve all"));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(make:*)", "Bash(just:*)"]);
+    cleanup();
+    clearPermissions();
+    server.perms = view({ unapproved: [make, found("Bash(rm:*)", "risky")] });
+    await panel();
+    expect(within(list()).queryByRole("button", { name: "Approve all" })).toBeNull();
+  });
+
+  it("offers only Remove for one that cannot be approved", async () => {
+    server.perms = view({ unapproved: [found("Bash(*)", "risky", { approvable: false })] });
+    await panel();
+    expect(within(list()).queryByRole("button", { name: /^Approve/ })).toBeNull();
+    expect(within(list()).getByRole("button", { name: /^Remove/ })).toBeTruthy();
+  });
+
+  it("shows the new list instead of approving one that changed", async () => {
+    server.perms = view({ unapproved: [make] });
+    await panel();
+    server.perms = view({ unapproved: [just] });
+    await click(button("Approve: use make"));
+    expect(h.files.AllowClaude).not.toHaveBeenCalled();
+    expect(within(list()).getByText("use just")).toBeTruthy();
+    expect(within(list()).getByText("This changed. Check it and allow again.")).toBeTruthy();
+  });
+
+  it("says why when it cannot be removed, and keeps the list", async () => {
+    h.files.RemoveClaudeRules.mockRejectedValue(new Error("update orch on the server"));
+    server.perms = view({ unapproved: [make] });
+    await panel();
+    await click(button("Remove: use make"));
+    expect(within(list()).getByRole("alert").textContent).toContain("update orch on the server");
+    expect(within(list()).getByText("use make")).toBeTruthy();
+  });
+
+  it("never stops a run, and sits in the card before one when something is missing", async () => {
+    server.perms = view({ unapproved: [make] });
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(h.projects.StartRun).toHaveBeenCalled();
+    cleanup();
+    clearPermissions();
+    server.perms = view({ groups: groupsOf([rule("WebSearch", "web", "decide")]), unapproved: [make] });
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    const dialog = screen.getByRole("dialog", { name: "Before the agents start" });
+    expect(screen.getAllByRole("region", { name: "Found in this project, not approved by you" })).toHaveLength(1);
+    expect(dialog.contains(list())).toBe(true);
+  });
+});
+
+describe("a retry the engine refuses", () => {
+  it("shows what is refused now and does not retry by itself", async () => {
+    const card = await board();
+    server.fail = "the rules do not cover what the task was refused";
+    server.status = 409;
+    server.perms = view({ tasks: [refused([ffmpeg])] });
+    const make = rule("Bash(make:*)", "other", "decide");
+    h.files.AllowClaude.mockImplementation(async (_root: string, rules: string[]) => {
+      server.perms = view({ tasks: [refused([ffmpeg, make])] });
+      return rules;
+    });
+    await click(allowButton(card));
+    expect(within(card).getByText("use make")).toBeTruthy();
+    expect(within(card).getByText("This changed. Check it and allow again.")).toBeTruthy();
+    expect(within(card).queryByText(/not queued yet/)).toBeNull();
+    expect(server.posts).toHaveLength(1);
   });
 });

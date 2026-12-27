@@ -69,6 +69,12 @@ export function RefusalBox({
         setDone({ rules: chosen, reply });
         onQueued?.(chosen, reply);
       } catch (err) {
+        // The rules no longer cover what was refused: show what does, for the person to decide again.
+        if ((err as { status?: number }).status === 409) {
+          await reloadPermissions(project);
+          setStale(true);
+          return;
+        }
         setError(t("perms.notqueued", { error: errorText(err) }));
       }
     } finally {

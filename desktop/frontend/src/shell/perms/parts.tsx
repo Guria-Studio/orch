@@ -27,7 +27,7 @@ export function RiskBadge({ risk }: { risk: Risk }) {
 /** A rule's words, what it names shown as visible() does. */
 export function useAction() {
   const t = useT();
-  return (rule: Rule) => {
+  return (rule: Pick<Rule, "rule" | "action">) => {
     const a = actionMessage(rule);
     return t(a.key, a.vars && Object.fromEntries(Object.entries(a.vars).map(([k, v]) => [k, visible(v)])));
   };
@@ -49,7 +49,7 @@ export function Actions({ rules, badges }: { rules: readonly Rule[]; badges?: bo
   );
 }
 
-export function Exact({ rules }: { rules: readonly Rule[] }) {
+export function Exact({ rules }: { rules: readonly Pick<Rule, "rule">[] }) {
   const t = useT();
   return (
     <details>
