@@ -1,0 +1,211 @@
+// Package judge asks a decision model closed questions about a finished change
+// (ARCH 009). It speaks "System One": state and questions in, the probability
+// of yes out. Nothing it gets back is text, run or given to an agent.
+package judge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+)
+
+// maxReply is the most of an answer that is read.
+const maxReply = 1 << 20
+
+// The thresholds of an answer: the probability of yes.
+const (
+	yesFrom = 0.8
+	noUpTo  = 0.2
+)
+
+// Key is an API key. It prints, logs and encodes as "[key]".
+type Key string
+
+const hidden = "[key]"
+
+// String keeps the key out of anything printed.
+func (Key) String() string { return hidden }
+
+// GoString keeps it out of %#v.
+func (Key) GoString() string { return hidden }
+
+// MarshalText keeps it out of JSON and of logs.
+func (Key) MarshalText() ([]byte, error) { return []byte(hidden), nil }
+
+// Destination is who is asked.
+type Destination struct {
+	URL, Model string
+	Key        Key
+	// Provider is OpenRouter's routing preferences, nil elsewhere.
+	Provider map[string]any
+}
+
+// State is what the questions are about.
+type State struct {
+	Task string `json:"task"`
+	Diff string `json:"diff"`
+}
+
+// Question is one yes or no question.
+type Question struct{ Instructions, Yes, No string }
+
+// Reply is what came back.
+type Reply struct {
+	Answers     map[string]float64
+	InputTokens int
+	CostUSD     float64
+}
+
+// Failure is why there is no answer.
+type Failure string
+
+func (f Failure) Error() string { return string(f) }
+
+// The reasons for no answer.
+const (
+	NotApproved  Failure = "not approved"
+	NoKey        Failure = "no key"
+	HoldsSecret  Failure = "the change holds a secret"
+	WroteTheTask Failure = "the judge model wrote this task"
+	TimedOut     Failure = "timed out"
+	RefusedKey   Failure = "refused the key"
+	OverQuota    Failure = "over its quota or budget"
+	NoEndpoint   Failure = "no endpoint for this model"
+	Down         Failure = "service down"
+	Nonsense     Failure = "answered nonsense"
+	NothingToAsk Failure = "nothing to ask"
+)
+
+// The answers.
+const (
+	Yes     = "yes"
+	No      = "no"
+	Unsure  = "unsure"
+	NotSeen = "not_seen"
+)
+
+// Verdict is p as an answer.
+func Verdict(p float64) string {
+	switch {
+	case p >= yesFrom:
+		return Yes
+	case p <= noUpTo:
+		return No
+	}
+	return Unsure
+}
+
+// client follows no redirect: what is sent goes to the address that was
+// approved and nowhere else. Plain http takes no proxy, which would read the
+// key.
+var client = &http.Client{
+	Transport: func() *http.Transport {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.Proxy = func(r *http.Request) (*url.URL, error) {
+			if r.URL.Scheme != "https" {
+				return nil, nil
+			}
+			return http.ProxyFromEnvironment(r)
+		}
+		return t
+	}(),
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+type wireQuestion struct {
+	Type         string            `json:"type"`
+	Instructions string            `json:"instructions"`
+	Criteria     map[string]string `json:"criteria"`
+}
+
+// Ask asks d the questions about state, once. The caller's context is how long
+// it may take. Every error is a Failure: it holds no key, no address and
+// nothing the service said. A Reply that comes with an error has no answers,
+// only what it cost.
+func Ask(ctx context.Context, d Destination, state State, questions map[string]Question) (Reply, error) {
+	wire := make(map[string]wireQuestion, len(questions))
+	for id, q := range questions {
+		wire[id] = wireQuestion{Type: "noul", Instructions: q.Instructions, Criteria: map[string]string{"true": q.Yes, "false": q.No}}
+	}
+	body, err := json.Marshal(struct {
+		Model     string                  `json:"model"`
+		State     State                   `json:"state"`
+		Questions map[string]wireQuestion `json:"questions"`
+		Provider  map[string]any          `json:"provider,omitempty"`
+	}{d.Model, state, wire, d.Provider})
+	if err != nil {
+		return Reply{}, Down
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.URL, bytes.NewReader(body))
+	if err != nil {
+		return Reply{}, Down
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if d.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+string(d.Key))
+	}
+	resp, err := client.Do(req) // #nosec G704 -- the fixed OpenRouter address, or the person's own
+	if err != nil {
+		return Reply{}, unanswered(ctx)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return Reply{}, RefusedKey
+	case http.StatusPaymentRequired, http.StatusTooManyRequests:
+		return Reply{}, OverQuota
+	case http.StatusNotFound:
+		return Reply{}, NoEndpoint
+	default:
+		return Reply{}, Down
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	if err != nil {
+		return Reply{}, unanswered(ctx)
+	}
+	if len(data) > maxReply {
+		return Reply{}, Nonsense
+	}
+	return read(data, questions)
+}
+
+func unanswered(ctx context.Context) Failure {
+	if ctx.Err() != nil {
+		return TimedOut
+	}
+	return Down
+}
+
+// read takes from data one probability per question, and nothing else. A
+// refusal, a question left out, another type or a number that is no
+// probability is no answer at all.
+func read(data []byte, questions map[string]Question) (Reply, error) {
+	var got struct {
+		Answers map[string]json.RawMessage `json:"answers"`
+		Usage   struct {
+			InputTokens int     `json:"input_tokens"`
+			Cost        float64 `json:"cost"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(data, &got) != nil {
+		return Reply{}, Nonsense
+	}
+	spent := Reply{InputTokens: max(got.Usage.InputTokens, 0), CostUSD: max(got.Usage.Cost, 0)}
+	answers := make(map[string]float64, len(questions))
+	for id := range questions {
+		var a struct {
+			Type string   `json:"type"`
+			Noul *float64 `json:"noul"`
+		}
+		if json.Unmarshal(got.Answers[id], &a) != nil || a.Type != "noul" || a.Noul == nil || *a.Noul < 0 || *a.Noul > 1 {
+			return spent, Nonsense
+		}
+		answers[id] = *a.Noul
+	}
+	spent.Answers = answers
+	return spent, nil
+}
