@@ -14,6 +14,10 @@ import (
 // and what is not a command (comments, heredoc bodies, `[[ ]]`, arithmetic)
 // give none.
 func deniedCommands(line string) [][]string {
+	// A line that cannot be read for sure names nothing: never a part of it.
+	if unsure(line) {
+		return nil
+	}
 	var out [][]string
 	functions := map[string]bool{}
 	var walk func(line string, depth int)
@@ -49,6 +53,75 @@ var (
 	casePattern   = regexp.MustCompile(`(\sin\s|;;)\s*\(?[^()\s;|]+(?:\s*\|\s*[^()\s;|]+)*\)`)
 	duration      = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?[smhd]?$`)
 )
+
+// unsure reports a line whose quoting this reader does not follow for sure: a
+// quote or a heredoc that is never closed, or `<<`, `[[` or `]]` where they
+// are text rather than the shell's own.
+func unsure(line string) bool {
+	var (
+		until []string
+		// quote is the open quote; outer are those a `$(` set aside.
+		quote rune
+		outer []rune
+		arith int
+	)
+	for _, l := range strings.Split(line, "\n") {
+		if len(until) > 0 {
+			if strings.TrimSpace(l) == until[0] {
+				until = until[1:]
+			}
+			continue
+		}
+		rs := []rune(l)
+		at := func(i int) rune {
+			if i >= 0 && i < len(rs) {
+				return rs[i]
+			}
+			return 0
+		}
+		for i := 0; i < len(rs); i++ {
+			r := rs[i]
+			pair := string([]rune{r, at(i + 1)})
+			switch {
+			case r == '\\' && quote != '\'':
+				i++
+			case quote != '\'' && pair == "$(" && at(i+2) != '(':
+				outer = append(outer, quote)
+				quote = 0
+				i++
+			case quote != 0:
+				if pair == "<<" || pair == "[[" || pair == "]]" {
+					return true
+				}
+				if r == quote {
+					quote = 0
+				}
+			case r == '\'' || r == '"':
+				quote = r
+			case r == '#' && (i == 0 || strings.ContainsRune(" \t;&|(", at(i-1))):
+				i = len(rs)
+			case pair == "((":
+				arith++
+				i++
+			case pair == "))" && arith > 0:
+				arith--
+				i++
+			case r == ')' && arith == 0 && len(outer) > 0:
+				quote, outer = outer[len(outer)-1], outer[:len(outer)-1]
+			case pair == "<<" && at(i+2) == '<':
+				i += 2
+			case pair == "<<":
+				m := heredocStart.FindStringSubmatch(string(rs[i:]))
+				if arith > 0 || m == nil {
+					return true
+				}
+				until = append(until, m[1])
+				i++
+			}
+		}
+	}
+	return quote != 0 || len(until) > 0
+}
 
 // dropHeredocs removes the bodies of the line's heredocs: they are data, not
 // commands.
