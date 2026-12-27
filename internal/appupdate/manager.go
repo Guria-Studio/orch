@@ -245,7 +245,7 @@ func (m *Manager) decide(ctx context.Context, manifest update.Manifest, asked bo
 			p.NoRoom = m.NoRoom(manifest.Archive.Size)
 		}
 		if st.Builds[manifest.Archive.SHA256].NeedsSystem != "" {
-			p.System = m.System(ctx)
+			p.System = m.thisSystem(ctx)
 		}
 	}
 	if ctx.Err() != nil {
@@ -550,21 +550,31 @@ func (m *Manager) Quit(sessionEnding bool) {
 func (m *Manager) Progress() Progress {
 	p := m.progress()
 	if p.Needs != "" || p.Failed != nil && p.Failed.Needs != "" {
-		p.System = m.thisSystem()
+		p.System = m.thisSystem(context.Background())
 	}
 	return p
 }
 
-// thisSystem asks the macOS version once: it does not change under the app.
-func (m *Manager) thisSystem() string {
+// systemLimit is how long sw_vers, which only reads a file, gets to answer.
+const systemLimit = 5 * time.Second
+
+// thisSystem is the macOS version, kept for the life of the process once it
+// answers. It is asked outside mu, which the main thread takes.
+func (m *Manager) thisSystem(ctx context.Context) string {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.system == "" {
-		ctx, cancel := context.WithTimeout(context.Background(), toolTimeout)
-		defer cancel()
-		m.system = m.System(ctx)
+	v := m.system
+	m.mu.Unlock()
+	if v != "" {
+		return v
 	}
-	return m.system
+	ctx, cancel := context.WithTimeout(ctx, systemLimit)
+	defer cancel()
+	if v = m.System(ctx); v != "" {
+		m.mu.Lock()
+		m.system = v
+		m.mu.Unlock()
+	}
+	return v
 }
 
 func (m *Manager) progress() Progress {
