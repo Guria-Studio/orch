@@ -66,6 +66,9 @@ describe("the judge's mark on a card", () => {
     expect(reason.className).toMatch(/group-hover:block/);
     expect(reason.className).toMatch(/group-focus-within:block/);
     expect(mark("F2")).toBeNull();
+    // A column can be 160px: the chip is cut and the reason breaks anywhere.
+    expect(chip.className).toMatch(/max-w-full/);
+    expect(reason.className).toMatch(/wrap-anywhere/);
     fireEvent.click(chip);
     expect(onSelect).toHaveBeenCalledWith("F1");
   });

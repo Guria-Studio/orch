@@ -40,7 +40,7 @@ describe("the judge's opinion", () => {
     expect(rows(el)).toEqual([
       "Saves the <img src=x> nameyes · 93% sure",
       "Says why it failedno · 94% sure",
-      "Works offlinenot seen in the change",
+      "Works offlinenot seen",
       "Was a test deleted, skipped or weakened?not sure",
       "Is the reviewer's point visible? Nil map writeyes · 90% sure",
     ]);
@@ -89,8 +89,8 @@ describe("the judge's opinion", () => {
   });
 
   it.each([
-    ["es", "Opinión del juez (typesafe/jev-1.16) · no bloquea", "no se ve en el cambio"],
-    ["pt", "Opinião do juiz (typesafe/jev-1.16) · não bloqueia", "não aparece na mudança"],
+    ["es", "Opinión del juez (typesafe/jev-1.16) · no bloquea", "no visto"],
+    ["pt", "Opinião do juiz (typesafe/jev-1.16) · não bloqueia", "não visto"],
   ] as const)("speaks %s", async (lang, title, notSeen) => {
     setLanguage(lang);
     show({});

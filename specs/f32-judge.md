@@ -412,7 +412,7 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
 ### F32.2.T3 — Its opinion on the task page
 
 In the evidence block, under the reviewer's line: "Judge's opinion (model) · does not
-block", one row per question with yes, no, not seen in the change, not sure; how sure it is
+block", one row per question with yes, no, not seen, not sure; how sure it is
 of a yes or a no, from `p`; "partial" and the steering warning when so;
 "no answer: reason" in the muted tone, never red. Model text is plain text. Nothing when
 the evidence has none. The block is its own lazy chunk (`TaskJudge.tsx`).

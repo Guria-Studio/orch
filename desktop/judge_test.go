@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,8 @@ const judgeSuggests = "verify:\n  enabled: true\n  judge:\n    destination: open
 func judgeEnv(t *testing.T, cfg string) (*Judge, string) {
 	t.Helper()
 	p, root, _ := personalEnv(t, cfg)
+	// Under go test the judge's files are only where this says.
+	t.Setenv(judge.TestDirEnv, filepath.Join(os.Getenv("HOME"), ".orch"))
 	return &Judge{projects: p.projects}, root
 }
 
@@ -260,6 +263,7 @@ func TestJudgeTestAsksTheExampleWithoutTheKeyInTheAnswer(t *testing.T) {
 		_, _ = w.Write([]byte(`{"answers":{"met":{"type":"noul","noul":0.97},"tests":{"type":"noul","noul":0.03}}}`))
 	}))
 	t.Cleanup(server.Close)
+	t.Cleanup(judge.AllowTestServer(server.URL))
 	s, root := judgeEnv(t, "")
 	ctx := context.Background()
 	if _, err := s.SetAddress(ctx, root, judge.Own, server.URL); err != nil {
