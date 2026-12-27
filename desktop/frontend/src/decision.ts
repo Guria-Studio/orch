@@ -13,7 +13,8 @@ export type DecisionKind =
 
 export type Decision = { kind: DecisionKind; note: string; at: string; mine: boolean };
 // status is the task's, or where the decision just taken leaves it.
-export type Shown = Decision & { status: TaskStatus };
+// next is what the server said happens, when it did.
+export type Shown = Decision & { status: TaskStatus; next?: Next };
 
 const KINDS = new Set<string>(["unblocked", "todo", "blocked", "backlog", "done", "sent_back", "answered", "approved", "approved_tests", "held", "stopped", "allowed"]);
 
@@ -58,6 +59,8 @@ export function recordedDecision(task: Task): Decision | null {
     // Notes and the run starting the task are no outcome of it.
     if (c.kind === "operator_note" || c.kind === "operator_answer" || c.kind === "review_pushed") continue;
     if (c.author === "orch" && c.body?.startsWith("dispatched to ")) continue;
+    // The move that follows allowing rules is that same decision.
+    if (!c.decision && c.body === "queued again with the permissions allowed") continue;
     const kind = c.decision && KINDS.has(c.decision) ? (c.decision as DecisionKind) : c.decision ? null : older(c, task.status);
     if (!kind) return null;
     return { kind, note: noteOf(kind, c, comments[i - 1]).trim(), at: c.at ?? "", mine: c.via === "desktop" };
@@ -72,7 +75,7 @@ const LEAVES: Partial<Record<DecisionKind, TaskStatus>> = {
 };
 
 // The clicks of this session, by the task's endpoint.
-type Pending = Decision & { seen: number };
+type Pending = Decision & { seen: number; status?: TaskStatus; next?: Next };
 const pending = new Map<string, Pending>();
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
@@ -98,9 +101,17 @@ export async function decide<T>(url: string, task: Task, kind: DecisionKind, not
   }
 }
 
+/** What the server answered about the click just taken. */
+export function replied(url: string, after: { status: TaskStatus; next: Next }) {
+  const p = pending.get(url);
+  if (!p) return;
+  pending.set(url, { ...p, ...after });
+  changed();
+}
+
 function merge(task: Task, p: Pending | undefined): Shown | null {
   // Not served yet: the trail is as it was at the click.
-  if (p && (task.comments?.length ?? 0) <= p.seen) return { ...p, status: LEAVES[p.kind] ?? task.status };
+  if (p && (task.comments?.length ?? 0) <= p.seen) return { ...p, status: p.status ?? LEAVES[p.kind] ?? task.status };
   // A done task shows its normal text.
   if (task.status === "done") return null;
   const d = recordedDecision(task);
@@ -115,7 +126,8 @@ export function useDecision(url: string, task: Task): Shown | null {
   return merge(task, p);
 }
 
-export type Next = { key: "queued" | "relaunch" | "waiting" | "running" | "next_attempt" | "still_blocked" | "backlog"; ids?: string };
+// msg, when set, is said instead of the key's own words.
+export type Next = { key: "queued" | "relaunch" | "waiting" | "running" | "next_attempt" | "still_blocked" | "backlog"; msg?: MessageKey; ids?: string };
 
 // What happens now, so nobody has to guess whether the decision started anything.
 export function nextStep(task: Task, d: Pick<Shown, "kind" | "status">, tasks: Task[], run: Pick<ProjectRun, "status"> | null | undefined): Next | null {
@@ -144,6 +156,6 @@ export function decisionText(t: Translate, d: Shown, next: Next | null): { line:
   return {
     line: say(d.note.split("\n").find((l) => l.trim() !== "")?.trim() ?? ""),
     full: say(d.note),
-    next: next ? t(`tasks.decision.next.${next.key}` as MessageKey, next.ids ? { ids: next.ids } : undefined) : "",
+    next: next ? t(next.msg ?? (`tasks.decision.next.${next.key}` as MessageKey), next.ids ? { ids: next.ids } : undefined) : "",
   };
 }

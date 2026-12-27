@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { decide, useDecision, type DecisionKind } from "../decision";
 import { DecisionLine } from "./DecisionLine";
 import { AlertTriangle, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle } from "lucide-react";
@@ -16,11 +16,15 @@ import { adviceLines, isSmall } from "../taskSize";
 import { sourceState } from "../taskDiffView";
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { causeOf } from "../coded";
-import { codedToast, errorToast, toast, toastError, toasts } from "../toasts";
+import { codedToast, errorToast, refuseOffline, toast, toastError, toasts } from "../toasts";
 import { canAct, type CanAct, type ServersState } from "../servers";
 import type { TaskWorktree } from "../models";
 import { taskWorktree } from "../worktrees";
 import { useWorktrees } from "./Worktrees";
+import { denials } from "../taskCard";
+
+// A refused task's notice, in the chunk the board's cards load it from.
+const TaskRefusal = lazy(() => import("./perms/TaskRefusal"));
 
 // A task as the dashboard's task page draws it (web/src/pages/TaskPage.tsx):
 // the brief in the middle with its activity and the operator's controls; the
@@ -161,6 +165,12 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
             <div role="note" className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2.5">
               <DecisionLine task={task} decision={decision} project={project} layout="page" />
             </div>
+          )}
+
+          {denials(task) && (
+            <Suspense fallback={null}>
+              <TaskRefusal project={project} task={task} guard={() => guard.ok || (refuseOffline(guard), false)} onChanged={onChanged} />
+            </Suspense>
           )}
 
           {reason && (

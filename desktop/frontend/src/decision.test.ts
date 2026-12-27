@@ -93,3 +93,10 @@ describe("what happens now", () => {
     expect(nextStep(task("in-progress"), { kind: "allowed", status: "in-progress" }, [], undefined)?.key).toBe("next_attempt");
   });
 });
+
+describe("allow and try again", () => {
+  it("the move that follows allowing rules is that same decision", () => {
+    const moved: TaskComment = { author: "operator", body: "queued again with the permissions allowed", via: "desktop", at: "2026-12-26T22:50:01Z" };
+    expect(recordedDecision(task("todo", [block, by("allowed", "Bash(ffmpeg:*)", "desktop", { kind: "allowed" }), moved]))).toMatchObject({ kind: "allowed", note: "ffmpeg" });
+  });
+});
