@@ -1532,7 +1532,7 @@ verify:
     model: ""           # suggestion; "" = the destination's first
     context_tokens: 0   # 0 = the model's default; 1000..250000 (typesafe: up to 32000)
     timeout_s: 20       # 1..120; the wait when no review runs beside it
-    max_requests: 4     # 1..16 requests per task
+    max_requests: 4     # 1..16; the most an attempt sends, findings included
     block: false        # not available yet: true is refused
 ```
 
@@ -1567,6 +1567,13 @@ Prices, limits and data terms, **as read on 2026-12-26** from public pages:
 | `openrouter`, pplx-decider `:free` | free | 20 requests a minute, 50 a day (1,000 after buying 10 credits) | orch asks for no data collection; what the free endpoint keeps was not found |
 | `typesafe` | as Jev above; the answer carries no cost, so orch shows "cost not reported" | 32000 tokens per question | TypeSafe says it does not train on it without your consent (business accounts: their own agreement) and keeps nothing only if you asked them for zero retention |
 | `own`, `9router` | whatever serves it | theirs | stays or goes where you point; with 9router, to the provider you connected there |
+
+**What is kept.** The opinion is the `judge` field of the attempt's
+`verify_passed` or `verify_failed` event and of its evidence manifest: who was
+asked, each question with its answer (or why there is none), and what it cost.
+A re-verify keeps the first one. Its spend is a row of backend `judge`, counted
+as its task's. A `judge` entry in `budgets.yaml`, with the keys of any provider,
+caps it: over the cap it is not asked, and no task waits for it.
 
 ### `evidence` — new (#520)
 

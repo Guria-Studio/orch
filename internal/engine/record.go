@@ -496,3 +496,9 @@ func (r StateRecorder) Transition(ctx context.Context, taskID string, to model.S
 	// the PR the task already has (#276).
 	return r.Backend.Transition(ctx, taskID, to, state.Note{Author: "orch", Body: note, KeepPR: true})
 }
+
+// RecordSpend on the adapter writes a spend row that is no dispatch's: the
+// judge's.
+func (r StateRecorder) RecordSpend(ctx context.Context, s state.Spend) error {
+	return r.Backend.RecordSpend(ctx, s)
+}
