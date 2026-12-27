@@ -1,11 +1,13 @@
 package acp
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -76,7 +78,17 @@ func Command(agent string, configured map[string][]string, reg *Registry, lookPa
 			}
 			return append([]string{"uvx", d.Uvx.Package}, d.Uvx.Args...), nil
 		}
-		for _, b := range d.Binary {
+		platforms := make([]string, 0, len(d.Binary))
+		for p := range d.Binary {
+			platforms = append(platforms, p)
+		}
+		sort.Strings(platforms)
+		// This machine's entry, else the first: the same one every time.
+		if _, ok := d.Binary[platformKey()]; ok {
+			platforms = []string{platformKey()}
+		}
+		for _, p := range platforms {
+			b := d.Binary[p]
 			name := filepath.Base(b.Cmd)
 			if _, err := lookPath(name); err == nil {
 				return append([]string{name}, b.Args...), nil
@@ -87,6 +99,12 @@ func Command(agent string, configured map[string][]string, reg *Registry, lookPa
 	}
 	sort.Strings(known)
 	return nil, fmt.Errorf("acp agent %q is not in acp.agents nor orch's ACP registry snapshot (it lists %s): add its command to acp.agents in config.yaml", agent, strings.Join(known, ", "))
+}
+
+// platformKey is this machine as the registry names it.
+func platformKey() string {
+	arch := map[string]string{"arm64": "aarch64", "amd64": "x86_64"}[runtime.GOARCH]
+	return runtime.GOOS + "-" + cmp.Or(arch, runtime.GOARCH)
 }
 
 //go:embed registry.json
