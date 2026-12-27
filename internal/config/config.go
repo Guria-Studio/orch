@@ -699,8 +699,8 @@ type Tunnel struct {
 	URLParseTimeoutS int `yaml:"url_parse_timeout_s"`
 }
 
-// Telemetry is a project's say over the anonymous usage ping (see
-// internal/telemetry's package doc and docs/TELEMETRY.md): it can turn it off
+// Telemetry is a project's say over error reports and the usage ping (see
+// internal/telemetry's package doc and docs/TELEMETRY.md): it can turn them off
 // for the project, and nothing else. Whether it is sent at all, and where, is
 // the person's choice on their computer (telemetry.Choice).
 type Telemetry struct {

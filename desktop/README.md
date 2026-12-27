@@ -668,6 +668,10 @@ agent, a terminal, `ssh` to a server, a page in the browser tab):
   and whether it failed, and says so when the newest release has no app yet. Off with *Update check* there (*Check now* still
   asks), or `ORCH_NO_UPDATE_CHECK=1` in the app's environment (the CLI's
   switch); a dev build never checks.
+- **Anonymous error reports** ([docs/TELEMETRY.md](../docs/TELEMETRY.md), which
+  says whether a release has a collector yet). The app shows the notice once,
+  as a card; *Settings > General > Anonymous error reports* turns them off and
+  shows what was sent. orch on your connected servers follows that switch.
 - **Live Claude usage**, only if you turn it on (*Use*, item 9).
 - **Public links** for a local server, only when you create one (*Use*,
   item 8).
