@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/telemetry"
@@ -40,6 +42,9 @@ type Reporter struct {
 	// Projects are the folders a queued failure happened in. They are kept
 	// only to ask about them again before sending, and never sent.
 	Projects []string
+	// Still, when set, is asked again by Queue once it holds the queue: the
+	// person may have said no since the caller asked.
+	Still func() Permission
 	// Every is the least time between two Flushes that send; zero is none.
 	Every time.Duration
 	// Timeout bounds a whole Flush; 2s when zero.
@@ -82,7 +87,7 @@ func (r Reporter) path(elem ...string) string {
 // without permission, for an error already seen today, past the day's limit, or
 // when the disk does not let it; none of those is the caller's problem.
 func (r Reporter) Queue(may Permission, f Failure) bool {
-	if !bool(may) || r.Dir == "" {
+	if !bool(may) || r.Dir == "" || !Usable(r.Dir) {
 		return false
 	}
 	now := r.now()
@@ -101,6 +106,9 @@ func (r Reporter) Queue(may Permission, f Failure) bool {
 		return false
 	}
 	defer unlock()
+	if r.Still != nil && !bool(r.Still()) {
+		return false
+	}
 
 	st := r.state()
 	// A clock set back must not hold an error off for longer than a day.
@@ -214,16 +222,55 @@ func LastSent(dir string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(dir, telemetry.DataDir, telemetry.LastSentFile)) // #nosec G304 -- fixed names under the caller's folder
 }
 
-// Delete removes everything this package keeps under dir: the queue, the last
-// report sent, the limits and the crash files.
-func Delete(dir string) error {
+// Usable reports whether the data folder under dir is one to work in. A link is
+// not: what is written there, and deleted, would be somewhere else.
+func Usable(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, telemetry.DataDir))
+	return errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
+}
+
+// InstallID is the install number, made only if may still says so with the
+// queue held, so that a no given meanwhile does not bring one back.
+func InstallID(dir string, may func() Permission) (string, bool) {
+	unlock, err := lock(filepath.Join(dir, telemetry.DataDir, queueLock), lockWait)
+	if err != nil {
+		return "", false
+	}
+	defer unlock()
+	if !may() {
+		return "", false
+	}
+	id, err := telemetry.InstallID()
+	return id, err == nil
+}
+
+// Remove deletes the named files and folders under dir while no report is being
+// queued. It deletes nothing through a data folder that is a link.
+func Remove(dir string, names ...string) error {
 	if dir == "" {
 		return nil
 	}
-	root := filepath.Join(dir, telemetry.DataDir)
+	usable := Usable(dir)
 	// Without the lock it still deletes: turning reports off comes first.
-	if unlock, err := lock(filepath.Join(root, queueLock), lockWait); err == nil {
-		defer unlock()
+	if usable {
+		if unlock, err := lock(filepath.Join(dir, telemetry.DataDir, queueLock), lockWait); err == nil {
+			defer unlock()
+		}
 	}
-	return os.RemoveAll(root)
+	var errs []error
+	for _, name := range names {
+		if !usable && name != telemetry.DataDir && strings.HasPrefix(name, telemetry.DataDir) {
+			continue
+		}
+		errs = append(errs, os.RemoveAll(filepath.Join(dir, name)))
+	}
+	return errors.Join(errs...)
+}
+
+// Delete removes everything this package keeps under dir: the queue, the last
+// report sent, the limits and the crash files. also names other files under dir
+// that go with them.
+func Delete(dir string, also ...string) error {
+	// The data folder last: the lock is in it.
+	return Remove(dir, append(also, telemetry.DataDir)...)
 }

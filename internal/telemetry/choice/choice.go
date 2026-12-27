@@ -15,6 +15,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/telemetry"
+	"github.com/Guria-Studio/orch/internal/telemetry/report"
 )
 
 // destination is the collector a published release is built with (-X). No
@@ -68,8 +69,31 @@ func Load() (telemetry.Choice, error) {
 	if err != nil {
 		return telemetry.Choice{}, err
 	}
+	if data != nil {
+		if err := persons(); err != nil {
+			return telemetry.Choice{}, err
+		}
+	}
 	c, _, err := parse(data)
 	return c, err
+}
+
+// persons refuses a choice file inside the project being worked in: a HOME set
+// to a repository makes the file the repository's, which may not say whether
+// reports leave or where they go.
+func persons() error {
+	p, err := path(telemetry.ChoiceFile)
+	if err != nil {
+		return err
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if approvals.OutsideEnclosing(p, wd) != nil {
+		return fmt.Errorf("~/.orch/%s is inside the project you are in, or that cannot be told, so it is not read", telemetry.ChoiceFile)
+	}
+	return nil
 }
 
 // set writes the person's choice.
@@ -107,13 +131,14 @@ func TurnOn() error { return set(true) }
 // choice cannot be written, and says that it could not.
 func TurnOff() error {
 	err := set(false)
-	return errors.Join(err, remove(telemetry.DataDir), remove(installIDFile))
+	dir, derr := approvals.Dir()
+	return errors.Join(err, derr, report.Delete(dir, installIDFile))
 }
 
 // Reset changes the install number and drops the queued reports, which carry
 // the old one. It returns the new number, or none while telemetry is off.
 func Reset() (string, error) {
-	if err := errors.Join(remove(telemetry.DataDir, telemetry.QueueDir), remove(installIDFile)); err != nil {
+	if err := remove(filepath.Join(telemetry.DataDir, telemetry.QueueDir), installIDFile); err != nil {
 		return "", err
 	}
 	if c, err := Load(); err != nil || c.Off() {
@@ -122,12 +147,12 @@ func Reset() (string, error) {
 	return telemetry.InstallID()
 }
 
-func remove(name ...string) error {
-	p, err := path(name...)
+func remove(names ...string) error {
+	dir, err := approvals.Dir()
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(p)
+	return report.Remove(dir, names...)
 }
 
 // InstallID is the install number there is, without making one.
@@ -210,5 +235,5 @@ func Describe(c telemetry.Conditions) Setting {
 // DropWaiting deletes what is waiting to be sent from here and the crash
 // files. The choice, the install number and the last report sent stay.
 func DropWaiting() error {
-	return errors.Join(remove(telemetry.DataDir, telemetry.QueueDir), remove(telemetry.DataDir, telemetry.CrashDir))
+	return remove(filepath.Join(telemetry.DataDir, telemetry.QueueDir), filepath.Join(telemetry.DataDir, telemetry.CrashDir))
 }

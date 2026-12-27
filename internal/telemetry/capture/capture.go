@@ -244,7 +244,23 @@ func (p *process) queue(version string, projects []project, f report.Failure) bo
 	for _, pr := range projects {
 		roots = append(roots, pr.Root, pr.Config)
 	}
-	return report.Reporter{Dir: p.dir, Version: version, Projects: roots}.Queue(true, f)
+	return report.Reporter{Dir: p.dir, Version: version, Projects: roots, Still: p.notRefused}.Queue(true, f)
+}
+
+// notRefused is the last look, with the queue held: whether a no came since the
+// permission was asked. It reads this computer's files (or asks Use's source)
+// and no daemon, which was asked already.
+func (p *process) notRefused() report.Permission {
+	mu.Lock()
+	source := p.source
+	mu.Unlock()
+	var c telemetry.Conditions
+	if source != nil {
+		c = source()
+	} else {
+		c = Current(update.IsRelease(p.options.Version), false, nil)
+	}
+	return report.Permission(c.Answer() != telemetry.AnswerNo && !c.ConnectedOff)
 }
 
 func (p *process) here(f report.Failure) bool {
@@ -311,12 +327,17 @@ func (p *process) flush() {
 	if err != nil || len(queued) == 0 {
 		return
 	}
-	c, reason := p.conditions(nil)
+	// This process's own projects count too: one that turns reports off sends
+	// nothing, whosever reports are waiting.
+	mu.Lock()
+	own := p.projects
+	mu.Unlock()
+	c, reason := p.conditions(own)
 	if reason != "" {
 		return
 	}
-	id, err := telemetry.InstallID()
-	if err != nil {
+	id, ok := report.InstallID(p.dir, p.notRefused)
+	if !ok {
 		return
 	}
 	r := report.Reporter{Dir: p.dir, InstallID: id, Version: p.options.Version, Every: every, Transport: Transport}
@@ -325,7 +346,7 @@ func (p *process) flush() {
 		for i := 0; i+1 < len(roots); i += 2 {
 			projects = append(projects, project{Root: roots[i], Config: roots[i+1]})
 		}
-		_, reason := p.conditions(projects)
+		_, reason := p.conditions(slices.Concat(own, projects))
 		return reason == ""
 	}, c.Endpoint())
 }
