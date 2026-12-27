@@ -157,3 +157,32 @@ describe("what must stand out", () => {
     expect(screen.getByText("boom").className).toContain("rounded-md");
   });
 });
+
+// jsdom has no layout, so these pin the classes that do the wrapping: without
+// them a long URL widens the bubble past the column and its start is hidden.
+describe("a long unbroken text", () => {
+  const long = "curl https://example.com/" + "a".repeat(400) + "\n\n  -o out";
+
+  it("wraps inside the person's bubble, the text as it was sent", () => {
+    const { container } = view([{ kind: "user", text: long }]);
+    const bubble = container.querySelector(".rounded-br-md")!;
+    expect(bubble.textContent).toBe(long);
+    expect(bubble.classList).toContain("break-words");
+    expect(bubble.classList).toContain("max-w-full");
+    expect(bubble.classList).toContain("whitespace-pre-wrap");
+  });
+
+  it("wraps in the agent's answer, thinking, the plan and a permission card", () => {
+    view([
+      { kind: "thought", text: "thought " + long },
+      { kind: "agent", text: "[link](https://example.com)" },
+      { kind: "plan", entries: [{ content: "step one", status: "pending" }] },
+      { kind: "permission", id: "p", title: "Run it", done: false, options: [{ optionId: "a", name: "Always allow it", kind: "allow_always" }] },
+    ]);
+    expect(screen.getByText(/^thought curl/).classList).toContain("break-words");
+    expect(screen.getByText("link").closest(".prose")!.className).toContain("prose-a:wrap-anywhere");
+    expect(screen.getByText("step one").closest("li")!.classList).toContain("wrap-anywhere");
+    expect(screen.getByText("Run it").classList).toContain("break-words");
+    expect(screen.getByRole("button", { name: "Always allow it" }).classList).toContain("max-w-full");
+  });
+});
