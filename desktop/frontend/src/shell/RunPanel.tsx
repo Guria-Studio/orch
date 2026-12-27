@@ -17,6 +17,7 @@ import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewTex
 import { summarize, type RunSummary } from "../runSummary";
 import { initialServers, serversReducer, type ServerInfo } from "../servers";
 import { withRunTrust } from "../runTrust";
+import { visible } from "../agentTrust";
 import { usePreRun } from "./perms/PreRun";
 import { RunFeed } from "./RunFeed";
 import { RunTrustPrompt, useRunTrust } from "./RunTrustPrompt";
@@ -313,6 +314,18 @@ export function RunPanel({
           <span id="run-confirm-body" className="text-muted-fg">
             {t("show.run.confirm_body")}
           </span>
+          {preRun.left.length > 0 && (
+            <span className="basis-full text-muted-fg">
+              {preRun.left.map((a) => (
+                <span key={a.agent} className="block">
+                  {t("perms.run.left_waits", { count: a.blocked_tasks.length, agent: visible(a.agent) })}
+                </span>
+              ))}
+              <button type="button" onClick={preRun.show} className="cursor-pointer text-sky-300 underline underline-offset-2 hover:text-sky-200">
+                {t("perms.optional.title")}
+              </button>
+            </span>
+          )}
           <span className="ml-auto flex gap-1">
             <button ref={startRef} type="button" className={`${btn} border-accent`} onClick={() => answer(true)}>
               {t("show.run.confirm_start")}

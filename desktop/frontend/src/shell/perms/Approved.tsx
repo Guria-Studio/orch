@@ -3,7 +3,7 @@ import { approveAcp, grant, isOwn, lostOwn, putPermissions, readPermissions, rem
 import { visible } from "../../agentTrust";
 import { errorText } from "../../coded";
 import { fmt, useT } from "../../i18n";
-import { AcpRow } from "./Acp";
+import { AcpRow, StuckAcp } from "./Acp";
 import { textOf } from "./answered";
 import { button, Cut, Exact, ProblemLine, useList, useNames, useWords } from "./parts";
 
@@ -58,21 +58,21 @@ export function OwnNotice({ lost, busy, onGive }: { lost: readonly Rule[]; busy:
   );
 }
 
-// One taken back that claude may still have: said, never offered. It names the
-// rule in words, its own text behind Details.
-function Held({ held, what, line }: { held: Undenied; what: string; line: string }) {
+// One taken back that claude may still have: named in words, its own text
+// behind Details, never offered.
+function Held({ held, what }: { held: Undenied; what: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
-    <div className="text-muted-fg">
+    <li className="text-muted-fg">
       <p>
-        <span>{line}</span>{" "}
+        <span className="text-fg">{what}</span>{" "}
         <button type="button" aria-expanded={open} aria-label={t("perms.row.details_of", { what })} onClick={() => setOpen(!open)} className="text-3xs underline underline-offset-2 hover:text-fg">
           {t("perms.row.details")}
         </button>
       </p>
       {open && <p className="rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-2xs text-fg select-text">{visible(held.rule)}</p>}
-    </div>
+    </li>
   );
 }
 
@@ -159,17 +159,15 @@ export function Approved({ root, base, perms, onRead, named }: Props) {
       {approved.length > 0 && <Exact rules={exact(approved)} />}
       {problem && <ProblemLine problem={problem} />}
       {revoked && !just && <p role="status">{t("perms.approved.revoked")}</p>}
-      {just && (
-        <div role="status">
-          <Held held={just} what={inWords(just)} line={t("perms.undenied.just", { what: inWords(just) })} />
-        </div>
-      )}
-      {older.length > 0 && (
-        <div className="space-y-0.5">
-          <p className="text-muted-fg">{t("perms.undenied.older")}</p>
-          {older.map((u) => (
-            <Held key={u.id} held={u} what={inWords(u)} line={inWords(u)} />
-          ))}
+      {undenied.length > 0 && (
+        <div role={just ? "status" : undefined} className="space-y-0.5">
+          <p className="font-medium">{t("perms.undenied.title")}</p>
+          <p className="text-muted-fg">{t("perms.undenied.why")}</p>
+          <ul className="space-y-0.5">
+            {[...(just ? [just] : []), ...older].map((u) => (
+              <Held key={u.id} held={u} what={inWords(u)} />
+            ))}
+          </ul>
         </div>
       )}
       {error && (
@@ -188,6 +186,7 @@ export function PendingAcp({ root, base, perms }: { root: string; base: string; 
   const [changed, setChanged] = useState<Set<string>>(new Set());
   const agents = perms.acp.filter((a) => !a.approved);
   if (!agents.length) return null;
+  const row = (a: AcpAgent) => <AcpRow key={a.agent} agent={a} root={root} changed={changed.has(a.agent)} disabled={busy} onApprove={() => void approve(a)} />;
   const approve = (a: AcpAgent) =>
     act(async () => {
       setChanged(new Set());
@@ -195,11 +194,8 @@ export function PendingAcp({ root, base, perms }: { root: string; base: string; 
     });
   return (
     <section aria-label={t("perms.acp.title")} className="min-w-0 space-y-1.5 rounded border border-red-500/40 px-2 py-2 [overflow-wrap:anywhere]">
-      <ul className="space-y-1.5">
-        {agents.map((a) => (
-          <AcpRow key={a.agent} agent={a} root={root} changed={changed.has(a.agent)} disabled={busy} onApprove={() => void approve(a)} />
-        ))}
-      </ul>
+      <ul className="space-y-1.5">{agents.filter((a) => !a.problem).map(row)}</ul>
+      <StuckAcp agents={agents.filter((a) => a.problem)} row={row} />
       {error && (
         <p role="alert" className="break-words text-red-300">
           {t("perms.found.failed", { error })}

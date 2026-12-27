@@ -96,11 +96,9 @@ export async function leave(root: string, ids: string[]): Promise<void> {
   if (ids.length) await inTime(Files.LeaveClaudeRules(root, ids));
 }
 
-// Until the bindings are generated from an app that has it.
-type Leaver = { LeaveACP: (root: string, agents: string[]) => PromiseLike<void> };
 /** Records the agents the person did not allow, whose tasks then wait; this Mac's folders only. */
 export async function leaveAcp(root: string, agents: string[]): Promise<void> {
-  if (agents.length) await inTime((Personal as unknown as Leaver).LeaveACP(root, agents));
+  if (agents.length) await inTime(Personal.LeaveACP(root, agents));
 }
 
 /** Approves the agent as shown; false when it is no longer that, and nothing was written. */

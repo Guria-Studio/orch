@@ -5,7 +5,7 @@ import { causeOf, errorText } from "../../coded";
 import { parseRoot } from "../../hosts";
 import { useT, type MessageKey } from "../../i18n";
 import { ident, informs, recordAnswered, textOf, unanswered, unknownKey, type Answered } from "./answered";
-import { AcpRow } from "./Acp";
+import { AcpRow, StuckAcp } from "./Acp";
 import { Approved, OwnNotice } from "./Approved";
 import { useModal } from "./modal";
 import { button, Cut, Exact, primary, ProblemLine, useList, useNames } from "./parts";
@@ -85,6 +85,14 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   const count = chosen.length + approving.length;
   const tickable = local ? agents.filter((a) => !a.problem) : [];
   const reviewed = agents.filter((a) => !a.problem);
+  const stuck = agents.filter((a) => a.problem);
+  // Whether its tasks wait: this Mac records the leave before the run; a server
+  // holds them where the folder is already answered, or the run answers it.
+  const answers = !behind && rows.some((r) => r.id);
+  const held = (a: AcpAgent) => local || a.required || answers;
+  const acpRow = (a: AcpAgent) => (
+    <AcpRow key={a.agent} agent={a} root={root} run={run} held={held(a)} above={rows.length > 0} changed={changed.has(a.agent)} disabled={busy} checked={agreed.has(mine(a))} onToggle={() => agree(mine(a))} />
+  );
   // A changed tick is another answer: what failed is not what to repeat.
   const answerChanged = () => {
     setUnsaved(null);
@@ -213,11 +221,19 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
     at(1) ? t("perms.review.decide", { count: at(1) }) : "",
     at(2) + reviewed.length ? t("perms.review.risky", { count: at(2) + reviewed.length }) : "",
   ].filter(Boolean);
+  const need = reviewed.every(held) ? "" : "un";
+  const stuckPart = stuck.length ? t("perms.run.stuck_part", { count: stuck.length }) : "";
+  const apart =
+    reviewed.length && stuck.length
+      ? `${list([t(need ? "perms.run.unheld_part" : "perms.run.need_part", { count: reviewed.length }), stuckPart])}.`
+      : reviewed.length
+        ? t(need ? "perms.run.acp_unheld" : "perms.run.acp", { count: reviewed.length })
+        : stuck.length
+          ? t(stuck.every(held) ? "perms.run.stuck_all" : "perms.run.stuck_all_unheld")
+          : "";
   const about = rows.length
-    ? [t("perms.review.total", { count: rows.length + reviewed.length, parts: list(parts) }), rows.some((r) => r.found) ? t("perms.review.found") : ""].filter(Boolean).join(" ")
-    : agents.length
-      ? t("perms.run.acp", { count: agents.length })
-      : t(run ? "perms.run.body" : "perms.optional.body");
+    ? [t("perms.review.total", { count: rows.length + reviewed.length, parts: list(parts) }), stuckPart && `${stuckPart}.`, rows.some((r) => r.found) ? t("perms.review.found") : ""].filter(Boolean).join(" ")
+    : apart || t(run ? "perms.run.body" : "perms.optional.body");
   // With only risky things and none ticked, starting without them is the answer.
   const onlyRisky = rows.length + tickable.length > 0 && rows.every((r) => r.level === 2);
 
@@ -234,7 +250,7 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
         <div tabIndex={0} className="min-h-0 flex-1 space-y-3 overflow-auto">
           {lost.length > 0 && <OwnNotice lost={lost} busy={busy || blocked} onGive={(r) => void give(r)} />}
           {sections.map(({ id, title, tone, rows }) => {
-            const apart = id === "risky" ? agents : [];
+            const apart = id === "risky" ? reviewed : [];
             if (!rows.length && !apart.length) return null;
             // "Tick only what you need" is for where there is something to tick.
             const heading = rows.length || (apart.length && tickable.length) ? title : undefined;
@@ -243,9 +259,7 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
                 {rows.length > 0 && <RowList rows={rows} nameOf={(r) => words(r.item)} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />}
                 {apart.length > 0 && (
                   <ul aria-label={t("perms.acp.title")} className="space-y-1">
-                    {apart.map((a) => (
-                      <AcpRow key={a.agent} agent={a} root={root} run={run} above={sections.some((s) => s.rows.length > 0)} changed={changed.has(a.agent)} disabled={busy} checked={agreed.has(mine(a))} onToggle={() => agree(mine(a))} />
-                    ))}
+                    {apart.map(acpRow)}
                   </ul>
                 )}
               </>
@@ -261,6 +275,7 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
               <div key={id}>{content}</div>
             );
           })}
+          <StuckAcp agents={stuck} row={acpRow} />
           {read.length > 0 && (
             <details>
               <summary className="cursor-pointer text-muted-fg hover:text-fg">{t("perms.read.summary", { count: read.length })}</summary>
