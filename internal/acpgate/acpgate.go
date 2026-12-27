@@ -50,12 +50,22 @@ type Agent struct {
 	ApproveCommand string `json:"approve_command"`
 	// Problem is why it cannot be approved, "" when it can.
 	Problem string `json:"problem,omitempty"`
+	// ProblemCode names the cause (acp.Problem*), ProblemParams what it is
+	// about.
+	ProblemCode   string            `json:"problem_code,omitempty"`
+	ProblemParams map[string]string `json:"problem_params,omitempty"`
 
 	key, origin string
 }
 
 // Held reports whether an unattended run must not start this agent.
 func (a Agent) Held() bool { return a.Required && !a.Approved }
+
+// Fail says why the agent cannot be approved.
+func (a *Agent) Fail(err error) {
+	a.Problem, a.Pin = err.Error(), ""
+	a.ProblemCode, a.ProblemParams = acp.CauseOf(err)
+}
 
 // Why is what is said of a held agent: what is wrong and the way out.
 func (a Agent) Why() string {
@@ -78,14 +88,18 @@ func Configured(root, configPath string) (map[string][]string, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
-		return nil, fmt.Errorf("reading acp.agents: %w", err)
+		return nil, unreadableConfig(paths.ConfigYAML, fmt.Errorf("reading acp.agents: %w", err))
 	}
 	_ = f.Close()
 	res, err := config.Load(paths.ConfigYAML, paths.Root)
 	if err != nil {
-		return nil, fmt.Errorf("reading acp.agents from %s: %w", paths.ConfigYAML, err)
+		return nil, unreadableConfig(paths.ConfigYAML, fmt.Errorf("reading acp.agents from %s: %w", paths.ConfigYAML, err))
 	}
 	return res.Config.ACP.Agents, nil
+}
+
+func unreadableConfig(path string, err error) error {
+	return acp.Coded(acp.ProblemConfigUnreadable, "path", approvals.Printable(path), err)
 }
 
 // Required reports whether the person has answered the claude permissions for
@@ -109,7 +123,7 @@ func Inspect(ctx context.Context, root, dir, configPath, agent string) (Agent, e
 	argv, err := acp.Command(agent, configured, reg, acp.LookPath)
 	if err != nil {
 		a := base(root, agent)
-		a.Problem = err.Error()
+		a.Fail(err)
 		return a, nil
 	}
 	return Check(ctx, root, dir, agent, argv), nil
@@ -125,7 +139,7 @@ func Check(ctx context.Context, root, dir, agent string, argv []string) Agent {
 	a := base(root, agent)
 	a.Command = shown(argv)
 	if err := approvals.ValidACP(agent); err != nil {
-		a.Problem = err.Error()
+		a.Fail(acp.Coded(acp.ProblemInvalidAgent, "", "", err))
 		return a
 	}
 	key, err := approvals.ProjectKey(root)
@@ -137,7 +151,7 @@ func Check(ctx context.Context, root, dir, agent string, argv []string) Agent {
 		a.Pin, err = pin(key, dir, a.origin, argv)
 	}
 	if err != nil {
-		a.Problem, a.Pin = err.Error(), ""
+		a.Fail(err)
 		return a
 	}
 	a.Sentence = approvals.ACPSentence(agent, a.Command)
@@ -217,7 +231,7 @@ func Agents(ctx context.Context, root, configPath string, uses []Use) []Agent {
 		a, err := Inspect(ctx, root, root, configPath, n)
 		if err != nil {
 			a = base(root, n)
-			a.Problem = err.Error()
+			a.Fail(err)
 		}
 		if a.Held() {
 			a.BlockedTasks = append(a.BlockedTasks, tasks[n]...)
@@ -256,8 +270,9 @@ func pin(root, dir, origin string, argv []string) (string, error) {
 				continue
 			}
 			if ofProject(root, dir, v, i == 0) {
-				return "", fmt.Errorf("the command runs %s, a file of the project, which can change after an approval: "+
-					"name a program on PATH, or a file outside the project", approvals.Printable(v))
+				return "", acp.Coded(acp.ProblemProjectFile, "path", approvals.Printable(v),
+					fmt.Errorf("the command runs %s, a file of the project, which can change after an approval: "+
+						"name a program on PATH, or a file outside the project", approvals.Printable(v)))
 			}
 			if !filepath.IsAbs(v) {
 				continue
@@ -316,7 +331,12 @@ func ofProject(root, dir, v string, program bool) bool {
 }
 
 // fileSum is the digest of the regular file at path, "" when there is none.
-func fileSum(path string) (string, error) {
+func fileSum(path string) (sum string, err error) {
+	defer func() {
+		if err != nil {
+			err = acp.Coded(acp.ProblemFileUnreadable, "path", approvals.Printable(path), err)
+		}
+	}()
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
 		return "", nil
@@ -328,8 +348,8 @@ func fileSum(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:]), nil
 }
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)

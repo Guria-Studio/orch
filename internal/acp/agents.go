@@ -52,7 +52,7 @@ func SplitSpec(spec string) (agent, model string) {
 func Command(agent string, configured map[string][]string, reg *Registry, lookPath func(string) (string, error)) ([]string, error) {
 	if argv, ok := configured[agent]; ok {
 		if len(argv) == 0 {
-			return nil, fmt.Errorf("acp.agents.%s is empty: give the command that runs the agent, e.g. [\"opencode\", \"acp\"]", agent)
+			return nil, Coded(ProblemCommandEmpty, "", "", fmt.Errorf("acp.agents.%s is empty: give the command that runs the agent, e.g. [\"opencode\", \"acp\"]", agent))
 		}
 		return argv, nil
 	}
@@ -69,12 +69,12 @@ func Command(agent string, configured map[string][]string, reg *Registry, lookPa
 		switch {
 		case d.Npx != nil && d.Npx.Package != "":
 			if _, err := lookPath("npx"); err != nil {
-				return nil, fmt.Errorf("acp agent %q runs with npx, which is not on PATH: install Node.js, or set acp.agents.%s", agent, agent)
+				return nil, Coded(ProblemProgramNotFound, "program", "npx", fmt.Errorf("acp agent %q runs with npx, which is not on PATH: install Node.js, or set acp.agents.%s", agent, agent))
 			}
 			return append([]string{"npx", "-y", d.Npx.Package}, d.Npx.Args...), nil
 		case d.Uvx != nil && d.Uvx.Package != "":
 			if _, err := lookPath("uvx"); err != nil {
-				return nil, fmt.Errorf("acp agent %q runs with uvx, which is not on PATH: install uv, or set acp.agents.%s", agent, agent)
+				return nil, Coded(ProblemProgramNotFound, "program", "uvx", fmt.Errorf("acp agent %q runs with uvx, which is not on PATH: install uv, or set acp.agents.%s", agent, agent))
 			}
 			return append([]string{"uvx", d.Uvx.Package}, d.Uvx.Args...), nil
 		}
@@ -91,14 +91,14 @@ func Command(agent string, configured map[string][]string, reg *Registry, lookPa
 			b := d.Binary[platforms[0]]
 			name := filepath.Base(b.Cmd)
 			if _, err := lookPath(name); err != nil {
-				return nil, fmt.Errorf("acp agent %q ships a binary, %s, which is not on PATH: install it, or set acp.agents.%s", agent, name, agent)
+				return nil, Coded(ProblemProgramNotFound, "program", name, fmt.Errorf("acp agent %q ships a binary, %s, which is not on PATH: install it, or set acp.agents.%s", agent, name, agent))
 			}
 			return append([]string{name}, b.Args...), nil
 		}
-		return nil, fmt.Errorf("acp agent %q has no distribution orch can run: set acp.agents.%s", agent, agent)
+		return nil, Coded(ProblemNoDistribution, "", "", fmt.Errorf("acp agent %q has no distribution orch can run: set acp.agents.%s", agent, agent))
 	}
 	sort.Strings(known)
-	return nil, fmt.Errorf("acp agent %q is not in acp.agents nor orch's ACP registry snapshot (it lists %s): add its command to acp.agents in config.yaml", agent, strings.Join(known, ", "))
+	return nil, Coded(ProblemUnknownAgent, "", "", fmt.Errorf("acp agent %q is not in acp.agents nor orch's ACP registry snapshot (it lists %s): add its command to acp.agents in config.yaml", agent, strings.Join(known, ", ")))
 }
 
 // platformKey is this machine as the registry names it.

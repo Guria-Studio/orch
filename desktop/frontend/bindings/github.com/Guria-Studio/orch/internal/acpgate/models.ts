@@ -30,4 +30,11 @@ export interface Agent {
      * Problem is why it cannot be approved, "" when it can.
      */
     "problem"?: string;
+
+    /**
+     * ProblemCode names the cause (acp.Problem*), ProblemParams what it is
+     * about.
+     */
+    "problem_code"?: string;
+    "problem_params"?: { [_ in string]?: string } | null;
 }

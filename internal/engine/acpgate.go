@@ -20,7 +20,8 @@ func (s *Scheduler) acpAgent(ctx context.Context, route model.RouteEntry, dir st
 	id, _ := acp.SplitSpec(route.CLIModel)
 	a, err := acpgate.Inspect(ctx, s.Opts.Cwd, dir, s.Opts.ConfigPath, id)
 	if err != nil {
-		a = acpgate.Agent{Agent: id, Required: acpgate.Required(s.Opts.Cwd), Problem: err.Error()}
+		a = acpgate.Agent{Agent: id, Required: acpgate.Required(s.Opts.Cwd)}
+		a.Fail(err)
 	}
 	return a, true
 }
