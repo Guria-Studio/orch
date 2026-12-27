@@ -176,6 +176,34 @@ lifted. What the agent may touch:
 from elsewhere, a tool that keeps state outside the dirs above. A denied access
 shows in the task's log as the tool's own `Permission denied`.
 
+**ACP agents under the sandbox.** A route on backend [`acp`](#acp--new) gets no
+agent folder from the table above: orch does not know where an ACP agent keeps
+its state, so list those folders in `sandbox_allow`. A listed folder that does
+not exist is skipped, so create it before the run; the same goes for `~/.npm`
+(agents started through `npx`) and `~/.cache`. An agent that cannot write what
+it needs stops and its task blocks; it is not run outside the sandbox. With
+opencode you see `acp: the agent closed its output`, and the cause (`EACCES`,
+`Permission denied`) is in the task's log.
+
+What was tried, with opencode started through `npx`:
+
+```bash
+mkdir -p ~/.npm ~/.cache ~/.config/opencode ~/.local/share/opencode ~/.local/state/opencode
+```
+
+```yaml
+dispatch:
+  sandbox: true
+  sandbox_allow:
+    - ~/.config/opencode
+    - ~/.local/share/opencode
+    - ~/.local/state/opencode
+```
+
+`codex-acp` was blocked without its folder listed (no run with it listed was
+tried), and `claude-agent-acp` was only tried up to its login. Other agents were
+not tried under the sandbox.
+
 It needs Linux 5.19 or newer (Landlock ABI 2) with `landlock` in the kernel's
 `lsm=` list, as Ubuntu 24.04's kernel has (22.04's 5.15 is ABI 1). orch uses the newest rules the
 kernel knows and degrades to the subset an older ABI enforces (best effort);
