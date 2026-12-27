@@ -1348,6 +1348,11 @@ export interface UpdateStatus {
     "needs"?: string;
 
     /**
+     * System is this Mac's macOS version, given with a Needs.
+     */
+    "system"?: string;
+
+    /**
      * UpdatedTo is this version, on the first start after an update.
      */
     "updatedTo"?: string;

@@ -17,11 +17,15 @@ import { updateStore, useUpdates } from "../updates";
 // How long a yes waits for the drafts file, as the quit question does.
 const FLUSH_LIMIT_MS = 2000;
 
+type File = { root: string; path: string };
+
+const sameFile = (a: File, b: File) => a.root === b.root && a.path === b.path;
+
 /** The files with unsaved changes whose last copy on disk failed. */
-const unkept = (): string[] =>
+const unkept = (): File[] =>
   [...dirtyKeys()].flatMap((key) => {
     const d = draftOf(key);
-    return d && draftStore.kept(d.root, d.path) === false ? [d.path] : [];
+    return d && draftStore.kept(d.root, d.path) === false ? [{ root: d.root, path: d.path }] : [];
   });
 
 export function RestartConfirm() {
@@ -33,7 +37,7 @@ export function RestartConfirm() {
 function Question({ version, atQuit, working }: { version: string; atQuit: boolean; working: boolean }) {
   const t = useT();
   const [impact, setImpact] = useState<RestartImpact | null>(null);
-  const [lost, setLost] = useState<string[]>([]);
+  const [lost, setLost] = useState<File[]>([]);
   const [waiting, setWaiting] = useState(false);
   const later = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -56,9 +60,11 @@ function Question({ version, atQuit, working }: { version: string; atQuit: boole
     await Promise.race([draftStore.flush(), new Promise((done) => setTimeout(done, FLUSH_LIMIT_MS))]);
     // The Go side's record of the drafts, and the page's.
     const fresh = await Updates.Impact().catch(() => null);
-    const now = [...new Set([...unkept(), ...(fresh?.lost ?? []).map((f) => f.path)])];
+    if (fresh) setImpact(fresh);
+    const now = unkept();
+    for (const f of fresh?.lost ?? []) if (!now.some((n) => sameFile(n, f))) now.push(f);
     // Once said, the person's second press goes.
-    if (now.some((p) => !lost.includes(p))) setLost(now);
+    if (now.some((f) => !lost.some((l) => sameFile(l, f)))) setLost(now);
     else await updateStore.restart();
     setWaiting(false);
   };
@@ -75,13 +81,15 @@ function Question({ version, atQuit, working }: { version: string; atQuit: boole
     }
   };
 
+  // Kept are the unsaved files that are not among the lost ones.
+  const kept = impact ? Math.max(0, impact.unsaved - lost.length) : 0;
   const closes = impact
     ? [
         impact.terminals > 0 && t("shell.restart.terminals", { count: impact.terminals }),
         impact.conversations > 0 && t("shell.restart.conversations", { count: impact.conversations }),
         impact.busy > 0 && t("shell.restart.busy", { count: impact.busy }),
         impact.links > 0 && t("shell.restart.links", { count: impact.links }),
-        impact.unsaved > 0 && t("shell.restart.unsaved", { count: impact.unsaved }),
+        kept > 0 && t("shell.restart.unsaved", { count: kept }),
       ].filter((line): line is string => !!line)
     : [];
   const servers = impact?.servers ?? [];
@@ -125,9 +133,9 @@ function Question({ version, atQuit, working }: { version: string; atQuit: boole
             <div role="alert" className="rounded-md border border-amber-600/50 bg-amber-600/10 p-2">
               <p>{t("shell.restart.lost")}</p>
               <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
-                {lost.map((path) => (
-                  <li key={path} className="break-all">
-                    {visible(path)}
+                {lost.map((f) => (
+                  <li key={`${f.root}/${f.path}`} className="break-all">
+                    {visible(f.path)}
                   </li>
                 ))}
               </ul>

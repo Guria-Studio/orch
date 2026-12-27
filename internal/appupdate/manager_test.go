@@ -568,3 +568,25 @@ func TestManagerRecordsADiskFailure(t *testing.T) {
 		t.Errorf("after the person asked: %+v", b)
 	}
 }
+
+// With a version that needs a newer macOS, what this Mac has is said too,
+// asked of the system once.
+func TestManagerSaysThisSystem(t *testing.T) {
+	r := newManagerRig(t)
+	asked := 0
+	r.m.System = func(context.Context) string { asked++; return "14.5" }
+	r.m.Start(context.Background())
+	if got := r.m.Progress().System; got != "" || asked != 0 {
+		t.Errorf("with nothing needing it: %q, asked %d times", got, asked)
+	}
+	r.fetchErr = &VerifyError{Check: CheckSystem, Needs: "15.0", Err: errors.New("x")}
+	r.offer("v0.31.0")
+	for range 2 {
+		if p := r.m.Progress(); p.Needs != "15.0" || p.System != "14.5" {
+			t.Errorf("progress = %+v", p)
+		}
+	}
+	if asked != 1 {
+		t.Errorf("asked %d times", asked)
+	}
+}

@@ -109,3 +109,33 @@ describe("UpdateReady with the download switch off", () => {
     expect(button.getAttribute("title")).toBe("Restart to install it. Quitting orch alone does not.");
   });
 });
+
+describe("UpdateNotice while something else is true", () => {
+  const found = { current: "v0.30.0", latest: "v0.31.0", url };
+
+  it.each([
+    [{ phase: "downloading", version: "v0.31.0", percent: 40 }, "Downloading orch v0.31.0…"],
+    [{ phase: "verifying", version: "v0.31.0" }, "Checking orch v0.31.0…"],
+    [{ phase: "verifying" }, "Checking orch v0.31.0…"],
+  ])("says what is happening, with no link: %j", async (status, text) => {
+    h.check.mockResolvedValue({ ...found, ...status });
+    render(<UpdateNotice />);
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says which macOS a version needs, not that it is available", async () => {
+    h.check.mockResolvedValue({ ...found, phase: "error", reason: "system", needs: "15.0" });
+    render(<UpdateNotice />);
+    expect(await screen.findByText("orch v0.31.0 needs macOS 15.0")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /is available/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/needs macOS/)).toBeNull();
+  });
+
+  it("links the release where the person has to download it by hand", async () => {
+    h.check.mockResolvedValue({ ...found, phase: "unavailable", reason: "dmg" });
+    render(<UpdateNotice />);
+    expect(await screen.findByRole("button", { name: "orch v0.31.0 is available" })).toBeTruthy();
+  });
+});

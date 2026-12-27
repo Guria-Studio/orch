@@ -4,8 +4,9 @@ import { Browser } from "@wailsio/runtime";
 import { useT } from "../i18n";
 import { UPDATE_DISMISSED_KEY, UPDATE_TOLD_KEY, updateNotice, updateStore, useUpdates } from "../updates";
 
-// The status bar's update notices. UpdateNotice: a link to the release page of
-// a newer app (opened in the system browser) and an × that hides that version;
+// The status bar's update notices. UpdateNotice: that a newer app is being
+// downloaded or checked, or needs a newer macOS, else a link to its release
+// page (opened in the system browser) and an × that hides that version;
 // after an update, which version orch is now. UpdateReady: a version already
 // downloaded and verified, which quitting installs; it is not dismissed.
 
@@ -15,8 +16,15 @@ export function UpdateNotice() {
   const [dismissed, setDismissed] = useState<string | null>(() => localStorage.getItem(UPDATE_DISMISSED_KEY));
   const [told, setTold] = useState<string | null>(() => localStorage.getItem(UPDATE_TOLD_KEY));
   const updated = update?.updatedTo && update.updatedTo !== told ? update.updatedTo : null;
-  // UpdateReady says it once the newer app is downloaded.
-  const notice = update?.phase === "ready" || update?.phase === "restarting" ? null : updateNotice(update, dismissed);
+  const phase = update?.phase;
+  // What the Go side is doing with the newer app says more than that there is
+  // one. UpdateReady says when it is downloaded.
+  const version = update?.version || update?.latest || "";
+  const busy = !update?.off && version && (phase === "downloading" ? "shell.update.downloading" : phase === "verifying" ? "shell.update.checking" : null);
+  const release = busy || phase === "ready" || phase === "restarting" ? null : updateNotice(update, dismissed);
+  // A version this Mac is too old for cannot be installed by hand either.
+  const tooOld = phase === "error" && update?.reason === "system" ? release : null;
+  const notice = tooOld ? null : release;
   const dismiss = (key: string, version: string, set: (v: string) => void) => {
     localStorage.setItem(key, version);
     set(version);
@@ -26,13 +34,20 @@ export function UpdateNotice() {
       <X className="size-3" />
     </button>
   );
-  if (!updated && !notice) return null;
+  if (!updated && !notice && !tooOld && !busy) return null;
   return (
     <span className="flex items-center gap-1">
       {updated && (
         <>
           <span>{t("shell.update.updated", { version: updated })}</span>
           {close(() => dismiss(UPDATE_TOLD_KEY, updated, setTold))}
+        </>
+      )}
+      {busy && <span>{t(busy, { version })}</span>}
+      {tooOld && (
+        <>
+          <span>{t("shell.update.needs_macos", { version: tooOld.latest, needs: update?.needs ?? "" })}</span>
+          {close(() => dismiss(UPDATE_DISMISSED_KEY, tooOld.latest, setDismissed))}
         </>
       )}
       {notice && (

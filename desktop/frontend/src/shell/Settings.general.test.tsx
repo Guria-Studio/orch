@@ -141,6 +141,11 @@ describe("Settings > General", () => {
     expect(await screen.findByText("v0.32.0 needs macOS 14.0 or later.")).toBeTruthy();
   });
 
+  it("says which macOS this Mac has when a version needs a newer one", async () => {
+    mount({}, { update: { ...found, phase: "error", reason: "system", needs: "15.0", system: "14.5" } });
+    expect(await screen.findByText("v0.32.0 needs macOS 15.0 or later. Your Mac has macOS 14.5. orch will not download it.")).toBeTruthy();
+  });
+
   it("says a ready version installs when you quit", async () => {
     mount({}, { update: { ...found, phase: "ready", version: "v0.32.0", atQuit: true } });
     expect(await screen.findByText("v0.32.0 is ready. It installs when you quit orch; closing the window does not quit it.")).toBeTruthy();

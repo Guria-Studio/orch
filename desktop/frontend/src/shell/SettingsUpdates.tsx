@@ -122,7 +122,7 @@ function Now({ status, prefs }: { status: UpdateStatus; prefs: Prefs }) {
       const reason = status.reason ?? "";
       const text =
         reason === "system"
-          ? t("settings.updates.needs_macos", { version, needs: status.needs ?? "" })
+          ? [t("settings.updates.needs_macos", { version, needs: status.needs ?? "" }), status.system && t("settings.updates.this_macos", { system: status.system })].filter(Boolean).join(" ")
           : t(DOWNLOAD.includes(reason) ? "settings.updates.failed_download" : "settings.updates.refused", { version, why: why(reason) });
       return row(text, ...(AGAIN.includes(reason) && status.latest ? [install] : []));
     }

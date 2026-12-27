@@ -38,6 +38,8 @@ type Progress struct {
 	// Reason is why it is unavailable, failed or was cancelled, and Needs the
 	// macOS version wanted when the reason is CheckSystem.
 	Reason, Needs string
+	// System is this Mac's version, said when something Needs a newer one.
+	System string
 	// UpdatedTo is this version, on the first start after an update.
 	UpdatedTo string
 	// Failed is the last install that did not happen.
@@ -76,11 +78,12 @@ type Manager struct {
 
 	// mu guards what follows and is never held while anything is waited for:
 	// Ready is asked on the main thread.
-	mu    sync.Mutex
-	base  context.Context
-	end   context.CancelFunc
-	job   *job
-	ready string
+	mu     sync.Mutex
+	base   context.Context
+	end    context.CancelFunc
+	job    *job
+	ready  string
+	system string
 	// chosen is State.InstallAtQuit, kept here for the main thread.
 	chosen    string
 	verifying bool
@@ -544,6 +547,26 @@ func (m *Manager) Quit(sessionEnding bool) {
 
 // Progress is where the update stands.
 func (m *Manager) Progress() Progress {
+	p := m.progress()
+	if p.Needs != "" || p.Failed != nil && p.Failed.Needs != "" {
+		p.System = m.thisSystem()
+	}
+	return p
+}
+
+// thisSystem asks the macOS version once: it does not change under the app.
+func (m *Manager) thisSystem() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.system == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), toolTimeout)
+		defer cancel()
+		m.system = m.System(ctx)
+	}
+	return m.system
+}
+
+func (m *Manager) progress() Progress {
 	st := m.Store.Read()
 	_, atQuit := m.AtQuit()
 	m.mu.Lock()

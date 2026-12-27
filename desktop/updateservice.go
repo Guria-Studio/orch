@@ -35,6 +35,8 @@ type UpdateStatus struct {
 	// "system".
 	Reason string `json:"reason,omitempty"`
 	Needs  string `json:"needs,omitempty"`
+	// System is this Mac's macOS version, given with a Needs.
+	System string `json:"system,omitempty"`
 	// UpdatedTo is this version, on the first start after an update.
 	UpdatedTo string `json:"updatedTo,omitempty"`
 	// Failed is the last install that did not happen.
@@ -133,7 +135,7 @@ func newUpdates(checker *updateChecker, current string, projects *Projects, term
 func (u *Updates) status(d DesktopUpdate) UpdateStatus {
 	p := u.manager.Progress()
 	out := UpdateStatus{DesktopUpdate: d, Phase: p.Phase, Percent: p.Percent, Version: p.Version,
-		Reason: p.Reason, Needs: p.Needs, UpdatedTo: p.UpdatedTo, AtQuit: p.AtQuit}
+		Reason: p.Reason, Needs: p.Needs, UpdatedTo: p.UpdatedTo, AtQuit: p.AtQuit, System: p.System}
 	if f := p.Failed; f != nil {
 		out.Failed = &UpdateFailure{Version: f.Version, Reason: f.Reason, Needs: f.Needs}
 	}

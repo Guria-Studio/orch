@@ -110,3 +110,26 @@ describe("the restart question, further", () => {
     expect(screen.getByText("Later installs it when you quit.")).toBeTruthy();
   });
 });
+
+describe("the restart question's count of kept files", () => {
+  const gone = (path: string) => ({ root: "/w", path, kept: false });
+  const restart = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Restart now" })));
+
+  it("leaves out the ones that could not be kept", async () => {
+    await open({ unsaved: 2 });
+    await screen.findByText("2 files with unsaved changes, kept for next time");
+    h.impact.mockResolvedValue({ ...impact, unsaved: 2, lost: [gone("gone.txt")] });
+    await restart();
+    expect(screen.getByText("1 file with unsaved changes, kept for next time")).toBeTruthy();
+    expect(screen.queryByText(/2 files/)).toBeNull();
+  });
+
+  it("has no kept line when none is", async () => {
+    unsaved("secret.env.txt");
+    h.kept.mockReturnValue(false);
+    await open({ unsaved: 1, lost: [gone("secret.env.txt")] });
+    await restart();
+    expect(screen.getByRole("alert").textContent).toContain("secret.env.txt");
+    expect(screen.queryByText(/kept for next time/)).toBeNull();
+  });
+});
