@@ -112,8 +112,12 @@ export function RunPanel({
     return off;
   }, [root]);
 
+  // The latest: a start can run from a press made before the list was read.
+  const serversNow = useRef(servers);
+  serversNow.current = servers;
+
   const act = async (call: () => Promise<{ running: boolean; error?: string; errorCode?: string; params?: { [k: string]: string | undefined } | null }>) => {
-    const gate = guardRun(root, servers);
+    const gate = guardRun(root, serversNow.current);
     if (!gate.ok) return void toasts.push(codedToast("warning", gate.code, gate.params, ""));
     try {
       const st = await call();
@@ -127,8 +131,6 @@ export function RunPanel({
   const trust = useRunTrust(root);
   const startButton = useRef<HTMLButtonElement>(null); // the header's: focus returns to it
   const preRun = usePreRun(root, project ? projectBase(project) : undefined, { tasks: tasks?.filter((x) => x.status === "todo").length, back: () => startButton.current });
-  const serversNow = useRef(servers);
-  serversNow.current = servers;
   const launch = async (options: RunOptions, answered = false) => {
     const go = answered || preRun.gate();
     if (go !== true && !(await go)) return { running: panel.running };
