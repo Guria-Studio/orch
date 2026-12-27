@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,7 +49,7 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	permit(os.Getenv("CAPTURE_TEST_DSN"))
-	Start(Options{Version: os.Getenv("CAPTURE_TEST_VERSION"), Component: report.CLI, Root: os.Getenv("CAPTURE_TEST_ROOT")})
+	Start(Options{Version: os.Getenv("CAPTURE_TEST_VERSION"), Component: childComponent(), Root: os.Getenv("CAPTURE_TEST_ROOT")})
 	switch mode {
 	case "goroutine":
 		go boomInGoroutine()
@@ -67,6 +68,13 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	time.Sleep(time.Minute)
+}
+
+func childComponent() report.Component {
+	if os.Getenv("CAPTURE_TEST_SERVER") != "" {
+		return report.Server
+	}
+	return report.CLI
 }
 
 type rig struct {
@@ -436,5 +444,104 @@ func TestNothingQueuedMakesNoInstallNumber(t *testing.T) {
 	End(true)
 	if _, err := os.Stat(filepath.Join(r.home, ".orch", "install_id")); !os.IsNotExist(err) {
 		t.Errorf("install_id: %v", err)
+	}
+}
+
+// A server's daemon learns the answer after it has started, and it changes.
+func TestArmsAndDisarmsAtAnyTime(t *testing.T) {
+	r := newRig(t)
+	Arm()
+	Disarm() // nothing started: nothing happens
+	allowed := false
+	Start(Options{Version: r.version, Component: report.Server, Root: r.root})
+	Use(func() telemetry.Conditions {
+		c := Current(true, false, nil)
+		if !allowed {
+			c.Choice.NoticeVersion = 0
+		}
+		return c
+	})
+	Disarm()
+	Arm()
+	if got := r.files("crash"); len(got) != 0 {
+		t.Fatalf("armed without permission: %q", got)
+	}
+	Fail(report.StartFailed, report.Database)
+	if got := r.files("queue"); len(got) != 0 {
+		t.Fatalf("queued without permission: %q", got)
+	}
+	allowed = true
+	Arm()
+	first := r.files("crash")
+	Arm()
+	if got := r.files("crash"); len(first) != 1 || !slices.Equal(got, first) {
+		t.Fatalf("armed twice: %q then %q", first, got)
+	}
+	Disarm()
+	Disarm()
+	if got := r.files("crash"); len(got) != 0 {
+		t.Fatalf("disarmed: %q", got)
+	}
+	Arm()
+	if got := r.files("crash"); len(got) != 1 {
+		t.Fatalf("armed again: %q", got)
+	}
+}
+
+// What a daemon left before anyone answered waits for the answer, a day.
+func TestAServersCrashWaitsForTheFirstAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age    time.Duration
+		answer string
+		sent   int
+	}{
+		"yes":      {answer: `{"noticeVersion":1}`, sent: 1},
+		"no":       {answer: `{"noticeVersion":1,"enabled":false}`},
+		"too late": {age: 25 * time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			cmd := r.command("goroutine")
+			cmd.Env = append(cmd.Env, "CAPTURE_TEST_SERVER=1")
+			if err := cmd.Run(); err == nil {
+				t.Fatal("did not crash")
+			}
+			files := r.files("crash")
+			if len(files) != 1 {
+				t.Fatalf("%q", files)
+			}
+			if err := os.Chtimes(files[0], time.Time{}, time.Now().Add(-tc.age)); err != nil {
+				t.Fatal(err)
+			}
+			choiceFile := filepath.Join(r.home, ".orch", "telemetry.json")
+			r.write(choiceFile, `{}`)
+			// Neither another command of that computer nor the daemon itself
+			// deletes it for want of an answer.
+			r.start()
+			End(false)
+			Start(Options{Version: r.version, Component: report.Server, Root: r.root})
+			if tc.age > 0 {
+				if got := r.files("crash"); len(got) != 0 {
+					t.Fatalf("kept past a day: %q", got)
+				}
+				return
+			}
+			if got := r.files("crash"); !slices.Equal(got, files) {
+				t.Fatalf("before the answer: %q, want %q", got, files)
+			}
+			r.write(choiceFile, tc.answer)
+			if tc.sent > 0 {
+				Arm()
+			} else {
+				Disarm()
+			}
+			if got := r.files("crash"); len(got) != tc.sent { // ours, when armed
+				t.Errorf("after the answer: %q", got)
+			}
+			End(true)
+			if len(r.sent()) != tc.sent {
+				t.Errorf("sent %q", r.sent())
+			}
+		})
 	}
 }

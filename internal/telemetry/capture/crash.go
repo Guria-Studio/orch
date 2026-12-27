@@ -23,6 +23,9 @@ const (
 	crashExt = ".crash"
 	newExt   = ".new" // not locked yet, or left by a process that died first
 	maxCrash = 1 << 20
+	// unanswered is how long a server's crash waits for the person's answer,
+	// which its daemon learns only after it starts.
+	unanswered = 24 * time.Hour
 )
 
 type header struct {
@@ -112,7 +115,12 @@ func (p *process) collectFile(name string) {
 	if strings.HasSuffix(name, newExt) && time.Since(info.ModTime()) < time.Minute {
 		return
 	}
-	defer func() { _ = os.Remove(name) }()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(name)
+		}
+	}()
 	// One that others could write may say anything.
 	if !strings.HasSuffix(name, crashExt) || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 		return
@@ -137,6 +145,12 @@ func (p *process) collectFile(name string) {
 	// A dump asked for with a signal is no crash.
 	data = append([]byte("\n"), data...)
 	if !bytes.Contains(data, []byte("\npanic: ")) && !bytes.Contains(data, []byte("\nfatal error: ")) {
+		return
+	}
+	if _, reason := p.conditions(about.Projects); reason == telemetry.ReasonNoNotice {
+		// Whoever reads it: another command of a server must not delete what
+		// its daemon is waiting to hear about.
+		keep = about.Component == report.Server && time.Since(info.ModTime()) < unanswered
 		return
 	}
 	kind, stack := report.ParseCrash(data)

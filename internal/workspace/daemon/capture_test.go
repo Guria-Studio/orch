@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/telemetry"
 	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/telemetry/capture/capturetest"
 	"github.com/Guria-Studio/orch/internal/telemetry/report"
@@ -42,5 +43,24 @@ func TestRecoveredPanicsAreReported(t *testing.T) {
 	want := []string{"server panic other workspace/daemon.boomInJudge", "server panic other workspace/daemon.boomOpening"}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q", got)
+	}
+}
+
+// The daemon takes the permission as a function: a server's comes from the
+// person's Mac, after it has started.
+func TestDaemonAsksTheFunctionItIsGiven(t *testing.T) {
+	home := reportingDaemon(t)
+	asked := false
+	d, err := New(Options{Home: t.TempDir(), Telemetry: func() telemetry.Conditions {
+		asked = true
+		return telemetry.Conditions{} // may not: a development build
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	capture.Fail(report.StartFailed, report.Database)
+	if got := capturetest.Queued(t, home); !asked || len(got) != 0 {
+		t.Errorf("asked %v, queued %q", asked, got)
 	}
 }

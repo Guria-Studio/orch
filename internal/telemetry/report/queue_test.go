@@ -187,7 +187,7 @@ func TestDownSlowAndBadTLS(t *testing.T) {
 	for name, url := range map[string]string{"down": down.URL, "slow": slow.URL, "bad tls": tlsServer.URL} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := newReporter(t)
-			r.Timeout = 50 * time.Millisecond
+			r.Timeout = 300 * time.Millisecond
 			r.Queue(true, failureOf("F"))
 			r.Queue(true, failureOf("G"))
 			start := time.Now()

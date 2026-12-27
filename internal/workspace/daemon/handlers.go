@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/telemetry"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/stream"
@@ -47,6 +49,10 @@ type Options struct {
 	// protocol, an attachment the daemon ended). nil is the standard logger,
 	// on stderr, which the detached start (F5.3.T2) sends to workspace.log.
 	Logf func(format string, args ...any)
+	// Telemetry, when set, says whether an error report may leave now, in
+	// place of this computer's own answer (capture.Use). Whoever changes
+	// that answer calls capture.Arm or capture.Disarm.
+	Telemetry func() telemetry.Conditions
 }
 
 // Daemon serves one Host and its session registry to every connection.
@@ -139,6 +145,9 @@ type Daemon struct {
 
 // New is a daemon for opts; it listens on nothing until Serve or ServeConn.
 func New(opts Options) (*Daemon, error) {
+	if opts.Telemetry != nil {
+		capture.Use(opts.Telemetry)
+	}
 	home := opts.Home
 	if home == "" {
 		h, err := os.UserHomeDir()
