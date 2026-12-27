@@ -166,10 +166,11 @@ describe("a long unbroken text", () => {
   it("wraps inside the person's bubble, the text as it was sent", () => {
     const { container } = view([{ kind: "user", text: long }]);
     const bubble = container.querySelector(".rounded-br-md")!;
-    expect(bubble.textContent).toBe(long);
-    expect(bubble.classList).toContain("break-words");
+    const body = screen.getByText(/^curl/);
+    expect(body.textContent).toBe(long);
+    expect(body.classList).toContain("break-words");
+    expect(body.classList).toContain("whitespace-pre-wrap");
     expect(bubble.classList).toContain("max-w-full");
-    expect(bubble.classList).toContain("whitespace-pre-wrap");
   });
 
   it("wraps in the agent's answer, thinking, the plan and a permission card", () => {
@@ -184,5 +185,43 @@ describe("a long unbroken text", () => {
     expect(screen.getByText("step one").closest("li")!.classList).toContain("wrap-anywhere");
     expect(screen.getByText("Run it").classList).toContain("break-words");
     expect(screen.getByRole("button", { name: "Always allow it" }).classList).toContain("max-w-full");
+  });
+});
+
+// jsdom has no layout: the height a message is drawn at is stubbed, at 20px a
+// line. The scroll positions were measured in a real browser.
+describe("a long message of the person's", () => {
+  const drawn = (lines: number) => vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(lines * 20);
+  const text = "first\n" + "more\n".repeat(30) + "last";
+  afterEach(() => vi.restoreAllMocks());
+
+  it("folds past 14 drawn lines, opens and folds again, the text whole all along", () => {
+    drawn(15);
+    view([{ kind: "user", text }]);
+    const body = screen.getByText(/^first/);
+    const button = screen.getByRole("button", { name: "Show all" });
+    const clip = document.getElementById(button.getAttribute("aria-controls")!)!;
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(clip.classList).toContain("max-h-50");
+    expect(body.textContent).toBe(text);
+    fireEvent.click(button);
+    expect(screen.getByRole("button", { name: "Show less" }).getAttribute("aria-expanded")).toBe("true");
+    expect(clip.classList).not.toContain("max-h-50");
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(clip.classList).toContain("max-h-50");
+  });
+
+  it("is left whole at 14 lines", () => {
+    drawn(14);
+    view([{ kind: "user", text }]);
+    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+  });
+
+  it("stops following the end of the thread when opened", () => {
+    drawn(40);
+    view([{ kind: "user", text }]);
+    Object.defineProperty(document.querySelector("[data-thread-scroller]")!, "scrollHeight", { value: 2000 });
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
   });
 });
