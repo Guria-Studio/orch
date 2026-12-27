@@ -93,8 +93,10 @@ func (t *tally) add(o tally) {
 	if t.reported == "" {
 		t.reported = o.reported
 	}
-	t.tokens += o.tokens
-	t.cost += o.cost
+	// Held in bounds: an attempt's record must always serialise.
+	t.tokens = min(max(t.tokens, 0), judge.MaxTokens)
+	t.tokens += min(max(o.tokens, 0), judge.MaxTokens-t.tokens)
+	t.cost = min(t.cost+o.cost, judge.MaxCostUSD)
 	t.priced = t.priced || o.priced
 }
 
