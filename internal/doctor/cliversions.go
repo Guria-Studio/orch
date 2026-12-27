@@ -106,6 +106,8 @@ func checkCLIVersion(ctx context.Context, name string, latest LatestFunc) Check 
 	c := Check{Name: "backend." + name + ".version", Status: StatusSkip}
 	path, err := exec.LookPath(name)
 	switch {
+	case name == string(model.BackendACP):
+		c.Detail = "orch's own bridge, released with orch"
 	case err != nil:
 		c.Detail = name + " not on PATH"
 	case latest == nil:
