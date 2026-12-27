@@ -58,10 +58,12 @@ func (s *Personal) RevokeACP(ctx context.Context, root, agent string) (ACPAnswer
 
 // LeaveACP is bound: the person leaves these agents unapproved in root.
 func (s *Personal) LeaveACP(ctx context.Context, root string, agents []string) error {
-	for _, agent := range agents {
-		if err := s.acpPerson(ctx, root, agent); err != nil {
-			return err
-		}
+	// Any id can be left: leaving only holds, and a run waits for it.
+	if strings.HasPrefix(root, remotePrefix) {
+		return errors.New("this folder is on a server: run `orch approve acp <agent> --leave` there")
+	}
+	if _, err := s.asPerson(ctx, root); err != nil {
+		return err
 	}
 	return acpgate.Leave(ctx, root, "", agents)
 }

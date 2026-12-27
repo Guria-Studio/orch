@@ -42,10 +42,11 @@ func (f File) ACPApproved(key, origin, agent, pin string) bool {
 // project: the agents nobody approved are then held there.
 func (f File) ACPAnsweredIn(key string) bool { return f.ACPDecided[key] != "" || len(f.ACP[key]) > 0 }
 
-// ACPLeftOut reports whether the person left exactly this unapproved.
+// ACPLeftOut reports whether the person left exactly this unapproved. pin ""
+// is a command that cannot be pinned: left by the agent's id until it can.
 func (f File) ACPLeftOut(key, origin, agent, pin string) bool {
 	e, ok := f.ACPLeft[key][agent]
-	return ok && pin != "" && e.Origin == origin && e.Pin == pin
+	return ok && e.Pin == pin && (pin == "" || e.Origin == origin)
 }
 
 // ApproveACP writes the approval of the agent for the project with this
@@ -74,12 +75,11 @@ func RevokeACP(path, key, agent string, at time.Time) error {
 }
 
 // LeaveACP records that the person leaves these agents unapproved, each with
-// the command it has now.
+// the command it has now, all in one write. It takes any id: leaving only
+// holds, and must always be possible.
 func LeaveACP(path, key string, agents map[string]ACP, at time.Time) error {
-	for agent := range agents {
-		if err := ValidACP(agent); err != nil {
-			return err
-		}
+	if len(agents) == 0 {
+		return nil
 	}
 	if err := Outside(path, key); err != nil {
 		return err

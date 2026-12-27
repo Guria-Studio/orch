@@ -1,8 +1,10 @@
 package acpgate
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -180,5 +182,62 @@ func TestThePinNamesTheAgent(t *testing.T) {
 	b := Check(ctx, root, root, "other", []string{"fake-agent", "acp"})
 	if a.Pin == "" || a.Pin == b.Pin {
 		t.Errorf("pins %q %q", a.Pin, b.Pin)
+	}
+}
+
+// Leaving is always possible, or a run could never start: what cannot be
+// pinned is left by its id, until it can be pinned.
+func TestWhatCannotBeApprovedCanBeLeft(t *testing.T) {
+	for _, command := range []string{`[node, "."]`, `[./demo]`, `[npx, agent]`, `[]`} {
+		t.Run(command, func(t *testing.T) {
+			root := project(t)
+			agents(t, root, command)
+			if err := Leave(ctx, root, "", []string{"fake"}); err != nil {
+				t.Fatal(err)
+			}
+			if a := look(t, root); !a.Left || !a.Held() || a.Problem == "" {
+				t.Errorf("%+v", a)
+			}
+			agents(t, root, `[fake-agent, acp]`)
+			if a := look(t, root); a.Left || !a.Held() {
+				t.Errorf("pinnable now: %+v", a)
+			}
+		})
+	}
+}
+
+func TestLeavingSeveralAgents(t *testing.T) {
+	root := project(t)
+	write(t, filepath.Join(root, ".orchestrator", "config.yaml"),
+		"acp:\n  agents:\n    fake: [fake-agent]\n    other: [node, \".\"]\n    \"a b\": [mine]\n")
+	// An agent the config no longer has is ignored.
+	if err := Leave(ctx, root, "", []string{"fake", "gone-agent", "other", "a b", ""}); err != nil {
+		t.Fatal(err)
+	}
+	path, err := approvals.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := approvals.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := approvals.ProjectKey(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(f.ACPLeft[key])); !slices.Equal(got, []string{"a b", "fake", "other"}) {
+		t.Errorf("left = %q", got)
+	}
+}
+
+// Nothing to leave decides nothing.
+func TestLeavingOnlyWhatIsGoneDecidesNothing(t *testing.T) {
+	root := project(t)
+	if err := Leave(ctx, root, "", []string{"gone-agent"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := look(t, root); a.Required {
+		t.Errorf("%+v", a)
 	}
 }

@@ -198,3 +198,15 @@ func TestApproveACPLeave(t *testing.T) {
 		t.Error("a left agent started")
 	}
 }
+
+func TestApproveACPLeaveWhatCannotBeApproved(t *testing.T) {
+	for _, agent := range []string{"fake", "a b"} {
+		root, _ := approveProject(t, "acp:\n  agents:\n    \""+agent+"\": [node, \".\"]\n")
+		atTerminal(t, true)
+		out, err := runApprove(t, "", "acp", agent, "--leave", "--project-root", root)
+		a, _ := acpgate.Inspect(context.Background(), root, root, "", agent)
+		if err != nil || !a.Left {
+			t.Errorf("%s: %v %s left %v", agent, err, out, a.Left)
+		}
+	}
+}

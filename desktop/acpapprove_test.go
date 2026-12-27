@@ -50,3 +50,25 @@ func TestApproveACPRefuses(t *testing.T) {
 		t.Error("inside a task")
 	}
 }
+
+// Leaving is always possible from the window: an agent with a problem, and a
+// list with one the config no longer has.
+func TestLeaveACP(t *testing.T) {
+	s, root, _ := personalEnv(t, "acp:\n  agents:\n    fake: [node, \".\"]\n    \"a b\": [mine]\n")
+	ctx := context.Background()
+	if err := s.LeaveACP(ctx, root, []string{"fake", "a b", "gone-agent"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range []string{"fake", "a b"} {
+		if a, err := acpgate.Inspect(ctx, root, root, "", agent); err != nil || !a.Left {
+			t.Errorf("%s: %+v %v", agent, a, err)
+		}
+	}
+	if err := s.LeaveACP(ctx, remotePrefix+"host/srv/app", []string{"fake"}); err == nil {
+		t.Error("a server folder")
+	}
+	t.Setenv("ORCH_TASK_ID", "F1.T1")
+	if err := s.LeaveACP(ctx, root, []string{"fake"}); err == nil {
+		t.Error("inside a task")
+	}
+}

@@ -2343,6 +2343,9 @@ orch approve acp <agent> --revoke   # takes the approval back
 orch approve acp <agent> --leave    # leaves it unapproved: its tasks wait
 ```
 
+An agent that cannot be approved can still be left; it stays left until its
+command can be approved.
+
 Until then its tasks wait: no attempt is spent, nothing is marked as failed,
 the other tasks go on, and a run with nothing else left ends saying which
 command approves it. That holds for a first attempt, a retry, a hand-over, an

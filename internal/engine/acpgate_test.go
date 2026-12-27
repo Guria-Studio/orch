@@ -238,3 +238,38 @@ func TestTheCheckedPinIsHandedToTheBridge(t *testing.T) {
 		t.Errorf("handed %q, want %q", pin, a.Pin)
 	}
 }
+
+// What is dispatched carries that pin: a script named orch stands for the
+// bridge and keeps its arguments.
+func TestAnApprovedDispatchCarriesThePin(t *testing.T) {
+	f := newSchedulerFixture(t, []model.Task{task("A-1", 1, acpKey)}, acpRoutes(), SchedulerOptions{
+		Mode: ModeAuto, GlobalMax: 1, PerProvider: map[string]int{"acp": 1},
+	})
+	root := f.s.Opts.Cwd
+	acpProject(t, root, true)
+	approveFake(t, root)
+	a, err := acpgate.Inspect(context.Background(), root, root, "", "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	args := filepath.Join(bin, "args")
+	if err := os.WriteFile(filepath.Join(bin, "orch"), []byte("#!/bin/sh\necho \"$@\" > '"+args+"'\n"), 0o700); err != nil { // #nosec G306 -- a test's own script
+		t.Fatal(err)
+	}
+	t.Setenv(FakeProviderEnv, "")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if started, err := f.s.Refill(context.Background()); err != nil || started != 1 {
+		t.Fatalf("started %d, %v", started, err)
+	}
+	var got []byte
+	for range 500 {
+		if got, _ = os.ReadFile(args); len(got) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(string(got), "--approved-pin "+a.Pin) {
+		t.Errorf("dispatched %q, want the pin %s", got, a.Pin)
+	}
+}
