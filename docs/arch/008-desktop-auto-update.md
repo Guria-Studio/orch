@@ -209,9 +209,10 @@ Read in the module source (`pkg/updater/`).
   `state.json`. A disk too full is not an attempt. Cancelling stops automatic
   retries of that build; the button stays. A newer build is downloaded while
   the old one stays ready, and replaces it only once verified.
-  - A 404, or a manifest not newer than the running app, is quiet and is not
-    the day's check: the next is in an hour, at most four requests in the 24 h
-    that start with the first of them, then the next round.
+  - A manifest that was read is the day's check, also when it is not newer than
+    the running app. Only a 404 is quiet and is not: the next is in an hour, at
+    most four requests in the 24 h that start with the first of them, then the
+    next round.
   - A 404 changes nothing kept. A manifest that was read replaces what was kept:
     a ready or downloading version greater than it is cancelled and discarded
     (FR-14).
@@ -236,15 +237,16 @@ Read in the module source (`pkg/updater/`).
   `publish` job). `desktop.json` is uploaded to the tag's own release after the
   DMG and the zip, as the last step, with `--clobber`. A re-run first deletes
   the old `desktop.json`, so that during it apps see a 404, not a digest that
-  disagrees, and then repairs every asset. Unsigned builds upload a manifest
-  without `archive`. When a tag's desktop build or upload fails, a last job
+  disagrees, and then repairs every asset. The zip is downloaded back and
+  compared before the manifest goes up. Unsigned builds, forks, pre-releases
+  and dry runs publish no manifest. When a tag's desktop build or upload fails, a last job
   opens an issue naming the release and the run; the run stays red.
 - **C3 `internal/update/manifest.go`.** Parse and validate the manifest, read
   it over HTTP. Replaces `DesktopReleases`, `CheckDesktop` and
   `DesktopCachePath` in `desktop.go`; `IsDesktopAsset` goes with them.
 - **C4 `desktop/updates.go`.** The checker: the daily schedule in Go by wall
   clock (it wakes every 15 min, so sleep and App Nap only delay it), retry in
-  an hour after a failure and the quiet rounds of D11, the last error and time, and later the bound
+  an hour after a failure and the 404 rounds of D11, the last error and time, and later the bound
   `Updates` service.
 - **C5 Stager** (`desktop/updatestage.go`). `pkg/updater` with orch's provider,
   the recorded staging folder, the move into `updates/<version>/orch.app`, and
@@ -278,7 +280,7 @@ The manifest:
 
 An unknown `schema`, a `version` that is not `vN.N.N`, a URL outside the
 repository or a bad digest make the whole manifest invalid. No `archive` means
-announce only.
+announce only (the release workflow publishes none without one).
 
 `updates/state.json`:
 

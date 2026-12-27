@@ -33,27 +33,28 @@ In `.github/workflows/release-desktop.yml`, job `package`:
   the DMG's. Before the upload step, check the zip: exactly one top-level entry
   `orch.app`, no `__MACOSX/` or `._*` entries, and, unzipped into a temporary
   folder, `spctl --assess --type execute` and `xcrun stapler validate` pass.
-- A dry run also builds a zip and runs the entry checks, skipping `spctl` and
-  `stapler`. An unsigned build puts no zip in `dist/`.
+- A dry run also builds a zip and runs the entry checks, skipping `codesign`,
+  `spctl` and `stapler`. An unsigned build puts no zip and no `desktop.json` in
+  `dist/`. The zip and its checks are `desktop/scripts/update-archive.sh`.
 - Write `dist/desktop.json` with `desktop/scripts/update-manifest.sh <tag>
-  [<zip>]`: the JSON of the arch's *Data model*. With no zip argument (unsigned)
-  it has no `archive`. POSIX sh, no `jq`. Run it for a `vN.N.N` version only; a
-  dry run passes `v0.0.0`, and a tag with a suffix writes no manifest.
-- The `publish` job uploads the zip and its `.sha256` next to the DMG when they
-  exist. `desktop.json` stays in the artifact; F22.1.T2 uploads it.
+  <zip>`: the JSON of the arch's *Data model*. POSIX sh, no `jq`. Run it for a
+  `vN.N.N` version only; a dry run passes `v0.0.0`, and a tag with a suffix
+  writes no manifest.
+- The `publish` job (`desktop/scripts/publish-release.sh`) uploads the zip and
+  its `.sha256` next to the DMG when they exist.
 
 Change the last `ditto` of `desktop/scripts/sign-macos.sh` to add `--norsrc`.
 Document the new assets in `docs/RELEASING.md`, *Desktop app*.
 
-Done when: these tests pass in `desktop/updatemanifest_script_test.go` (they run
-the script with `sh` on a temporary file; skip on windows) — with a zip the
-JSON has the tag, the release page URL, the download URL under
-`releases/download/<tag>/`, the file's size and sha256; without one there is no
-`archive` key; a tag that is not `vN.N.N` exits non-zero and prints nothing.
+Done when: these tests pass in `scripts/desktop_release_test.go` (they run the
+scripts with `sh` and fake macOS tools; skip on windows) — the manifest has the
+tag, the release page URL, the download URL under `releases/download/<tag>/`,
+the file's size and sha256; a tag that is not `vN.N.N`, or no archive, exits
+non-zero and prints nothing; a zip with anything but `orch.app`, or an
+extracted app that fails a check, leaves no zip.
 
-Verify: `cd desktop && CGO_ENABLED=0 go test -tags purego -run UpdateManifestScript .`.
-The workflow itself is checked by the PR's dry run. When it passes, finish; add
-no more tests.
+Verify: `go test -run DesktopRelease ./scripts/`. The workflow itself is checked
+by the PR's dry run. When it passes, finish; add no more tests.
 
 - **Model**: claude/sonnet
 - **Estimate**: 3h
@@ -62,20 +63,23 @@ no more tests.
 - **Files**:
   - `.github/workflows/release-desktop.yml`
   - `desktop/scripts/sign-macos.sh`
+  - `desktop/scripts/update-archive.sh`
   - `desktop/scripts/update-manifest.sh`
-  - `desktop/updatemanifest_script_test.go`
+  - `scripts/desktop_release_test.go`
   - `docs/RELEASING.md`
 
 ### F22.1.T2 — Upload the manifest last, and fail loudly without it
 
 In `release-desktop.yml`:
 
-- Job `publish`: when `desktop.json` is in the artifact, upload it to the tag's
-  own release in a step after every other upload (DMG, zip, their `.sha256`):
-  `gh release upload "$TAG" dist/desktop.json --clobber`. Before the first
-  upload of the job, delete the release's old `desktop.json` if there is one
-  (`gh release delete-asset "$TAG" desktop.json --yes`), so that a re-run shows
-  apps a 404 meanwhile, not a manifest that disagrees with the new archives.
+- Job `publish`, `desktop/scripts/publish-release.sh`: when `desktop.json` is in
+  the artifact, upload it to the tag's own release after every other upload
+  (DMG, zip, their `.sha256`), with `--clobber`, and only once the zip on the
+  release, downloaded again, matches it. When the run has a zip, delete the
+  release's old `desktop.json` before the first upload, so that a re-run shows
+  apps a 404 meanwhile, not a manifest that disagrees with the new archives. No
+  manifest for a fork, a suffixed tag, a GitHub pre-release, an unsigned build
+  or a dry run.
 - A last job `missing`, `needs: [package, publish]`, `permissions: {issues:
   write}`: it runs (`if: always() && ...`) when a release was to be published
   (a tag push that is not `-py`, or a dispatch with `publish` on) and `package`
@@ -90,13 +94,13 @@ In `release-desktop.yml`:
   `desktop.json`, and installed apps never downgrade; do not enable immutable
   releases (assets are added after publication).
 
-Done when: these tests pass in `desktop/updatemanifest_script_test.go` (they
-read the workflow file as text) — the step that uploads `desktop.json` comes
-after every other `gh release upload`, and the old manifest is deleted before
-them.
+Done when: these tests pass in `scripts/desktop_release_test.go` — with a fake
+`gh`, the old manifest is deleted before the first upload and the new one is
+uploaded last; a failed upload, other bytes on the release, a fork or a
+pre-release publish none; the issue is opened, or commented on when open.
 
-Verify: `cd desktop && CGO_ENABLED=0 go test -tags purego -run UpdateManifest .`
-and the PR's dry run. When they pass, finish; add no more tests.
+Verify: `go test -run DesktopRelease ./scripts/` and the PR's dry run. When they
+pass, finish; add no more tests.
 
 - **Model**: claude/sonnet
 - **Estimate**: 2h
@@ -104,7 +108,9 @@ and the PR's dry run. When they pass, finish; add no more tests.
 - **Dependencies**: F22.1.T1
 - **Files**:
   - `.github/workflows/release-desktop.yml`
-  - `desktop/updatemanifest_script_test.go`
+  - `desktop/scripts/publish-release.sh`
+  - `desktop/scripts/report-missing-app.sh`
+  - `scripts/desktop_release_test.go`
   - `docs/RELEASING.md`
 
 ## F22.2 — Package: data
@@ -154,13 +160,13 @@ error ignored, scheduled by the page):
 - A goroutine started from `main.go` wakes every 15 minutes and decides by wall
   clock; the first check is 30 s after start. It runs with the window closed.
   Use an injected clock and ticker. It stops with the app.
-- A check that reads a manifest newer than the running version counts: the next
-  is in 24 h. A **quiet** result, `ErrNoManifest` or a manifest older than or
-  equal to the running version, is no error and is not today's check: the next
-  is in 1 h, at most 4 requests in the 24 h that start with the first of them,
-  then a new round. Keep the round (`start`, `tries`) in `state.json`, so that
-  reopening the app does not reset it (a start inside a spent round asks
-  nothing). Any other failure sets `checkError` and retries in 1 h.
+- A check that reads a manifest counts, whether it is newer than, equal to or
+  older than the running version: the next is in 24 h. `ErrNoManifest` (a 404)
+  is **quiet**: no error, not today's check, the next in 1 h, at most 4 requests
+  in the 24 h that start with the first of them, then a new round. Keep the
+  round (`start`, `tries`) in `state.json`, so that reopening the app does not
+  reset it (a start inside a spent round asks nothing). Any other failure sets
+  `checkError` and retries in 1 h.
 - `ErrNoManifest` changes nothing kept and sets no `checkedAt`. A manifest that
   was read replaces the kept one, so a release withdrawn by the maintainer is no
   longer offered.
@@ -178,15 +184,16 @@ error ignored, scheduled by the page):
   and, when it failed, that it failed. Rewrite `settings.updates.check_hint`
   (en, es, pt): the app reads one file from github.com about once a day.
 - `desktop/README.md`, *Network calls*: the manifest URL instead of the API,
-  and how often (up to 4 requests a day when there is nothing newer).
+  and how often (up to 4 requests a day while the newest release has no
+  manifest).
 - Regenerate the bindings (`wails3 generate bindings` with the flags of
   `.github/workflows/desktop.yml`).
 
 Done when: these tests pass in `desktop/updates_test.go` — a newer manifest is
 announced; with the clock advanced 25 h a second request is made without any
-call from the page; a 404 and an equal version show no failure, are asked again
-after 1 h and not before, and at most 4 times in 24 h, also across a restart of
-the checker; a 404 keeps the known release and an older manifest withdraws it;
+call from the page; an equal or older version shows no failure and counts as
+today's check; a 404 shows no failure, is asked again after 1 h and not before,
+and at most 4 times in 24 h, also across a restart of the checker; a 404 keeps the known release and an older manifest withdraws it;
 after a transport failure the next is in 1 h; a failed check is reported and
 keeps the last known release; a dev build, the variable and the switch make no
 request; `CheckForUpdateNow` asks with the switch off.

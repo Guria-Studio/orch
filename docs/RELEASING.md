@@ -7,7 +7,7 @@ suffix rather than prefix (see the note on why, below).
 |---|---|---|
 | `v*-py` | The archived Python wheel | `.github/workflows/release.yml` **on the `python-legacy` branch** |
 | `v*` (no suffix) | The Go binary | `.github/workflows/release-go.yml` |
-| `v*` (no suffix) | The macOS desktop app's DMG, attached to the same release | `.github/workflows/release-desktop.yml` |
+| `v*` (no suffix) | The macOS desktop app (DMG, and, signed, its update zip and `desktop.json`), attached to the same release | `.github/workflows/release-desktop.yml` |
 
 Since G7.5 `main` has no Python tree and no `release.yml`. A tag push runs the
 workflows of the commit it points at, so a `-py` tag cut from `python-legacy`
@@ -113,7 +113,7 @@ immediately instead of at the next real tag.
 ## Desktop app (macOS)
 
 The same `v*` tag push also runs `.github/workflows/release-desktop.yml`,
-which builds `desktop/` on a macOS runner and attaches its DMG to the release
+which builds `desktop/` on a macOS runner and attaches the app to the release
 `release-go.yml` creates. It runs the workflow file of the tagged commit, so
 it starts with the first tag cut after `desktop/` reaches `main` (it lives on
 `develop` until then).
@@ -144,18 +144,56 @@ it starts with the first tag cut after `desktop/` reaches `main` (it lives on
    and staples it too (`desktop/scripts/sign-macos.sh --dmg`).
 4. Waits for the tag's GitHub release (goreleaser makes it with
    `GITHUB_TOKEN`, which fires no `release` event, so the workflow listens to
-   the tag push itself and polls for up to 30 minutes), then uploads
-   `orch-desktop_<tag>_macos_universal.dmg` and its `.sha256`.
+   the tag push itself and polls for up to 30 minutes), then uploads the
+   assets below (`desktop/scripts/publish-release.sh`).
+
+### What a release carries
+
+| Asset | What it is | When |
+| --- | --- | --- |
+| `orch-desktop_<tag>_macos_universal.dmg`, `.sha256` | The app, to install by hand | every release (`_UNSIGNED` without the Apple secrets) |
+| `orch-desktop_<tag>_macos_universal.zip`, `.sha256` | The same signed, stapled app, for the in-app update | signed builds |
+| `desktop.json` | The update manifest: version, release page, and the zip's URL, size and SHA-256 | signed builds of a `vN.N.N` tag, in `Guria-Studio/orch`, on a release not marked pre-release |
+
+The zip is made from the app after notarization and stapling
+(`desktop/scripts/update-archive.sh`): it holds `orch.app` alone, and the copy
+extracted from it passes `codesign`, `spctl` and `stapler` before it is
+published. Apps read
+`https://github.com/Guria-Studio/orch/releases/latest/download/desktop.json`;
+the URL inside it names that version's own zip, never `latest`.
+
+`desktop.json` is uploaded **last**: the job first deletes the release's old
+one, uploads the DMG and the zip, downloads the zip back and compares it with
+the manifest, and only then uploads the manifest. goreleaser marks the release
+*latest* before these assets exist, so for some minutes apps get a 404, which
+they read as "nothing yet" and ask again later.
+
+### A release without the app: repair or withdraw
+
+**Repair.** When the build or an upload fails, the run is red and its last job
+opens the issue *The macOS app of \<tag> was not published* (or comments on the
+open one). The release then has no `desktop.json`. Use *Re-run failed jobs* on
+the run (`gh run rerun <run-id> --failed`): every asset is uploaded again and
+the manifest last. When the run is too old to re-run, and this workflow is on
+`main`: `gh workflow run release-desktop.yml -f ref=<tag> -f publish=true`.
+
+**Withdraw a bad release.** Delete it, or mark another as *latest*
+(`gh release edit <tag> --latest`). **The release made latest must carry
+`desktop.json`**, or apps see a 404 and keep what they had. An app learns of it
+at its next check, and installed apps never downgrade: to get a fix to those
+that already updated, publish a newer version.
+
+Do not enable immutable releases for the repository: these assets are added
+after the release is published.
 
 **Until the secrets exist** the DMG is published anyway, ad-hoc signed and
 named `orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`, and a paragraph is
 appended to the release notes (marked `<!-- orch:desktop-unsigned -->`, no
 list item, so the notes' highlights stay the PRs') telling users that macOS
-blocks it on first open and how to open it anyway.
-
-The app reads these releases for its new-release notice (a DMG named for
-that tag, signed or not, makes a release count; `internal/update`
-`DesktopReleases`).
+blocks it on first open and how to open it anyway. An unsigned release has no
+zip and no `desktop.json`, so the app's update check does not learn of it.
+Apps up to v0.41.0 read the releases API instead, where the DMG's name makes a
+release count, signed or not.
 
 ### Dry run
 
@@ -165,7 +203,8 @@ A pull request to `develop` or `main` that touches what the DMG is made from
 package job as a dry run: it versions the build with `git describe` (e.g.
 `v0.33.0-12-gabc1234`, stamped `0.33.0`), packages it universal, runs every
 check (`Info.plist` version, `lipo` universal, the bundled orch's
-`--version`), makes the DMG and leaves it as the run's artifact
+`--version`), makes the update zip (entry checks only) with a `v0.0.0`
+`desktop.json`, makes the DMG and leaves them as the run's artifact
 (`orch-desktop-dmg`, 3 days). It never signs (signing is tag-only, and a
 pull request sees no secrets) and never publishes: the `publish` job is
 skipped. A newer push to the same pull request cancels the older run. The
@@ -178,10 +217,10 @@ default branch, `main`. While `desktop/` lives on `develop`, GitHub does not
 offer it and `gh workflow run ... --ref develop` fails: the pull request
 above is the only dry run. Once it is on `main`: with `publish` off (the
 default) it packages from the branch it runs on (or `ref`), runs every check
-and leaves the DMG as the run's artifact (14 days); nothing is uploaded and,
-for a branch, no secret is read. With `ref` set to an existing tag and
-`publish` on, it (re)attaches that tag's DMG, replacing an asset of the same
-name (`gh workflow run release-desktop.yml -f ref=v0.31.0 -f publish=true`).
+and leaves the same files as the run's artifact (14 days); nothing is uploaded
+and, for a branch, no secret is read. With `ref` set to an existing tag and
+`publish` on, it (re)attaches that tag's assets, replacing those of the same
+name (a tag older than the in-app update gets the DMG only) (`gh workflow run release-desktop.yml -f ref=v0.31.0 -f publish=true`).
 
 ### Turning on signing and notarization
 
@@ -223,7 +262,8 @@ certificate). Then, once:
    | `APPLE_API_ISSUER` | the Issuer ID |
 
 Nothing in the workflow changes: the next tag's DMG is signed, notarized and
-stapled, named without `_UNSIGNED`, and the notes get no label. To replace an
+stapled, named without `_UNSIGNED`, with its zip and `desktop.json`, and the
+notes get no label. To replace an
 unsigned DMG already published, run the workflow with `ref=<tag>` and
 `publish` on, then delete the old asset (`gh release delete-asset <tag>
 orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`, and its `.sha256`) and the

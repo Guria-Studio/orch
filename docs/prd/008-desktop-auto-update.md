@@ -96,10 +96,12 @@ that is spent, the app silently learns of no release.
   equals the manifest's value; the app in it passes
   `spctl --assess --type execute`. A failed build leaves a red run and an
   issue saying so.
-- **FR-2 Unsigned releases are only announced.** A release whose app is not
-  signed is announced with its link and never downloaded.
+- **FR-2 Unsigned releases are not offered.** A release whose app is not signed
+  gets no manifest, so nothing is announced or downloaded. A manifest without
+  an archive is only announced, with its link.
   *Acceptance:* with a manifest without an archive, the status bar shows the
-  version and the link, and no download happens.
+  version and its link and nothing is downloaded; an unsigned build publishes
+  no `desktop.json`.
 - **FR-3 Automatic download.** When a newer installable release is found and
   *Download updates automatically* is on (the default), the app downloads and
   verifies it in the background, without any dialog or window.
@@ -152,11 +154,12 @@ that is spent, the app silently learns of no release.
   download happens.
 - **FR-10 The check.** Once a day, whether the app was just opened or has been
   open for weeks, with its window shown or hidden, it reads one small file of
-  the newest release on `github.com`, not the rate-limited API. When the newest
-  release has no manifest yet, or its manifest is not newer than the running
-  app, the app says nothing, does not count it as today's check, and asks again
-  about an hour later, at most four times in 24 hours. Any other failure says so
-  in *Settings* with its time, and tries again in an hour.
+  the newest release on `github.com`, not the rate-limited API. A manifest that
+  is read is that day's check, also when it is not newer than the running app.
+  When the newest release has no manifest yet (a 404), the app says nothing,
+  does not count it as today's check, and asks again about an hour later, at
+  most four times in 24 hours. Any other failure says so in *Settings* with its
+  time, and tries again in an hour.
   *Acceptance:* with `api.github.com` refusing, a newer release is still found;
   with the clock advanced a day, a second check happens without reopening; a
   404 shows no error and is asked again in an hour, no more than four times in a
@@ -196,7 +199,7 @@ that is spent, the app silently learns of no release.
   `https://github.com/Guria-Studio/orch/releases/download/`. No new signing
   secret.
 - **NFR-3 Privacy.** The new requests are the manifest (daily, up to four
-  times when there is nothing newer) and, when downloading, the archive. Nothing about the person, the Mac or the projects
+  times while the newest release has none) and, when downloading, the archive. Nothing about the person, the Mac or the projects
   is sent.
 - **NFR-4 UI.** The app's own components, in en, es and pt. No separate window.
 - **NFR-5 Docs.** `desktop/README.md` (*Network calls*, which today promises
