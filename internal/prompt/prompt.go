@@ -479,7 +479,8 @@ func tddLine(on bool) string {
 	return "- Work test-first, one acceptance criterion at a time: write its test with the\n" +
 		"  framework the repository already uses, run it and see it fail for the expected\n" +
 		"  reason, then write the least code that makes it pass. Never weaken or skip an\n" +
-		"  existing test. Name the tests and what they prove in your done note.\n"
+		"  existing test. Name the tests and what they prove in your done note.\n" +
+		"  A change to documentation alone needs no test: do not invent one.\n"
 }
 
 // composeLine tells the agent the docker compose project orch put it in

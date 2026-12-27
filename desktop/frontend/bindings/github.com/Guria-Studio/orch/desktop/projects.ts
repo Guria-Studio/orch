@@ -55,7 +55,8 @@ export function CLIUsage(): $CancellablePromise<$models.CLIUsage[] | null> {
 }
 
 /**
- * CheckForUpdate is bound: whether a newer app is out (DesktopUpdate).
+ * CheckForUpdate is bound: whether a newer app is out (DesktopUpdate), as the
+ * last check left it.
  */
 export function CheckForUpdate(): $CancellablePromise<$models.DesktopUpdate> {
     return $Call.ByID(998510632);
@@ -63,8 +64,7 @@ export function CheckForUpdate(): $CancellablePromise<$models.DesktopUpdate> {
 
 /**
  * CheckForUpdateNow is bound: Settings' Check now, which asks even when the
- * daily check is off (the person pressed it). The answer is cached as the
- * daily one is, so pressing it again within the day asks GitHub nothing.
+ * daily check is off (the person pressed it).
  */
 export function CheckForUpdateNow(): $CancellablePromise<$models.DesktopUpdate> {
     return $Call.ByID(47523216);

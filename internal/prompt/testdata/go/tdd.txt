@@ -47,5 +47,6 @@ Constraints:
   framework the repository already uses, run it and see it fail for the expected
   reason, then write the least code that makes it pass. Never weaken or skip an
   existing test. Name the tests and what they prove in your done note.
+  A change to documentation alone needs no test: do not invent one.
 - Docker compose runs as project "orch-demo-c-1" (COMPOSE_PROJECT_NAME is set for you): do not pass
   -p/--project-name, and do not stop or remove containers of other compose projects.

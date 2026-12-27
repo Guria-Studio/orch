@@ -49,7 +49,11 @@
     "desktop/guard*",
     "desktop/agenttrust*",
     "desktop/askpass*",
-    "desktop/scripts/sign-macos.sh"
+    "desktop/scripts/sign-macos.sh",
+    "desktop/scripts/update-archive.sh",
+    "desktop/scripts/update-manifest.sh",
+    "desktop/scripts/publish-release.sh",
+    "desktop/scripts/report-missing-app.sh"
   ],
 
   "protected_paths_notes": {
@@ -63,6 +67,7 @@
     "internal/mcp/**": "The MCP server agents call into; its tools change task state.",
     "internal/sandbox/**": "The Landlock policy that confines a task's agent.",
     "internal/workspace/**": "The remote workspace: the daemon a server runs, its auth token, the SSH bootstrap that installs it, and which agent commands it trusts.",
-    "desktop/main.go / guard* / agenttrust* / askpass* / scripts/sign-macos.sh": "The desktop app's origin guard and where it is wired, which agent commands run without asking, the SSH password prompt, and macOS signing."
+    "desktop/main.go / guard* / agenttrust* / askpass* / scripts/sign-macos.sh": "The desktop app's origin guard and where it is wired, which agent commands run without asking, the SSH password prompt, and macOS signing.",
+    "desktop/scripts/update-archive.sh / update-manifest.sh / publish-release.sh / report-missing-app.sh": "What a release attaches for the desktop app's in-app update: the archive, the manifest installed apps read, the upload order, and the report of a release left without them."
   }
 }

@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   about: vi.fn(),
   setPrefs: vi.fn(),
   checkNow: vi.fn(),
+  check: vi.fn(),
   installed: vi.fn(),
   orchSkills: vi.fn(),
   installSkills: vi.fn(),
@@ -13,7 +14,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} }, Browser: { OpenURL: vi.fn() } }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
-  Projects: { About: h.about, SetPrefs: h.setPrefs, CheckForUpdateNow: h.checkNow },
+  Projects: { About: h.about, SetPrefs: h.setPrefs, CheckForUpdate: h.check, CheckForUpdateNow: h.checkNow },
   Servers: {},
   ChatService: { InstalledAgents: h.installed },
   Skills: { OrchSkills: h.orchSkills, InstallOrchSkills: h.installSkills },
@@ -35,17 +36,71 @@ const skills = (claude: string, codex: string) => [
   { target: "codex", dir: "/h/.codex/skills", state: codex, current: codex === "installed" ? 9 : 0, different: 0, total: 9 },
 ];
 
-function mount(over: Record<string, unknown> = {}, { a = about, onSaved = () => {}, agents = [agent("claude-acp", "Claude", "claude"), agent("codex-acp", "Codex", "codex"), agent("pi-acp", "Pi", "pi")], state = skills("missing", "installed") } = {}) {
+function mount(over: Record<string, unknown> = {}, { a = about, onSaved = () => {}, agents = [agent("claude-acp", "Claude", "claude"), agent("codex-acp", "Codex", "codex"), agent("pi-acp", "Pi", "pi")], state = skills("missing", "installed"), update = { current: "v0.31.0" } as Record<string, unknown> } = {}) {
   h.about.mockResolvedValue(a);
+  h.check.mockResolvedValue(update);
   h.setPrefs.mockResolvedValue(undefined);
   h.installed.mockResolvedValue(agents);
   h.orchSkills.mockResolvedValue(state);
   h.setAutoSend.mockResolvedValue(undefined);
   const prefs = { defaultAgent: "", shell: "", fontSize: 0, notificationsOff: false, usageOff: [], ...over };
-  return render(<SettingsPage section="general" onSection={() => {}} prefs={prefs} onSaved={onSaved} onChanged={() => {}} workspaces={[]} servers={{ servers: [], onServer: () => {}, onTerminal: () => {} }} />);
+  const page = (more: Record<string, unknown> = {}) => <SettingsPage section="general" onSection={() => {}} prefs={{ ...prefs, ...more }} onSaved={onSaved} onChanged={() => {}} workspaces={[]} servers={{ servers: [], onServer: () => {}, onTerminal: () => {} }} />;
+  const view = render(page());
+  return { ...view, setPrefs: (more: Record<string, unknown>) => view.rerender(page(more)) };
 }
 
 describe("Settings > General", () => {
+  it("shows the last update check, and that it failed", async () => {
+    const url = "https://github.com/Guria-Studio/orch/releases/tag/v0.32.0";
+    mount({}, { update: { current: "v0.31.0", latest: "v0.32.0", url, checkedAt: "2026-12-16T12:00:00Z", checkFailed: true } });
+    expect(await screen.findByText("The last check failed")).toBeTruthy();
+    expect(screen.getByText(/^Last successful check: Dec 16/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "v0.32.0 is out" })).toBeTruthy();
+    expect(screen.queryByText("Up to date")).toBeNull();
+    expect(h.checkNow).not.toHaveBeenCalled();
+  });
+
+  it("does not call a failed Check now up to date", async () => {
+    h.checkNow.mockResolvedValue({ current: "v0.31.0", checkFailed: true });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("The last check failed")).toBeTruthy();
+    expect(screen.queryByText("Up to date")).toBeNull();
+  });
+
+  it("says up to date after a Check now that found nothing newer", async () => {
+    h.checkNow.mockResolvedValue({ current: "v0.31.0" });
+    mount();
+    expect(screen.queryByText("Up to date")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("Up to date")).toBeTruthy();
+  });
+
+  const notReady = "The newest release has no app yet: a new version may be on its way";
+
+  it("does not call a release without its app up to date", async () => {
+    h.checkNow.mockResolvedValue({ current: "v0.31.0", pending: true, checkedAt: "2026-12-16T12:00:00Z" });
+    mount({}, { update: { current: "v0.31.0", checkedAt: "2026-12-16T12:00:00Z" } });
+    expect(await screen.findByText("Up to date")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByText(notReady)).toBeTruthy();
+    expect(screen.queryByText("Up to date")).toBeNull();
+  });
+
+  it("reads the check again when Update check is switched", async () => {
+    const url = "https://github.com/Guria-Studio/orch/releases/tag/v0.32.0";
+    h.checkNow.mockResolvedValue({ current: "v0.31.0", latest: "v0.32.0", url });
+    const view = mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    expect(await screen.findByRole("button", { name: "v0.32.0 is out" })).toBeTruthy();
+    h.check.mockResolvedValue({ current: "v0.31.0", off: "setting" });
+    view.setPrefs({ updateCheckOff: true });
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "v0.32.0 is out" })).toBeNull());
+    h.check.mockResolvedValue({ current: "v0.31.0", latest: "v0.32.0", url });
+    view.setPrefs({ updateCheckOff: false });
+    expect(await screen.findByRole("button", { name: "v0.32.0 is out" })).toBeTruthy();
+  });
+
   it("lists General first in the nav", () => {
     mount();
     const nav = screen.getByRole("navigation");

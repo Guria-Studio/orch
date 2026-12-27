@@ -884,6 +884,117 @@ func TestVerifyRequiresATestWhenTDDIsOn(t *testing.T) {
 	}
 }
 
+// With dispatch.tdd on, a change made only of documentation has nothing to
+// test and passes; anything else still needs a test.
+func TestVerifyTDDAndDocumentation(t *testing.T) {
+	asked := map[string]bool{ // files of the change -> sent back for a test
+		"README.md":                 false,
+		"README.md docs/guide.md":   false,
+		"README.md store.go":        true,
+		"docs/guide.md config.yaml": true,
+		"requirements.txt":          true,
+	}
+	for files, want := range asked {
+		t.Run(files, func(t *testing.T) {
+			dir := branchWithWork(t)
+			gitIn(t, dir, "rm", "-q", "store.go")
+			for _, f := range strings.Fields(files) {
+				write(t, filepath.Join(dir, f), "new text\n")
+			}
+			gitIn(t, dir, "add", "-A")
+			gitIn(t, dir, "commit", "-q", "-m", "change")
+			v := verify.Verifier{Cfg: config.Verify{Commands: []string{"touch commands-ran"}, TimeoutS: 10}, Base: "main", RequireTests: true}
+
+			got := v.Verify(context.Background(), engine.VerifyRequest{TaskID: "T-1", Writer: model.BackendClaude, Dir: dir}).Failure
+			if sent := strings.Contains(got, "touches no test file"); sent != want {
+				t.Errorf("Verify = %q, want sent back for a test = %v", got, want)
+			}
+			// The other checks still run on a change the gate lets through.
+			if _, err := os.Stat(filepath.Join(dir, "commands-ran")); (err == nil) == want {
+				t.Errorf("commands ran = %v, want %v", err == nil, !want)
+			}
+		})
+	}
+}
+
+// Code moved into a documentation name is still a change to code.
+func TestVerifyTDDSeesBothSidesOfARename(t *testing.T) {
+	dir := branchWithWork(t)
+	write(t, filepath.Join(dir, "kept.go"), "package store\n\n// Kept is long enough for git to see a rename.\nfunc Kept() {}\n")
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "code")
+	gitIn(t, dir, "branch", "-f", "main")
+	if err := os.MkdirAll(filepath.Join(dir, "docs"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, dir, "mv", "kept.go", "docs/kept.md")
+	gitIn(t, dir, "commit", "-q", "-m", "move")
+	v := verify.Verifier{Cfg: config.Verify{TimeoutS: 10}, Base: "main", RequireTests: true}
+
+	got := v.Verify(context.Background(), engine.VerifyRequest{TaskID: "T-1", Writer: model.BackendClaude, Dir: dir}).Failure
+	if !strings.Contains(got, "kept.go") {
+		t.Errorf("Verify = %q, want the removed code file to ask for a test", got)
+	}
+}
+
+// An empty change is left to the other checks, as before.
+func TestVerifyTDDEmptyChange(t *testing.T) {
+	dir := branchWithWork(t)
+	gitIn(t, dir, "rm", "-q", "store.go")
+	gitIn(t, dir, "commit", "-q", "-m", "undo")
+	v := verify.Verifier{Cfg: config.Verify{TimeoutS: 10}, Base: "main", RequireTests: true}
+
+	got := v.Verify(context.Background(), engine.VerifyRequest{TaskID: "T-1", Writer: model.BackendClaude, Dir: dir}).Failure
+	if strings.Contains(got, "touches no test file") {
+		t.Errorf("Verify = %q, want no test requirement for an empty change", got)
+	}
+}
+
+func TestIsDocFile(t *testing.T) {
+	tests := map[string]bool{
+		"README.md":                     true,
+		"README":                        true,
+		"web/README.md":                 true,
+		"CHANGELOG.md":                  true,
+		"LICENSE":                       true,
+		"LICENSE.txt":                   true,
+		"NOTICE":                        true,
+		"GUIDE.md":                      true,
+		"docs/MANUAL.es.md":             true,
+		"docs/api/index.rst":            true,
+		"docs/guide.adoc":               true,
+		"docs/img/dashboard.png":        true,
+		"requirements.txt":              false,
+		"docs/requirements.txt":         false,
+		"CMakeLists.txt":                false,
+		"public/robots.txt":             false,
+		"notes.txt":                     false,
+		"docs/page.mdx":                 false,
+		"docs/conf.py":                  false,
+		"docs/mkdocs.yml":               false,
+		"logo.png":                      false,
+		"src/assets/icon.svg":           false,
+		"AGENTS.md":                     false,
+		"CLAUDE.md":                     false,
+		"internal/skills/x/SKILL.md":    false,
+		"prompts/system.md":             false,
+		"content/blog/hello.md":         false,
+		"internal/x/testdata/README.md": false,
+		"templates/README.md":           false,
+		"docs/prompts/review.md":        false,
+		".claude/commands/fix.md":       false,
+		".orch/review.md":               false,
+		"license.go":                    false,
+		"src/readme.ts":                 false,
+		`"docs/gu\303\255a.md"`:         false,
+	}
+	for path, want := range tests {
+		if got := verify.IsDocFile(path); got != want {
+			t.Errorf("verify.IsDocFile(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
 func gitIn(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	// #nosec G204 -- this test's own fixed git subcommands.
