@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLanguage } from "./i18n";
-import { buildFeed, runEvents, rowText, type RunEvent } from "./runFeed";
+import { boardMark, buildFeed, deniedTasks, failedTasks, runEvents, rowText, type RunEvent } from "./runFeed";
 import { parseLog } from "./runLog";
 
 afterEach(() => setLanguage("en"));
@@ -80,9 +80,9 @@ describe("buildFeed: the owner's run", () => {
     expect(texts(events, ownerLog)).toEqual([
       ["F1.3.T1", "Started on claude-sonnet-4-6"],
       ["F1.3.T1,F1.4.T1,F1.5.T1", "3 tasks: dependency F1.1.T3 is already merged"],
-      ["F1.3.T1", "Finished"],
+      ["F1.3.T1", "Agent finished"],
       // The event's denials stand for the log's line, and pr_created for "waiting on CI": no doubles.
-      ["F1.3.T1", "The CLI denied tool calls; `orch doctor` says how to allow them"],
+      ["F1.3.T1", "had 1 denied call"],
       ["F1.3.T1", "PR opened; waiting on CI"],
     ]);
     const rows = feed(events, ownerLog);
@@ -391,5 +391,64 @@ describe("buildFeed: failures and hand-overs", () => {
     }
     // No route could have taken it.
     expect(one("handover_capped", { from_route: "pi/qwen-local", route: "" }).detail).toBe("pi/qwen-local");
+  });
+});
+
+describe("buildFeed: what the person reads", () => {
+  const at = "2026-12-22T15:41:00Z";
+
+  // "Done"/"Concluída" read as if the task were finished, and the local verify may reject the work.
+  it("says the agent finished, not that the task is done", () => {
+    const rows = () => feed([ev("success", "T", at)], "").map(rowText);
+    expect(rows()).toEqual(["Agent finished"]);
+    setLanguage("es");
+    expect(rows()).toEqual(["El agente terminó"]);
+    setLanguage("pt");
+    expect(rows()).toEqual(["O agente terminou"]);
+  });
+
+  it("counts the denied calls and keeps them for the row to reveal", () => {
+    const calls = ["Bash(a, b)", "Bash(c)", "Bash(d)", "Bash(e)", "Bash(f)"];
+    const [, denied] = feed([ev("success", "F0.T1", at, { permission_denials: calls })], "");
+    expect(rowText(denied)).toBe("had 5 denied calls");
+    expect(denied.calls).toEqual(calls);
+  });
+
+  it("does not merge the denials of different tasks into one row", () => {
+    const same = { permission_denials: ["Bash(x)"] };
+    const rows = feed([ev("operator_stop", "A", at, same), ev("operator_stop", "B", at, same)], "").filter((r) => r.kind === "denied");
+    expect(rows.map((r) => r.tasks)).toEqual([["A"], ["B"]]);
+    expect(deniedTasks(rows)).toBe(2);
+  });
+
+  it("counts a task denied twice once", () => {
+    const same = (id: string) => ev("fail", id, at, { permission_denials: ["Bash(x)"] });
+    expect(deniedTasks(feed([same("A"), ev("dispatch", "A", at), same("A")], ""))).toBe(1);
+  });
+});
+
+describe("boardMark: what the board has to have seen", () => {
+  const at = "2026-12-22T15:41:00Z";
+
+  it("moves on a dispatch and on an outcome, not on the run's chatter", () => {
+    const first = [ev("dispatch", "A", at)];
+    expect(boardMark([])).toBe("");
+    expect(boardMark(first)).not.toBe("");
+    expect(boardMark([...first, ev("agent_waiting", "A", at), ev("knowledge_used", "A", at)])).toBe(boardMark(first));
+    expect(boardMark([...first, ev("success", "A", at)])).not.toBe(boardMark(first));
+    expect(boardMark([...first, ev("dispatch", "B", at)])).not.toBe(boardMark(first));
+  });
+});
+
+describe("failedTasks", () => {
+  const ev = (event_type: string, task_id: string, minute: number): RunEvent => ({ ts: `2026-12-22T15:${10 + minute}:00Z`, task_id, event_type });
+  const failed = (events: RunEvent[]) => failedTasks(buildFeed({ events, lines: [], offsetMin: 0 }));
+
+  it("counts a task that failed or failed its verify, once", () => {
+    expect(failed([ev("fail", "A", 0), ev("verify_failed", "A", 1), ev("verify_failed", "B", 2), ev("dispatch", "C", 3)])).toBe(2);
+  });
+
+  it("drops one that has succeeded since", () => {
+    expect(failed([ev("fail", "A", 0), ev("dispatch", "A", 1), ev("success", "A", 2)])).toBe(0);
   });
 });

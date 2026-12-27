@@ -78,7 +78,7 @@ func (s Steer) Comments(ctx context.Context, taskID string, batch []state.Review
 		for i, c := range all {
 			lines[i] = fmt.Sprintf("%s:%d %s", c.Path, c.Line, c.Text)
 		}
-		return []state.Note{{Author: OperatorAuthor, Kind: state.NoteKindReview, Review: all,
+		return []state.Note{{Author: OperatorAuthor, Kind: state.NoteKindReview, Review: all, Decision: "sent_back", Via: s.via(),
 			Continue: goOn, PR: pr, KeepPR: goOn, HoldCI: goOn,
 			Body: "Review comments:\n" + strings.Join(lines, "\n")}}, nil
 	})

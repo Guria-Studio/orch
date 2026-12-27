@@ -41,6 +41,9 @@ func PendingE2EApproval(events []state.Event, comments []json.RawMessage) (E2EAp
 		if c.Kind == state.NoteKindE2EApproval {
 			break
 		}
+		if c.Kind == state.NoteKindAllowed || c.Kind == state.NoteKindDecision {
+			continue
+		}
 		if c.Author == OperatorAuthor {
 			return E2EApproval{}, false
 		}
@@ -122,7 +125,7 @@ func (s Steer) acceptTests(ctx context.Context, t state.TaskRuntime) (msg string
 		return "", true, fmt.Errorf("%s is not accepted, and nothing was merged: recording the approval: %w", t.ID, err)
 	}
 	// The PR is kept for the push, and not polled until then.
-	note := state.Note{Author: OperatorAuthor, Kind: state.NoteKindE2EApproval, Body: "E2E test change approved", KeepPR: true, HoldCI: true}
+	note := state.Note{Author: OperatorAuthor, Kind: state.NoteKindE2EApproval, Body: "E2E test change approved", KeepPR: true, HoldCI: true, Decision: "approved_tests", Via: s.via()}
 	if err := s.Backend.Transition(ctx, t.ID, model.StatusTodo, note); err != nil {
 		return "", true, fmt.Errorf("%s is not accepted, and nothing was merged: queueing it: %w", t.ID, err)
 	}

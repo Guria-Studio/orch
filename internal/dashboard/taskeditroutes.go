@@ -79,6 +79,7 @@ func (s *Server) handleTaskEdit(w http.ResponseWriter, r *http.Request) {
 type taskMoveBody struct {
 	Status string `json:"status"`
 	Note   string `json:"note"`
+	Client string `json:"client"`
 }
 
 func (s *Server) handleTaskMove(w http.ResponseWriter, r *http.Request) {
@@ -91,9 +92,7 @@ func (s *Server) handleTaskMove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorPayload{Detail: err.Error()})
 		return
 	}
-	steer := *s.steer
-	steer.Source = "dashboard"
-	res, err := steer.Move(r.Context(), r.PathValue("id"), to, body.Note)
+	res, err := s.steerFor(body.Client).Move(r.Context(), r.PathValue("id"), to, body.Note)
 	if err != nil {
 		s.steerFailed(w, err)
 		return

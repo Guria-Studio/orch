@@ -46,7 +46,7 @@ function asComment(raw: unknown): TaskComment | null {
 }
 
 // Operator notes and answers are written to a task, not by its transitions.
-const NOTE_KINDS = new Set(["operator_note", "operator_answer"])
+const NOTE_KINDS = new Set(["operator_note", "operator_answer", "permissions_allowed", "operator_decision"])
 
 /** Why a blocked task is blocked: the latest comment that is not an operator's note, which the block wrote. */
 function blockReason(task: Task): string | undefined {

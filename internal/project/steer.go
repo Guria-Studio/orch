@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,8 +11,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
@@ -40,6 +44,9 @@ type Steer struct {
 	StateDir string
 	// Source names who asked, in the request's extra: cli, mcp, dashboard.
 	Source string
+	// Via, when set, names who asked on a decision's note instead of Source:
+	// the desktop app, which asks through the dashboard.
+	Via string
 	// VCS is vcs.provider and vcs.host: which merge Accept makes.
 	VCS vcs.Config
 	// Provider, when set, is used instead of the one VCS names (tests).
@@ -79,7 +86,43 @@ func (s Steer) Note(ctx context.Context, taskID, body string) error {
 	if body == "" {
 		return errors.New("the note is empty")
 	}
-	note := state.Note{Author: OperatorAuthor, Body: body, Kind: state.NoteKindOperator}
+	return s.addNote(ctx, taskID, state.Note{Author: OperatorAuthor, Body: body, Kind: state.NoteKindOperator})
+}
+
+// The limits of a record of allowed rules.
+const (
+	maxAllowedRules = 50
+	maxAllowedRule  = 200
+)
+
+// Allowed records the permission rules a person has just added for the task's
+// agents. It writes the record only: the rules themselves are already in the
+// project's settings, and nothing moves.
+func (s Steer) Allowed(ctx context.Context, taskID string, rules []string) error {
+	if len(rules) == 0 || len(rules) > maxAllowedRules {
+		return fmt.Errorf("record 1 to %d rules, not %d", maxAllowedRules, len(rules))
+	}
+	for _, r := range rules {
+		if strings.TrimSpace(r) == "" || utf8.RuneCountInString(r) > maxAllowedRule || strings.ContainsFunc(r, unicode.IsControl) {
+			return errors.New("that is not a permission rule")
+		}
+	}
+	body := strings.Join(rules, "\n")
+	if what := guard.Secret(body); what != "" {
+		return fmt.Errorf("a rule holds %s: it was not recorded", what)
+	}
+	return s.addNote(ctx, taskID, state.Note{Author: OperatorAuthor, Kind: state.NoteKindAllowed, Body: body, Decision: "allowed", Via: s.via()})
+}
+
+func (s Steer) via() string {
+	if s.Via != "" {
+		return s.Via
+	}
+	return s.Source
+}
+
+// addNote writes a note, on a task that has no runtime row yet too.
+func (s Steer) addNote(ctx context.Context, taskID string, note state.Note) error {
 	err := s.Backend.AddNote(ctx, taskID, note)
 	if errors.Is(err, state.ErrTaskNotFound) && s.TasksJSON != "" {
 		// A task that has never run has no runtime row yet: seed the
@@ -125,6 +168,17 @@ type StopResult struct {
 // With an `orch run` running it writes a request that run acts on. With none,
 // nothing is running, so it is a plain status change, and says so.
 func (s Steer) Stop(ctx context.Context, taskID string, hold bool, note string) (StopResult, error) {
+	return s.stop(ctx, taskID, hold, note, "", "")
+}
+
+// stop is Stop with the decision to record, and the words to record it with;
+// "" for either reads them off the stop itself.
+func (s Steer) stop(ctx context.Context, taskID string, hold bool, note, decision, said string) (StopResult, error) {
+	stopped := "stopped"
+	if hold {
+		stopped = "held"
+	}
+	decision = cmp.Or(decision, stopped)
 	t, err := s.Backend.Task(ctx, taskID)
 	if err != nil {
 		return StopResult{}, fmt.Errorf("reading %s: %w", taskID, err)
@@ -165,6 +219,17 @@ func (s Steer) Stop(ctx context.Context, taskID string, hold bool, note string) 
 			then = "holds it (blocked, \"" + HeldReason + "\")"
 		}
 		res.Message = fmt.Sprintf("stop requested: the running orch run ends %s's attempt and %s", taskID, then)
+		// The run's own note of the stop says nothing of who decided it. The
+		// request is written either way, so a record that fails only says so.
+		// Without a hold, a task that is not running is answered not_running:
+		// nothing was decided about it. t is the database's row.
+		if hold || t.Status == model.StatusInProgress {
+			record := state.Note{Author: OperatorAuthor, Kind: state.NoteKindDecision,
+				Body: cmp.Or(strings.TrimSpace(said), strings.TrimSpace(note), decision), Decision: decision, Via: s.via()}
+			if err := s.addNote(ctx, taskID, record); err != nil {
+				res.Message += fmt.Sprintf(" (the task does not say who asked: %v)", err)
+			}
+		}
 		return res, nil
 	}
 
@@ -181,7 +246,7 @@ func (s Steer) Stop(ctx context.Context, taskID string, hold bool, note string) 
 	if !hold {
 		body = "stopped by the operator"
 	}
-	if err := s.Backend.Transition(ctx, taskID, res.To, state.Note{Author: OperatorAuthor, Body: body}); err != nil {
+	if err := s.Backend.Transition(ctx, taskID, res.To, state.Note{Author: OperatorAuthor, Body: body, Decision: decision, Via: s.via()}); err != nil {
 		return StopResult{}, fmt.Errorf("moving %s to %s: %w", taskID, res.To, err)
 	}
 	res.Message = fmt.Sprintf("no orch run is running: %s %s -> %s", taskID, res.From, res.To)
@@ -198,6 +263,12 @@ var ErrRunOwnsTask = errors.New("only orch run starts or finishes a running task
 // blocked it is a Stop (redirect or hold), and nothing moves a task into
 // in-progress or a running one to done but `orch run`.
 func (s Steer) Move(ctx context.Context, taskID string, to model.Status, note string) (StopResult, error) {
+	return s.move(ctx, taskID, to, note, "", "")
+}
+
+// move is Move with the decision to record and, for a running task, the words
+// to record it with; "" reads either off the move itself.
+func (s Steer) move(ctx context.Context, taskID string, to model.Status, note, decision, said string) (StopResult, error) {
 	note = strings.TrimSpace(note)
 	if to == model.StatusBlocked && note == "" {
 		return StopResult{}, errors.New("blocking a task needs a reason")
@@ -213,7 +284,7 @@ func (s Steer) Move(ctx context.Context, taskID string, to model.Status, note st
 		if to != model.StatusTodo && to != model.StatusBlocked {
 			return StopResult{}, fmt.Errorf("%s is running: %w; stop it first", taskID, ErrRunOwnsTask)
 		}
-		return s.Stop(ctx, taskID, to == model.StatusBlocked, note)
+		return s.stop(ctx, taskID, to == model.StatusBlocked, note, decision, said)
 	}
 	// Blocking finished work (the Changes tab's Block, #454): done only
 	// reopens to todo, so it goes through there.
@@ -222,7 +293,13 @@ func (s Steer) Move(ctx context.Context, taskID string, to model.Status, note st
 			return StopResult{}, fmt.Errorf("reopening %s: %w", taskID, err)
 		}
 	}
-	if err := s.Backend.Transition(ctx, taskID, to, state.Note{Author: OperatorAuthor, Body: note}); err != nil {
+	if decision == "" {
+		decision = string(to)
+		if to == model.StatusTodo && t.Status == model.StatusBlocked {
+			decision = "unblocked"
+		}
+	}
+	if err := s.Backend.Transition(ctx, taskID, to, state.Note{Author: OperatorAuthor, Body: note, Decision: decision, Via: s.via()}); err != nil {
 		return StopResult{}, fmt.Errorf("moving %s to %s: %w", taskID, to, err)
 	}
 	return StopResult{TaskID: taskID, From: t.Status, To: to,

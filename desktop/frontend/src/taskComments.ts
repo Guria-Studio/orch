@@ -101,7 +101,7 @@ export async function sendComments(key: string, url: string): Promise<{ message?
     const res = await fetch(`${url}/comments`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ comments: sent.map(({ path, line, side, code, text }) => ({ path, line, side, code, text })) }),
+      body: JSON.stringify({ comments: sent.map(({ path, line, side, code, text }) => ({ path, line, side, code, text })), client: "desktop" }),
     });
     const body = await res.text();
     let data: { message?: string; detail?: string } = {};
