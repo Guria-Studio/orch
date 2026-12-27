@@ -658,7 +658,7 @@ describe("what the person leaves out", () => {
     expect(h.files.LeaveClaudeRules).not.toHaveBeenCalled();
   });
 
-  const lost = "Your answer could not be saved, so the run did not start: read-only";
+  const lost = "Your answer could not be saved, so the run did not start. Detail: read-only";
   const answered = (at = root) => localStorage.getItem(`orch.perms.answered:${at}`) ?? "";
   const ticks = () => (within(card()).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => [b.name, b.checked]);
   const remote = "remote://ab12cd34/srv/demo";
@@ -1614,16 +1614,6 @@ describe("agents that work through ACP", () => {
     expect(within(card()).getByText("Let demo-agent work: orch allows all it asks.")).toBeTruthy();
   });
 
-  it("gives a very long command whole, in a box that scrolls, with its size", async () => {
-    const long = `demo-agent ${"x".repeat(900)} --last`;
-    await start({ acp: [agent({ command: long })] });
-    const command = within(card()).getByText(long);
-    expect(command.className).toContain("overflow-auto");
-    expect(command.className).toContain("max-h-");
-    expect(command.getAttribute("tabindex")).toBe("0");
-    expect(within(card()).getByText("The command is 918 characters long: scroll to read all of it.")).toBeTruthy();
-  });
-
   it("takes each of two agents with one command as its own tick", async () => {
     approve();
     await start({ acp: [agent(), agent({ agent: "demo-other", approve_command: "orch approve acp demo-other" })] });
@@ -1672,7 +1662,7 @@ describe("agents that work through ACP", () => {
 
   it("shows a problem with no way to approve", async () => {
     await start({ acp: [agent({ problem: "the command runs ./demo, a file of the project", pin: "" })] });
-    expect(within(card()).getByText("the command runs ./demo, a file of the project")).toBeTruthy();
+    expect(within(card()).getByText("Cannot be approved. Detail: the command runs ./demo, a file of the project")).toBeTruthy();
     expect(within(card()).queryByRole("checkbox")).toBeNull();
     expect(within(card()).getByRole("button", { name: "Start" })).toBeTruthy();
   });
@@ -1682,7 +1672,7 @@ describe("agents that work through ACP", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     await start({ acp: [agent()] }, "remote://ab12cd34/srv/demo");
     expect(within(card()).queryByRole("checkbox")).toBeNull();
-    expect(within(card()).getByText("On Lab, inside the folder /srv/demo:")).toBeTruthy();
+    expect(within(card()).getByText("To approve it, run this on Lab:")).toBeTruthy();
     expect(within(card()).getByText("cd '/srv/demo' && orch approve acp demo-agent")).toBeTruthy();
     await click(within(card()).getByRole("button", { name: "Copy the command for demo-agent" }));
     expect(writeText).toHaveBeenCalledWith("cd '/srv/demo' && orch approve acp demo-agent");
@@ -1753,8 +1743,7 @@ describe("a run asked for on a server's folder", () => {
 describe("taken back and not deniable", () => {
   const make = { id: "Bash(make:*)", kind: "rule", rule: "Bash(make:*)", action: "x", risk: "decide", group: "other", at, via: "desktop" };
   const held = { id: "Bash(make:*)", rule: "Bash(make:*)", note: "orch cannot deny it" };
-  const sure = "but claude may still have it from its own settings: orch cannot forbid it without shutting something you approved.";
-  const before = "Taken back before, and claude may still have these from its own settings: orch cannot forbid them without shutting something you approved.";
+  const sure = "orch cannot forbid it without shutting something you approved: claude takes it from its own settings.";
   const list = () => screen.getByRole("region", { name: /^(Approved permissions|Project permissions)$/ });
   const open = async (perms: object) => {
     server.perms = view(perms);
@@ -1767,10 +1756,11 @@ describe("taken back and not deniable", () => {
     await open({ approved: [make], undenied: [] });
     await click(screen.getByRole("button", { name: "1 permission approved" }));
     await click(within(list()).getByRole("button", { name: "Revoke: use make" }));
-    expect(within(list()).getByText(`You took back use make, ${sure}`)).toBeTruthy();
+    expect(within(list()).getByText("You took it back, but claude may still have it")).toBeTruthy();
+    expect(within(list()).getAllByText(sure)).toHaveLength(1);
+    expect(within(list()).getByText("use make")).toBeTruthy();
     expect(list().textContent).not.toContain("It applies from the next task.");
-    expect(list().textContent).not.toContain("Taken back before");
-    expect(list().textContent).not.toContain("Bash(make:*)");
+        expect(list().textContent).not.toContain("Bash(make:*)");
     expect(list().textContent).not.toContain("orch cannot deny it");
     fireEvent.click(within(list()).getByRole("button", { name: "Details: use make" }));
     expect(within(list()).getByText("Bash(make:*)")).toBeTruthy();
@@ -1789,13 +1779,13 @@ describe("taken back and not deniable", () => {
     await click(screen.getByRole("button", { name: "Project permissions" }));
     expect(within(list()).getByText("use make")).toBeTruthy();
     expect(within(list()).getByText("delete files with rm")).toBeTruthy();
-    expect(within(list()).getAllByText(before)).toHaveLength(1);
+    expect(within(list()).getAllByText(sure)).toHaveLength(1);
     expect(within(list()).queryByRole("checkbox")).toBeNull();
   });
 
   it.each([
-    ["es", "Sacados antes, que claude todavía puede tener por sus propios ajustes: orch no los puede prohibir sin cerrar algo que aprobaste."],
-    ["pt", "Retirados antes, que o claude ainda pode ter pelas próprias configurações: o orch não pode proibi-los sem fechar algo que você aprovou."],
+    ["es", "Lo sacaste, pero claude lo puede tener igual"],
+    ["pt", "Você tirou isto, mas o claude ainda pode tê-lo"],
   ] as const)("says it in %s in the project's settings", async (lang, words) => {
     setLanguage(lang);
     server.perms = view({ undenied: [held] });
@@ -1816,7 +1806,7 @@ describe("taken back and not deniable", () => {
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
     const card = screen.getByRole("dialog", { name: "Before the agents start" });
-    expect(card.textContent).not.toContain("still have these");
+    expect(card.textContent).not.toContain("may still have it");
     expect(within(card).getAllByRole("checkbox")).toHaveLength(1);
   });
 });
@@ -1889,7 +1879,7 @@ describe("an ACP agent left out, and why one cannot be approved", () => {
     await start({ acp: [agent()], groups: groupsOf([rm]) });
     await press("Start without allowing any");
     expect(h.projects.StartRun).not.toHaveBeenCalled();
-    expect(within(card()).getByRole("alert").textContent).toContain("Your answer could not be saved, so the run did not start: read-only");
+    expect(within(card()).getByRole("alert").textContent).toContain("Your answer could not be saved, so the run did not start. Detail: read-only");
     expect(within(card()).getByText("Saved: what you left unticked for claude.")).toBeTruthy();
     await press("Try again");
     expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
@@ -1916,7 +1906,7 @@ describe("an ACP agent left out, and why one cannot be approved", () => {
   it("promises nothing on a server's folder, and shows the command", async () => {
     await start({ acp: [agent()] }, "remote://ab12cd34/srv/demo");
     expect(card().textContent).not.toContain("will wait until you approve");
-    expect(within(card()).getByText("Your answer about demo-agent cannot be saved from this window. To leave it out, run this on the server:")).toBeTruthy();
+    expect(within(card()).getByText("If you start now, demo-agent will work without your approval. To leave it out, run this on Lab:")).toBeTruthy();
     expect(within(card()).getByText("cd '/srv/demo' && orch approve acp demo-agent --leave")).toBeTruthy();
     await press("Start");
     expect(h.personal.LeaveACP).not.toHaveBeenCalled();
@@ -1929,18 +1919,18 @@ describe("an ACP agent left out, and why one cannot be approved", () => {
   });
 
   it.each([
-    ["program_not_found", { program: "demo" }, "demo was not found: install it, or fix the command in acp.agents."],
+    ["program_not_found", { program: "demo" }, "demo was not found: install it, or fix the command in the project's configuration (acp.agents)."],
     ["project_file", { path: "./demo" }, "It runs a file of the project (./demo), which can change after your yes, so it cannot be approved. Point it to a program outside the project."],
     ["unverifiable_command", { program: "sh" }, "sh runs files of the project, which can change after your yes, so it cannot be approved."],
     ["file_unreadable", { path: "/demo/f" }, "orch cannot read /demo/f: check that it is there and that you may read it."],
     ["config_unreadable", { path: "/demo/c" }, "orch cannot read /demo/c: fix that file."],
     ["no_fixed_version", { package: "demo-pkg" }, "demo-pkg has no fixed version. Give an exact one, such as package@1.2.3, to be able to approve it."],
-    ["command_empty", {}, "It has no command: write one in acp.agents."],
-    ["unknown_agent", {}, "orch does not know this agent: give its command in acp.agents."],
-    ["no_distribution", {}, "There is no build of this agent for this computer: give its command in acp.agents."],
-    ["invalid_agent", {}, "The agent's name is not valid: rename it in acp.agents."],
-    ["other", {}, "the engine's own words"],
-    ["something_new", {}, "the engine's own words"],
+    ["command_empty", {}, "It has no command: write one in the project's configuration (acp.agents)."],
+    ["unknown_agent", {}, "orch does not know this agent: give its command in the project's configuration (acp.agents)."],
+    ["no_distribution", {}, "There is no build of this agent for this computer: give its command in the project's configuration (acp.agents)."],
+    ["invalid_agent", {}, "The agent's name is not valid: rename it in the project's configuration (acp.agents)."],
+    ["other", {}, "Cannot be approved. Detail: the engine's own words"],
+    ["something_new", {}, "Cannot be approved. Detail: the engine's own words"],
   ])("says why for %s", async (problem_code, problem_params, words) => {
     await start({ acp: [agent({ problem: "the engine's own words", problem_code, problem_params })] });
     expect(within(card()).getByText(words)).toBeTruthy();
@@ -2002,5 +1992,79 @@ describe("the ACP rows' places and the panel", () => {
     render(<RunPanel root={root} server="" running={false} project={project([])} />);
     await settle();
     expect(screen.getByRole("button", { name: "1 permission approved \u00b7 1 agent approved" })).toBeTruthy();
+  });
+});
+
+describe("what the card promises of an ACP agent, and how it shows its command", () => {
+  const agent = (more: object = {}) => ({ agent: "demo-agent", command: "demo-agent acp", approved: false, required: false, blocked_tasks: [], sentence: "s", pin: "p1", approve_command: "orch approve acp demo-agent", ...more });
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  const remote = "remote://ab12cd34/srv/demo";
+  const lab = { id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" };
+  const open = async (perms: object, at = root) => {
+    server.perms = view(perms);
+    h.servers.List.mockResolvedValue([lab]);
+    render(<RunPanel root={at} server={at === root ? "" : "Lab"} running={false} project={{ ...project([]), id: "demo", root: at } as ProjectTasks} confirmRun />);
+    await settle();
+  };
+  const unheld = "If you start now, demo-agent will work without your approval. To leave it out, run this on Lab:";
+
+  it("says on a server that an agent nothing holds will work without approval", async () => {
+    await open({ acp: [agent()] }, remote);
+    expect(within(card()).getByText(unheld)).toBeTruthy();
+    expect(within(card()).getByText("To approve it, run this on Lab:")).toBeTruthy();
+    expect(card().textContent).not.toContain("will wait");
+    expect(card().textContent).not.toContain("needs your approval to work");
+    expect(within(card()).getByText("An agent of this project does not have your approval yet.")).toBeTruthy();
+  });
+
+  it("says on a server that its tasks wait when the folder holds it", async () => {
+    await open({ acp: [agent({ required: true, blocked_tasks: ["T1", "T2"] })] }, remote);
+    expect(within(card()).getByText("2 tasks of demo-agent will wait until you approve it.")).toBeTruthy();
+    expect(within(card()).getByText("To leave it out:")).toBeTruthy();
+    expect(card().textContent).not.toContain("without your approval");
+  });
+
+  it("says it will wait when the run records an answer for claude there", async () => {
+    await open({ groups: groupsOf([rm]), acp: [agent()] }, remote);
+    expect(within(card()).getByText("The tasks of demo-agent will wait until you approve it.")).toBeTruthy();
+    expect(card().textContent).not.toContain("without your approval");
+  });
+
+  it("keeps apart the ones that cannot be approved, with cause and command only", async () => {
+    await open({ acp: [agent({ required: true }), agent({ agent: "demo-other", required: true }), agent({ agent: "demo-stuck", command: "sh ./demo", required: true, problem: "x", problem_code: "command_empty" })] });
+    expect(within(card()).getByText("2 agents need your approval and 1 cannot be approved yet.")).toBeTruthy();
+    const stuck = within(card()).getByRole("region", { name: "Cannot be approved yet" });
+    expect(within(stuck).getByText("demo-stuck")).toBeTruthy();
+    expect(within(stuck).getByText("sh ./demo")).toBeTruthy();
+    expect(stuck.textContent).not.toContain("work on this project");
+    expect(stuck.textContent).not.toContain("do not limit");
+    expect(within(stuck).queryByText("Risky")).toBeNull();
+    expect(within(stuck).queryByRole("checkbox")).toBeNull();
+  });
+
+  it("says when none of those left can be approved", async () => {
+    await open({ acp: [agent({ required: true, problem: "x", problem_code: "command_empty" })] });
+    expect(within(card()).getByText("None of the agents left can be approved yet: their tasks will wait.")).toBeTruthy();
+  });
+
+  it("shows a long command whole, with no box of its own to scroll", async () => {
+    const long = `demo-agent ${"x".repeat(900)}`;
+    await open({ acp: [agent({ command: long })] });
+    const command = within(card()).getByText(long);
+    expect(command.className).not.toMatch(/overflow-auto|overflow-y|max-h|break-all/);
+    expect(card().textContent).not.toContain("characters long");
+  });
+
+  it("marks each space of a run of two or more", async () => {
+    await open({ acp: [agent({ command: "demo-agent  --x   y z" })] });
+    expect(card().querySelector("code")!.textContent).toBe("demo-agent\u2423\u2423--x\u2423\u2423\u2423y z");
+  });
+
+  it("says in the usual confirmation that a left agent's tasks wait, with the way to the permissions", async () => {
+    await open({ acp: [agent({ required: true, left: true, blocked_tasks: ["T1"] })] });
+    const ask = screen.getByRole("alertdialog");
+    expect(ask.textContent).toContain("1 task of demo-agent will wait: you left it out.");
+    await click(within(ask).getByRole("button", { name: "Project permissions" }));
+    expect(screen.getByRole("dialog", { name: "Project permissions" })).toBeTruthy();
   });
 });

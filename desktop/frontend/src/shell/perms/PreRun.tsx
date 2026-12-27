@@ -78,11 +78,15 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
   const agents = project?.acp.filter((a) => a.approved).length ?? 0;
   const granted = [approved ? t("perms.approved.line", { count: approved }) : "", agents ? t("perms.approved.agents", { count: agents }) : ""].filter(Boolean).join(" · ");
 
+  // Agents left out whose tasks wait: the run's confirmation says so.
+  const left = project?.acp.filter((a) => !a.approved && a.left && a.blocked_tasks.length > 0) ?? [];
+  const show = () => project && setOpen({ perms: project, seen: null, run: false });
+
   // The line stays under its card, to take the focus back.
   const card = (
     <>
       {project && (skipped || listed) && !open?.run ? (
-        <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 max-w-full cursor-pointer text-left [overflow-wrap:anywhere] text-sky-300 underline underline-offset-2 hover:text-sky-200">
+        <button type="button" onClick={show} className="mt-1 max-w-full cursor-pointer text-left [overflow-wrap:anywhere] text-sky-300 underline underline-offset-2 hover:text-sky-200">
           {skipped ? t("perms.skipped", { count: skipped }) : granted || t("perms.optional.title")}
           <span aria-hidden="true"> ›</span>
         </button>
@@ -90,5 +94,5 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
       {open && base ? <RunCard root={root} base={base} open={open} tasks={tasks} back={back} onChange={(perms) => setOpen((o) => o && { ...o, perms })} onAnswer={answer} /> : null}
     </>
   );
-  return { gate, look, ask, card };
+  return { gate, look, ask, card, left, show };
 }
