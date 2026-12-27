@@ -642,15 +642,21 @@ edits your shell files.
 What the app itself sends over the network, besides what you start (an
 agent, a terminal, `ssh` to a server, a page in the browser tab):
 
-- **New-release check** (`updates.go`). At most once a day, one
-  unauthenticated `GET https://api.github.com/repos/Guria-Studio/orch/releases`,
-  cached in `~/.orch/desktop-update-check.json`. Nothing about you, this Mac
-  or your projects is sent (GitHub sees the request's IP address, as for any
-  request). When a release newer than the app carries its DMG, the status bar
-  shows *orch vX is available*: the link opens the release page in your
-  browser, × hides that version. Nothing is downloaded or installed. Off with
-  *Settings > General > Updates > Update check*, or `ORCH_NO_UPDATE_CHECK=1` in the
-  app's environment (the CLI's switch); a dev build never checks.
+- **New-release check** (`updates.go`). About once a day, one
+  unauthenticated
+  `GET https://github.com/Guria-Studio/orch/releases/latest/download/desktop.json`
+  (GitHub redirects it to its file servers, `*.githubusercontent.com`), kept in
+  `~/Library/Application Support/orch/updates/state.json`. A failed check is
+  asked again in an hour; while the newest release has no manifest yet, up to
+  4 times a day. The first check is 30 s after the app starts, also with the
+  window closed. Nothing about you, this Mac or your projects is sent (GitHub
+  sees the request's IP address, as for any request). When that release is
+  newer than the app, the status bar shows *orch vX is available*: the link
+  opens the release page in your browser, × hides that version. Nothing is
+  downloaded or installed. *Settings > General > Updates* shows the last check
+  and whether it failed, and says so when the newest release has no app yet. Off with *Update check* there (*Check now* still
+  asks), or `ORCH_NO_UPDATE_CHECK=1` in the app's environment (the CLI's
+  switch); a dev build never checks.
 - **Live Claude usage**, only if you turn it on (*Use*, item 9).
 - **Public links** for a local server, only when you create one (*Use*,
   item 8).

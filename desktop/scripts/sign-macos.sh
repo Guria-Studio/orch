@@ -199,5 +199,5 @@ xcrun stapler staple "$APP"
 spctl --assess --type execute --verbose "$APP"
 
 rm -f "$ZIP"
-ditto -c -k --keepParent "$APP" "$ZIP"
+ditto -c -k --norsrc --keepParent "$APP" "$ZIP"
 echo "signed and notarized $APP"

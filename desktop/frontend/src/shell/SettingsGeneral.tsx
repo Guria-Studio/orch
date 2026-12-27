@@ -3,7 +3,7 @@ import { Download, RefreshCw } from "lucide-react";
 import { Browser } from "@wailsio/runtime";
 import { ChatService, Findings, Projects, Skills } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { About, AgentSkills, DesktopUpdate, InstalledAgent, Prefs } from "../models";
-import { useT } from "../i18n";
+import { fmt, useT } from "../i18n";
 import { toastError } from "../toasts";
 import { useAbout } from "./useAbout";
 import { Segmented, SettingsGroup, SettingsPage, SettingsRow, StatusBadge, Switch } from "./settingsRows";
@@ -167,6 +167,25 @@ function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Pref
   const t = useT();
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<DesktopUpdate | null>(null);
+  // What the daily check left, shown until Check now is pressed. Switching the
+  // check reads it again.
+  const [kept, setKept] = useState<DesktopUpdate | null>(null);
+  useEffect(() => {
+    let live = true;
+    setResult(null);
+    void (async () => {
+      try {
+        const u = await Projects.CheckForUpdate();
+        if (live) setKept(u);
+      } catch (err) {
+        toastError(err);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [prefs.updateCheckOff]);
+  const update = result ?? kept;
   const checkNow = async () => {
     setChecking(true);
     try {
@@ -181,7 +200,7 @@ function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Pref
       <SettingsRow
         title={t("settings.updates.desktop", { version: about?.version ?? "…" })}
         hint={t("settings.updates.cli_hint")}
-        badge={result && <UpdateResult update={result} />}
+        badge={update && <UpdateResult update={update} asked={result !== null} />}
       >
         <button type="button" disabled={checking} onClick={() => void checkNow()} className="rounded-md border border-line-strong px-2.5 py-1 text-xs hover:bg-white/5 disabled:opacity-60">
           {checking ? t("settings.updates.checking") : t("settings.updates.check_now")}
@@ -201,17 +220,27 @@ function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Pref
   );
 }
 
-function UpdateResult({ update }: { update: DesktopUpdate }) {
+// The newer app or that there is none, then when a release was last read and
+// whether the latest check failed. asked: the person pressed Check now.
+function UpdateResult({ update, asked }: { update: DesktopUpdate; asked: boolean }) {
   const t = useT();
   if (update.off === "env") return <StatusBadge tone="warn">{t("settings.updates.off_env")}</StatusBadge>;
   if (update.off === "dev") return <StatusBadge>{t("settings.updates.off_dev")}</StatusBadge>;
-  if (update.latest && update.url) {
-    const url = update.url;
-    return (
-      <button type="button" title={url} onClick={() => void Browser.OpenURL(url)} className="text-xs text-accent hover:underline">
-        {t("settings.updates.available", { version: update.latest })}
-      </button>
-    );
-  }
-  return <StatusBadge tone="ok">{t("settings.updates.up_to_date")}</StatusBadge>;
+  const url = update.url;
+  // With nothing read and nobody asking, there is no saying it is up to date.
+  const current = !update.off && !update.checkFailed && !update.pending && (asked || !!update.checkedAt);
+  return (
+    <>
+      {update.latest && url ? (
+        <button type="button" title={url} onClick={() => void Browser.OpenURL(url)} className="text-xs text-accent hover:underline">
+          {t("settings.updates.available", { version: update.latest })}
+        </button>
+      ) : (
+        current && <StatusBadge tone="ok">{t("settings.updates.up_to_date")}</StatusBadge>
+      )}
+      {update.pending && <StatusBadge>{t("settings.updates.pending")}</StatusBadge>}
+      {update.checkFailed && <StatusBadge tone="warn">{t("settings.updates.check_failed")}</StatusBadge>}
+      {update.checkedAt && <span className="text-xs text-muted-fg">{t("settings.updates.last_check", { when: fmt.dateTime(update.checkedAt) })}</span>}
+    </>
+  );
 }
