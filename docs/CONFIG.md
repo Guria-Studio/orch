@@ -1092,6 +1092,8 @@ verify:
   e2e_report: ""        # Playwright's JSON report, relative to the worktree
   max_attempts: 2
   timeout_s: 600
+  judge:                # a second opinion beside the review; see "verify.judge"
+    destination: ""     # "" = off | openrouter | typesafe | own | 9router
 ```
 
 **On in new projects, off when the block is absent**: `orch init` writes
@@ -1510,6 +1512,54 @@ manifest under `evidence`. `orch status --json` shows each task's
 `evidence`, and the task page of the dashboard (operator only) shows it with
 the walk-through's video.
 Without the block, or with `enabled: false`, a clean exit is pushed as before.
+
+#### `verify.judge` — new
+
+A small, fast decision model answers yes or no questions about each finished
+change. It is an opinion: it blocks nothing. **Off by default.**
+
+```yaml
+verify:
+  judge:
+    destination: ""     # "" off | openrouter | typesafe | own | 9router
+    model: ""           # "" = the destination's default; any model id may be written
+    context_tokens: 0   # 0 = the default; 1000..250000 (typesafe: up to 32000)
+    timeout_s: 20       # 1..120; the wait when no review runs beside it
+    max_requests: 4     # 1..16 requests per task
+    block: false        # not available yet: true is refused
+```
+
+| `destination` | Goes to | Default `model` (other suggestions) |
+|---|---|---|
+| `openrouter` | OpenRouter, then the model's maker | `typesafe/jev-1.16` (`perplexity/pplx-decider-v1.3:free`) |
+| `typesafe` | TypeSafe, with your TypeSafe key | `jev-1.16.0` (`jev-1.14.0`) |
+| `own` | the address you gave this machine | `kev-latest` (Ollama's `clef-flash`, `clef`) |
+| `9router` | your 9router, by default `http://localhost:20128`, then the provider the model's prefix names | `openrouter/typesafe/jev-1.13` (`oc/jev-1.13-free`) |
+
+The model is open: orch checks only that it looks like a model id, and `orch
+judge test` checks that it answers. By default a request holds 30000 tokens for
+a Jev model, 200000 for pplx-decider and 7000 for any other; raise
+`context_tokens` if you know yours takes more.
+
+There is **no address or key here**: a project's file cannot say where code or
+a key goes. Your own addresses and every key are in `~/.orch/judge.json`, and
+nothing is sent until you approve the project's destination, address and model
+with `orch approve judge` ([personal files](#personal-files)); changing any of
+the three asks again.
+
+The model has to speak the *System One* protocol (questions in, a probability
+out). An ordinary chat model, or an OpenAI-compatible chat endpoint, does not
+work. A 9router without the `/v1/systemone` route (added 2026-09-22) has to be
+updated.
+
+Prices, limits and data terms, **as read on 2026-12-26** from public pages:
+
+| Destination and model | Price | Limits | Data |
+|---|---|---|---|
+| `openrouter`, Jev | US$0.042 per million input tokens (US$0.021 until 2026-12-31); output free. About US$0.001 per task or less | above about 32 KB of text it runs in TypeSafe's long-context mode, slower and less accurate | orch asks for no data collection and the zero-retention endpoint |
+| `openrouter`, pplx-decider `:free` | free | 20 requests a minute, 50 a day (1,000 after buying 10 credits) | orch asks for no data collection; what the free endpoint keeps was not found |
+| `typesafe` | as Jev above; the answer carries no cost, so orch shows "cost not reported" | 32000 tokens per question | TypeSafe says it does not train on it without your consent (business accounts: their own agreement) and keeps nothing only if you asked them for zero retention |
+| `own`, `9router` | whatever serves it | theirs | stays or goes where you point; with 9router, to the provider you connected there |
 
 ### `evidence` — new (#520)
 

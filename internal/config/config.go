@@ -218,6 +218,52 @@ type Verify struct {
 	MaxAttempts int `yaml:"max_attempts"`
 	// TimeoutS bounds each command, and the review.
 	TimeoutS int `yaml:"timeout_s"`
+	// Judge is a second opinion beside the review, off by default.
+	Judge Judge `yaml:"judge"`
+}
+
+// Judge is verify.judge (ARCH 009): a decision model that answers yes or no
+// questions about a finished change. It only names a destination and a model.
+// There is no address and no key: those are the person's own, and nothing is
+// sent until they approve it (internal/approvals).
+type Judge struct {
+	// Destination is "" (off), openrouter, typesafe, own or 9router.
+	Destination string `yaml:"destination"`
+	// Model is "" for the destination's own.
+	Model string `yaml:"model"`
+	// ContextTokens is how much one request may hold; 0 is the default.
+	ContextTokens int `yaml:"context_tokens"`
+	// TimeoutS is how long it has when no review runs beside it.
+	TimeoutS    int `yaml:"timeout_s"`
+	MaxRequests int `yaml:"max_requests"`
+	// Block is F33's and is refused until then.
+	Block bool `yaml:"block"`
+}
+
+// The destinations of verify.judge.destination.
+const (
+	JudgeOpenRouter = "openrouter"
+	JudgeTypeSafe   = "typesafe"
+	JudgeOwn        = "own"
+	JudgeNineRouter = "9router"
+)
+
+// JudgeSuggestions are model ids to offer for a destination, the default
+// first; none for a destination orch does not know. They are suggestions: any
+// model may be written.
+func JudgeSuggestions(destination string) []string {
+	switch destination {
+	case JudgeOpenRouter:
+		return []string{"typesafe/jev-1.16", "perplexity/pplx-decider-v1.3:free"}
+	case JudgeTypeSafe:
+		// Versioned ids: an alias would move under the recorded statistics.
+		return []string{"jev-1.16.0", "jev-1.14.0"}
+	case JudgeOwn:
+		return []string{"kev-latest", "clef-flash", "clef"}
+	case JudgeNineRouter:
+		return []string{"openrouter/typesafe/jev-1.13", "oc/jev-1.13-free"}
+	}
+	return nil
 }
 
 // E2EByMoment reports whether verify.e2e_smoke names a command, which is what

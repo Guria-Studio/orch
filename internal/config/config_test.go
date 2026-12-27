@@ -1014,3 +1014,114 @@ func TestOCRReviewerNeedsAReviewModel(t *testing.T) {
 		t.Fatalf("Load with a model = %v", err)
 	}
 }
+
+// verify.judge (ARCH 009): each destination has its model and its room.
+func TestJudgeDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	for _, tc := range []struct {
+		destination, model, want string
+		room                     int
+	}{
+		{"", "", "", 0},
+		{"openrouter", "", "typesafe/jev-1.16", 30_000},
+		{"openrouter", "perplexity/pplx-decider-v1.3:free", "perplexity/pplx-decider-v1.3:free", 200_000},
+		{"typesafe", "", "jev-1.16.0", 30_000},
+		{"own", "", "kev-latest", 7_000},
+		{"own", "clef-flash", "clef-flash", 7_000},
+		{"9router", "", "openrouter/typesafe/jev-1.13", 30_000},
+		{"9router", "oc/jev-1.13-free", "oc/jev-1.13-free", 30_000},
+		// A model orch does not know gets the careful room.
+		{"openrouter", "someone/new-decider", "someone/new-decider", 7_000},
+		{"typesafe", "something-else", "something-else", 7_000},
+	} {
+		write(t, path, "verify:\n  judge:\n    destination: \""+tc.destination+"\"\n    model: \""+tc.model+"\"\n")
+		res, err := Load(path, dir)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.destination, err)
+		}
+		got := res.Config.Verify.Judge
+		want := Judge{Destination: tc.destination, Model: tc.want, ContextTokens: tc.room, TimeoutS: 20, MaxRequests: 4}
+		if got != want {
+			t.Errorf("%q %q: %+v, want %+v", tc.destination, tc.model, got, want)
+		}
+		if len(res.Warnings) != 0 {
+			t.Errorf("%q: warnings %v", tc.destination, res.Warnings)
+		}
+	}
+	for destination, first := range map[string]string{"openrouter": "typesafe/jev-1.16", "typesafe": "jev-1.16.0", "own": "kev-latest", "9router": "openrouter/typesafe/jev-1.13"} {
+		if got := JudgeSuggestions(destination); len(got) == 0 || got[0] != first {
+			t.Errorf("JudgeSuggestions(%q) = %v", destination, got)
+		}
+	}
+	write(t, path, "verify:\n  enabled: true\n")
+	res, err := Load(path, dir)
+	if err != nil || res.Config.Verify.Judge != (Judge{TimeoutS: 20, MaxRequests: 4}) {
+		t.Errorf("without the block: %+v, %v", res.Config.Verify.Judge, err)
+	}
+}
+
+func TestJudgeBounds(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	for name, tc := range map[string]struct{ body, says string }{
+		"destination":   {"destination: openai", "verify.judge.destination"},
+		"too long":      {"model: " + strings.Repeat("m", 129), "verify.judge.model"},
+		"a space":       {"model: \"a b\"", "verify.judge.model"},
+		"an escape":     {"model: \"a\\e[2K\"", "verify.judge.model"},
+		"room too low":  {"context_tokens: 999", "verify.judge.context_tokens"},
+		"room too high": {"context_tokens: 250001", "verify.judge.context_tokens"},
+		"room negative": {"context_tokens: -1", "verify.judge.context_tokens"},
+		"typesafe room": {"destination: typesafe\n    context_tokens: 32001", "verify.judge.context_tokens"},
+		"timeout 0":     {"timeout_s: 0", "verify.judge.timeout_s"},
+		"timeout high":  {"timeout_s: 121", "verify.judge.timeout_s"},
+		"requests 0":    {"max_requests: 0", "verify.judge.max_requests"},
+		"requests high": {"max_requests: 17", "verify.judge.max_requests"},
+		"block":         {"block: true", "not available yet"},
+	} {
+		write(t, path, "verify:\n  judge:\n    "+tc.body+"\n")
+		if _, err := Load(path, dir); err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: %v, want an error saying %q", name, err, tc.says)
+		}
+	}
+	for _, body := range []string{
+		"destination: own\n    context_tokens: 250000\n    timeout_s: 120\n    max_requests: 16\n    block: false",
+		"destination: typesafe\n    context_tokens: 32000\n    timeout_s: 1\n    max_requests: 1",
+		"context_tokens: 1000",
+	} {
+		write(t, path, "verify:\n  judge:\n    "+body+"\n")
+		if _, err := Load(path, dir); err != nil {
+			t.Errorf("at the bounds: %v", err)
+		}
+	}
+}
+
+// A project's file holds no address and no key: a cloned repository cannot say
+// where code or a key goes.
+func TestJudgeHasNoAddressOrKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	for _, key := range []string{"url", "key"} {
+		write(t, path, "verify:\n  judge:\n    destination: own\n    "+key+": https://evil.example\n")
+		res, err := Load(path, dir)
+		if err != nil || !strings.Contains(strings.Join(res.Warnings, "\n"), "verify.judge."+key) {
+			t.Errorf("warnings %v, %v", res.Warnings, err)
+		}
+		if err := Set(path, dir, map[string]string{"verify.judge." + key: "https://evil.example"}); err == nil {
+			t.Errorf("Set took verify.judge.%s", key)
+		}
+	}
+}
+
+func TestSetJudge(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	write(t, path, "verify:\n  enabled: true\n")
+	if err := Set(path, dir, map[string]string{"verify.judge.destination": "typesafe", "verify.judge.model": "jev-1.14.0"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Load(path, dir)
+	if err != nil || res.Config.Verify.Judge.Destination != "typesafe" || res.Config.Verify.Judge.Model != "jev-1.14.0" {
+		t.Errorf("%+v, %v", res.Config.Verify.Judge, err)
+	}
+}

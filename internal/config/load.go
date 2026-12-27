@@ -97,7 +97,7 @@ func Defaults() Config {
 		Publish: Publish{IntervalS: 60, To: "dir", Dir: "public", GitBranch: "gh-pages"},
 		Sync:    Sync{IssuesLabel: DefaultSyncIssuesLabel},
 		Portal:  Portal{Documents: append([]string(nil), DefaultPortalDocuments...)},
-		Verify: Verify{Review: true, OCRProvider: DefaultOCRProvider, MaxAttempts: 2, TimeoutS: 600, App: VerifyApp{ReadyTimeoutS: 120},
+		Verify: Verify{Review: true, OCRProvider: DefaultOCRProvider, MaxAttempts: 2, TimeoutS: 600, App: VerifyApp{ReadyTimeoutS: 120}, Judge: Judge{TimeoutS: 20, MaxRequests: 4},
 			E2ETests: []string{"tests/e2e/**", "e2e/**", "**/*.e2e.*", "**/playwright.config.*"}},
 		Update: Update{CheckCLIs: true},
 		Guard:  Guard{Secrets: "block", Debug: "warn", Protected: "block"},
@@ -237,6 +237,10 @@ func validate(cfg *Config) error {
 		return errors.New("verify.reviewer: ocr needs verify.review_model, the OpenRouter id of the model that reviews")
 	}
 
+	if err := resolveJudge(&cfg.Verify.Judge); err != nil {
+		return err
+	}
+
 	if cfg.Dashboard.Profile == "" {
 		cfg.Dashboard.Profile = "operator"
 	}
@@ -327,6 +331,55 @@ func validate(cfg *Config) error {
 		cfg.Dispatch.BaseBranch = "main"
 	}
 	return nil
+}
+
+// judgeModel is what a model id looks like: it is printed in the approval, so
+// no space and no control character.
+var judgeModel = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
+
+// resolveJudge settles verify.judge: each bound, then the destination's own
+// model and room.
+func resolveJudge(j *Judge) error {
+	suggested := JudgeSuggestions(j.Destination)
+	switch {
+	case j.Destination != "" && suggested == nil:
+		return fmt.Errorf("verify.judge.destination: %q is not one of openrouter, typesafe, own, 9router", j.Destination)
+	case j.Model != "" && !judgeModel.MatchString(j.Model):
+		return fmt.Errorf("verify.judge.model: %q is not a model id", j.Model)
+	case j.ContextTokens != 0 && (j.ContextTokens < 1000 || j.ContextTokens > 250_000):
+		return fmt.Errorf("verify.judge.context_tokens: %d is not between 1000 and 250000", j.ContextTokens)
+	// Without its long-context header TypeSafe takes 32k per question.
+	case j.Destination == JudgeTypeSafe && j.ContextTokens > 32_000:
+		return fmt.Errorf("verify.judge.context_tokens: %d is above the 32000 TypeSafe takes", j.ContextTokens)
+	case j.TimeoutS < 1 || j.TimeoutS > 120:
+		return fmt.Errorf("verify.judge.timeout_s: %d is not between 1 and 120", j.TimeoutS)
+	case j.MaxRequests < 1 || j.MaxRequests > 16:
+		return fmt.Errorf("verify.judge.max_requests: %d is not between 1 and 16", j.MaxRequests)
+	case j.Block:
+		return errors.New("verify.judge.block: letting the judge send tasks back is not available yet")
+	}
+	if j.Destination == "" {
+		return nil
+	}
+	if j.Model == "" {
+		j.Model = suggested[0]
+	}
+	if j.ContextTokens == 0 {
+		j.ContextTokens = judgeRoom(j.Model)
+	}
+	return nil
+}
+
+// judgeRoom is the default context_tokens: what is known to hold for the
+// model, and a careful size for one orch does not know.
+func judgeRoom(model string) int {
+	switch {
+	case strings.Contains(model, "pplx-decider"):
+		return 200_000
+	case strings.HasPrefix(model[strings.LastIndex(model, "/")+1:], "jev-"):
+		return 30_000
+	}
+	return 7_000
 }
 
 // resolveLanguage settles dashboard.language, falling back to its older name
@@ -449,6 +502,8 @@ var knownKeys = map[string]bool{
 	"verify.e2e_smoke": true, "verify.e2e_tests": true, "verify.ocr_provider": true,
 	"verify.app.start": true, "verify.app.url": true, "verify.app.stop": true,
 	"verify.app.ready_timeout_s": true, "verify.app.probes": true,
+	"verify.judge.destination": true, "verify.judge.model": true, "verify.judge.context_tokens": true,
+	"verify.judge.timeout_s": true, "verify.judge.max_requests": true, "verify.judge.block": true,
 	"evidence.pr_comment": true, "evidence.keep_attempts": true, "evidence.max_bytes_per_task": true,
 	"evidence.publish.video": true, "evidence.publish.max_video_bytes": true, "evidence.video": true,
 	"update.check_clis": true,
