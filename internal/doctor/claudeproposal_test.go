@@ -59,7 +59,7 @@ func TestProposalGroups(t *testing.T) {
 		if g.Checked != want || (g.Risk == RiskRecommended) != want {
 			t.Errorf("group %s: checked=%v risk=%s", g.ID, g.Checked, g.Risk)
 		}
-		if (g.Warning != "") != (g.Risk == RiskRisky) {
+		if g.Risk == RiskRisky && g.Warning == "" || g.Risk == RiskRecommended && g.Warning != "" {
 			t.Errorf("group %s: warning %q with risk %s", g.ID, g.Warning, g.Risk)
 		}
 		if g.Title == "" || g.Detail == "" {
@@ -131,7 +131,7 @@ func TestProposalProjectTools(t *testing.T) {
 			t.Errorf("verify %v: %+v", on, exact)
 		}
 		other := got["Bash(pnpm test *)"]
-		if other.Group != "checks" || other.Risk != RiskRisky || other.Note != NoteOtherOptions || other.Action != "use pnpm test with other options" {
+		if other.Group != "checks" || other.Risk != RiskDecide || other.Note != NoteOtherOptions || other.Action != "use pnpm test with other options" {
 			t.Errorf("verify %v: %+v", on, other)
 		}
 		for rule, group := range map[string]string{"Bash(docker compose up)": "outside", "Bash(git push)": "outside"} {
@@ -157,7 +157,7 @@ func TestRisk(t *testing.T) {
 		"Bash(flock /tmp/l rm x)", "Bash(busybox sh x)", "Bash(tee:*)", "Bash(python:*)", "Bash(node -e x)", "Bash(npm run x)",
 		"Bash(pnpm:*)", "Bash(npx playwright:*)", "Bash(git config:*)", "Bash(git clean:*)", "Bash(git -C /x status)",
 		"Bash(GIT status:*)", "Bash(env cat:*)", "Bash(rg:*)", "Bash(file:*)", "Bash(someprogram:*)", "Bash(*)", "Bash",
-		"Edit(//**)", "Read(//**)", "WebFetch", "WebSearch", "Edit(./src/**)",
+		"Edit(//**)", "Read(//**)", "Edit(./**)", "Edit(*/x)", "Edit(.claude/**)", "Write(./.git/hooks/x)", "Edit(scripts/**)", "Edit(.mcp.json)",
 		"Bash(cat x && rm y)", "Bash(ls; curl x)", "Bash(cat $(x))", "Bash(A=1 cat:*)", "Bash(GIT_EXTERNAL_DIFF=x git diff:*)", "Read(~/**)", "Edit(**)", "Edit(../x)", "Write(/etc/x)", "Read", "Write", "Edit",
 		"mcp__*", "mcp__github", "mcp__github__create_issue", "mcp__orch__*", "Task", "SomethingNew",
 	}
@@ -169,6 +169,7 @@ func TestRisk(t *testing.T) {
 	for rule, want := range map[string]Risk{
 		"Bash(cat:*)": RiskRecommended, "Bash(timeout 60 cat:*)": RiskRecommended, "Bash(git status:*)": RiskRecommended,
 		"mcp__orch": RiskRecommended, "Read(./src/**)": RiskRecommended,
+		"WebFetch": RiskDecide, "WebSearch": RiskDecide, "Edit(./src/**)": RiskDecide, "Write(docs/a.md)": RiskDecide,
 	} {
 		if _, risk := groupOf(rule); risk != want {
 			t.Errorf("%s: %s, want %s", rule, risk, want)
@@ -314,3 +315,41 @@ func TestClaudeSettingsProblem(t *testing.T) {
 }
 
 var testNow = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// What is pre-ticked holds only what is recommended: not the web, not edits,
+// not a check in another form, not a rule of orch's whose script is not
+// orch's, and not one the person took back.
+func TestProposalRecommendsOnlyRecommended(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	put(t, root, "scripts/task-finish.sh", "#!/bin/sh\necho other\n")
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Refuse(path, root, []string{"Bash(cat:*)"}, "cli", testNow); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Verify: config.Verify{Commands: []string{"go test ./..."}}}
+	risk := map[string]Risk{}
+	for _, g := range Proposal(root, cfg, []string{"Edit(./src/a.go)"}) {
+		if g.Checked != (g.Risk == RiskRecommended) {
+			t.Errorf("group %s: %s, checked %v", g.ID, g.Risk, g.Checked)
+		}
+		for _, r := range g.Rules {
+			risk[r.Rule] = r.Risk
+			if r.Risk != g.Risk {
+				t.Errorf("%s: %s in a %s group", r.Rule, r.Risk, g.Risk)
+			}
+		}
+	}
+	for rule, want := range map[string]Risk{
+		"WebFetch": RiskDecide, "Bash(go test ./...)": RiskDecide, "Bash(go test ./... *)": RiskDecide,
+		"Bash(cat:*)": RiskDecide, "Bash(scripts/task-finish.sh:*)": RiskRisky, "Bash(ls:*)": RiskRecommended,
+	} {
+		if risk[rule] != want {
+			t.Errorf("%s: %q, want %q", rule, risk[rule], want)
+		}
+	}
+}

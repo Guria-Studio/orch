@@ -70,3 +70,24 @@ func TestAutomaticPathsTakeOnlyRecommended(t *testing.T) {
 		})
 	}
 }
+
+// "Approve them all" approves what is recommended and nothing the person has
+// to decide.
+func TestApproveAllLeavesWhatToDecide(t *testing.T) {
+	outsideAnAgent(t)
+	dir := bareProject(t)
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.local.json"),
+		[]byte(`{"permissions":{"allow":["Bash(cat:*)","WebFetch","Edit(src/**)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runOrch(t, "y\n"+strings.Repeat("\n", 60), "claude-permissions", "--project-root", dir)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := approvedRules(t, dir); !slices.Contains(got, "Bash(cat:*)") || slices.Contains(got, "WebFetch") || slices.Contains(got, "Edit(src/**)") {
+		t.Errorf("approved = %q\n%s", got, out)
+	}
+}

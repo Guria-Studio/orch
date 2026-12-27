@@ -68,12 +68,14 @@ var permissionGroups = []PermissionGroup{
 		Detail: "Run the commands orch already runs to check each task, exactly as written, save work with git on this machine (not push), and report the task to orch. " +
 			"These run programs as you: the project's own scripts and what git is configured to start. " +
 			"An agent allowed them can change any file you can."},
-	{ID: "checks", Risk: RiskRisky, Title: "Run the project's checks in other forms",
+	{ID: "checks", Risk: RiskDecide, Title: "Run the project's checks in other forms",
 		Detail:  "Run the commands the project's checks run, in forms orch does not run by itself. They run the project's own code as you.",
 		Warning: "Options and arguments can change what such a command runs."},
-	{ID: "web", Risk: RiskRisky, Title: "Read web pages",
+	{ID: "web", Risk: RiskDecide, Title: "Read web pages",
 		Detail:  "Search the web and open pages. What a page says reaches the agent, and an address can carry data out.",
 		Warning: "An agent could send what it reads to any address."},
+	{ID: "edit", Risk: RiskDecide, Title: "Edit files in this project",
+		Detail: "Create and change files in the folders named."},
 	{ID: "revoked", Risk: RiskDecide, Title: "Permissions you took back",
 		Detail: "You refused or revoked these. Allowing one again is your choice."},
 	{ID: "other", Risk: RiskRisky, Title: "Other programs and tools",
@@ -119,7 +121,7 @@ var fileTools = words("Read Grep Glob Edit Write MultiEdit NotebookEdit")
 func groupOf(rule string) (group string, risk Risk) {
 	switch rule {
 	case "WebFetch", "WebSearch":
-		return "web", RiskRisky
+		return "web", RiskDecide
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
 		return "outside", RiskRisky
 	case "mcp__orch":
@@ -139,6 +141,8 @@ func groupOf(rule string) (group string, risk Risk) {
 			return "outside", RiskRisky
 		case tool == "Read" || tool == "Grep" || tool == "Glob":
 			return "read", RiskRecommended
+		case narrowPath(spec):
+			return "edit", RiskDecide
 		}
 		return "other", RiskRisky
 	}
@@ -180,6 +184,14 @@ func groupOf(rule string) (group string, risk Risk) {
 func widePath(spec string) bool {
 	return spec == "" || strings.HasPrefix(spec, "/") || strings.HasPrefix(spec, "~") ||
 		strings.HasPrefix(spec, "*") || slices.Contains(strings.Split(spec, "/"), "..")
+}
+
+// narrowPath reports whether an edit rule's path, one widePath lets pass, names
+// a file or folder of the project's own content: its first part is spelled out,
+// and is not where the settings of the agent, git or orch's scripts live.
+func narrowPath(spec string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(spec, "./"), "/")
+	return first != "" && !strings.ContainsAny(first, "*?[{") && !strings.HasPrefix(first, ".") && !strings.EqualFold(first, "scripts")
 }
 
 // checkRule is a rule for one command the project's checks run.
@@ -227,9 +239,9 @@ func checkRules(root string, cfg config.Config) (order []string, rules map[strin
 		if runs {
 			add(exact, checkRule{group: "project", risk: RiskRecommended, note: NoteOrchRuns})
 		} else {
-			add(exact, checkRule{group: "checks", risk: RiskRisky})
+			add(exact, checkRule{group: "checks", risk: RiskDecide})
 		}
-		add("Bash("+c.Line+" *)", checkRule{group: "checks", risk: RiskRisky,
+		add("Bash("+c.Line+" *)", checkRule{group: "checks", risk: RiskDecide,
 			action: "use " + c.Line + " with other options", note: NoteOtherOptions})
 	}
 	return order, rules

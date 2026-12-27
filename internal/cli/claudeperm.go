@@ -197,7 +197,7 @@ func printApproved(out io.Writer, items []doctor.ApprovedItem) {
 }
 
 // offerUnapproved lists what of the project's settings nobody here approved
-// and, unless showOnly, asks: all that is not risky at once, then each of the
+// and, unless showOnly, asks: all that is recommended at once, then each of the
 // rest, to approve it, else remove it, else leave it. Enter approves and
 // removes nothing. What was asked and left is recorded with leave.
 func offerUnapproved(in *bufio.Reader, out io.Writer, items []doctor.UnapprovedRule, showOnly bool,
@@ -210,7 +210,7 @@ func offerUnapproved(in *bufio.Reader, out io.Writer, items []doctor.UnapprovedR
 	var safe []string
 	for _, r := range items {
 		say("  %s", itemText(r.ClaudeItem))
-		if r.Approvable && r.Risk != doctor.RiskRisky {
+		if r.Approvable && r.Risk == doctor.RiskRecommended {
 			safe = append(safe, r.ID)
 		}
 	}
@@ -220,7 +220,7 @@ func offerUnapproved(in *bufio.Reader, out io.Writer, items []doctor.UnapprovedR
 	}
 	done := map[string]bool{}
 	if len(safe) > 0 {
-		ok, err := askYesNo(in, out, fmt.Sprintf("Approve the %d that are not risky?", len(safe)), false)
+		ok, err := askYesNo(in, out, fmt.Sprintf("Approve the %d recommended ones?", len(safe)), false)
 		if err != nil {
 			return err
 		}
