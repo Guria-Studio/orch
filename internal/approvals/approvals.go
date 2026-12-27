@@ -12,6 +12,7 @@
 package approvals
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -74,6 +75,9 @@ func ValidJudge(destination, model string) error {
 	return nil
 }
 
+// makers are the names of the companies a model id starts with.
+var makers = map[string]string{"typesafe": "TypeSafe", "perplexity": "Perplexity", "openrouter": "OpenRouter", "oc": "OpenCode"}
+
 // JudgeSentence is what the person approves: everything that is sent, where it
 // goes, at which address and to which model, and when that address is not
 // encrypted.
@@ -84,14 +88,21 @@ func JudgeSentence(destination, model, address string) string {
 		"own":        "your own address",
 		"9router":    "your 9router",
 	}[destination]
+	// Through OpenRouter the company that runs the model receives it too, by
+	// the window's rule.
+	if destination == "openrouter" {
+		if parts := strings.Split(model, "/"); len(parts) > 1 && parts[1] != "" {
+			to += " and " + cmp.Or(makers[parts[0]], Printable(parts[0]))
+		}
+	}
 	// 9router's address is not the provider's: who that is comes after it.
-	passes := ""
+	onward := ""
 	if destination == "9router" {
-		passes = ", which passes them to the provider you connected there"
+		onward = ", which passes them to the provider you connected there"
 	}
 	said := fmt.Sprintf("The judge will send this project's changes to %s at %s (model %s)%s. "+
 		"Each time it can send the whole change, with its file names, the task's title and criteria, and the reviewer's blocking findings.",
-		to, Printable(address), model, passes)
+		to, Printable(address), model, onward)
 	if openAddress(address) {
 		said += " That address is not encrypted: others on the network can read what is sent, your key included."
 	}

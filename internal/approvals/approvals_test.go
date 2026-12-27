@@ -651,3 +651,22 @@ func TestJudgeSentenceSaysWhenTheAddressIsNotEncrypted(t *testing.T) {
 		}
 	}
 }
+
+// Through OpenRouter a model's maker receives the code too, and is named.
+func TestJudgeSentenceNamesTheModelsMaker(t *testing.T) {
+	for model, want := range map[string]string{
+		"typesafe/jev-1.16":                 "to OpenRouter and TypeSafe at ",
+		"perplexity/pplx-decider-v1.3:free": "to OpenRouter and Perplexity at ",
+		"oc/jev-1.13-free":                  "to OpenRouter and OpenCode at ",
+		"some-lab/x":                        "to OpenRouter and some-lab at ",
+		"jev-1.16":                          "to OpenRouter at ",
+		"typesafe/":                         "to OpenRouter at ",
+	} {
+		if got := JudgeSentence("openrouter", model, "https://addr.example"); !strings.Contains(got, want) {
+			t.Errorf("%s: %q lacks %q", model, got, want)
+		}
+	}
+	if got := JudgeSentence("typesafe", "a/b", "https://addr.example"); !strings.Contains(got, "to TypeSafe at ") {
+		t.Errorf("%q", got)
+	}
+}

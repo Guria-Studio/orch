@@ -63,7 +63,7 @@ func newApproveCmd(flags *projectFlags) *cobra.Command {
 		return one
 	}
 	var revoke bool
-	judgeCmd := sub("judge", "Let the judge send parts of this project's changes to your destination", func(c *cobra.Command) error {
+	judgeCmd := sub("judge", "Let the judge send this project's changes to your destination", func(c *cobra.Command) error {
 		return approveJudge(c, flags, revoke)
 	})
 	judgeCmd.Flags().BoolVar(&revoke, "revoke", false, "remove this project's approval")
