@@ -42,6 +42,107 @@ type File struct {
 	Hooks map[string]string `json:"hooks,omitempty"`
 	// Origins is the local origin a project may be asked at, by ProjectKey.
 	Origins map[string]Approved `json:"origins,omitempty"`
+	// Judge is keyed by ProjectKey, then by destination.
+	Judge map[string]map[string]Judge `json:"judge,omitempty"`
+}
+
+// Judge is what the judge may be sent to for one project and destination.
+type Judge struct {
+	Origin string `json:"origin"`
+	Model  string `json:"model"`
+	URL    string `json:"url"`
+	At     string `json:"at"`
+}
+
+// JudgeApproved reports whether exactly this is approved for the project's
+// destination: another model or address is another receiver of the code.
+func (f File) JudgeApproved(key, origin, destination, model, url string) bool {
+	e, ok := f.Judge[key][destination]
+	return ok && e.Origin == origin && e.Model == model && e.URL == url
+}
+
+// ValidJudge refuses a destination orch does not know and a model that could
+// not be shown as it is in JudgeSentence.
+func ValidJudge(destination, model string) error {
+	if !slices.Contains([]string{"openrouter", "typesafe", "own", "9router"}, destination) {
+		return fmt.Errorf("verify.judge.destination %q is not one of openrouter, typesafe, own, 9router", destination)
+	}
+	if !modelID.MatchString(model) {
+		return fmt.Errorf("verify.judge.model %q is not a model id", model)
+	}
+	return nil
+}
+
+// JudgeSentence is what the person approves: where the code goes, at which
+// address and to which model.
+func JudgeSentence(destination, model, url string) string {
+	to := map[string]string{
+		"openrouter": "OpenRouter",
+		"typesafe":   "TypeSafe",
+		"own":        "your own address",
+		"9router":    "your 9router, which passes them to whatever provider you connected there,",
+	}[destination]
+	return fmt.Sprintf("The judge will send parts of this project's changes to %s at %s (model %s).", to, Printable(url), model)
+}
+
+// ApproveJudge writes the approval of the project's destination. e.At is set
+// from at.
+func ApproveJudge(path, key, destination string, e Judge, at time.Time) error {
+	if err := ValidJudge(destination, e.Model); err != nil {
+		return err
+	}
+	if err := Outside(path, key); err != nil {
+		return err
+	}
+	e.At = at.UTC().Format(time.RFC3339)
+	return update(path, func(f *File) {
+		if f.Judge == nil {
+			f.Judge = map[string]map[string]Judge{}
+		}
+		if f.Judge[key] == nil {
+			f.Judge[key] = map[string]Judge{}
+		}
+		f.Judge[key][destination] = e
+	})
+}
+
+// RevokeJudge removes the project's approval of destination, of every
+// destination when it is "".
+func RevokeJudge(path, key, destination string) error {
+	return update(path, func(f *File) {
+		delete(f.Judge[key], destination)
+		if destination == "" || len(f.Judge[key]) == 0 {
+			delete(f.Judge, key)
+		}
+	})
+}
+
+// DropJudge removes every project's approval of destination, whose address
+// changed.
+func DropJudge(path, destination string) error {
+	return update(path, func(f *File) {
+		for key := range f.Judge {
+			delete(f.Judge[key], destination)
+			if len(f.Judge[key]) == 0 {
+				delete(f.Judge, key)
+			}
+		}
+	})
+}
+
+// Judge reports whether this destination, model and address are approved for
+// the project, with the origin it has now.
+func (r *Reader) Judge(ctx context.Context, destination, model, url string) bool {
+	f, key, ok := r.load()
+	if !ok || len(f.Judge) == 0 {
+		return false
+	}
+	origin, err := Origin(ctx, key)
+	if err != nil {
+		r.say(err)
+		return false
+	}
+	return f.JudgeApproved(key, origin, destination, model, url)
 }
 
 // Approved names what was approved and when.

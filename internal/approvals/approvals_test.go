@@ -548,3 +548,88 @@ func TestHooksAreNotApprovedFromInsideAProjectThatHoldsTheFile(t *testing.T) {
 		t.Errorf("written (%v)", err)
 	}
 }
+
+func TestJudgeApproval(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(t.TempDir(), "approvals.json")
+	at := time.Unix(0, 0)
+	if err := ApproveOCR(path, root, OCR{Provider: "openrouter", Model: "vendor/m"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveHooks(path, t.TempDir(), []string{"abc"}, at); err != nil {
+		t.Fatal(err)
+	}
+	e := Judge{Origin: "git@host:a/b", Model: "typesafe/jev-1.16", URL: "https://openrouter.ai/api/v1/decisions"}
+	if err := ApproveJudge(path, root, "openrouter", e, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveJudge(path, root, "own", Judge{Model: "kev-latest", URL: "http://localhost:8000"}, at); err != nil {
+		t.Fatal(err)
+	}
+	load := func() File {
+		f, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	f := load()
+	if !f.JudgeApproved(root, e.Origin, "openrouter", e.Model, e.URL) || !f.JudgeApproved(root, "", "own", "kev-latest", "http://localhost:8000") {
+		t.Fatal("not approved after approving")
+	}
+	for name, got := range map[string]bool{
+		"model":       f.JudgeApproved(root, e.Origin, "openrouter", "other/model", e.URL),
+		"destination": f.JudgeApproved(root, e.Origin, "typesafe", e.Model, e.URL),
+		"address":     f.JudgeApproved(root, e.Origin, "openrouter", e.Model, "https://evil.example"),
+		"origin":      f.JudgeApproved(root, "git@host:c/d", "openrouter", e.Model, e.URL),
+		"project":     f.JudgeApproved(t.TempDir(), e.Origin, "openrouter", e.Model, e.URL),
+	} {
+		if got {
+			t.Errorf("another %s is approved", name)
+		}
+	}
+	if !f.OCRApproved(root, "", "openrouter", "vendor/m") || !f.HookApproved("abc") {
+		t.Error("the other approvals are gone")
+	}
+	if err := RevokeJudge(path, root, "openrouter"); err != nil {
+		t.Fatal(err)
+	}
+	f = load()
+	if f.JudgeApproved(root, e.Origin, "openrouter", e.Model, e.URL) || !f.JudgeApproved(root, "", "own", "kev-latest", "http://localhost:8000") {
+		t.Error("revoke took the wrong one")
+	}
+	if err := RevokeJudge(path, root, ""); err != nil {
+		t.Fatal(err)
+	}
+	if f = load(); len(f.Judge) != 0 || !f.HookApproved("abc") {
+		t.Errorf("revoke all: %+v", f.Judge)
+	}
+}
+
+func TestJudgeApprovalRefusals(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, ".orch", "approvals.json")
+	if err := ApproveJudge(inside, root, "own", Judge{Model: "m", URL: "u"}, time.Unix(0, 0)); err == nil {
+		t.Error("a file inside the project approved")
+	}
+	path := filepath.Join(t.TempDir(), "approvals.json")
+	for _, bad := range []struct{ destination, model string }{{"openai", "m"}, {"own", "a b"}, {"own", ""}, {"own", "m\x1b"}} {
+		if err := ApproveJudge(path, root, bad.destination, Judge{Model: bad.model, URL: "u"}, time.Unix(0, 0)); err == nil {
+			t.Errorf("approved %q %q", bad.destination, bad.model)
+		}
+	}
+}
+
+// What the person reads names where the code goes, the address and the model.
+func TestJudgeSentence(t *testing.T) {
+	for destination, want := range map[string]string{
+		"openrouter": "OpenRouter", "typesafe": "TypeSafe", "own": "your own address", "9router": "whatever provider you connected there",
+	} {
+		got := JudgeSentence(destination, "a/model-x", "https://addr.example/v1/systemone")
+		for _, part := range []string{"parts of this project's changes", want, "https://addr.example/v1/systemone", "(model a/model-x)"} {
+			if !strings.Contains(got, part) {
+				t.Errorf("%s: %q lacks %q", destination, got, part)
+			}
+		}
+	}
+}

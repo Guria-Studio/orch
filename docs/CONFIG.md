@@ -2492,13 +2492,14 @@ never (the lines to set by hand are printed).
 
 ## Personal files
 
-Two files in your home say what may be sent or run in your name on this
+Three files in your home say what may be sent or run in your name on this
 machine. They are yours: no project holds them, and no project config can set
 what is in them (a `hooks` key in `config.yaml` is an unknown key).
 
 | File | Holds | Written by | Refused when |
 |---|---|---|---|
 | `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks`, `orch approve origin` | not a regular file, not yours, any permission for group or others (it is written 0600) |
+| `~/.orch/judge.json` | the judge's keys, and the addresses of `own` and `9router` | `orch judge key`, the desktop app | as `approvals.json` (it is written 0600) |
 | `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
 
 Both are also refused when `~/.orch` is not yours or is writable by group or
@@ -2621,8 +2622,8 @@ remote workspace daemon, which runs unconfined, for a terminal.
 A cloned project's own `verify.commands` run as you. An approval guards against
 the project's settings, not against code of it that you already run.
 
-With `dispatch.sandbox` (Linux), the agent's own process cannot open either
-file. That does not reach code the agent leaves behind to be run later outside
+With `dispatch.sandbox` (Linux), the agent's own process cannot open any
+of them, nor `~/.orch/credentials`. That does not reach code the agent leaves behind to be run later outside
 the sandbox: your project's `verify.commands`, `verify.e2e` and `verify.app`
 run unconfined, as do git hooks or tool settings in a folder the sandbox lets
 the agent write (its CLI's config, `~/.cache`).
