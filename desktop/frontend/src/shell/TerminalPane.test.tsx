@@ -50,6 +50,12 @@ vi.mock("@xterm/xterm", () => ({
       this.options = options;
       h.term = { type: (d) => this.onInput(d), key: (e) => this.onKey(e), options };
     }
+    onSelectionChange() {
+      return { dispose() {} };
+    }
+    onWriteParsed() {
+      return { dispose() {} };
+    }
     attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
       this.onKey = fn;
     }

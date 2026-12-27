@@ -57,6 +57,13 @@ export function installTerminalMouse(box: HTMLElement, term: MouseTerm, mac = na
 
   const move = (e: MouseEvent) => {
     if (replayed.has(e)) return;
+    // The button is up and its release never came (let go outside the window,
+    // over a system dialog, in another app): a held press is dropped, and the
+    // program, which did get an ⌥ one, gets its release.
+    if (e.buttons === 0) {
+      if (option) replay("mouseup", e, option, false);
+      return release();
+    }
     if (option) {
       swallow(e);
       replay("mousemove", e, option, false);

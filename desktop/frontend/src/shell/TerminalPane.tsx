@@ -10,6 +10,7 @@ import { pasteData } from "../codeToTerminal";
 import { copyOrSay } from "../clipboard";
 import { isCopyKey, isSelectAllKey } from "../terminalCopy";
 import { installTerminalMouse } from "../terminalMouse";
+import { keepSelection } from "../terminalSelection";
 import { hasInput, take, watch } from "../terminalInbox";
 import { StartupInput } from "../terminalTyped";
 import { attach, detach } from "../remoteTerminals";
@@ -107,13 +108,17 @@ export function TerminalPane({
     // which sends nothing for it. preventDefault keeps the menu's item from
     // running after.
     t.attachCustomKeyEventHandler((e) => {
-      if (isSelectAllKey(e)) t.selectAll();
+      if (isSelectAllKey(e)) keep.all();
       else if (isCopyKey(e) && t.hasSelection()) void copyOrSay(t.getSelection());
       else return true;
       e.preventDefault();
       return false;
     });
     t.open(el.current);
+    const keep = keepSelection(t);
+    // A press starts another selection: what was held to the last one is over.
+    const forget = (e: MouseEvent) => e.button === 0 && keep.forget();
+    el.current.addEventListener("mousedown", forget, true);
     f.fit();
     const mouse = installTerminalMouse(el.current, t);
     term.current = t;
@@ -227,6 +232,8 @@ export function TerminalPane({
       typed.close();
       box.removeEventListener("paste", onPaste, true);
       mouse();
+      box.removeEventListener("mousedown", forget, true);
+      keep.dispose();
       resize.dispose();
       if (id) {
         if (home) void detach(id).catch(() => {});

@@ -46,6 +46,12 @@ vi.mock("@xterm/xterm", () => ({
     options: Record<string, unknown> = {};
     modes = { bracketedPasteMode: false };
     loadAddon() {}
+    onSelectionChange() {
+      return { dispose() {} };
+    }
+    onWriteParsed() {
+      return { dispose() {} };
+    }
     attachCustomKeyEventHandler() {}
     open() {}
     write() {}

@@ -64,6 +64,20 @@ describe("a program that has the mouse", () => {
     fire("mousemove", 30, { buttons: 0 });
     expect(seen).toEqual([]);
   });
+  it("drops a press whose release never came: the next move drags nothing", () => {
+    const { seen, fire } = setup("drag");
+    fire("mousedown", 10);
+    fire("mousemove", 60, { buttons: 0 });
+    fire("mousemove", 90, { buttons: 0 });
+    fire("mouseup", 90);
+    expect(seen).toEqual(["mousemove@60", "mousemove@90", "mouseup@90"]);
+  });
+  it("gets the release of an ⌥ press whose own never came", () => {
+    const { seen, fire } = setup("drag");
+    fire("mousedown", 10, { altKey: true });
+    fire("mousemove", 60, { buttons: 0 });
+    expect(seen).toEqual(["mousedown@10", "mouseup@60", "mousemove@60"]);
+  });
   it("keeps the other buttons", () => {
     const { seen, fire } = setup("drag");
     fire("mousedown", 10, { button: 2 });
