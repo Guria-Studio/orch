@@ -217,6 +217,35 @@ func TestRunLoopAdoptsStatusesChangedOutsideIt(t *testing.T) {
 	}
 }
 
+// TestALiveRunTakesAnUnblockedTask: what the desktop's "Back in the queue"
+// promises after a person unblocks a task the run holds as blocked.
+func TestALiveRunTakesAnUnblockedTask(t *testing.T) {
+	f := newRunnerFixture(t,
+		[]model.Task{{ID: "C-1", Phase: 1, Title: "t", Model: "claude/opus", Status: model.StatusBlocked, EstimateHours: 1}},
+		map[string]fakeResponse{"C-1": okResponse()},
+		SchedulerOptions{})
+	f.r.Statuses = &unblockedOnce{}
+
+	if code := f.runWithin(t, 30*time.Second); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if got, _ := f.s.Queue.Status("C-1"); got != model.StatusDone {
+		t.Errorf("C-1 = %q, want done: unblocked, it is dispatched", got)
+	}
+}
+
+// unblockedOnce answers todo, a person's unblock, then nothing: the run's own
+// writes are not in this database.
+type unblockedOnce struct{ told bool }
+
+func (u *unblockedOnce) TaskStatus(context.Context, string) (model.Status, error) {
+	if u.told {
+		return "", state.ErrTaskNotFound
+	}
+	u.told = true
+	return model.StatusTodo, nil
+}
+
 // TestAdoptingStatusesSkipsTasksUnderReview: a task waiting on its PR's CI is
 // done in the database (the agent said so) but not accepted yet. Adopting
 // that would release its dependents onto unreviewed work (#230).

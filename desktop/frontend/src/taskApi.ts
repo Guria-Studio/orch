@@ -18,7 +18,8 @@ export async function postJSON<T>(url: string, body: unknown, method = "POST"): 
   } catch {
     // not JSON: the text is the message
   }
-  if (!res.ok) throw new Error((data as { detail?: string })?.detail || text || t("tasks.page.request_failed", { status: res.status }));
+  // The status too: an orch without the route says so only there.
+  if (!res.ok) throw Object.assign(new Error((data as { detail?: string })?.detail || text || t("tasks.page.request_failed", { status: res.status })), { status: res.status });
   return data as T;
 }
 

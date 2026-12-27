@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLanguage } from "./i18n";
-import { boardMark, buildFeed, deniedTasks, runEvents, rowText, type RunEvent } from "./runFeed";
+import { boardMark, buildFeed, deniedTasks, failedTasks, runEvents, rowText, type RunEvent } from "./runFeed";
 import { parseLog } from "./runLog";
 
 afterEach(() => setLanguage("en"));
@@ -437,5 +437,18 @@ describe("boardMark: what the board has to have seen", () => {
     expect(boardMark([...first, ev("agent_waiting", "A", at), ev("knowledge_used", "A", at)])).toBe(boardMark(first));
     expect(boardMark([...first, ev("success", "A", at)])).not.toBe(boardMark(first));
     expect(boardMark([...first, ev("dispatch", "B", at)])).not.toBe(boardMark(first));
+  });
+});
+
+describe("failedTasks", () => {
+  const ev = (event_type: string, task_id: string, minute: number): RunEvent => ({ ts: `2026-12-22T15:${10 + minute}:00Z`, task_id, event_type });
+  const failed = (events: RunEvent[]) => failedTasks(buildFeed({ events, lines: [], offsetMin: 0 }));
+
+  it("counts a task that failed or failed its verify, once", () => {
+    expect(failed([ev("fail", "A", 0), ev("verify_failed", "A", 1), ev("verify_failed", "B", 2), ev("dispatch", "C", 3)])).toBe(2);
+  });
+
+  it("drops one that has succeeded since", () => {
+    expect(failed([ev("fail", "A", 0), ev("dispatch", "A", 1), ev("success", "A", 2)])).toBe(0);
   });
 });

@@ -22,7 +22,7 @@ import (
 // and the tool answers with the same data as text.
 
 // showComponents are the components this server draws.
-var showComponents = []string{show.Tasks, show.Options, show.Estimate, show.Spend, show.Chart, show.Table}
+var showComponents = []string{show.Tasks, show.Options, show.Estimate, show.Spend, show.Chart, show.Table, show.Permissions}
 
 const showDescription = "Draw a component in the operator's desktop chat, instead of writing " +
 	"it as text. component \"tasks\" shows the project's tasks as a table the operator can " +
@@ -41,7 +41,9 @@ const showDescription = "Draw a component in the operator's desktop chat, instea
 	"one per column, each at most 500 characters) draw figures YOU supply, under a visible \"Data from " +
 	"the agent\" mark — use them only for data orch does not hold (test results, benchmark numbers, a " +
 	"comparison you computed), never for the project's tasks, estimate or spend, which tasks, estimate and " +
-	"spend read from orch. Every string is shown as plain text. " +
+	"spend read from orch. component \"permissions\" shows what claude agents are missing or were refused, " +
+	"with a button only the operator can press — use it when a task was refused a tool; give task to show one task's. " +
+	"Every string is shown as plain text. " +
 	"The tool's result is the same data as text."
 
 func (s *server) registerShow(srv *mcpsdk.Server) {
@@ -79,6 +81,8 @@ func (s *server) show(ctx context.Context, req *mcpsdk.CallToolRequest, in json.
 		shown, err = s.resolveSpend(ctx, in)
 	case show.Chart, show.Table:
 		shown, err = s.resolveAgent(in)
+	case show.Permissions:
+		shown, err = resolvePermissions(in)
 	default: // Validate refused it
 		return nil, nil, fmt.Errorf("component %q is not drawn here", head.Component)
 	}

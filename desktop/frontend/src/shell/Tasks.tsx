@@ -22,6 +22,9 @@ const TaskGraph = lazy(() => import("./graph/TaskGraph").then((m) => ({ default:
 // Allow… opens only on a click on a card claude refused calls to: its own chunk too.
 const AllowClaudeDialog = lazy(() => import("./AllowClaudeDialog").then((m) => ({ default: m.AllowClaudeDialog })));
 
+// A refused task's notice, on the cards claude refused calls to: its own chunk.
+const TaskRefusal = lazy(() => import("./perms/TaskRefusal"));
+
 // The run panel, with its feed, its log parser and their messages, is a chunk
 // of its own, loaded when a project's tasks first show. A rejected lazy()
 // stays rejected, so a failed one swaps itself for a new one.
@@ -122,6 +125,8 @@ export function Tasks({
     return can.ok;
   };
   const actions: CardActions = {
+    guard,
+    changed: onChanged,
     unblock: async (task) => {
       if (!guard()) return;
       const url = taskBase(p, task.id);
@@ -142,7 +147,8 @@ export function Tasks({
   const recordAllowed = (url: string, task: Task, rules: string[]) =>
     decide(url, task, "allowed", rules.join("\n"), () =>
       postJSON(`${url}/allowed`, { rules, client: "desktop" }).catch((err) => {
-        if (!/^not found\s*$/i.test(errorText(err))) toastError(err, (error) => t("tasks.allow.unrecorded", { error }));
+        const { status } = err as { status?: number };
+        if (status !== 404 && status !== 405) toastError(err, (error) => t("tasks.allow.unrecorded", { error }));
       }),
     ).then(() => onChanged?.());
   return (
@@ -259,7 +265,7 @@ function RunPlaceholder({ busy, children }: { busy?: boolean; children: ReactNod
 type ViewProps = { tasks: Task[]; selected: string; onSelect: (id: string) => void };
 
 // What a card's buttons do: the task page's Unblock, and Allow… (the dialog).
-type CardActions = { unblock: (task: Task) => Promise<void>; allow: (task: Task) => void };
+type CardActions = { unblock: (task: Task) => Promise<void>; allow: (task: Task) => void; guard: () => boolean; changed?: () => void };
 
 const DELIVERY: Record<Delivery, { label: MessageKey; icon: typeof Hourglass; className: string }> = {
   ci_pending: { label: "tasks.card.ci_pending", icon: Hourglass, className: "border-sky-500/40 text-sky-300" },
@@ -273,10 +279,10 @@ const chip = "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5
 // The task's state beyond its column, as chips: its PR's CI (or its merge
 // here), the calls its CLI refused, its size and its advice, with what was
 // refused or advised on hover.
-function StateChips({ task }: { task: Task }) {
+function StateChips({ task, noDenied }: { task: Task; noDenied?: boolean }) {
   const t = useT();
   const d = delivery(task);
-  const den = denials(task);
+  const den = noDenied ? null : denials(task);
   const small = isSmall(task);
   const advice = adviceLines(task);
   if (!d && !den && !small && !advice.length) return null;
@@ -288,11 +294,7 @@ function StateChips({ task }: { task: Task }) {
           <D.icon className="size-3" strokeWidth={1.75} /> {t(D.label)}
         </span>
       )}
-      {den && (
-        <span className={`${chip} border-amber-500/40 text-amber-300`} title={t("tasks.card.denied.hint", { backend: den.backend, count: den.calls.length, calls: den.calls.join(" · ") })}>
-          <TriangleAlert className="size-3" strokeWidth={1.75} /> {t("tasks.card.denied")}
-        </span>
-      )}
+      {den && <DeniedChip task={task} />}
       {small && <span className={`${chip} border-line-strong text-muted-fg`}>{t("tasks.size.small")}</span>}
       {advice.length > 0 && (
         <span className={`${chip} border-amber-500/40 text-amber-300`} title={advice.join("\n")}>
@@ -301,6 +303,18 @@ function StateChips({ task }: { task: Task }) {
         </span>
       )}
     </>
+  );
+}
+
+// The mark on a task whose CLI refused calls, with what on hover.
+function DeniedChip({ task }: { task: Task }) {
+  const t = useT();
+  const den = denials(task);
+  if (!den) return null;
+  return (
+    <span className={`${chip} border-amber-500/40 text-amber-300`} title={t("tasks.card.denied.hint", { backend: den.backend, count: den.calls.length, calls: den.calls.join(" · ") })}>
+      <TriangleAlert className="size-3" strokeWidth={1.75} /> {t("tasks.card.denied")}
+    </span>
   );
 }
 
@@ -322,7 +336,7 @@ function TaskCard({ task, project, selected, onSelect, actions }: { task: Task; 
     setBusy(false);
   };
   const btn = "h-5 rounded border border-line-strong px-1.5 text-3xs hover:bg-muted disabled:opacity-40";
-  const chips = delivery(task) || den || isSmall(task) || adviceLines(task).length > 0;
+  const chips = delivery(task) || isSmall(task) || adviceLines(task).length > 0;
   return (
     <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border}`}>
       <button type="button" onClick={() => onSelect(task.id)} className="block w-full px-2 py-1.5 text-left">
@@ -341,15 +355,33 @@ function TaskCard({ task, project, selected, onSelect, actions }: { task: Task; 
         )}
         {decision && <DecisionLine task={task} decision={decision} project={project} layout="card" />}
       </button>
+      {den && (
+        <div className="px-2 pb-1.5 text-2xs">
+          <Suspense fallback={<DeniedChip task={task} />}>
+            <TaskRefusal
+              project={project}
+              task={task}
+              guard={actions.guard}
+              onChanged={actions.changed}
+              chip={<DeniedChip task={task} />}
+              fallback={
+                <div className="flex flex-wrap items-center gap-1">
+                  <DeniedChip task={task} />
+                  {den.canAllow && (
+                    <button type="button" onClick={() => actions.allow(task)} className={`${btn} border-amber-500/40 text-amber-300`}>
+                      {t("tasks.card.allow")}
+                    </button>
+                  )}
+                </div>
+              }
+            />
+          </Suspense>
+        </div>
+      )}
       {(chips || task.status === "blocked") && (
         // A click beside the buttons opens the task, as the card above does.
         <div className="flex flex-wrap items-center gap-1 px-2 pb-1.5" onClick={(e) => (e.target as Element).closest("button") || onSelect(task.id)}>
-          <StateChips task={task} />
-          {den?.canAllow && (
-            <button type="button" onClick={() => actions.allow(task)} className={`${btn} border-amber-500/40 text-amber-300`}>
-              {t("tasks.card.allow")}
-            </button>
-          )}
+          <StateChips task={task} noDenied />
           {task.status === "blocked" && (
             <button type="button" disabled={busy} onClick={() => void unblock()} className={`${btn} ml-auto`}>
               {t("tasks.steer.unblock")}

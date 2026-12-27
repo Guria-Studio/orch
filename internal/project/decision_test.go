@@ -6,9 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/engine"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 type decided struct{ Author, Body, Kind, Decision, Via string }
@@ -97,5 +99,88 @@ func TestAllowedRefusesNothingToRecord(t *testing.T) {
 		if err := steer.Allowed(context.Background(), "T-1", rules); err == nil {
 			t.Errorf("Allowed(%q) was accepted", rules)
 		}
+	}
+}
+
+// While a run is live a stop only writes a request, and the run's own note of
+// it says nothing about who decided: the decision is recorded here, out of
+// every prompt and of the block reason.
+func TestAStopOnARunningTaskRecordsTheDecision(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, want, said string
+		do               func(project.Steer) error
+	}{
+		{"hold", "held", "wait", func(s project.Steer) error { _, err := s.Stop(ctx, "T-1", true, "wait"); return err }},
+		{"stop", "stopped", "stopped", func(s project.Steer) error { _, err := s.Stop(ctx, "T-1", false, ""); return err }},
+		{"send back", "sent_back", "rename it", func(s project.Steer) error { _, err := s.SendBack(ctx, "T-1", "rename it"); return err }},
+		{"block", "held", "why", func(s project.Steer) error {
+			_, err := s.Move(ctx, "T-1", model.StatusBlocked, "why")
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steer := commentSteer(t, model.StatusInProgress)
+			steer.Via = "desktop"
+			lock, err := engine.AcquireRunLock(steer.StateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Release()
+			reason := project.BlockReason(taskRow(t, steer.Backend).Comments)
+			if err := tc.do(steer); err != nil {
+				t.Fatal(err)
+			}
+			row := taskRow(t, steer.Backend)
+			got := lastComment(t, steer)
+			if got.Decision != tc.want || got.Via != "desktop" || got.Body != tc.said || got.Kind != state.NoteKindDecision {
+				t.Errorf("last comment = %+v, want decision %q saying %q", got, tc.want, tc.said)
+			}
+			if row.Status != model.StatusInProgress || project.BlockReason(row.Comments) != reason {
+				t.Errorf("status = %s, block reason = %q", row.Status, project.BlockReason(row.Comments))
+			}
+			if prompt.AgentComment(row.Comments[len(row.Comments)-1:]) != "" {
+				t.Error("the record reads as the agent's report")
+			}
+		})
+	}
+}
+
+// A forge that only queues the merge leaves the task unmerged: the trail says
+// it is queued.
+func TestAQueuedMergeIsRecorded(t *testing.T) {
+	steer, fake, _, _ := forgeSteer(t)
+	fake.queued, steer.Via = true, "desktop"
+	msg, err := steer.Accept(context.Background(), "T-1")
+	if err != nil || !strings.Contains(msg, "queued to merge") {
+		t.Fatalf("Accept = %q, %v", msg, err)
+	}
+	if got := lastComment(t, steer); got.Decision != "merge_queued" || got.Kind != state.NoteKindDecision {
+		t.Errorf("last comment = %+v", got)
+	}
+	if got := taskRow(t, steer.Backend).Status; got != model.StatusBlocked {
+		t.Errorf("status = %s, want it untouched", got)
+	}
+}
+
+// Without a hold the run ends only an attempt: on a task that is not running
+// it answers not_running, and there is no decision to show.
+func TestAStopThatStopsNothingRecordsNothing(t *testing.T) {
+	for _, status := range []model.Status{model.StatusBlocked, model.StatusTodo, model.StatusDone} {
+		t.Run(string(status), func(t *testing.T) {
+			steer := commentSteer(t, status)
+			lock, err := engine.AcquireRunLock(steer.StateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Release()
+			before := len(taskRow(t, steer.Backend).Comments)
+			if _, err := steer.Stop(context.Background(), "T-1", false, ""); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(taskRow(t, steer.Backend).Comments); got != before {
+				t.Errorf("comments = %d, want %d: %+v", got, before, lastComment(t, steer))
+			}
+		})
 	}
 }

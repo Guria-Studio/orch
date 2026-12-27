@@ -41,7 +41,7 @@ export type TableData = { title: string; columns: string[]; rows: string[][] };
 export type ShowDone = { outcome: string; choice?: string };
 
 // The components this window draws, all in the lazy chunk (shell/show/bodies.tsx).
-export const ASYNC_COMPONENTS: readonly string[] = ["tasks", "options", "estimate", "spend", "chart", "table"];
+export const ASYNC_COMPONENTS: readonly string[] = ["tasks", "options", "estimate", "spend", "chart", "table", "permissions"];
 
 // The payload version this window reads.
 const VERSION = 1;

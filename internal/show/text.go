@@ -16,6 +16,8 @@ func Text(s Shown) string {
 		return textSpend(s)
 	case Chart, Table:
 		return textAgent(s)
+	case Permissions:
+		return "Shown what claude agents are missing or were refused. The card reads it from orch, and only the operator can allow it with a click: do not ask for rules or try to add them."
 	}
 	return fmt.Sprintf("Shown a %s component.", s.Component)
 }

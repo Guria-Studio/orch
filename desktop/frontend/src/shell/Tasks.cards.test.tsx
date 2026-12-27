@@ -112,7 +112,8 @@ describe("a card whose CLI refused tool calls", () => {
 
     const marker = screen.getByText("Permissions denied");
     expect(marker.closest("[title]")?.getAttribute("title")).toContain("cat go.mod");
-    fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
+    await lazyChunks(); // the notice's, which finds no permissions route and leaves Allow…
+    fireEvent.click(await screen.findByRole("button", { name: "Allow…" }));
     await lazyChunks();
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(calls[0])).toBeTruthy();
@@ -130,6 +131,21 @@ describe("a card whose CLI refused tool calls", () => {
     await act(async () => {});
     expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)", "Bash(ls:*)"]);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says nothing when an older orch has no route to note the rules in", async () => {
+    h.files.ClaudeAllowProposal.mockResolvedValue(["Bash(cat:*)"]);
+    h.files.AllowClaude.mockResolvedValue(["Bash(cat:*)"]);
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? new Response(JSON.stringify({ error: "not found" }), { status: 404 }) : new Response("{}", { status: 404 }),
+    );
+    await mount([task("F1.3.T1", "todo", { permission_denials: { backend: "claude", calls, at: "" } })], "Kanban");
+    fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
+    await lazyChunks();
+    fireEvent.click(await within(screen.getByRole("dialog")).findByRole("button", { name: "Allow 1 rule" }));
+    await act(async () => {});
+    expect(toasts.snapshot().visible.filter((x) => x.kind === "error")).toEqual([]);
+    expect(screen.getByText(/^You allowed: cat/)).toBeTruthy();
   });
 
   it("another backend's refusals are marked, with no Allow…", async () => {
@@ -197,14 +213,21 @@ describe("the board", () => {
 describe("a task a person decided about", () => {
   const blocked = task("T3", "blocked", { comments: [{ author: "orch", body: "needs ffmpeg" }] });
 
-  it("shows what was decided and what happens now, in the card and the list, in place of the reason", async () => {
+  // Only Date is faked, at a fixed time: the line has the date once the day is past.
+  it.each([
+    ["the same day", "2026-12-26T23:00:00", /^You answered · 22:51$/],
+    ["the next day", "2026-12-27T02:50:00", /^You answered · Dec 26,? 22:51$/],
+  ])("shows what was decided and what happens now, %s, in the card and the list", async (_, now, line) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(now));
     const answered = task("T3", "todo", { comments: [{ author: "operator", body: "answered by the operator", decision: "answered", via: "desktop", at: "2026-12-26T22:51:00" }] });
     await mount([answered], "Kanban");
-    expect(screen.getByText("You answered · 22:51")).toBeTruthy();
+    expect(screen.getByText(line)).toBeTruthy();
     expect(screen.getByText("Back in the queue")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "List" }));
     const row = screen.getByText("Title of T3").closest("tr") as HTMLElement;
-    expect(within(row).getByText("You answered · 22:51")).toBeTruthy();
+    expect(within(row).getByText(line)).toBeTruthy();
+    vi.useRealTimers();
   });
 
   it("changes the card on click, and puts the reason back when the call fails", async () => {

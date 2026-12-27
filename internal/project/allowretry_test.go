@@ -106,3 +106,30 @@ func TestAllowedRetryRefusesWhatIsNotARule(t *testing.T) {
 		t.Errorf("status = %s", got.Status)
 	}
 }
+
+// A hold of a running task is recorded as a decision and then noted by the
+// run that stopped it: the task stays held.
+func TestAllowedRetryKeepsATaskHeldWhileRunning(t *testing.T) {
+	ctx := context.Background()
+	b, s := askBackend(t, model.StatusTodo)
+	for _, to := range []model.Status{model.StatusInProgress, model.StatusBlocked} {
+		if err := b.Transition(ctx, "T-1", to, state.Note{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []state.Note{
+		{Author: project.OperatorAuthor, Kind: state.NoteKindDecision, Body: "held", Decision: "held"},
+		{Author: "orch", Body: "held by the operator"},
+	} {
+		if err := b.AddNote(ctx, "T-1", n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := s.AllowedRetry(ctx, "T-1", []string{"WebFetch"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskOf(t, b); res.Next != "held" || got.Status != model.StatusBlocked {
+		t.Errorf("next %q status %s; want held, still blocked", res.Next, got.Status)
+	}
+}
