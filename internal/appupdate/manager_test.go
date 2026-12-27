@@ -612,3 +612,58 @@ func TestManagerPressingAfterTwoFailedInstalls(t *testing.T) {
 		t.Errorf("failures = %d", got)
 	}
 }
+
+// Ready is asked on the main thread: a sw_vers that hangs holds no lock it
+// waits for.
+func TestManagerReadyWhileTheSystemIsAsked(t *testing.T) {
+	r := newManagerRig(t)
+	r.system = "" // not answered yet, so nothing is kept
+	r.m.Start(context.Background())
+	r.fetchErr = &VerifyError{Check: CheckSystem, Needs: "15.0", Err: errors.New("x")}
+	r.offer("v0.31.0")
+	asked, release := make(chan struct{}), make(chan struct{})
+	r.m.System = func(context.Context) string { close(asked); <-release; return "14.5" }
+	progress := make(chan Progress)
+	go func() { progress <- r.m.Progress() }()
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the system was not asked")
+	}
+	ready := make(chan struct{})
+	go func() { r.m.Ready(); close(ready) }()
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Error("Ready waited for sw_vers")
+	}
+	close(release)
+	if got := (<-progress).System; got != "14.5" {
+		t.Errorf("system = %q", got)
+	}
+}
+
+// The question has a short limit, and an answer that never came is asked
+// again.
+func TestManagerAsksTheSystemWithALimit(t *testing.T) {
+	r := newManagerRig(t)
+	r.system = "" // not answered yet, so nothing is kept
+	r.m.Start(context.Background())
+	r.fetchErr = &VerifyError{Check: CheckSystem, Needs: "15.0", Err: errors.New("x")}
+	r.offer("v0.31.0")
+	var left time.Duration
+	r.m.System = func(ctx context.Context) string {
+		if end, ok := ctx.Deadline(); ok {
+			left = time.Until(end)
+		}
+		return ""
+	}
+	r.m.Progress()
+	if left <= 0 || left > 10*time.Second {
+		t.Errorf("limit = %s", left)
+	}
+	r.m.System = func(context.Context) string { return "14.5" }
+	if got := r.m.Progress().System; got != "14.5" {
+		t.Errorf("system = %q", got)
+	}
+}
