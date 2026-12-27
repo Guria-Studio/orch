@@ -341,3 +341,32 @@ func TestDispatchSettingsDenyWhatArrivesLater(t *testing.T) {
 		t.Errorf("damaged: allow = %q, deny = %q", got.Allow, got.Deny)
 	}
 }
+
+// An approved folder inside the project is never passed as the project's own
+// path: the agent's working folder covers its copy of it, and a link there
+// that leads elsewhere was not approved. One outside stays as it is.
+func TestAnApprovedFolderInsideTheProjectIsTheAgentsOwn(t *testing.T) {
+	for _, worktrees := range []bool{true, false} {
+		t.Setenv("HOME", t.TempDir())
+		root, outside := t.TempDir(), t.TempDir()
+		outside, err := filepath.EvalSymlinks(outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		workdir := root
+		if worktrees {
+			workdir = t.TempDir()
+		}
+		for _, dir := range []string{root, workdir} {
+			if err := os.MkdirAll(filepath.Join(dir, "docs"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+		putSettings(t, root, map[string]string{"settings.json": `{"permissions":{"additionalDirectories":[".","docs","` + outside + `"]}}`})
+		approveAll(t, root, worktrees)
+		got := passedSettings(t, root, workdir).Permissions.AdditionalDirectories
+		if !slices.Equal(got, []string{outside}) {
+			t.Errorf("worktrees=%v: additionalDirectories = %q", worktrees, got)
+		}
+	}
+}

@@ -104,6 +104,10 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 		case a.Kind == grants.KindRule:
 			allow = append(allow, a.Rule)
 		case claudeHasIt(a.Item, workdir):
+		// A folder inside the project is never passed as the project's own
+		// path, which is not the agent's in a worktree: its working folder
+		// covers its copy of it.
+		case a.Key == "permissions.additionalDirectories" && inProject(root, a.Value):
 		default:
 			var value any
 			if json.Unmarshal([]byte(a.Value), &value) != nil {
@@ -176,6 +180,24 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 		err = errOriginChanged
 	}
 	return string(out), st.Pending, err
+}
+
+// inProject reports whether the directory item's value, a resolved path, is
+// the project's folder or lies in it.
+func inProject(root, value string) bool {
+	var dir string
+	if json.Unmarshal([]byte(value), &dir) != nil {
+		return false
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	}
+	rel, err := filepath.Rel(abs, dir)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // claudeHasIt reports whether claude reads the setting by itself where the
