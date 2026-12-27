@@ -3,6 +3,7 @@ package appupdate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,31 @@ import (
 )
 
 const testTeam = "ABCDE12345"
+
+// What macOS 26 answers about a notarized Developer ID app (codesign -dv
+// --verbose=2 and spctl --assess -vv of an installed orch).
+const (
+	codesignAbout = `Executable=%s/Contents/MacOS/orch
+Identifier=us.tryorch.desktop
+Format=app bundle with Mach-O universal (x86_64 arm64)
+CodeDirectory v=20500 size=98846 flags=0x10000(runtime) hashes=3082+3 location=embedded
+Signature size=9053
+Authority=Developer ID Application: Someone (%s)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=26 Dec 2026 at 19:38:46
+Notarization Ticket=stapled
+Info.plist entries=13
+TeamIdentifier=%s
+Runtime Version=26.5.0
+Sealed Resources version=2 rules=13 files=9
+Internal requirements count=1 size=180
+`
+	spctlAccepts = `%s: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: Someone (ABCDE12345)
+`
+)
 
 // exit is a tool that ran and ended with a code, as *exec.ExitError says it.
 type exit int
@@ -28,6 +54,8 @@ type tools struct {
 	version string
 	fail    map[string]error
 	hang    string
+	// spctl replaces what an accepting spctl prints.
+	spctl string
 }
 
 func step(name string, args []string) string {
@@ -57,7 +85,12 @@ func (f *tools) run(ctx context.Context, name string, args ...string) ([]byte, e
 	}
 	switch s {
 	case "team":
-		return []byte("Executable=/x\nIdentifier=us.tryorch.desktop\nTeamIdentifier=" + f.team + "\n"), nil
+		return fmt.Appendf(nil, codesignAbout, args[len(args)-1], f.team, f.team), nil
+	case "gatekeeper":
+		if f.spctl != "" {
+			return []byte(f.spctl), nil
+		}
+		return fmt.Appendf(nil, spctlAccepts, args[len(args)-1]), nil
 	case "version":
 		return []byte(f.version + "\n"), nil
 	}
@@ -79,8 +112,9 @@ func TestTrustGoodRunsTheFourChecks(t *testing.T) {
 	want := [][]string{
 		{"/usr/bin/codesign", "-d", "--verbose=2", "/running/orch.app"},
 		{"/usr/bin/codesign", "--verify", "--deep", "--strict",
-			`-R=anchor apple generic and identifier "us.tryorch.desktop" and certificate leaf[subject.OU] = "ABCDE12345"`, app},
-		{"/usr/sbin/spctl", "--assess", "--type", "execute", app},
+			`-R=anchor apple generic and identifier "us.tryorch.desktop" and certificate leaf[subject.OU] = "ABCDE12345"` +
+				` and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`, app},
+		{"/usr/sbin/spctl", "--assess", "--type", "execute", "-vv", app},
 		{"/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", app + "/Contents/Info.plist"},
 	}
 	if !slices.EqualFunc(f.calls, want, slices.Equal) {
@@ -224,6 +258,29 @@ func TestTrustNoAnswerIsNotARefusal(t *testing.T) {
 		}
 		if got := decide(func(p *Policy) { p.Asked = true }, m, st, later); got.Action != ActionDownload {
 			t.Errorf("%s: asked, after three %+v", name, got)
+		}
+	}
+}
+
+// spctl ending 0 is not enough: only its "Notarized Developer ID", and never an
+// override, which is all it says when the person turned assessments off. That
+// bans nothing, and is told apart for Settings.
+func TestTrustGatekeeperAnswer(t *testing.T) {
+	const app = "/a/orch.app: accepted\n"
+	for name, c := range map[string]struct{ answer, check string }{
+		"assessments off":       {app + "source=Notarized Developer ID\noverride=security disabled\n", "gatekeeper-off"},
+		"assessments off, bare": {app + "override=security disabled\n", "gatekeeper-off"},
+		"not notarized":         {app + "source=Developer ID\n", "gatekeeper"},
+		"a person's exception":  {app + "source=Explicit rule\n", "gatekeeper"},
+		"says nothing":          {app, "gatekeeper"},
+		"in the path":           {"/x source=Notarized Developer ID: accepted\n", "gatekeeper"},
+	} {
+		f := goodTools()
+		f.spctl = c.answer
+		err := NewVerifier(f.run, "/r")(context.Background(), candidate(t), "v0.31.0", "v0.30.0")
+		var v *VerifyError
+		if !errors.As(err, &v) || v.Check != c.check || !v.Unanswered {
+			t.Errorf("%s: %v, want the %s check, banning nothing", name, err, c.check)
 		}
 	}
 }

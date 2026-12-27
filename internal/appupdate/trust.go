@@ -28,6 +28,9 @@ const (
 	CheckTeam       = "team"
 	CheckSignature  = "signature"
 	CheckGatekeeper = "gatekeeper"
+	// CheckGatekeeperOff is Gatekeeper's assessments turned off on this Mac:
+	// spctl then accepts anything, so nothing is installed. Never a ban.
+	CheckGatekeeperOff = "gatekeeper-off"
 	CheckVersion    = "version"
 )
 
@@ -128,9 +131,30 @@ func TeamID(ctx context.Context, run Runner, app string) (string, error) {
 	return teams[0], nil
 }
 
-// Requirement is what an update's signature must satisfy.
+// Requirement is what an update's signature must satisfy: a Developer ID
+// certificate of that team (the two fields are Apple's marks of the Developer
+// ID authority and of its application certificates), so that no other
+// certificate Apple issued to it, a development one say, will do.
 func Requirement(team string) string {
-	return `anchor apple generic and identifier "` + AppID + `" and certificate leaf[subject.OU] = "` + team + `"`
+	return `anchor apple generic and identifier "` + AppID + `" and certificate leaf[subject.OU] = "` + team + `"` +
+		` and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
+}
+
+// assessed reads what spctl -vv said of an app it accepted: the check that was
+// not passed, "" when the app is notarized and Gatekeeper judged it.
+func assessed(out []byte) (string, error) {
+	notarized := false
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(line, "override=") {
+			return CheckGatekeeperOff, fmt.Errorf("spctl answered %q: its assessments are overridden on this Mac", line)
+		}
+		notarized = notarized || line == "source=Notarized Developer ID"
+	}
+	if !notarized {
+		return CheckGatekeeper, fmt.Errorf("spctl did not say the app is notarized: %.500s", out)
+	}
+	return "", nil
 }
 
 // NewVerifier checks a candidate against the app that is running: the team is
@@ -162,8 +186,16 @@ func NewVerifier(run Runner, running string) Verifier {
 		if _, err := tool(ctx, run, codesignTool, "--verify", "--deep", "--strict", "-R="+Requirement(team), app); err != nil {
 			return refuse(CheckSignature, err)
 		}
-		if _, err := tool(ctx, run, spctlTool, "--assess", "--type", "execute", app); err != nil {
+		said, err := tool(ctx, run, spctlTool, "--assess", "--type", "execute", "-vv", app)
+		if err != nil {
 			return refuse(CheckGatekeeper, err)
+		}
+		if check, err := assessed(said); check != "" {
+			// spctl did not reject it: nothing to ban.
+			if cause := context.Cause(ctx); cause != nil {
+				return cause
+			}
+			return &VerifyError{Check: check, Err: err, Unanswered: true}
 		}
 		// -o - : without it plutil writes its answer over the file.
 		out, err := tool(ctx, run, plutilTool, "-extract", "CFBundleShortVersionString", "raw", "-o", "-",

@@ -90,8 +90,9 @@ New `desktop/updatetrust.go`: the `verifier` of D5 in
 docs/arch/008-desktop-auto-update.md over the `commandRunner` of
 `updatestage.go`. In order: the running bundle's `TeamIdentifier`
 (`codesign -d --verbose=2`, stderr); `codesign --verify --deep --strict
--R=<requirement>` with the requirement of D5 (the identifier and the team);
-`spctl --assess --type execute`; `CFBundleShortVersionString` of the candidate
+-R=<requirement>` with the requirement of D5 (the identifier, the team and
+Developer ID); `spctl --assess --type execute -vv`, notarized and not
+overridden (D5); `CFBundleShortVersionString` of the candidate
 (`plutil -extract ... raw`) equal to the manifest's version without the `v` and
 greater than the running one (`update.Less`). Every command has a timeout; a
 missing tool, a timeout or unreadable output is a failure, but only a definite

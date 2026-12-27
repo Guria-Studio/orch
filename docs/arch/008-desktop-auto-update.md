@@ -146,8 +146,14 @@ Read in the module source (`pkg/updater/`).
   1. the running app's Team ID (`codesign -d --verbose=2`); none means this
      build cannot update itself;
   2. `codesign --verify --deep --strict` with the requirement
-     `anchor apple generic and identifier "us.tryorch.desktop" and certificate leaf[subject.OU] = "<TEAM>"`;
-  3. `spctl --assess --type execute`;
+     `anchor apple generic and identifier "us.tryorch.desktop" and certificate leaf[subject.OU] = "<TEAM>" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
+     (a Developer ID Application certificate, no other one Apple issued);
+  3. `spctl --assess --type execute -vv` must end 0 **and** say
+     `source=Notarized Developer ID` with no `override=` line: with assessments
+     turned off it accepts anything. Then nothing is installed, the reason is
+     `gatekeeper-off` for Settings, and nothing is banned. Chosen over relying
+     on `codesign` and the stapled ticket alone: a person without Gatekeeper
+     loses the automatic install, not the safety of it;
   4. `CFBundleShortVersionString` (sealed by the signature) equals the
      manifest's version and is greater than the running one. This refuses an
      old, validly signed release offered as new.
@@ -332,7 +338,7 @@ func (c Client) Manifest(ctx context.Context, url string) (Manifest, error)
 ```go
 type commandRunner func(ctx context.Context, name string, args ...string) (out []byte, err error)
 type verifier func(ctx context.Context, app, wantVersion, currentVersion string) error // *verifyError{Check}
-// Check: "team" | "signature" | "gatekeeper" | "version"
+// Check: "team" | "signature" | "gatekeeper" | "gatekeeper-off" | "version"
 
 type stager struct{ /* dir, current, verify, host, client, app */ }
 func (s *stager) Fetch(ctx context.Context, m update.Manifest, progress func(int)) error
@@ -348,7 +354,7 @@ type UpdateStatus struct {
     URL       string `json:"url,omitempty"`
     Phase     string `json:"phase"` // idle | unavailable | downloading | verifying | ready | restarting | error
     Percent   int    `json:"percent,omitempty"`
-    Reason    string `json:"reason,omitempty"` // eligibility code, or network | disk | checksum | team | signature | gatekeeper | version | cancelled | install
+    Reason    string `json:"reason,omitempty"` // eligibility code, or network | disk | checksum | team | signature | gatekeeper | gatekeeper-off | version | cancelled | install
     CheckedAt string `json:"checkedAt,omitempty"`
     CheckFailed bool `json:"checkFailed,omitempty"`
 }
