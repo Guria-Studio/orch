@@ -28,14 +28,16 @@ import (
 	"github.com/Guria-Studio/orch/internal/update"
 )
 
-var assets = fstest.MapFS{"assets/index-a1.js": {Data: []byte("x")}}
+var assets = fstest.MapFS{"assets/index-a1.js": {Data: []byte("abcdefgh\n" + strings.Repeat("x;\n", 2000))}}
+
+func noShell() {}
 
 var poison = []string{"jdoe", "hunter2", "acme", "secret-project", "example.com", "/Users/"}
 
 func app(t *testing.T) string {
 	t.Helper()
 	home := capturetest.Permit(t)
-	Start("v1.2.3")
+	Start("v1.2.3", noShell)
 	// A test waits for what a recovered panic sends behind; the app does not.
 	t.Cleanup(func() { capture.End(true) })
 	return home
@@ -82,7 +84,7 @@ func TestWindowTrustsNothing(t *testing.T) {
 		{File: "assets/index-a1.js", Line: -1}, {File: "assets/index-a1.js", Line: 1 << 40}})
 	w.Report("error", nil)
 	want(t, home)
-	w.Report("type", []Position{{File: "assets/secret-project.js", Line: 1}, {File: "assets/index-a1.js", Line: 3, Col: 4}})
+	w.Report("type", []Position{{File: "assets/secret-project.js", Line: 1}, {File: "assets/index-a1.js", Line: 3, Col: 3}})
 	if got := raw(t, home); !strings.Contains(got, "assets/index-a1.js") || !strings.Contains(got, `"window"`) {
 		t.Errorf("%s", got)
 	}
@@ -140,7 +142,7 @@ func TestNothingForEachReason(t *testing.T) {
 		t.Run(string(why), func(t *testing.T) {
 			home := capturetest.Permit(t)
 			set(t, home)
-			Start("v1.2.3")
+			Start("v1.2.3", noShell)
 			t.Cleanup(Stop)
 			window().Report("error", []Position{{File: "assets/index-a1.js", Line: 1}})
 			func() {
@@ -290,8 +292,9 @@ func TestUpdateSteps(t *testing.T) {
 		"download: no room":     {do: func() { BuildFailed(disk(syscall.ENOSPC)) }},
 		"download: not allowed": {do: func() { BuildFailed(disk(syscall.EACCES)) }},
 		"download: read only":   {do: func() { BuildFailed(disk(syscall.EROFS)) }},
-		"download: disk":        {do: func() { BuildFailed(disk(syscall.EIO)) }, want: "update_download disk"},
-		"download: unknown":     {do: func() { BuildFailed(errors.New("acme")) }, want: "update_download other"},
+		// An outside tool's full disk need not say ENOSPC.
+		"download: disk":    {do: func() { BuildFailed(disk(syscall.EIO)) }},
+		"download: unknown": {do: func() { BuildFailed(errors.New("acme")) }, want: "update_download other"},
 		"download: checksum": {do: func() { BuildFailed(&appupdate.Failure{Reason: appupdate.ReasonChecksum, Err: errors.New("x")}) },
 			want: "update_verify checksum"},
 
@@ -359,7 +362,7 @@ func TestStopWaitsForNothing(t *testing.T) {
 		c.Testing, c.Destination = false, strings.Replace(srv.URL, "://", "://k@", 1)+"/1"
 		return c
 	}
-	Start("v1.2.3")
+	Start("v1.2.3", noShell)
 	func() {
 		defer func() { Recovered(fmt.Errorf("%v", recover()), "") }()
 		panic("x")
@@ -378,5 +381,30 @@ func TestTheAppAsksNoDaemon(t *testing.T) {
 	o := options("v1.2.3")
 	if o.Component != report.App || !o.NoProject || o.Connected != nil {
 		t.Errorf("%+v", o)
+	}
+}
+
+// What the environment says, DO_NOT_TRACK above all, is read before anything
+// asks for the permission.
+func TestTheEnvironmentComesFirst(t *testing.T) {
+	home := capturetest.Permit(t)
+	Start("v1.2.3", func() { t.Setenv("DO_NOT_TRACK", "1") })
+	t.Cleanup(Stop)
+	if crashFiles(t, home) != 0 {
+		t.Error("armed before the environment was read")
+	}
+}
+
+func TestWindowNumbersAreTheScripts(t *testing.T) {
+	home := app(t)
+	w := window()
+	for _, p := range [][2]int{{0, 1}, {1, -1}, {1, 10}, {2003, 1}, {2, 4}, {123456, 7}} {
+		w.Report("error", []Position{{File: "assets/index-a1.js", Line: p[0], Col: p[1]}})
+	}
+	want(t, home)
+	w.Now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
+	w.Report("error", []Position{{File: "assets/index-a1.js", Line: 1, Col: 9}})
+	if got := capturetest.Queued(t, home); len(got) != 1 {
+		t.Errorf("the end of a line: %q", got)
 	}
 }

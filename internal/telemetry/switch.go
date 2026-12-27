@@ -78,6 +78,9 @@ type Conditions struct {
 	// ConnectedOn and ConnectedOff are what the computers connected to this
 	// server's orch said: one was shown the notice and left it on, one said no.
 	ConnectedOn, ConnectedOff bool
+	// ConnectedSilent is that daemon not answering in time: one of its
+	// computers may have said no.
+	ConnectedSilent bool
 }
 
 // Endpoint is where a report would go: the person's own collector when they
@@ -99,6 +102,7 @@ const (
 	ReasonUnreadableChoice  Reason = "unreadable-choice"
 	ReasonOff               Reason = "off"
 	ReasonConnectedOff      Reason = "connected-off"
+	ReasonConnectedSilent   Reason = "connected-silent"
 	ReasonProjectOff        Reason = "project-off"
 	ReasonUnreadableProject Reason = "unreadable-project"
 	ReasonDevBuild          Reason = "dev-build"
@@ -121,6 +125,8 @@ func MaySend(c Conditions) (bool, Reason) {
 		why = ReasonOff
 	case c.ConnectedOff:
 		why = ReasonConnectedOff
+	case c.ConnectedSilent:
+		why = ReasonConnectedSilent
 	case c.ProjectOff:
 		why = ReasonProjectOff
 	case c.ProjectErr != nil:
@@ -154,6 +160,8 @@ func (c Conditions) Text(why Reason) string {
 		return "you turned telemetry off"
 	case ReasonConnectedOff:
 		return "a computer connected to this server's orch turned telemetry off"
+	case ReasonConnectedSilent:
+		return "this server's orch daemon did not answer in time, and a connected computer may have said no"
 	case ReasonProjectOff:
 		return "this project's config.yaml turns telemetry off"
 	case ReasonUnreadableProject:

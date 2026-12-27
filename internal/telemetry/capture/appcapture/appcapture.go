@@ -20,9 +20,13 @@ import (
 	"github.com/Guria-Studio/orch/internal/update"
 )
 
-// Start begins for the app. The choice and the notice are about the app
+// Start begins for the app, after environment has set what of the person's
+// shell the permission depends on. The choice and the notice are about the app
 // itself, so no project is asked.
-func Start(version string) { capture.Start(options(version)) }
+func Start(version string, environment func()) {
+	environment()
+	capture.Start(options(version))
+}
 
 // options name no Connected: what a server is told is not asked back.
 func options(version string) capture.Options {
@@ -167,11 +171,11 @@ func BuildFailed(err error) {
 		if code, known := checks[v.Check]; known && !v.Unanswered {
 			capture.Fail(report.UpdateVerify, code)
 		}
-	case appupdate.Reason(err) == appupdate.ReasonNetwork, theirs(err):
+	// Not the disk either: a copy by another tool that found it full need
+	// not say so.
+	case appupdate.Reason(err) == appupdate.ReasonNetwork, appupdate.Reason(err) == appupdate.ReasonDisk, theirs(err):
 	case appupdate.Reason(err) == appupdate.ReasonChecksum:
 		capture.Fail(report.UpdateVerify, report.Checksum)
-	case appupdate.Reason(err) == appupdate.ReasonDisk:
-		capture.Fail(report.UpdateDownload, report.Disk)
 	default:
 		capture.Fail(report.UpdateDownload, report.OtherCode)
 	}
@@ -198,7 +202,8 @@ func InstallFailed(version string, err error) {
 		}
 		kind = report.UpdateVerify
 	}
-	Start(version)
+	// The helper has the environment of the app that spawned it.
+	Start(version, func() {})
 	defer Stop()
 	capture.Fail(kind, code)
 }

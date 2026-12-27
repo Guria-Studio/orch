@@ -75,7 +75,8 @@ func TestDocumentedLimits(t *testing.T) {
 		fmt.Sprintf("| New reports in a day | %d |", maxPerDay),
 		fmt.Sprintf("| The same error | once every %d hours |", int(day/time.Hour)),
 		fmt.Sprintf("| A report that could not be sent is dropped after | %d days |", int(maxAge/(24*time.Hour))),
-		fmt.Sprintf("| ... or after this many refusals | %d |", maxAttempts),
+		fmt.Sprintf("| ... or after this many failed answers (408, 429, 5xx) | %d |", maxAttempts),
+		"| A report the collector refuses (any other 4xx) is deleted after | 1 answer |",
 		fmt.Sprintf("| A send takes at most | %d s |", int(defaultTimeout/time.Second)),
 		fmt.Sprintf("| Places in orch's code per report | %d |", maxFrames),
 	} {

@@ -245,8 +245,9 @@ func (p *process) queue(version string, projects []project, f report.Failure) bo
 }
 
 // notRefused is the last look, with the queue held: whether a no came since the
-// permission was asked. It reads this computer's files (or asks Use's source)
-// and no daemon, which was asked already.
+// permission was asked. It reads this computer's files and asks the daemon
+// again, briefly (or asks Use's source). A no the daemon hears later waits for
+// the queue before it deletes what is in it.
 func (p *process) notRefused() report.Permission {
 	mu.Lock()
 	source := p.source
@@ -255,9 +256,9 @@ func (p *process) notRefused() report.Permission {
 	if source != nil {
 		c = source()
 	} else {
-		c = Current(update.IsRelease(p.options.Version), false, nil)
+		c = p.computers(startWait)
 	}
-	return report.Permission(c.Answer() != telemetry.AnswerNo && !c.ConnectedOff)
+	return report.Permission(c.Answer() != telemetry.AnswerNo && !c.ConnectedOff && !c.ConnectedSilent)
 }
 
 func (p *process) here(f report.Failure) bool {

@@ -577,7 +577,7 @@ func TestSendSendsWhatWaits(t *testing.T) {
 }
 
 // One decision asks the daemon once, whatever the projects; a command's start
-// asks once in all, and briefly.
+// decides once, and briefly; only a write asks again.
 func TestAsksTheDaemonOnce(t *testing.T) {
 	r := newRig(t)
 	for range 2 { // two dead processes' files to decide about
@@ -589,14 +589,16 @@ func TestAsksTheDaemonOnce(t *testing.T) {
 			waits = append(waits, wait)
 			return c
 		}})
-	if !slices.Equal(waits, []time.Duration{startWait}) {
-		t.Fatalf("at the start: %v, want one of %v", waits, startWait)
+	// Once for both files, and again before the report they make is written.
+	if !slices.Equal(waits, []time.Duration{startWait, startWait}) {
+		t.Fatalf("at the start: %v, want two of %v", waits, startWait)
 	}
 	Serves(t.TempDir(), t.TempDir())
 	waits = nil
 	Fail(report.StartFailed, report.Database)
-	if !slices.Equal(waits, []time.Duration{askWait}) {
-		t.Errorf("after a failure: %v, want one of %v", waits, askWait)
+	// Once to decide, and again, briefly, just before it is written.
+	if !slices.Equal(waits, []time.Duration{askWait, startWait}) {
+		t.Errorf("after a failure: %v, want %v and %v", waits, askWait, startWait)
 	}
 }
 
@@ -710,5 +712,33 @@ func TestLinkedDataFolderGetsNoCrashFile(t *testing.T) {
 	Fail(report.StartFailed, report.Database)
 	if got, _ := os.ReadDir(elsewhere); len(got) != 0 {
 		t.Errorf("wrote %v", got)
+	}
+}
+
+// A no, or a daemon gone quiet, between the permission and the write holds the
+// report back: the daemon is asked again in the last look.
+func TestAsksTheDaemonAgainBeforeWriting(t *testing.T) {
+	for name, after := range map[string]func(c *telemetry.Conditions){
+		"said no": func(c *telemetry.Conditions) { c.ConnectedOff = true },
+		"silent":  func(c *telemetry.Conditions) { c.ConnectedSilent = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			asked := 0
+			Start(Options{Version: r.version, Component: report.CLI, Root: r.root,
+				Connected: func(c telemetry.Conditions, _ time.Duration) telemetry.Conditions {
+					return c
+				}})
+			get().options.Connected = func(c telemetry.Conditions, wait time.Duration) telemetry.Conditions {
+				if asked++; asked > 1 {
+					after(&c)
+				}
+				return c
+			}
+			Fail(report.StartFailed, report.Database)
+			if got := r.files("queue"); len(got) != 0 || asked != 2 {
+				t.Errorf("queued %q, asked %d times", got, asked)
+			}
+		})
 	}
 }

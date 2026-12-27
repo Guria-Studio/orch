@@ -295,7 +295,7 @@ func TestLongAndMalformedTraces(t *testing.T) {
 }
 
 func TestWindowStack(t *testing.T) {
-	assets := fstest.MapFS{"assets/index-Ab12Cd34.js": {}, "assets/style.css": {}, "secret.js": {}}
+	assets := fstest.MapFS{"assets/index-Ab12Cd34.js": {Data: []byte("a\n" + strings.Repeat("b", 40))}, "assets/style.css": {}, "secret.js": {}}
 	s := WindowStack(assets, []Position{
 		{"assets/index-Ab12Cd34.js", 2, 30},
 		{"assets/hunter2.js", 1, 1},
@@ -317,7 +317,7 @@ func TestWindowStack(t *testing.T) {
 // window and of one from orch's own Go code.
 func envelopeKeys(t *testing.T) []string {
 	t.Helper()
-	assets := fstest.MapFS{"assets/a.js": {}}
+	assets := fstest.MapFS{"assets/a.js": {Data: []byte("abc")}}
 	f := Failure{Component: Window, Kind: JSTypeError, Stack: WindowStack(assets, []Position{{"assets/a.js", 1, 2}})}
 	lines := bytes.Split(send(t, f), []byte("\n"))
 	g := send(t, failureOf("F"))

@@ -26,6 +26,7 @@ func TestMaySend(t *testing.T) {
 		{"unreadable choice", func(c *Conditions) { c.ChoiceErr = errors.New("x") }, ReasonUnreadableChoice},
 		{"turned off", func(c *Conditions) { c.Choice.Enabled = &no }, ReasonOff},
 		{"project off", func(c *Conditions) { c.ProjectOff = true }, ReasonProjectOff},
+		{"silent daemon", func(c *Conditions) { c.ConnectedSilent = true }, ReasonConnectedSilent},
 		{"project unreadable", func(c *Conditions) { c.ProjectErr = errors.New("x") }, ReasonUnreadableProject},
 		{"dev build", func(c *Conditions) { c.Release = false }, ReasonDevBuild},
 		{"test build", func(c *Conditions) { c.Testing = true }, ReasonDevBuild},

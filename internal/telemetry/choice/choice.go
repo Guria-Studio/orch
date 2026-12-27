@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +80,17 @@ func Load() (telemetry.Choice, error) {
 	return c, err
 }
 
+// ownHome is the operating system user's home, "" when it cannot be told. By
+// id: os/user.Current may fall back to $HOME, which is what is being checked.
+// Tests replace it.
+var ownHome = func() string {
+	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	if err != nil {
+		return ""
+	}
+	return u.HomeDir
+}
+
 // persons refuses a choice file inside the project being worked in: a HOME set
 // to a repository makes the file the repository's, which may not say whether
 // reports leave or where they go.
@@ -90,10 +103,21 @@ func persons() error {
 	if err != nil {
 		return err
 	}
-	if approvals.OutsideEnclosing(p, wd) != nil {
+	dir, err := approvals.Enclosing(wd)
+	// The person's own home is no project of another's, whatever it holds.
+	if err == nil && (dir == "" || sameDir(dir, ownHome())) {
+		return nil
+	}
+	if err != nil || approvals.Outside(p, dir) != nil {
 		return fmt.Errorf("~/.orch/%s is inside the project you are in, or that cannot be told, so it is not read", telemetry.ChoiceFile)
 	}
 	return nil
+}
+
+func sameDir(a, b string) bool {
+	x, errX := os.Stat(a)
+	y, errY := os.Stat(b)
+	return errX == nil && errY == nil && os.SameFile(x, y)
 }
 
 // set writes the person's choice.

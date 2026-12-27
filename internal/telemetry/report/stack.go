@@ -1,6 +1,7 @@
 package report
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"regexp"
@@ -209,17 +210,28 @@ type Position struct {
 }
 
 // WindowStack keeps the positions that are in a script of the app's own build:
-// assets is that build, so a File it does not hold is somebody else's words.
+// assets is that build, so a File it does not hold is somebody else's words,
+// and a line or column it does not have is somebody else's number. Both count
+// from 1; a column may be just past its line, and is counted in bytes, which
+// are never fewer than the browser's units.
 func WindowStack(assets fs.FS, at []Position) Stack {
 	var s Stack
+	scripts := map[string][][]byte{}
 	for _, p := range at {
 		if len(s.frames) == maxFrames {
 			break
 		}
-		if !reAsset.MatchString(p.File) || p.Line < 0 || p.Col < 0 {
+		if !reAsset.MatchString(p.File) || p.Line < 1 || p.Col < 0 {
 			continue
 		}
-		if info, err := fs.Stat(assets, p.File); err == nil && info.Mode().IsRegular() {
+		lines, read := scripts[p.File]
+		if !read {
+			if data, err := fs.ReadFile(assets, p.File); err == nil {
+				lines = bytes.Split(data, []byte("\n"))
+			}
+			scripts[p.File] = lines
+		}
+		if p.Line <= len(lines) && p.Col <= len(lines[p.Line-1])+1 {
 			s.frames = append(s.frames, frame{file: p.File, line: p.Line, col: p.Col})
 		}
 	}

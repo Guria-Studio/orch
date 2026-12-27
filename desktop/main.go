@@ -59,9 +59,9 @@ func main() {
 	if holdUpdateLock(version) {
 		return
 	}
-	// The app's own crashes, when a report could leave (appcapture).
-	appcapture.Start(version)
-	useLoginShellPath()
+	// The app's own crashes, when a report could leave (appcapture), once the
+	// shell's DO_NOT_TRACK is known.
+	appcapture.Start(version, useLoginShellPath)
 
 	settings, loadErr := loadSettings(settingsPath())
 	if loadErr != nil {

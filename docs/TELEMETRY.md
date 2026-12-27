@@ -101,7 +101,9 @@ dashboard do not write them.
 **`DO_NOT_TRACK` always wins.** orch honours the standard
 [`DO_NOT_TRACK`](https://consoledonottrack.com) environment variable: set to
 anything but `0`, even to nothing, it turns telemetry off whatever the files
-say.
+say. The desktop app, opened from the Dock, reads it from your login shell as it
+starts; if the shell fails or takes more than 5 seconds, the app has only the
+environment it was opened with.
 
 ### `orch telemetry`
 
@@ -146,9 +148,10 @@ empty when a report may leave. When several apply, the first one here is given.
 | `reason` value | Meaning |
 |---|---|
 | `do-not-track` | `DO_NOT_TRACK` is set |
-| `unreadable-choice` | `~/.orch/telemetry.json` cannot be read, or others can write it |
+| `unreadable-choice` | `~/.orch/telemetry.json` cannot be read, others can write it, or it is inside the project you are in |
 | `off` | You turned telemetry off |
 | `connected-off` | A computer connected to this server's orch turned it off |
+| `connected-silent` | This server's orch daemon did not answer in time |
 | `project-off` | This project's `config.yaml` turns it off |
 | `unreadable-project` | A project's `config.yaml` cannot be read, and may turn it off |
 | `dev-build` | A development or test build |
@@ -201,7 +204,7 @@ finds anything is dropped whole.
 |---|---|
 | `tags.component` | `cli`, `server`, `dashboard`, `app`, `window`, `other` |
 | `exception.values.type` | `panic`, `nil_dereference`, `index_out_of_range`, `slice_out_of_range`, `nil_map_write`, `concurrent_map_access`, `type_assertion`, `divide_by_zero`, `stack_overflow`, `out_of_memory`, `deadlock`, `unexpected_signal`, `js_error`, `js_type_error`, `js_reference_error`, `js_range_error`, `js_syntax_error`, `js_unhandled_rejection`, `js_render_error`, `start_failed`, `update_check`, `update_download`, `update_verify`, `update_install`, `update_replace`, `other` |
-| `tags.code` | `config`, `tasks`, `missing_agent`, `no_session`, `git`, `database`, `sandbox`, `network`, `disk`, `checksum`, `cancelled`, `team`, `signature`, `gatekeeper`, `gatekeeper_off`, `version`, `system`, `self_check`, `other` |
+| `tags.code` | `config`, `tasks`, `missing_agent`, `git`, `database`, `sandbox`, `disk`, `checksum`, `team`, `signature`, `gatekeeper`, `version`, `self_check`, `other` |
 | `tags.os` | `darwin`, `linux`, `windows`, `other` |
 | `tags.arch` | `amd64`, `arm64`, `other` |
 
@@ -238,14 +241,15 @@ there.
 - The daemon sends what waits at each answer and about every 15 seconds while a
   yes is held, within the [limits](#limits).
 - `orch run` and the other orch processes on the server ask its daemon as they
-  start and when an error happens. A daemon that does not answer in time is no
+  start, when an error happens and again just before a report is written. A daemon that does not answer in time is no
   permission. With no daemon running, or one from before this, they go by the
   server's file.
 - `DO_NOT_TRACK` on a server counts as the daemon's environment has it, and a
   daemon started over ssh may not have what your shell's profile sets. The sure
   way to stop a server is `orch telemetry off` there.
-- A program running as your user on the server can change your choice there, as
-  it can edit the file; it can never override the server's own off.
+- A program running as your user on the server can edit your choice there, the
+  off included. Through the daemon, no computer or program can override the
+  server's own off.
 
 An app or a server from before this sends and receives nothing of it.
 
@@ -274,7 +278,7 @@ An app or a server from before this sends and receives nothing of it.
 
 orch reads the file only when it is yours and nobody else can write it (nor
 `~/.orch`) and it is not inside the project you are in (a `HOME` set to a
-repository); otherwise nothing is sent, and `orch doctor` says why. A
+repository; your own home folder never counts as one); otherwise nothing is sent, and `orch doctor` says why. A
 `~/.orch/telemetry` that is a link is not used. What orch
 writes is mode `0600`, and fields it does not know are kept.
 
@@ -286,7 +290,8 @@ writes is mode `0600`, and fields it does not know are kept.
 | New reports in a day | 20 |
 | The same error | once every 24 hours |
 | A report that could not be sent is dropped after | 7 days |
-| ... or after this many refusals | 5 |
+| ... or after this many failed answers (408, 429, 5xx) | 5 |
+| A report the collector refuses (any other 4xx) is deleted after | 1 answer |
 | Least time between two sends from one computer | 1 hour |
 | A send takes at most | 2 s |
 | Places in orch's code per report | 50 |

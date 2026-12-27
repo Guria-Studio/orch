@@ -65,20 +65,15 @@ const (
 	Config
 	Tasks
 	MissingAgent
-	NoSession
 	Git
 	Database
 	Sandbox
-	Network
 	Disk
 	Checksum
-	Cancelled
 	Team
 	Signature
 	Gatekeeper
-	GatekeeperOff
 	Version
-	System
 	SelfCheck
 )
 

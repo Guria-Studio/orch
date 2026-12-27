@@ -59,7 +59,7 @@ func withConnected(c telemetry.Conditions, wait time.Duration) telemetry.Conditi
 	case err == nil:
 		c.ConnectedOn, c.ConnectedOff = got.On, got.Off
 	case errors.Is(err, context.DeadlineExceeded):
-		c.Choice.NoticeVersion, c.ConnectedOn = 0, false
+		c.ConnectedSilent = true
 	}
 	return c
 }
