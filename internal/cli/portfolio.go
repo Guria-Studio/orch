@@ -20,6 +20,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/dashboard"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/publish"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 )
 
 // openPortfolio resolves a glob into opened projects, plus the directories it
@@ -74,6 +75,8 @@ func openPortfolio(ctx context.Context, patterns []string, static http.Handler, 
 	// filtering below.
 	sort.Strings(matches)
 	matches = slices.Compact(matches)
+	// A failure of this process is reported only if none of them says no.
+	capture.Serves(matches...)
 
 	// Read once, served by every project at /p/<id>/stakeholder/, as
 	// `orch dashboard` serves it at /stakeholder/.

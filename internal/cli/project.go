@@ -51,7 +51,7 @@ func loadProjectConfig(f *projectFlags) (config.Paths, config.Config, error) {
 	}
 	res, err := config.Load(paths.ConfigYAML, paths.Root)
 	if err != nil {
-		return config.Paths{}, config.Config{}, fmt.Errorf("config load failed: %w", err)
+		return config.Paths{}, config.Config{}, fmt.Errorf("%w: %w", errConfigLoad, err)
 	}
 	return paths, res.Config, nil
 }

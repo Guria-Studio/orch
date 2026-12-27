@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
@@ -98,6 +99,7 @@ func (p *portfolio) reload(folders []string, force bool) {
 func (p *portfolio) openSafely(ctx context.Context, folders []string) (h http.Handler, closeAll func(), err error) {
 	defer func() {
 		if r := recover(); r != nil {
+			capture.Panic(r)
 			p.logf("opening the portfolio panicked: %v\n%s", r, debug.Stack())
 			h, closeAll, err = nil, nil, fmt.Errorf("opening the projects panicked: %v", r)
 		}

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/telemetry"
 )
 
 const (
@@ -49,13 +51,14 @@ func endpoint(dsn string) (target, key string, ok bool) {
 
 // Flush sends what is queued to dsn, oldest first, and returns how many were
 // accepted. It takes at most Timeout, and stops at the first failure that the
-// next report would meet too. Without permission the queue is left as it is.
-func (r Reporter) Flush(ctx context.Context, may Permission, dsn string) int {
+// next report would meet too. may is asked about each report's projects just
+// before it goes; one it refuses stays queued.
+func (r Reporter) Flush(ctx context.Context, may func(projects []string) Permission, dsn string) int {
 	target, key, ok := endpoint(dsn)
-	if !bool(may) || !ok || r.Dir == "" || !reID.MatchString(r.InstallID) {
+	if may == nil || !ok || r.Dir == "" || !reID.MatchString(r.InstallID) {
 		return 0
 	}
-	if _, err := os.Stat(r.path(queueDir)); err != nil {
+	if _, err := os.Stat(r.path(telemetry.QueueDir)); err != nil {
 		return 0
 	}
 	timeout := r.Timeout
@@ -71,10 +74,13 @@ func (r Reporter) Flush(ctx context.Context, may Permission, dsn string) int {
 		return 0
 	}
 	defer done()
+	if !r.due() {
+		return 0
+	}
 
 	sent := 0
 	for ctx.Err() == nil {
-		rec, body, ok := r.next()
+		rec, body, ok := r.next(may)
 		if !ok {
 			break
 		}
@@ -90,10 +96,29 @@ func (r Reporter) Flush(ctx context.Context, may Permission, dsn string) int {
 	return sent
 }
 
+// due reports whether it is time to send and there is something to, and if so
+// takes note.
+func (r Reporter) due() bool {
+	if r.Every <= 0 {
+		return true
+	}
+	unlock, err := lock(r.path(queueLock), lockWait)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	now, st := r.now(), r.state()
+	if now.Sub(st.Flushed).Abs() < r.Every || len(r.pending()) == 0 {
+		return false
+	}
+	st.Flushed = now
+	return r.writeJSON(r.path(stateFile), st) == nil
+}
+
 // next is the report to send now. It first writes down when to try again, so
 // that a disk that takes no notes sends nothing rather than the same report
 // every time.
-func (r Reporter) next() (record, []byte, bool) {
+func (r Reporter) next(may func([]string) Permission) (record, []byte, bool) {
 	unlock, err := lock(r.path(queueLock), lockWait)
 	if err != nil {
 		return record{}, nil, false
@@ -105,6 +130,9 @@ func (r Reporter) next() (record, []byte, bool) {
 		return record{}, nil, false
 	}
 	for _, rec := range r.pending() {
+		if !may(rec.Projects) {
+			continue
+		}
 		e := rec.Event
 		e.User = &user{r.InstallID}
 		body, ok := e.envelope()
@@ -134,7 +162,7 @@ func (r Reporter) settle(rec record, body []byte, status int, left bool, after t
 		return false
 	}
 	if left {
-		_ = writeFile(r.path(lastSentFile), body)
+		_ = writeFile(r.path(telemetry.LastSentFile), body)
 	}
 	st := r.state()
 	switch {

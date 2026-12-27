@@ -128,7 +128,7 @@ func send(t *testing.T, f Failure) []byte {
 	if !r.Queue(true, f) {
 		t.Fatal("not queued")
 	}
-	if n := r.Flush(context.Background(), true, c.dsn()); n != 1 {
+	if n := r.Flush(context.Background(), allow, c.dsn()); n != 1 {
 		t.Fatalf("sent %d, want 1", n)
 	}
 	return c.bodies[0]
@@ -361,7 +361,7 @@ func TestUnknownValuesAreOther(t *testing.T) {
 	r.Version = "v1.2.3-4-gabc-hunter2"
 	c := newCollector(t)
 	r.Queue(true, Failure{Component: 99, Kind: 200, Code: 200})
-	r.Flush(context.Background(), true, c.dsn())
+	r.Flush(context.Background(), allow, c.dsn())
 	if c.count() != 1 {
 		t.Fatal("not sent")
 	}
