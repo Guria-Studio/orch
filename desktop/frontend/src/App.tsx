@@ -808,7 +808,7 @@ export default function App() {
     );
     if (!kept) return state || tabView(current);
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col overflow-clip">
         {state}
         <div className="min-h-0 flex-1">{tabView(current)}</div>
       </div>
@@ -971,7 +971,7 @@ export default function App() {
 
   return (
     <AddProjectContext.Provider value={addProject}>
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col overflow-clip">
         <div className="flex min-h-0 flex-1">
           {/* The rail stays when ⌘B hides the panel (FR-2). */}
           <Rail
