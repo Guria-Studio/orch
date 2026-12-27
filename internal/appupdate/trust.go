@@ -31,7 +31,7 @@ const (
 	// CheckGatekeeperOff is Gatekeeper's assessments turned off on this Mac:
 	// spctl then accepts anything, so nothing is installed. Never a ban.
 	CheckGatekeeperOff = "gatekeeper-off"
-	CheckVersion    = "version"
+	CheckVersion       = "version"
 )
 
 // toolTimeout bounds each tool; a deep check of a large app reads all of it.

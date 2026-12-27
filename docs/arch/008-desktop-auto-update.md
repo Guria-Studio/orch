@@ -266,7 +266,8 @@ Read in the module source (`pkg/updater/`).
   module so that `go test ./...` runs it, as are C6 to C8 behind their
   `desktop/update*.go` files: the bounded download into `updates/partial-*`,
   the look over the archive before it is unpacked (only a plain `orch.app`: no
-  link, so a bundle that ever gains one needs this changed first), the recorded
+  link, so a bundle that ever gains one needs this changed first; no entry
+  others may write; the program `Info.plist` names, XML, executable), the recorded
   staging folder, the move into `updates/<version>/orch.app` and `state.json`
   (written with `writeFileAtomic`). `updates/download.lock` lets one process
   download or clean at a time and `state.lock` one write the state.

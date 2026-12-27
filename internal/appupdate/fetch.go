@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -136,8 +137,9 @@ func Download(ctx context.Context, client *http.Client, a update.Archive, dst st
 
 // Inspect refuses, before anything is unpacked, an archive that is not one
 // plain orch.app of at most limit bytes: a path that leaves it, any link or
-// special file (the app has none), a name twice, or a mode that would keep
-// its owner from reading or removing it.
+// special file (the app has none), a name twice, a mode that would keep its
+// owner from reading or removing it or that lets anyone else write it, or a
+// program (CFBundleExecutable) that is not there for its owner to run.
 func Inspect(archive string, limit int64) error {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
@@ -152,7 +154,8 @@ func Inspect(archive string, limit int64) error {
 	}
 	seen := map[string]bool{}
 	var total uint64
-	plist := false
+	var plist *zip.File
+	runnable := map[string]bool{}
 	for _, f := range zr.File {
 		name := strings.TrimSuffix(f.Name, "/")
 		top, _, _ := strings.Cut(name, "/")
@@ -175,14 +178,78 @@ func Inspect(archive string, limit int64) error {
 		if perm := mode.Perm(); perm != 0 && perm&need != need {
 			return refuse("holds %q with mode %v", name, perm)
 		}
+		if perm := mode.Perm(); perm&0o022 != 0 {
+			return refuse("holds %q, which others may write (mode %v)", name, perm)
+		}
+		runnable[name] = mode.IsRegular() && mode.Perm()&0o100 != 0
 		if f.UncompressedSize64 > uint64(limit)-total { // #nosec G115 -- limit is positive
 			return refuse("unpacks to more than %d bytes", limit)
 		}
 		total += f.UncompressedSize64
-		plist = plist || name == AppName+"/Contents/Info.plist" && mode.IsRegular()
+		if name == AppName+"/Contents/Info.plist" && mode.IsRegular() {
+			plist = f
+		}
 	}
-	if !plist {
+	if plist == nil {
 		return refuse("holds no app")
 	}
+	program, err := executableName(plist)
+	if err != nil {
+		return refuse("has an Info.plist that names no program: %v", err)
+	}
+	if !runnable[AppName+"/Contents/MacOS/"+program] {
+		return refuse("holds no program %q its owner can run", program)
+	}
 	return nil
+}
+
+// maxPlist bounds the Info.plist read; the app's is about 1 KiB.
+const maxPlist = 1 << 20
+
+// executableName is CFBundleExecutable in the top dictionary of an XML
+// property list, the form the app's is built and signed in.
+func executableName(f *zip.File) (string, error) {
+	r, err := f.Open()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = r.Close() }()
+	d := xml.NewDecoder(io.LimitReader(r, maxPlist))
+	// depth 2 is inside <plist><dict>.
+	depth, key := 0, ""
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return "", fmt.Errorf("no CFBundleExecutable: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.EndElement:
+			depth--
+		case xml.StartElement:
+			if depth != 2 {
+				depth++
+				continue
+			}
+			var text string
+			switch {
+			case t.Name.Local == "key":
+				if err := d.DecodeElement(&key, &t); err != nil {
+					return "", err
+				}
+			case key == "CFBundleExecutable" && t.Name.Local == "string":
+				if err := d.DecodeElement(&text, &t); err != nil {
+					return "", err
+				}
+				if text == "" || text != path.Base(text) || text == "." || text == ".." {
+					return "", fmt.Errorf("CFBundleExecutable is %q", text)
+				}
+				return text, nil
+			default:
+				key = ""
+				if err := d.Skip(); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
 }

@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +127,18 @@ func TestDownloadCancelAndStall(t *testing.T) {
 type entry struct {
 	name string
 	mode fs.FileMode
+	body string
+}
+
+// plistNaming is an Info.plist whose program is exe.
+func plistNaming(exe string) entry {
+	return entry{name: "orch.app/Contents/Info.plist", mode: 0o644, body: `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>NSAppTransportSecurity</key><dict><key>CFBundleExecutable</key><string>other</string></dict>
+	<key>CFBundleExecutable</key>
+	<string>` + exe + `</string>
+</dict></plist>`}
 }
 
 func zipOf(t *testing.T, entries ...entry) string {
@@ -140,7 +153,11 @@ func zipOf(t *testing.T, entries ...entry) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !e.mode.IsDir() {
+		switch {
+		case e.mode.IsDir():
+		case e.body != "":
+			_, _ = io.WriteString(f, e.body)
+		default:
 			_, _ = io.WriteString(f, "0123456789")
 		}
 	}
@@ -154,34 +171,47 @@ func zipOf(t *testing.T, entries ...entry) string {
 }
 
 func TestInspect(t *testing.T) {
-	plist := entry{"orch.app/Contents/Info.plist", 0o644}
-	dir := entry{"orch.app/", fs.ModeDir | 0o755}
-	if err := Inspect(zipOf(t, dir, plist, entry{"orch.app/Contents/MacOS/orch", 0o755}), 20); err != nil {
+	plist := plistNaming("orch")
+	program := entry{name: "orch.app/Contents/MacOS/orch", mode: 0o755}
+	dir := entry{name: "orch.app/", mode: fs.ModeDir | 0o755}
+	const room = 10_000
+	if err := Inspect(zipOf(t, dir, plist, program), room); err != nil {
 		t.Fatalf("a plain app: %v", err)
 	}
 	for name, extra := range map[string]entry{
-		"leaves by ..":      {"orch.app/../../x", 0o644},
-		"absolute":          {"/etc/x", 0o644},
-		"a backslash":       {`orch.app\..\x`, 0o644},
-		"beside the app":    {"x", 0o644},
-		"a second top":      {"__MACOSX/x", 0o644},
-		"a link":            {"orch.app/l", fs.ModeSymlink | 0o755},
-		"a pipe":            {"orch.app/p", fs.ModeNamedPipe | 0o644},
-		"a name twice":      {"orch.app/contents/info.PLIST", 0o644},
-		"a closed folder":   {"orch.app/d/", fs.ModeDir | 0o500},
-		"an unreadable one": {"orch.app/f", 0o200},
-		"over the limit":    {"orch.app/big", 0o644},
+		"leaves by ..":      {name: "orch.app/../../x", mode: 0o644},
+		"absolute":          {name: "/etc/x", mode: 0o644},
+		"a backslash":       {name: `orch.app\..\x`, mode: 0o644},
+		"beside the app":    {name: "x", mode: 0o644},
+		"a second top":      {name: "__MACOSX/x", mode: 0o644},
+		"a link":            {name: "orch.app/l", mode: fs.ModeSymlink | 0o755},
+		"a pipe":            {name: "orch.app/p", mode: fs.ModeNamedPipe | 0o644},
+		"a name twice":      {name: "orch.app/contents/info.PLIST", mode: 0o644},
+		"a closed folder":   {name: "orch.app/d/", mode: fs.ModeDir | 0o500},
+		"an unreadable one": {name: "orch.app/f", mode: 0o200},
+		"group-writable":    {name: "orch.app/g", mode: 0o664},
+		"world-writable":    {name: "orch.app/w", mode: 0o646},
+		"an open folder":    {name: "orch.app/o/", mode: fs.ModeDir | 0o777},
+		"over the limit":    {name: "orch.app/big", mode: 0o644, body: strings.Repeat("x", room)},
 	} {
-		limit := int64(100)
-		if name == "over the limit" {
-			limit = 15
-		}
-		if err := Inspect(zipOf(t, plist, extra), limit); Reason(err) != ReasonChecksum {
+		if err := Inspect(zipOf(t, plist, program, extra), room); Reason(err) != ReasonChecksum {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := Inspect(zipOf(t, entry{"orch.app/x", 0o644}), 100); err == nil {
-		t.Error("an archive with no app passed")
+	for name, entries := range map[string][]entry{
+		"no app":                    {{name: "orch.app/x", mode: 0o644}},
+		"no program":                {plist},
+		"a program that cannot run": {plist, {name: program.name, mode: 0o644}},
+		"only others may run it":    {plist, {name: program.name, mode: 0o455}},
+		"no modes":                  {plist, {name: program.name}},
+		"names another":             {plistNaming("gone"), program},
+		"names a path":              {plistNaming("../MacOS/orch"), program},
+		"a plist that names none":   {{name: plist.name, mode: 0o644, body: "<plist><dict></dict></plist>"}, program},
+		"a plist that is not XML":   {{name: plist.name, mode: 0o644, body: "bplist00"}, program},
+	} {
+		if err := Inspect(zipOf(t, entries...), room); Reason(err) != ReasonChecksum {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

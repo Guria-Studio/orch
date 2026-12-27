@@ -71,7 +71,7 @@ func (s *appSite) release(t *testing.T, version, marker string) update.Manifest 
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
 	for name, body := range map[string]string{
-		"orch.app/Contents/Info.plist": "<plist/>",
+		"orch.app/Contents/Info.plist": "<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>orch</string></dict></plist>",
 		"orch.app/Contents/MacOS/orch": marker,
 	} {
 		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
