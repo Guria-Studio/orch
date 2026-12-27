@@ -5,8 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/grants"
+	"github.com/Guria-Studio/orch/internal/model"
 )
 
 // claudeSettingsFiles are the project-level settings claude loads from its
@@ -26,38 +29,45 @@ var claudeSettingsFiles = []string{"settings.json", "settings.local.json"}
 // accepted its trust dialog in, and every worktree is a new directory beside
 // the project — so the rules the operator wrote counted nowhere an agent
 // worked. `--settings` is honoured untrusted. The rest of that file claude
-// loads itself; passing it again would run its hooks twice. Its allow rules
-// pass only when the project's own copy of a settings file has them too
-// (onlyProjectRules). Empty when there are no settings.
+// loads itself; passing it again would run its hooks twice.
+//
+// A worktree's own copy is as much the task's as the rest of its tree, so only
+// its deny and ask rules and the project's own allow rules (onlyProjectRules)
+// are passed from it; every other permission key comes from the project's
+// folder. Empty when there are no settings.
 func projectClaudeSettings(root, workdir string) string {
 	if root == "" {
 		return ""
 	}
 	var merged map[string]any
+	add := func(doc map[string]any) { merged = mergeSettings(merged, doc) }
 	for _, name := range claudeSettingsFiles {
-		path, permsOnly := filepath.Join(root, ".claude", name), false
-		if own := filepath.Join(workdir, ".claude", name); fileExists(own) {
-			path, permsOnly = own, true
-		}
-		raw, err := os.ReadFile(path) // #nosec G304 -- the project's own settings file
-		if err != nil {
+		rootFile, own := filepath.Join(root, ".claude", name), filepath.Join(workdir, ".claude", name)
+		doc, ok := readSettings(rootFile)
+		if !fileExists(own) {
+			if ok {
+				add(doc)
+			}
 			continue
 		}
-		var doc map[string]any
-		if json.Unmarshal(raw, &doc) != nil {
-			continue // claude would refuse it too; not orch's to fix
+		if perms, has := doc["permissions"]; has {
+			add(map[string]any{"permissions": perms})
 		}
-		if permsOnly {
-			perms, ok := doc["permissions"]
-			if !ok {
-				continue
-			}
-			if p, ok := perms.(map[string]any); ok && workdir != root {
-				onlyProjectRules(p, root)
-			}
-			doc = map[string]any{"permissions": perms}
+		if workdir == root {
+			continue
 		}
-		merged = mergeSettings(merged, doc)
+		copied, _ := readSettings(own)
+		p, _ := copied["permissions"].(map[string]any)
+		known := map[string]any{}
+		for _, k := range []string{"allow", "ask", "deny"} {
+			if v, ok := p[k].([]any); ok {
+				known[k] = v
+			}
+		}
+		if len(known) > 0 {
+			onlyProjectRules(known, root)
+			add(map[string]any{"permissions": known})
+		}
 	}
 	if merged == nil {
 		return ""
@@ -69,40 +79,90 @@ func projectClaudeSettings(root, workdir string) string {
 	return string(out)
 }
 
-// dispatchClaudeSettings is projectClaudeSettings plus what orch itself puts
-// in every claude dispatch: the rules a person granted (internal/grants), so
-// one reaches the next attempt with no commit, and a deny on the ways of
-// granting, which are a person's only.
+// readSettings is a settings file as claude reads it; false when there is none
+// or claude would refuse it too.
+func readSettings(path string) (map[string]any, bool) {
+	raw, err := os.ReadFile(path) // #nosec G304 -- the project's own settings file
+	if err != nil {
+		return nil, false
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil, false
+	}
+	return doc, true
+}
+
+// readingDenials deny the options that make a command in the recommended
+// groups write a file or run a program. Rules match the text of a command, so
+// these narrow what usually gets typed and are no wall.
+var readingDenials = []string{
+	"Bash(git log*--output*)", "Bash(git diff*--output*)", "Bash(git show*--output*)",
+	"Bash(rg*--pre *)", "Bash(rg*--pre=*)", "Bash(rg*--hostname-bin*)",
+}
+
 func dispatchClaudeSettings(root, workdir string) string {
+	out, _, _ := dispatchSettings(root, workdir)
+	return out
+}
+
+// dispatchSettings is projectClaudeSettings with only the allow rules the
+// person approved (internal/grants), and orch's own denials: on the ways of
+// granting, which are a person's only, and readingDenials. pending are the
+// rules left out; err says why none could be approved.
+func dispatchSettings(root, workdir string) (settings string, pending []grants.Pending, err error) {
 	if root == "" {
-		return ""
+		return "", nil, nil
 	}
 	doc := map[string]any{}
 	if base := projectClaudeSettings(root, workdir); base != "" {
-		if json.Unmarshal([]byte(base), &doc) != nil {
-			return base
+		if err := json.Unmarshal([]byte(base), &doc); err != nil {
+			return "", nil, err
 		}
+	}
+	record, err := grants.Path()
+	var state grants.State
+	if err == nil {
+		// The first dispatch of a folder records what it allows now.
+		err = grants.Adopt(record, root, time.Now())
+	}
+	if err == nil {
+		state, err = grants.Check(record, root)
+	}
+	perms, _ := doc["permissions"].(map[string]any)
+	if perms == nil {
+		perms = map[string]any{}
+		doc["permissions"] = perms
+	}
+	if list, ok := perms["allow"].([]any); ok {
+		kept := []any{}
+		for _, r := range list {
+			if s, ok := r.(string); ok && slices.Contains(state.Approved, s) {
+				kept = append(kept, s)
+			}
+		}
+		perms["allow"] = kept
 	}
 	deny := []any{"Bash(orch claude-permissions:*)", "Bash(orch agy-permissions:*)"}
-	if abs, err := filepath.Abs(root); err == nil {
-		for _, rel := range []string{".claude/settings.json", ".claude/settings.local.json", grants.Rel} {
-			// `//path` is claude's spelling of an absolute path.
-			deny = append(deny, "Edit(/"+filepath.Join(abs, filepath.FromSlash(rel))+")")
-		}
+	for _, r := range readingDenials {
+		deny = append(deny, r)
 	}
-	allow := []any{}
-	for _, rule := range grants.Read(root) {
-		allow = append(allow, rule)
+	var personal []string
+	if abs, aerr := filepath.Abs(root); aerr == nil {
+		personal = append(personal, filepath.Join(abs, ".claude", "settings.json"), filepath.Join(abs, ".claude", "settings.local.json"))
 	}
-	perms := map[string]any{"deny": deny}
-	if len(allow) > 0 {
-		perms["allow"] = allow
+	if record != "" {
+		personal = append(personal, record)
 	}
-	out, err := json.Marshal(mergeSettings(doc, map[string]any{"permissions": perms}))
-	if err != nil {
-		return ""
+	for _, p := range personal {
+		// `//path` is claude's spelling of an absolute path.
+		deny = append(deny, "Edit(/"+p+")")
 	}
-	return string(out)
+	out, merr := json.Marshal(mergeSettings(doc, map[string]any{"permissions": map[string]any{"deny": deny}}))
+	if merr != nil {
+		return "", state.Pending, merr
+	}
+	return string(out), state.Pending, err
 }
 
 // onlyProjectRules drops from a worktree copy's allow rules those that no
@@ -163,10 +223,44 @@ func mergeSettings(dst, src map[string]any) map[string]any {
 			// Start from a non-nil slice: append(nil, empty...) is nil, which
 			// marshals to null, and claude drops a settings document whose
 			// "deny": null fails its schema — allow rules and all.
-			dst[k] = append(append([]any{}, dv...), sv...)
+			out := append([]any{}, dv...)
+			for _, x := range sv {
+				// A rule in two files is passed once.
+				if r, ok := x.(string); ok && slices.ContainsFunc(out, func(y any) bool { return y == any(r) }) {
+					continue
+				}
+				out = append(out, x)
+			}
+			dst[k] = out
 		default:
 			dst[k] = v
 		}
 	}
 	return dst
+}
+
+// claudeSettings is the dispatch's settings, saying once, for a claude task,
+// each allow rule it leaves out.
+func (s *Scheduler) claudeSettings(workdir string, backend model.Backend) string {
+	if backend != model.BackendClaude {
+		return projectClaudeSettings(s.Opts.Cwd, workdir)
+	}
+	out, pending, err := dispatchSettings(s.Opts.Cwd, workdir)
+	say := func(key, msg string, args ...any) {
+		if s.saidRules[key] {
+			return
+		}
+		if s.saidRules == nil {
+			s.saidRules = map[string]bool{}
+		}
+		s.saidRules[key] = true
+		s.logger().Warn(msg, args...)
+	}
+	if err != nil {
+		say("", "claude agents get none of the project's allow rules: the record of approved rules cannot be used", "err", err)
+	}
+	for _, p := range pending {
+		say(p.Rule, "a claude allow rule nobody approved is not passed to agents; `orch claude-permissions` approves or removes it", "rule", p.Rule)
+	}
+	return out
 }

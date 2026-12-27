@@ -66,6 +66,7 @@ func TestClaudePermissionsRoute(t *testing.T) {
 // already granted.
 func TestRetryAllowedRoute(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	s, b := newSteerServer(t, ProfileOperator, "")
 	ctx := context.Background()
 	if err := b.Transition(ctx, "T-1", model.StatusBlocked, state.Note{Author: "claude", Body: "refused"}); err != nil {
@@ -98,5 +99,35 @@ func TestRetryAllowedRoute(t *testing.T) {
 	}
 	if rec := steerPost(t, s, path, body, "192.168.1.9:4000", ""); rec.Code != http.StatusForbidden {
 		t.Errorf("off this machine = %d", rec.Code)
+	}
+}
+
+// Trying again takes the rules that cover what that task was refused, not any
+// rule that happens to be allowed.
+func TestRetryAllowedNeedsTheTasksRules(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	s, b := newSteerServer(t, ProfileOperator, "")
+	ctx := context.Background()
+	if err := b.Transition(ctx, "T-1", model.StatusBlocked, state.Note{Author: "claude", Body: "refused"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.AppendEvent(ctx, "r1", state.Event{EventType: "fail", TaskID: "T-1", TS: "2026-01-01T00:01:00Z",
+		Extra: map[string]any{"permission_denials": []string{"Bash(ffmpeg x && curl y)"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scaffold.GrantClaudeRules(s.paths.Root, []string{"Bash(cat:*)", "Bash(ffmpeg:*)", "Bash(curl:*)"}, "desktop"); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/task/T-1/retry-allowed"
+	for _, rules := range []string{`["Bash(cat:*)"]`, `["Bash(ffmpeg:*)"]`} {
+		rec := steerPost(t, s, path, `{"rules":`+rules+`,"client":"desktop"}`, local, "")
+		if rt, _ := b.Task(ctx, "T-1"); rec.Code != http.StatusConflict || rt.Status != model.StatusBlocked {
+			t.Fatalf("%s: = %d %s, status %s", rules, rec.Code, rec.Body, rt.Status)
+		}
+	}
+	rec := steerPost(t, s, path, `{"rules":["Bash(ffmpeg:*)","Bash(curl:*)"],"client":"desktop"}`, local, "")
+	if rt, _ := b.Task(ctx, "T-1"); rec.Code != http.StatusOK || rt.Status != model.StatusTodo {
+		t.Errorf("= %d %s, status %s", rec.Code, rec.Body, rt.Status)
 	}
 }
