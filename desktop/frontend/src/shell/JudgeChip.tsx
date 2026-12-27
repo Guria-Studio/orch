@@ -25,11 +25,11 @@ export function JudgeChip({ reasons, onOpen }: { reasons: string[]; onOpen: () =
   );
 }
 
-export function JudgeSign({ count }: { count: number }) {
+export function JudgeSign({ id, count }: { id: string; count: number }) {
   const t = useT();
   const name = t("judge.mark_column", { count });
   return (
-    <span role="img" aria-label={name} title={name} className="flex shrink-0 justify-center pb-2 text-amber-300">
+    <span id={id} role="img" aria-label={name} title={name} className="flex shrink-0 justify-center text-amber-300">
       <Scale aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
     </span>
   );

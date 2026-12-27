@@ -44,13 +44,13 @@ export function JudgeMark({ taskId, project, onOpen }: { taskId: string; project
 }
 
 /** For a folded column, whose cards are not there to carry their mark. */
-export function JudgeColumnSign({ tasks, project }: { tasks: Task[]; project: ProjectTasks }) {
+export function JudgeColumnSign({ id, tasks, project }: { id: string; tasks: Task[]; project: ProjectTasks }) {
   const status = useStatus(project);
   const count = tasks.filter((x) => concernOf(status, x.id)).length;
   if (!count) return null;
   return (
     <Suspense fallback={null}>
-      <JudgeSign count={count} />
+      <JudgeSign id={id} count={count} />
     </Suspense>
   );
 }

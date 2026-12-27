@@ -110,6 +110,11 @@ describe("the judge's mark on a card", () => {
     const sign = await vi.waitFor(() => within(column).getByRole("img", { name: "Judge: look in this column (1)" }));
     expect(sign.getAttribute("title")).toBe("Judge: look in this column (1)");
     expect(column.className).toContain("w-8");
+    // Right under the count, and said with the column's button.
+    const button = within(column).getByRole("button");
+    expect(sign.previousElementSibling?.textContent).toBe("2");
+    expect(sign.parentElement).toBe(button);
+    expect(button.getAttribute("aria-describedby")).toBe(sign.id);
     expect(within(document.querySelector('[data-column="blocked"]') as HTMLElement).queryByRole("img", { name: /Judge/ })).toBeNull();
   });
 

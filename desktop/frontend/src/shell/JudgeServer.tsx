@@ -33,7 +33,7 @@ export function ServerState({ state }: { state: JudgeState }) {
       <span className="text-[13px] break-all select-text">{value}</span>
     </SettingsRow>
   );
-  if (!d) return <SettingsGroup>{row(t("judge.where"), t("judge.server_not_set"))}</SettingsGroup>;
+  if (!d) return null;
   return (
     <SettingsGroup>
       {row(t("judge.where"), t(`judge.name_${d.id}` as "judge.name_own"))}
@@ -47,7 +47,7 @@ export function ServerState({ state }: { state: JudgeState }) {
   );
 }
 
-export function ServerCommands({ folder, destination, model, address, on }: { folder: string; destination: string; model: string; address: string; on: boolean }) {
+export function ServerCommands({ folder, destination, model, address, on, configured }: { folder: string; destination: string; model: string; address: string; on: boolean; configured: boolean }) {
   const t = useT();
   const [commands, setCommands] = useState<string[] | null>(null);
   useEffect(() => {
@@ -65,12 +65,12 @@ export function ServerCommands({ folder, destination, model, address, on }: { fo
   return (
     <div className="space-y-4">
       <Commands title={t(on ? "judge.server_again" : "judge.server_on")} text={set} copy />
-      <Commands title={t("judge.server_off")} text={commands[commands.length - 1]} />
+      {configured && <Commands title={t("judge.server_off")} text={commands[commands.length - 1]} />}
     </div>
   );
 }
 
-// Lines are never cut: the block scrolls sideways.
+// Wrapped between words, never inside one.
 function Commands({ title, text, copy }: { title: string; text: string; copy?: boolean }) {
   const t = useT();
   const id = useId();
@@ -86,7 +86,17 @@ function Commands({ title, text, copy }: { title: string; text: string; copy?: b
           </button>
         )}
       </div>
-      <code className="block overflow-x-auto font-mono text-xs whitespace-pre select-text">{text}</code>
+      <code className="block overflow-x-auto font-mono text-xs whitespace-pre-wrap select-text">
+        {text.split(/(\s+)/).map((word, i) =>
+          i % 2 ? (
+            word
+          ) : (
+            <span key={i} className="whitespace-nowrap">
+              {word}
+            </span>
+          ),
+        )}
+      </code>
     </div>
   );
 }

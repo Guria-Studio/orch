@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, Suspense, useId, useState, type ComponentProps, type ReactNode } from "react";
 import { CircleCheck, CircleX, Columns3, GitFork, GitMerge, Hourglass, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { ago, canInitOrch, type ProjectTasks, type Task, type TaskStatus, type Workspace } from "../api";
 import { onceLoader } from "../chunkLoad";
@@ -483,7 +483,7 @@ function Kanban({ project, tasks, selected, onSelect, actions }: ViewProps & { p
   return (
     <div ref={measure} className="flex h-full gap-1.5 overflow-hidden p-2">
       {COLUMNS.map(({ status }) => (
-        <Column key={status} status={status} count={cols[status].length} folded={folded.has(status)} choose={(to) => fold(status, to)} sign={<JudgeColumnSign tasks={cols[status]} project={project} />}>
+        <Column key={status} status={status} count={cols[status].length} folded={folded.has(status)} choose={(to) => fold(status, to)} sign={(id) => <JudgeColumnSign id={id} tasks={cols[status]} project={project} />}>
           {cols[status].map((x) => (
             <TaskCard key={x.id} task={x} project={project} selected={selected === x.id} onSelect={onSelect} actions={actions} />
           ))}
@@ -494,9 +494,10 @@ function Kanban({ project, tasks, selected, onSelect, actions }: ViewProps & { p
 }
 
 // One column, its header the button that folds and unfolds it.
-function Column({ status, count, folded, choose, sign, children }: { status: TaskStatus; count: number; folded: boolean; choose: (fold: Fold) => void; sign: ReactNode; children: ReactNode }) {
+function Column({ status, count, folded, choose, sign, children }: { status: TaskStatus; count: number; folded: boolean; choose: (fold: Fold) => void; sign: (id: string) => ReactNode; children: ReactNode }) {
   const t = useT();
   const name = statusLabel(status);
+  const signId = useId();
   return (
     <section data-column={status} className={`flex flex-col rounded-lg bg-card/60 ${folded ? "w-8 shrink-0" : "min-w-0 flex-1 basis-0"}`}>
       <h3 className={folded ? "flex min-h-0 flex-1" : "shrink-0"}>
@@ -504,15 +505,16 @@ function Column({ status, count, folded, choose, sign, children }: { status: Tas
           type="button"
           aria-expanded={!folded}
           aria-label={t("tasks.board.column", { name, count })}
+          aria-describedby={folded ? signId : undefined}
           onClick={() => choose(folded ? "open" : "folded")}
           className={`flex rounded-lg text-xs font-semibold text-muted-fg hover:bg-white/5 hover:text-fg ${folded ? "w-full flex-col items-center gap-2 py-2" : "w-full items-center gap-2 px-3 py-2"}`}
         >
           <StatusDot status={status} />
           <span className={folded ? "[writing-mode:vertical-rl]" : "truncate"}>{name}</span>
           <span className={`tabular-nums text-muted-fg/70 ${folded ? "" : "ml-auto"}`}>{count}</span>
+          {folded && sign(signId)}
         </button>
       </h3>
-      {folded && sign}
       {!folded && (
         <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-1.5 pb-1.5">
           {count === 0 ? <p className="px-1.5 py-2 text-2xs text-muted-fg">{t("tasks.board.empty")}</p> : children}

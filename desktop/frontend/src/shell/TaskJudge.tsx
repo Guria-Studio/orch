@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { Check, Minus, TriangleAlert } from "lucide-react";
+import { Check, CircleHelp, Info, TriangleAlert } from "lucide-react";
 import { useT } from "../i18n";
 import "../i18n/judge";
 import { answerText, noAnswer } from "../i18n/judge";
@@ -9,18 +9,19 @@ import type { JudgeOpinion } from "../testRuns";
 type Row = NonNullable<JudgeOpinion["answers"]>[number];
 
 // The engine's own rule for a concern (internal/project's callOf): a criterion
-// "no" or a test weakened "yes". Their opposites are fine; the rest is neither.
-const callOf = (a: Row) =>
-  (a.kind === "criterion" && a.answer === "no") || (a.kind === "tests" && a.answer === "yes")
-    ? "look"
-    : (a.kind === "criterion" && a.answer === "yes") || (a.kind === "tests" && a.answer === "no")
-      ? "fine"
-      : "none";
+// "no" or a test weakened "yes". Their opposites are fine. A yes or no about
+// anything else is only information; without one the judge does not know.
+const callOf = (a: Row) => {
+  if (a.answer !== "yes" && a.answer !== "no") return "unsure";
+  if (a.kind !== "criterion" && a.kind !== "tests") return "info";
+  return (a.kind === "tests") === (a.answer === "yes") ? "look" : "fine";
+};
 
 const MARKS = {
   look: { icon: TriangleAlert, label: "judge.row_look", className: "text-amber-300" },
   fine: { icon: Check, label: "judge.row_fine", className: "text-emerald-300/90" },
-  none: { icon: Minus, label: "judge.row_none", className: "text-muted-fg" },
+  info: { icon: Info, label: "judge.row_info", className: "text-sky-300" },
+  unsure: { icon: CircleHelp, label: "judge.row_unsure", className: "text-muted-fg" },
 } as const;
 
 // The judge's opinion in a task's evidence (F32.2.T3), a chunk of its own: most

@@ -120,7 +120,7 @@ describe("choosing", () => {
   it("has four cards, moved with the arrow keys", async () => {
     await open();
     const radios = screen.getAllByRole("radio");
-    expect(radios.map((r) => r.textContent)).toEqual(["OpenRouterone key, several models", "TypeSafeJev, from the source", "Your machineopen weights", "9routerwhat you already connected"]);
+    expect(radios.map((r) => r.textContent)).toEqual(["OpenRouterone key, several models", "TypeSafeJev, from the source", "Your own modelopen weights, on your computer or a server", "9routerwhat you already connected"]);
     expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1, -1]);
     fireEvent.keyDown(radios[0], { key: "ArrowRight" });
     await vi.waitFor(() => expect(chosen()).toEqual([["typesafe", "jev-1.16.0"]]));
@@ -161,7 +161,7 @@ describe("choosing", () => {
     [/OpenRouter/, "perplexity/pplx-decider-v1.3:free", "Your code goes to OpenRouter and Perplexity.", "Free, up to 50 requests a day (1,000 after buying 10 credits)."],
     [/OpenRouter/, "acme/judge", "Your code goes to OpenRouter and acme.", "Price: depends on the model."],
     [/TypeSafe/, "", "Your code goes to TypeSafe.", "About US$0.001 per task or less."],
-    [/Your machine/, "", "Your code goes to the address above, and nowhere else.", "Price: depends on the model."],
+    [/Your own model/, "", "Your code goes to the address above, and nowhere else.", "Price: depends on the model."],
     [/9router/, "", "Your code goes to your 9router, which passes it to OpenRouter and TypeSafe.", "Price: depends on the model."],
     [/9router/, "oc/jev-1.13-free", "Your code goes to your 9router, which passes it to OpenCode.", "Price: depends on the model."],
     [/9router/, "mine", "Your code goes to your 9router, which passes it to the provider set there for this model.", "Price: depends on the model."],
@@ -289,8 +289,11 @@ describe("turning it on and off", () => {
     now = state({ destination: "openrouter", model: "typesafe/jev-1.16", keys: { openrouter: true } });
     await open();
     expect(status1()).toBe("Waiting for your approvalApprove…");
+    // One line, and one Approve at a time.
+    expect(screen.getByText("Waiting for your approval").closest(".whitespace-nowrap")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Approve…" }));
     expect(approveButton()).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve…" })).toBeNull();
     cleanup();
     now = state({ destination: "openrouter", model: "typesafe/jev-1.16", on: true, approved: true, keys: { openrouter: true } });
     await open();
@@ -313,14 +316,14 @@ describe("turning it on and off", () => {
       await open();
       fireEvent.click(toggle());
       expect(!!within(screen.getByRole("group", { name: "Approve" })).queryByText("That address is not encrypted: others on the network can read what is sent, your key included."), address).toBe(warned);
-      expect(screen.getByRole("group", { name: "Approve" }).textContent).toContain(`to your 9router, which passes them to whatever provider you connected there at ${address} (model oc/jev-1.13-free).`);
+      expect(screen.getByRole("group", { name: "Approve" }).textContent).toContain(`to your 9router at ${address} (model oc/jev-1.13-free), which passes them to the provider you connected there. Each time it can send the whole change`);
       cleanup();
     }
   });
 
   it("cannot be turned on without an address", async () => {
     await open();
-    fireEvent.click(card(/Your machine/));
+    fireEvent.click(card(/Your own model/));
     expect(await screen.findByText("Write the address to turn it on.")).toBeTruthy();
     expect(toggle().disabled).toBe(true);
     expect(status1()).toBe("Missing address");
@@ -456,8 +459,12 @@ describe("a project on a server", () => {
     const code = block.querySelector("code")!;
     expect(code.textContent).toBe(lines.join("\n"));
     // Never cut inside a word: the block scrolls instead.
-    expect(code.className).toMatch(/whitespace-pre(?!-)/);
+    // Wrapped between words, never inside one.
+    expect(code.className).toMatch(/whitespace-pre-wrap/);
     expect(code.className).not.toMatch(/break-/);
+    const words = [...code.querySelectorAll("span")];
+    expect(words.map((w) => w.textContent)).toContain("--project-root");
+    expect(words.every((w) => w.className === "whitespace-nowrap")).toBe(true);
     expect(within(block).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(within(block).getByRole("button", { name: "Copy command" }));
     expect(copied).toHaveBeenCalledWith(lines.join("\n"));
@@ -470,6 +477,21 @@ describe("a project on a server", () => {
     expect(await screen.findByRole("group", { name: "To turn it off:" })).toBeTruthy();
     expect(screen.queryByText(/To turn it on/)).toBeNull();
     expect(screen.getByRole("group", { name: "To set it up again, run on the server:" })).toBeTruthy();
+  });
+
+  it("lets the person choose a service when nothing is configured there, and offers no turning off", async () => {
+    await openServer({ destination: "", model: "", url: "", on: false, approved: false, key_set: false });
+    expect(screen.getAllByRole("radio")).toHaveLength(4);
+    expect(status1()).toBe("Off");
+    expect(await screen.findByText((_, el) => el?.tagName === "CODE" && el.textContent!.startsWith("orch judge use openrouter "))).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "To turn it off:" })).toBeNull();
+    fireEvent.click(card(/9router/));
+    expect(await screen.findByText((_, el) => el?.tagName === "CODE" && el.textContent!.startsWith("orch judge use 9router --model 'openrouter/typesafe/jev-1.13' "))).toBeTruthy();
+    const address = screen.getByRole("textbox", { name: "Address" });
+    fireEvent.change(address, { target: { value: "http://10.0.0.2:20128" } });
+    fireEvent.blur(address);
+    await vi.waitFor(() => expect(win.commands).toHaveBeenLastCalledWith(remote, "9router", "openrouter/typesafe/jev-1.13", "http://10.0.0.2:20128"));
+    expect(wrote()).toEqual([]);
   });
 
   it("says to update an older orch", async () => {

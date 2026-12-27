@@ -24,7 +24,6 @@ export function CodeGoes({ destination, model }: { destination: string; model: s
 export function useReceiver() {
   const t = useT();
   return (destination: string, model: string) => {
-    if (destination === "9router") return t("judge.to_9router");
     if (destination === "own") return t("judge.to_own");
     if (destination === "typesafe") return "TypeSafe";
     const [vendor, rest] = model.split("/");

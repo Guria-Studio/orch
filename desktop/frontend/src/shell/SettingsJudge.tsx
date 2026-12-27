@@ -103,6 +103,8 @@ function Judge({ folder, project, children }: { folder: string; project: Project
   const [changed, setChanged] = useState(false);
   const [failed, setFailed] = useState("");
   const [keyOpen, setKeyOpen] = useState(false);
+  // A server's address is only written into its commands.
+  const [serverAddress, setServerAddress] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let live = true;
@@ -160,7 +162,8 @@ function Judge({ folder, project, children }: { folder: string; project: Project
     );
   }
 
-  const info = state.destinations.find((d) => d.id === choice.destination);
+  const found = state.destinations.find((d) => d.id === choice.destination);
+  const info = found && state.server ? { ...found, address: serverAddress[found.id] ?? found.address } : found;
   const hasKey = !!state.keys[choice.destination];
   // What keeps it from sending anything, whatever the file says.
   const missing = state.server && !state.destination ? null : !choice.model ? "model" : info?.keyRequired && !hasKey ? "key" : info?.editable && !info.address ? "address" : null;
@@ -174,6 +177,8 @@ function Judge({ folder, project, children }: { folder: string; project: Project
     setAsking(false);
     setChanged(false);
     setKeyOpen(false);
+    // A server's choice is only written into its commands.
+    if (state.server) return;
     // No model: nothing to save, but it must not go on with the one before.
     if (!next.model && !state.on) return;
     void act(async () => {
@@ -200,8 +205,10 @@ function Judge({ folder, project, children }: { folder: string; project: Project
   return (
     <>
       <Header>
-        <StatusBadge tone={missing ? "warn" : on ? "ok" : waiting ? "warn" : "muted"}>{t(status1)}</StatusBadge>
-        {waiting && !state.server && (
+        <span className="shrink-0 whitespace-nowrap">
+          <StatusBadge tone={missing ? "warn" : on ? "ok" : waiting ? "warn" : "muted"}>{t(status1)}</StatusBadge>
+        </span>
+        {waiting && !state.server && !asking && (
           <button type="button" disabled={busy} onClick={() => setAsking(true)} className={button}>
             {t("judge.approve_more")}
           </button>
@@ -245,8 +252,26 @@ function Judge({ folder, project, children }: { folder: string; project: Project
       {children}
       {state.server ? (
         <>
-          <ServerState state={state} />
-          <ServerCommands folder={folder} destination={choice.destination} model={choice.model} address={info?.editable ? info.address : ""} on={on} />
+          {state.destination ? (
+            <ServerState state={state} />
+          ) : (
+            <>
+              <Cards destinations={state.destinations} value={choice.destination} onChange={(destination) => choose({ destination, model: modelOf(state, destination) })} />
+              {info && (
+                <SettingsGroup>
+                  {info.editable && (
+                    <SettingsRow key={`address:${info.id}`} title={t("judge.address")}>
+                      <TextInput value={info.address} mono onSave={(address) => setServerAddress((a) => ({ ...a, [info.id]: address }))} />
+                    </SettingsRow>
+                  )}
+                  <div className="px-4 py-3 text-[13px]">
+                    <CodeGoes destination={info.id} model={choice.model} />
+                  </div>
+                </SettingsGroup>
+              )}
+            </>
+          )}
+          <ServerCommands folder={folder} destination={choice.destination} model={choice.model} address={info?.editable ? info.address : ""} on={on} configured={!!state.destination} />
         </>
       ) : (
         <>
@@ -490,7 +515,7 @@ function Consent({ shown, busy, onApprove, onCancel }: { shown: Shown; busy: boo
   }, [shown.destination, shown.model, shown.address]);
   return (
     <div role="group" aria-label={t("judge.approve")} className="flex flex-col items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-[13px]">
-      <p className="break-words select-text">{t("judge.consent", { destination: receiver(shown.destination, shown.model), address: shown.address, model: shown.model })}</p>
+      <p className="break-words select-text">{shown.destination === "9router" ? t("judge.consent_9router", { address: shown.address, model: shown.model }) : t("judge.consent", { destination: receiver(shown.destination, shown.model), address: shown.address, model: shown.model })}</p>
       {inClear(shown.address) && <p className="font-medium text-amber-300">{t("judge.consent_clear")}</p>}
       <p className="text-xs break-all text-muted-fg select-text">{t("judge.folder", { folder: shown.folder })}</p>
       <p className="text-xs break-all text-muted-fg select-text">{t("judge.origin", { origin: shown.origin || t("judge.no_origin") })}</p>

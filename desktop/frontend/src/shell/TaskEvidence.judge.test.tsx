@@ -40,9 +40,9 @@ describe("the judge's opinion", () => {
     expect(rows(el)).toEqual([
       "LookSays why it failedno · 94% sure",
       "FineSaves the <img src=x> nameyes · 93% sure",
-      "No callWorks offlinenot seen: the part of the change that was sent does not show it",
-      "No callWas a test deleted, skipped or weakened?not sure",
-      "No callIs the reviewer's point visible? Nil map writeyes · 90% sure",
+      "UnsureWorks offlinenot seen: the part of the change that was sent does not show it",
+      "UnsureWas a test deleted, skipped or weakened?not sure",
+      "InfoIs the reviewer's point visible? Nil map writeyes · 90% sure",
     ]);
     // An icon and a word, not the colour alone.
     for (const row of within(el).getAllByRole("listitem")) expect(row.querySelector("svg[aria-hidden]")).toBeTruthy();
@@ -70,6 +70,14 @@ describe("the judge's opinion", () => {
     cleanup();
     show({ answers: [{ id: "weakened", kind: "tests", text: "", p: 0.1, answer: "no" }] });
     expect(rows(await block())).toEqual(["FineWas a test deleted, skipped or weakened?no · 90% sure"]);
+  });
+
+  it("labels the reviewer's point as information, and no answer as unsure", async () => {
+    setLanguage("es");
+    show({ answers: [{ id: "f1", kind: "finding", text: "x", p: 0.9, answer: "yes" }, { id: "f2", kind: "finding", text: "y", p: 0.5, answer: "unsure" }] });
+    const list = rows(await screen.findByRole("group", { name: /Opinión del juez/ }));
+    expect(list[0].startsWith("Dato")).toBe(true);
+    expect(list[1].startsWith("No sabe")).toBe(true);
   });
 
   it("says it saw only a part", async () => {
