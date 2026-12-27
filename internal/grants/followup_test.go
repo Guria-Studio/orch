@@ -88,6 +88,19 @@ func TestUnreadableSettings(t *testing.T) {
 	}
 }
 
+// What is not JSON whitespace before a document is read by no reader of orch:
+// the check that names the file agrees with the one that lists its rules.
+func TestOneReaderOfASettingsFile(t *testing.T) {
+	for _, before := range []string{"\u00a0", "\f", "\v", "\u2028"} {
+		path, root := project(t)
+		settings(t, root, "settings.json", before+`{"permissions":{"allow":["Bash(cat:*)"]}}`)
+		file, err := Unreadable(root)
+		if listed := len(check(t, path, root).Pending) > 0; !listed && err == nil {
+			t.Errorf("%q: nothing listed and nothing unreadable (%q)", before, file)
+		}
+	}
+}
+
 // A byte order mark does not hide what a file holds.
 func TestAByteOrderMarkHidesNothing(t *testing.T) {
 	path, root := project(t)

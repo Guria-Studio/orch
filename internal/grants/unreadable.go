@@ -13,6 +13,21 @@ import (
 // Text is a settings file's bytes without the byte order mark claude reads past.
 func Text(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")) }
 
+// settingsDoc is the one reader of a claude settings file's bytes, so what
+// lists its rules and what says it cannot be read agree. A file of JSON's own
+// white space holds nothing.
+func settingsDoc(raw []byte) (map[string]any, error) {
+	raw = Text(raw)
+	if len(bytes.Trim(raw, " \t\r\n")) == 0 {
+		return nil, nil
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
 // Unreadable is the first of dir's claude settings files that is there and orch
 // cannot read, and why: what it holds, claude may still take.
 func Unreadable(dir string) (string, error) {
@@ -25,11 +40,7 @@ func Unreadable(dir string) (string, error) {
 		if err != nil {
 			return file, err
 		}
-		if raw = bytes.TrimSpace(Text(raw)); len(raw) == 0 {
-			continue
-		}
-		var doc map[string]any
-		if err := json.Unmarshal(raw, &doc); err != nil {
+		if _, err := settingsDoc(raw); err != nil {
 			return file, err
 		}
 	}

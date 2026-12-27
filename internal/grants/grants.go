@@ -16,7 +16,6 @@
 package grants
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -193,9 +192,9 @@ func scan(root string) (items []*found, ok bool) {
 	type same struct{ kind, key, value, rule string }
 	seen := map[same]*found{}
 	for _, s := range all {
-		var doc map[string]any
-		if json.Unmarshal(Text(s.raw), &doc) != nil {
-			ok = ok && len(bytes.TrimSpace(Text(s.raw))) == 0
+		doc, err := settingsDoc(s.raw)
+		if err != nil {
+			ok = false
 			continue
 		}
 		add := func(it Item) {
