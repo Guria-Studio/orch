@@ -1,10 +1,9 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { visible } from "../../agentTrust";
-import { actionMessage, SETTINGS, type Group, type Problem, type Risk, type Rule } from "../../claudePerms";
+import { actionMessage, SETTINGS, type Group, type Item, type Problem, type Risk, type Rule } from "../../claudePerms";
 import { codedText } from "../../coded";
 import { hasKey, useT, type MessageKey } from "../../i18n";
 import "../../i18n/perms";
-import { en } from "../../i18n/parts/perms";
 
 // The pieces the permission cards share: rules in plain words, their exact
 // text on request (nothing in it can hide or reorder characters: visible()),
@@ -65,14 +64,14 @@ export function Exact({ rules }: { rules: readonly Pick<Rule, "rule">[] }) {
   );
 }
 
-/** A group's text: in the window's language while orch says what we translated, else as orch sent it. */
+/** A group's text: in the window's language for a group we know, else as orch sent it. */
 export function useGroupText() {
   const t = useT();
   return (g: Group, part: "title" | "detail" | "warning") => {
     const sent = g[part] ?? "";
     const key = `perms.group.${g.id}.${part}`;
-    const known = hasKey(key) && (en as Record<string, unknown>)[key] === sent;
-    if (known || (!sent && part === "title" && hasKey(key))) return t(key as MessageKey);
+    // Ours by the group's id, whatever words orch has; a warning only when it sends one.
+    if (hasKey(key) && (sent || part !== "warning")) return t(key as MessageKey);
     return visible(sent);
   };
 }
@@ -139,4 +138,42 @@ export function ProblemLine({ problem }: { problem: Problem }) {
   const reason = visible(problem.reason);
   const text = problem.code.startsWith("claude.settings_") ? codedText(problem.code, { file: SETTINGS, reason }, reason) : reason;
   return <p className="text-amber-300">{text}</p>;
+}
+
+const json = (value: string): unknown => {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+};
+
+/** An item in plain words, a setting with its value. Its parts come from the repository: show them through Cut. */
+export function useWords() {
+  const t = useT();
+  const action = useAction();
+  return (r: Item) => {
+    if (r.kind !== "setting") return action({ rule: r.rule ?? "", action: r.action });
+    const name = r.key?.split(".").pop();
+    const value = json(r.value ?? "");
+    if (name === "additionalDirectories" && Array.isArray(value)) return t("perms.setting.dirs", { dirs: value.join(", ") });
+    if (name === "defaultMode" && (value === "acceptEdits" || value === "bypassPermissions" || value === "plan")) return t(`perms.setting.mode.${value}`);
+    return `${r.action || r.key}: ${r.value ?? ""}`;
+  };
+}
+
+/** Repository text as data: hidden characters written out, a long one cut with a way to see it whole. */
+export function Cut({ text, max = 80 }: { text: string; max?: number }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const all = Array.from(visible(text));
+  if (all.length <= max) return <>{all.join("")}</>;
+  return (
+    <>
+      {open ? all.join("") : `${all.slice(0, max).join("")}…`}{" "}
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="text-muted-fg underline underline-offset-2 hover:text-fg">
+        {t(open ? "perms.less" : "perms.more")}
+      </button>
+    </>
+  );
 }

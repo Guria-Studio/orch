@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { grant, readPermissions, reloadPermissions, rulesKey, usePermissions, type Group, type Perms } from "../../claudePerms";
+import { grant, leave, readPermissions, reloadPermissions, rulesKey, usePermissions, type Group, type Perms } from "../../claudePerms";
 import { errorText } from "../../coded";
-import { useT } from "../../i18n";
+import { toastError } from "../../toasts";
+import { t as tr, useT } from "../../i18n";
 import { button, Groups, primary, ProblemLine } from "./parts";
-import { readAnswered, recordAnswered, skippedCount, unanswered, usableAnswered, type Answered } from "./answered";
-import { Unapproved } from "./Unapproved";
+import { informs, readAnswered, recordAnswered, skippedCount, textOf, unanswered, usableAnswered, type Answered } from "./answered";
+import { Approved, Unapproved } from "./Unapproved";
 
 // Before a run: when claude agents would miss something the person has not
 // answered yet, one card with it, asked between Start and the run. What was
@@ -13,7 +14,7 @@ import { Unapproved } from "./Unapproved";
 
 const WAIT_MS = 1500;
 
-const key = (p: Perms) => [...p.groups.map((g) => `${g.id}:${rulesKey(g.rules)}`), ...p.unapproved.map((r) => r.rule)].join(" ");
+const key = (p: Perms) => [...p.groups.map((g) => `${g.id}:${rulesKey(g.rules)}`), ...p.unapproved.map((r) => `${r.id} ${textOf(r)}`)].join(" ");
 const empty = (p: Perms) => !p.groups.length && !p.unapproved.length;
 
 // What a card draws: all of what is missing but what was answered when it opened (seen).
@@ -60,12 +61,14 @@ export function usePreRun(root: string, base: string | undefined) {
   const answered = project?.uses_claude ? readAnswered(root) : null;
   const skipped = project && answered ? skippedCount(project, answered) : 0;
 
+  const approved = project?.uses_claude ? project.approved.length : 0;
+
   const card =
     open && base ? (
       <PreRunCard root={root} base={base} open={open} onChange={(perms) => setOpen((o) => o && { ...o, perms })} onAnswer={answer} />
-    ) : project && skipped ? (
+    ) : project && (skipped || approved) ? (
       <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 max-w-full text-left [overflow-wrap:anywhere] text-muted-fg underline-offset-2 hover:text-fg hover:underline">
-        {t("perms.skipped", { count: skipped })}
+        {skipped ? t("perms.skipped", { count: skipped }) : t("perms.approved.line", { count: approved })}
       </button>
     ) : null;
   return { gate, card };
@@ -80,23 +83,48 @@ function PreRunCard({ root, base, open, onChange, onAnswer }: { root: string; ba
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const running = useRef(false);
+  const granted = useRef(new Set<string>()); // approved one by one in this card
   const cancel = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => cancel.current?.focus(), []); // Enter allows nothing
   const checked = (g: Group) => g.checked !== flipped.has(g.id);
-  // An answer, by allowing or not, is remembered; Cancel is none.
-  const done = () => {
+  const chosen = perms.groups.filter(checked).flatMap((g) => g.rules);
+  const asked = perms.groups.length > 0 || perms.unapproved.some((r) => !informs(r));
+
+  // An answer, by allowing or not, is remembered; Cancel is none. Before a run,
+  // what was shown and not approved is recorded, which forbids it: when that
+  // fails the run still starts, and the person is told and asked again.
+  const done = async (approved: ReadonlySet<string>) => {
+    if (run) {
+      const left = [...perms.groups.flatMap((g) => g.rules), ...perms.unapproved.filter((r) => !informs(r))].map((r) => r.id).filter((id) => !approved.has(id) && !granted.current.has(id));
+      try {
+        await leave(root, left);
+      } catch (err) {
+        toastError(err, (error) => tr("perms.leave_failed", { error }));
+        return onAnswer(true);
+      }
+    }
     recordAnswered(root, perms);
     onAnswer(true);
   };
-  const chosen = perms.groups.filter(checked).flatMap((g) => g.rules);
-
-  const allow = async () => {
+  // One answer at a time.
+  const answering = async (work: () => Promise<void>) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setError("");
     setStale(false);
     try {
+      await work();
+    } catch (err) {
+      setError(t("perms.failed", { error: errorText(err) }));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+
+  const allow = () =>
+    answering(async () => {
       // What is granted is what was shown: a list that changed is shown first.
       const fresh = await readPermissions(base, WAIT_MS);
       if (fresh && key({ ...shownBy(fresh, seen), unapproved: [] }) !== key({ ...perms, unapproved: [] })) {
@@ -107,20 +135,11 @@ function PreRunCard({ root, base, open, onChange, onAnswer }: { root: string; ba
       }
       await grant(root, chosen);
       void reloadPermissions(base);
-      done();
-    } catch (err) {
-      setError(t("perms.failed", { error: errorText(err) }));
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
-  };
-  const skip = () => {
-    if (running.current) return;
-    done();
-  };
+      await done(new Set(chosen.map((r) => r.id)));
+    });
+  const skip = () => answering(() => done(new Set()));
   // Opened from the quiet line, there is no run to cancel: closing is enough.
-  const close = () => (run ? onAnswer(false) : done());
+  const close = () => (run ? onAnswer(false) : void done(new Set()));
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && !running.current) {
       e.preventDefault();
@@ -152,9 +171,11 @@ function PreRunCard({ root, base, open, onChange, onAnswer }: { root: string; ba
         />
       </div>
       )}
-      <Unapproved root={root} base={base} perms={perms} onRead={onChange} />
-      {problem && !perms.unapproved.length && <ProblemLine problem={problem} />}
+      <Unapproved root={root} base={base} perms={perms} onRead={onChange} onApproved={(ids) => ids.forEach((id) => granted.current.add(id))} />
+      {!run && <Approved root={root} base={base} perms={open.perms} onRead={onChange} />}
+      {problem && !perms.unapproved.some((r) => !informs(r)) && <ProblemLine problem={problem} />}
       {perms.settings_tracked && <p className="text-muted-fg">{t("perms.tracked")}</p>}
+      {run && asked && <p className="text-muted-fg">{t("perms.run.left")}</p>}
       {stale && <p role="status">{t("perms.changed")}</p>}
       {error && (
         <p role="alert" className="break-words text-red-300">
@@ -166,8 +187,8 @@ function PreRunCard({ root, base, open, onChange, onAnswer }: { root: string; ba
           {t(run ? "perms.run.cancel" : "perms.optional.close")}
         </button>
         {run && (
-          <button type="button" disabled={busy} onClick={skip} className={button}>
-            {t("perms.run.skip")}
+          <button type="button" disabled={busy} onClick={() => void skip()} className={button}>
+            {t(asked ? "perms.run.skip" : "perms.run.start")}
           </button>
         )}
         {perms.groups.length > 0 && (
