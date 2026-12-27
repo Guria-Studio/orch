@@ -125,9 +125,11 @@ func (v Verifier) startJudge(ctx context.Context, req contract.VerifyRequest) *j
 func (v Verifier) finish(ctx context.Context, j *judging, reviewed bool, findings []contract.VerifyFinding) *contract.JudgeOpinion {
 	defer j.cancel()
 	var blocking []string
+	held := false
 	for _, f := range findings {
 		if f.Severity == ci.SeverityBlocking {
 			blocking = append(blocking, f.File+": "+f.Title)
+			held = held || f.HoldsSecret
 		}
 	}
 	wait := j.setup.Timeout
@@ -157,7 +159,7 @@ func (v Verifier) finish(ctx context.Context, j *judging, reviewed bool, finding
 	}
 
 	out := &contract.JudgeOpinion{Provider: j.setup.Destination, Model: j.setup.Model, Partial: got.partial}
-	if !guard.MaySend(blocking...) {
+	if held || !guard.MaySend(blocking...) {
 		blocking = nil
 	}
 	answers := got.answers
@@ -243,12 +245,18 @@ func (v Verifier) judgeInput(ctx context.Context, setup JudgeSetup, req contract
 	}
 	// The section as the task found it: a task does not write its own questions.
 	b := &baseFiles{ctx: ctx, dir: req.Dir, rev: c.base, protected: v.Protected, from: v.checkout(ctx, req.Dir)}
-	in.Criteria = criteriaOf(b.spec(v.SpecRoot, req.SpecRef))
+	spec := b.spec(v.SpecRoot, req.SpecRef)
+	in.Criteria = criteriaOf(spec)
 	if len(in.Criteria) == 0 {
 		in.Criteria = criteriaOf(req.Description)
 	}
-	// Before anything is left out or cut.
-	if !guard.MaySend(append([]string{diff, req.Title}, in.Criteria...)...) {
+	// Everything that any of it is taken from, as written: a secret cut in the
+	// middle is no longer recognised and its first characters would go.
+	raw := []string{diff, req.Title, req.Description, spec}
+	for _, f := range c.files {
+		raw = append(raw, f.name)
+	}
+	if !guard.MaySend(raw...) {
 		return in, judge.HoldsSecret, nil
 	}
 	parts := splitDiff(diff)
