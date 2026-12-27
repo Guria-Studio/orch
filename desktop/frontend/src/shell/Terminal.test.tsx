@@ -45,6 +45,12 @@ vi.mock("@xterm/xterm", () => ({
     loadAddon(a: { activate: (t: unknown) => void }) {
       a.activate(this);
     }
+    onSelectionChange() {
+      return { dispose() {} };
+    }
+    onWriteParsed() {
+      return { dispose() {} };
+    }
     attachCustomKeyEventHandler() {}
     open(el: HTMLElement) {
       this.area.setAttribute("aria-label", "xterm");

@@ -2,12 +2,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectRef } from "../api";
-import { copyText } from "../clipboard";
+import { copyOrSay } from "../clipboard";
 import type { Integration } from "../integration";
 import { setLanguage } from "../i18n";
 import { IntegrationSection } from "./Integration";
 
-vi.mock("../clipboard", () => ({ copyText: vi.fn() }));
+vi.mock("../clipboard", () => ({ copyOrSay: vi.fn() }));
 
 afterEach(() => {
   cleanup();
@@ -40,9 +40,9 @@ describe("the work branch in Delivery", () => {
     for (const words of ["2 commits", "2 files", "a.txt", "T1", "Sign in", data.push_cmd, data.pr_cmd]) expect(region.textContent).toContain(words);
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Copy the PR command" }));
-    expect(copyText).toHaveBeenLastCalledWith(data.pr_cmd);
+    expect(copyOrSay).toHaveBeenLastCalledWith(data.pr_cmd);
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
-    expect(copyText).toHaveBeenLastCalledWith(data.push_cmd);
+    expect(copyOrSay).toHaveBeenLastCalledWith(data.push_cmd);
   });
 
   it("warns that the branch is checked out with changes", async () => {

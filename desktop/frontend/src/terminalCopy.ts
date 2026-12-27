@@ -6,12 +6,15 @@
 type Keys = Pick<KeyboardEvent, "type" | "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
 /**
- * The keydown of ⌘C alone (⇧, ⌥ or ⌃ added makes it another chord). The
- * letter decides on a Latin layout, so Dvorak's ⌘C is where its C is; a
- * non-Latin one falls back to the key's place (code KeyC).
+ * The keydown of ⌘ and one letter alone (⇧, ⌥ or ⌃ added makes it another
+ * chord). The letter decides on a Latin layout, so Dvorak's ⌘C is where its C
+ * is; a non-Latin one falls back to the key's place (code KeyC).
  */
-export function isCopyKey(e: Keys): boolean {
+function isCommand(e: Keys, letter: "a" | "c"): boolean {
   if (e.type !== "keydown" || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
   const k = e.key.toLowerCase();
-  return /^[a-z]$/.test(k) ? k === "c" : e.code === "KeyC";
+  return /^[a-z]$/.test(k) ? k === letter : e.code === `Key${letter.toUpperCase()}`;
 }
+
+export const isCopyKey = (e: Keys): boolean => isCommand(e, "c");
+export const isSelectAllKey = (e: Keys): boolean => isCommand(e, "a");
