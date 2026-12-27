@@ -685,14 +685,15 @@ cambio en el script que ejecuta un comando, pasan inadvertidos. Sin
 
 Un modelo de decisión pequeño contesta sí o no sobre cada tarea terminada: si se cumplió cada criterio escrito, si se debilitó una prueba, si el cambio muestra lo que señala el revisor. Es **solo una opinión**: no aprueba, no bloquea, no devuelve nada y no reemplaza la revisión.
 
-**Cuándo corre.** En cada intento, después de que pasan los comandos y las pruebas E2E de la verificación local, a la vez que la revisión y antes del push. Necesita `verify.enabled: true` y `dispatch.worktree_mode: true`. No se le pregunta si antes falla una verificación.
+**Cuándo corre.** En cada intento, después de que pasan los comandos y las pruebas E2E de la verificación local, a la vez que la revisión y antes del push. No se le pregunta si antes falla una verificación.
 
 **Encendelo** (app de escritorio, *Ajustes > Juez*; viene apagado, y la elección es tuya, por carpeta de proyecto):
 
-1. Elegí dónde usarlo: **OpenRouter** (pide tu clave de OpenRouter), **TypeSafe** (tu clave de TypeSafe), **Tu propio modelo** (la dirección de un servidor que hable el protocolo *System One*; un endpoint de chat común no sirve; clave opcional) o **9router** (su dirección, por defecto `http://localhost:20128`; clave opcional; necesita una versión que sirva `/v1/systemone`). La dirección es `https`, o `http` en tu computadora o en una red privada.
-2. Escribí un modelo o tocá una sugerencia, y poné la clave o la dirección. Cambiar una dirección borra su clave y sus aprobaciones.
-3. Tocá **Probar con un ejemplo**. No envía nada de tu proyecto, y puede costar algo.
-4. Encendé el interruptor, leé qué se va a enviar y tocá **Aprobar**.
+1. En *Configuración del proyecto*, dejá encendidos **Verificar antes del push** (`verify.enabled`) y **Un worktree por tarea** (`dispatch.worktree_mode`); sin los dos el juez no corre nunca, y *Ajustes > Juez* dice cuál falta. El segundo cambia cómo trabaja orch: cada tarea corre en su propia carpeta y rama.
+2. Elegí dónde usarlo: **OpenRouter** (pide tu clave de OpenRouter), **TypeSafe** (tu clave de TypeSafe), **Tu propio modelo** (la dirección de un servidor que hable el protocolo *System One*; un endpoint de chat común no sirve; clave opcional) o **9router** (su dirección, por defecto `http://localhost:20128`; clave opcional; necesita una versión que sirva `/v1/systemone`). La dirección es `https`, o `http` en tu computadora o en una red privada.
+3. Escribí un modelo o tocá una sugerencia, y poné la clave o la dirección. Cambiar una dirección borra su clave y sus aprobaciones.
+4. Tocá **Probar con un ejemplo**. No envía nada de tu proyecto, y puede costar algo.
+5. Encendé el interruptor, leé qué se va a enviar y tocá **Aprobar**.
 
 **Qué se envía.** El título de la tarea, el cambio (entero, o la parte que entra) con los nombres de sus archivos, los criterios escritos de la tarea (la lista *Done when* o *Criterios de aceptación* de su sección de la spec o de su descripción) y el título y el archivo de cada hallazgo bloqueante. Va al servicio que elegiste: por OpenRouter también a la empresa del modelo, por 9router al proveedor que conectaste allí.
 

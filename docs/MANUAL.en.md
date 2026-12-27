@@ -667,14 +667,15 @@ also cannot tell which tests ran.
 
 A small decision model answers yes or no about each finished task: was each written criterion met, was a test weakened, does the reviewer's complaint show in the change. It is **only an opinion**: it approves, blocks and returns nothing, and does not replace the review.
 
-**When it runs.** On each attempt, after the verify's commands and E2E tests pass, beside the review and before the push. It needs `verify.enabled: true` and `dispatch.worktree_mode: true`. It is not asked if a check fails first.
+**When it runs.** On each attempt, after the verify's commands and E2E tests pass, beside the review and before the push. It is not asked if a check fails first.
 
 **Turn it on** (desktop app, *Settings > Judge*; it is off, and the choice is yours, per project folder):
 
-1. Pick where to use it: **OpenRouter** (needs your OpenRouter key), **TypeSafe** (your TypeSafe key), **Your own model** (the address of a server that speaks the *System One* protocol; an ordinary chat endpoint does not work; key optional) or **9router** (its address, `http://localhost:20128` by default; key optional; it needs a version that serves `/v1/systemone`). An address is `https`, or `http` on your computer or a private network.
-2. Write a model or press a suggestion, and add the key or address. Changing an address removes its key and approvals.
-3. Press **Test with an example**. It sends nothing of your project, and may cost a little.
-4. Turn the switch on, read what will be sent and press **Approve**.
+1. In *Project settings*, have **Verify before the push** (`verify.enabled`) and **One worktree per task** (`dispatch.worktree_mode`) on; without both the judge never runs, and *Settings > Judge* says which is missing. The second changes how orch works: each task runs in its own folder and branch.
+2. Pick where to use it: **OpenRouter** (needs your OpenRouter key), **TypeSafe** (your TypeSafe key), **Your own model** (the address of a server that speaks the *System One* protocol; an ordinary chat endpoint does not work; key optional) or **9router** (its address, `http://localhost:20128` by default; key optional; it needs a version that serves `/v1/systemone`). An address is `https`, or `http` on your computer or a private network.
+3. Write a model or press a suggestion, and add the key or address. Changing an address removes its key and approvals.
+4. Press **Test with an example**. It sends nothing of your project, and may cost a little.
+5. Turn the switch on, read what will be sent and press **Approve**.
 
 **What is sent.** The task's title, the change (all of it, or the part that fits) with its file names, the task's written criteria (the *Done when* or *Acceptance criteria* list of its spec section or description) and the title and file of each blocking finding. It goes to the service you chose: through OpenRouter also to the model's maker, through 9router to the provider you connected there.
 

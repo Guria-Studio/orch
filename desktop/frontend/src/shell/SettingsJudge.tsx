@@ -5,7 +5,7 @@ import type { ServerInfo } from "../servers";
 import { useT, type MessageKey } from "../i18n";
 import "../i18n/judge";
 import { answerText, noAnswer } from "../i18n/judge";
-import { judgeWindow, readStatus, readVerifyOn, type DestinationInfo, type JudgeState, type JudgeStatus, type Shown, type TestResult } from "../judge";
+import { judgeWindow, readRunConditions, readStatus, type DestinationInfo, type JudgeState, type JudgeStatus, type RunConditions, type Shown, type TestResult } from "../judge";
 import { errorText } from "../taskApi";
 import { CodeGoes, useReceiver } from "./JudgeCodeGoes";
 import { ServerCommands, ServerState, withServerState } from "./JudgeServer";
@@ -22,7 +22,10 @@ const SETTLE = 600;
 type Folder = { root: string; name: string; project?: ProjectTasks | null };
 type Choice = { destination: string; model: string };
 
-export function JudgeSettings({ folders, root, servers = [] }: { folders: Folder[]; root: string; servers?: readonly ServerInfo[] }) {
+/** Opens a project's settings at a config key. */
+type OpenConfig = (root: string, key: string) => void;
+
+export function JudgeSettings({ folders, root, servers = [], onOpenConfig }: { folders: Folder[]; root: string; servers?: readonly ServerInfo[]; onOpenConfig?: OpenConfig }) {
   const t = useT();
   const mine = folders.filter((f) => f.project);
   const [picked, setPicked] = useState(root);
@@ -35,7 +38,7 @@ export function JudgeSettings({ folders, root, servers = [] }: { folders: Folder
     <section className="space-y-6">
       {folder?.project ? (
         <>
-          <Judge key={folder.root} folder={folder.root} project={folder.project}>
+          <Judge key={folder.root} folder={folder.root} project={folder.project} onOpenConfig={onOpenConfig}>
             <SettingsGroup>
               <SettingsRow title={t("judge.project")} hint={<span className="font-mono break-all select-text">{where(folder.root)}</span>}>
                 <Select value={folder.root} options={mine.map((f) => ({ value: f.root, label: f.name }))} onChange={setPicked} />
@@ -84,16 +87,22 @@ function Header({ children }: { children?: React.ReactNode }) {
   );
 }
 
-type Loaded = { state: JudgeState; status: JudgeStatus | null; verify: boolean | null };
+type Loaded = { state: JudgeState; status: JudgeStatus | null };
 
 async function load(folder: string, project: ProjectTasks): Promise<Loaded> {
-  const [own, status, verify] = await Promise.all([judgeWindow.read(folder), readStatus(project).catch(() => undefined), readVerifyOn(project)]);
-  return { state: own.server && status ? withServerState(own, status) : own, status: status ?? null, verify };
+  const [own, status] = await Promise.all([judgeWindow.read(folder), readStatus(project).catch(() => undefined)]);
+  return { state: own.server && status ? withServerState(own, status) : own, status: status ?? null };
 }
 
 const modelOf = (state: JudgeState, destination: string) => (state.destination === destination && state.model) || (state.destinations.find((d) => d.id === destination)?.models[0]?.id ?? "");
 
-function Judge({ folder, project, children }: { folder: string; project: ProjectTasks; children: React.ReactNode }) {
+// What orch needs of a project to ask the judge at all, each with its words.
+const NEEDS = [
+  { condition: "verify", key: "verify.enabled", line: "judge.need_verify", open: "judge.open_verify" },
+  { condition: "worktree", key: "dispatch.worktree_mode", line: "judge.need_worktree", open: "judge.open_worktree" },
+] as const;
+
+function Judge({ folder, project, onOpenConfig, children }: { folder: string; project: ProjectTasks; onOpenConfig?: OpenConfig; children: React.ReactNode }) {
   const t = useT();
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState("");
@@ -105,6 +114,15 @@ function Judge({ folder, project, children }: { folder: string; project: Project
   const [keyOpen, setKeyOpen] = useState(false);
   // A server's address is only written into its commands.
   const [serverAddress, setServerAddress] = useState<Record<string, string>>({});
+  const [runs, setRuns] = useState<RunConditions | null>(null);
+
+  // Read again when the window reads the project again: its settings are
+  // changed beside this screen.
+  useEffect(() => {
+    let live = true;
+    void readRunConditions(project).then((r) => live && setRuns(r));
+    return () => void (live = false);
+  }, [project]);
 
   useEffect(() => {
     let live = true;
@@ -151,7 +169,7 @@ function Judge({ folder, project, children }: { folder: string; project: Project
     );
   }
 
-  const { state, status, verify } = data;
+  const { state, status } = data;
   if (state.server && !status) {
     return (
       <>
@@ -169,7 +187,9 @@ function Judge({ folder, project, children }: { folder: string; project: Project
   const missing = state.server && !state.destination ? null : !choice.model ? "model" : info?.keyRequired && !hasKey ? "key" : info?.editable && !info.address ? "address" : null;
   const on = state.on && state.approved && !missing;
   const waiting = !on && !missing && !!state.destination && !state.suggested && !state.approved;
-  const status1 = missing ? (`judge.missing_${missing}` as const) : on ? "judge.state_on" : waiting ? "judge.state_waiting" : "judge.state_off";
+  const lacking = NEEDS.filter((n) => runs?.[n.condition] === false);
+  const blocked = on && lacking.length > 0;
+  const status1 = missing ? (`judge.missing_${missing}` as const) : blocked ? "judge.state_blocked" : on ? "judge.state_on" : waiting ? "judge.state_waiting" : "judge.state_off";
   const show = (next: JudgeState) => setData((d) => d && { ...d, state: next });
 
   const choose = (next: Choice) => {
@@ -206,7 +226,7 @@ function Judge({ folder, project, children }: { folder: string; project: Project
     <>
       <Header>
         <span className="shrink-0 whitespace-nowrap">
-          <StatusBadge tone={missing ? "warn" : on ? "ok" : waiting ? "warn" : "muted"}>{t(status1)}</StatusBadge>
+          <StatusBadge tone={missing || blocked ? "warn" : on ? "ok" : waiting ? "warn" : "muted"}>{t(status1)}</StatusBadge>
         </span>
         {waiting && !state.server && !asking && (
           <button type="button" disabled={busy} onClick={() => setAsking(true)} className={button}>
@@ -215,6 +235,26 @@ function Judge({ folder, project, children }: { folder: string; project: Project
         )}
         <Switch on={on} label={t("judge.title")} disabled={busy || state.server || (!on && !!missing)} onChange={toggle} />
       </Header>
+      {lacking.length > 0 && (
+        <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
+          <p>{t(on ? "judge.blocked_on" : "judge.blocked_off")}</p>
+          <ul className="space-y-2">
+            {lacking.map((n) => (
+              <li key={n.key} className="space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{t(n.line)}</span>
+                  {onOpenConfig && (
+                    <button type="button" onClick={() => onOpenConfig(folder, n.key)} className={button}>
+                      {t(n.open)}
+                    </button>
+                  )}
+                </div>
+                {n.condition === "worktree" && <p className="text-xs text-muted-fg">{t("judge.worktree_changes")}</p>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {agreement && agreement.compared > 0 && (
         <p className="text-sm">
           {agreement.compared < agreement.min
@@ -248,7 +288,6 @@ function Judge({ folder, project, children }: { folder: string; project: Project
         </p>
       )}
       <p className="text-xs text-muted-fg">{t("judge.when")}</p>
-      {verify === false && <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">{t("judge.verify_off")}</p>}
       {children}
       {state.server ? (
         <>

@@ -14,7 +14,6 @@ export const en = {
   "judge.limits_title": "What it does not do",
   "judge.limits": "It does not replace the reviewer, and does not approve or send back tasks. It sees only the change, sometimes only a part of it, and it can be wrong.",
   "judge.when": "It runs after a task's checks pass, at the same time as the reviewer, before the push.",
-  "judge.verify_off": "Verify is off in this project, so the judge has nothing to run on. Turn on “Verify before the push” in Project settings.",
   "judge.project": "Project",
   "judge.no_project": "No project to show. Add an orch project first.",
   "judge.loading": "Reading…",
@@ -127,6 +126,14 @@ export const en = {
   "judge.consent_9router": "The judge will send this project's changes to your 9router at {address} (model {model}), which passes them to the provider you connected there. Each time it can send the whole change, with its file names, the task's title and criteria, and the reviewer's blocking findings.",
   "judge.row_info": "Info",
   "judge.row_unsure": "Unsure",
+  "judge.state_blocked": "On, but it will not run",
+  "judge.blocked_on": "On, but it will not run: this project does not…",
+  "judge.blocked_off": "Turned on, it would not run: this project does not…",
+  "judge.need_verify": "check each task before the push (“Verify before the push”).",
+  "judge.need_worktree": "give each task its own folder (“One worktree per task”).",
+  "judge.worktree_changes": "Turning that on changes how orch works: each task then runs in its own folder and branch, not in your project folder.",
+  "judge.open_verify": "Open “Verify before the push”",
+  "judge.open_worktree": "Open “One worktree per task”",
 };
 
 export const es: Shape<typeof en> = {
@@ -142,7 +149,6 @@ export const es: Shape<typeof en> = {
   "judge.limits_title": "Lo que no hace",
   "judge.limits": "No reemplaza al revisor, ni aprueba ni devuelve tareas. Ve solo el cambio, a veces solo una parte, y puede equivocarse.",
   "judge.when": "Corre después de que pasan las verificaciones de la tarea, a la vez que el revisor, antes del push.",
-  "judge.verify_off": "Este proyecto tiene la verificación apagada, así que el juez no tiene sobre qué correr. Encendé «Verificar antes del push» en Configuración del proyecto.",
   "judge.project": "Proyecto",
   "judge.no_project": "No hay proyecto que mostrar. Primero agregá un proyecto de orch.",
   "judge.loading": "Leyendo…",
@@ -255,6 +261,14 @@ export const es: Shape<typeof en> = {
   "judge.consent_9router": "El juez enviará los cambios de este proyecto a tu 9router en {address} (modelo {model}), que los pasa al proveedor que conectaste allí. Cada vez puede enviar el cambio completo, con los nombres de sus archivos, el título y los criterios de la tarea, y lo que el revisor marca como bloqueante.",
   "judge.row_info": "Dato",
   "judge.row_unsure": "No sabe",
+  "judge.state_blocked": "Encendido, pero no va a correr",
+  "judge.blocked_on": "Encendido, pero no va a correr: este proyecto no…",
+  "judge.blocked_off": "Aunque lo enciendas no va a correr: este proyecto no…",
+  "judge.need_verify": "verifica cada tarea antes del push («Verificar antes del push»).",
+  "judge.need_worktree": "le da a cada tarea su propia carpeta («Un worktree por tarea»).",
+  "judge.worktree_changes": "Encenderlo cambia cómo trabaja orch: cada tarea pasa a correr en su propia carpeta y rama, no en la carpeta de tu proyecto.",
+  "judge.open_verify": "Abrir «Verificar antes del push»",
+  "judge.open_worktree": "Abrir «Un worktree por tarea»",
 };
 
 export const pt: Shape<typeof en> = {
@@ -270,7 +284,6 @@ export const pt: Shape<typeof en> = {
   "judge.limits_title": "O que ele não faz",
   "judge.limits": "Não substitui o revisor, nem aprova ou devolve tarefas. Vê só a mudança, às vezes só uma parte, e pode errar.",
   "judge.when": "Roda depois que as verificações da tarefa passam, junto com o revisor, antes do push.",
-  "judge.verify_off": "Este projeto está com a verificação desligada, então o juiz não tem onde rodar. Ligue “Verificar antes do push” em Configuração do projeto.",
   "judge.project": "Projeto",
   "judge.no_project": "Nenhum projeto para mostrar. Primeiro adicione um projeto do orch.",
   "judge.loading": "Lendo…",
@@ -383,4 +396,12 @@ export const pt: Shape<typeof en> = {
   "judge.consent_9router": "O juiz enviará as mudanças deste projeto para o seu 9router em {address} (modelo {model}), que as repassa ao provedor que você conectou lá. A cada vez ele pode enviar a mudança inteira, com os nomes dos arquivos, o título e os critérios da tarefa, e o que o revisor marca como bloqueante.",
   "judge.row_info": "Info",
   "judge.row_unsure": "Não sabe",
+  "judge.state_blocked": "Ligado, mas não vai rodar",
+  "judge.blocked_on": "Ligado, mas não vai rodar: este projeto não…",
+  "judge.blocked_off": "Mesmo ligado, não vai rodar: este projeto não…",
+  "judge.need_verify": "verifica cada tarefa antes do push (“Verificar antes do push”).",
+  "judge.need_worktree": "dá a cada tarefa a sua própria pasta (“Um worktree por tarefa”).",
+  "judge.worktree_changes": "Ligar isso muda como o orch trabalha: cada tarefa passa a rodar na própria pasta e branch, não na pasta do seu projeto.",
+  "judge.open_verify": "Abrir “Verificar antes do push”",
+  "judge.open_worktree": "Abrir “Um worktree por tarefa”",
 };

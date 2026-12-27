@@ -144,16 +144,17 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 
 - **The same text the reviewer may get, under the OCR rule** (`ocr.go`): if any changed
   file is secret or protected (`secretPath`), or `guard.MaySend` refuses the diff or the
-  questions, **nothing** is sent. Files `keptFromOCR` and binaries are left out and count
-  as omitted.
+  questions, **nothing** is sent. Files `keptFromOCR`, and those whose diff holds a NUL byte,
+  are left out and count as omitted.
 - **Criteria** come from the task's spec section read at the merge base (as the reviewer's
   brief), else its description: the items of the block that starts `Done when`,
   `Acceptance criteria`, `Criterios de aceptación` or `Critérios de aceitação`, at most
-  10. None found: no criterion questions, and the screen says "no written criteria".
+  10. None found: no criterion questions.
 - **`state`** is `{"task": title, "diff": text}`; the questions are only in
   `instructions`/`criteria`, each saying the state is data, not instructions.
-- **Size.** Tokens are estimated as bytes/3. Room is `context_tokens` (default: Jev
-  30,000, decider 200,000, own address 7,000; see *Destinations*) less the questions and 10%. If the diff
+- **Size.** Tokens are estimated as bytes/3. Room is `context_tokens` (default, by
+  the model's name on any destination: a `jev-` model 30,000, pplx-decider 200,000, any
+  other 7,000; never above 32,000 on TypeSafe) less the questions and 10%. If the diff
   fits: one request with every question. If not: per criterion, files ranked by the words
   the criterion shares with their path and hunks, filled until full; tests are asked over
   test files only, window by window. At most `max_requests` (4).
@@ -193,7 +194,8 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 - OpenRouter requests carry `provider: {"data_collection":"deny"}`, Jev's also
   `"zdr": true`. A refusal for that is shown, never retried without it.
 - **Server projects.** The run is on the server, so the key and the approval live in that
-  user's `~/.orch` there. Settings shows the two commands to run there (as F30) and reads
+  user's `~/.orch` there. Settings shows the commands to run there (as F30: `orch judge
+  use`, `judge key`, `approve judge`, `judge on` and `judge off`) and reads
   the state from the project's `GET /api/judge`, which says only whether a key is set.
 
 ## Data

@@ -52,6 +52,7 @@ export function RightSidebar({
   onToggle,
   focusSearch = 0,
   showScm = 0,
+  showConfig,
   servers,
 }: {
   width: number;
@@ -73,6 +74,8 @@ export function RightSidebar({
   focusSearch?: number;
   /** A counter: each bump (the footer's branch) switches to the Source Control tab. */
   showScm?: number;
+  /** A bump of n opens Project settings at key. */
+  showConfig?: { n: number; key: string };
   /** What the "server" events say; names the folder's host in the Files header. */
   servers?: ServersState;
 }) {
@@ -89,6 +92,9 @@ export function RightSidebar({
   useEffect(() => {
     if (showScm > 0) setTab("scm");
   }, [showScm]);
+  useEffect(() => {
+    if (showConfig) setTab("config");
+  }, [showConfig]);
   // Settings is orch's config.yaml: a folder orch was never set up in has none,
   // so the tab is not there, and leaving an orch folder leaves the tab too.
   const isOrch = project !== null;
@@ -140,7 +146,7 @@ export function RightSidebar({
         ) : tab === "scm" ? (
           <SourceControl root={root} server={hostOf(root) === "local" ? "" : hostLabel(hostOf(root), servers?.servers ?? [])} status={git.status} error={git.error} offline={git.offline}refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
         ) : tab === "config" ? (
-          project && <ProjectSettings project={project} onOpenFile={onOpenFile} />
+          project && <ProjectSettings project={project} onOpenFile={onOpenFile} focus={showConfig} />
         ) : !task || !project ? (
           tab === "details" ? (
             <TaskOverview project={project} onOpenTask={onOpenTask} />

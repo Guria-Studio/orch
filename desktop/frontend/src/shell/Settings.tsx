@@ -68,6 +68,7 @@ export function SettingsPage({
   folders = [],
   root = "",
   onTerminal,
+  onOpenProjectConfig,
 }: {
   section: Section;
   onSection: (s: Section) => void;
@@ -82,6 +83,8 @@ export function SettingsPage({
   root?: string;
   /** Runs command in a new terminal tab of root. */
   onTerminal?: (root: string, command: string) => void;
+  /** Shows a project's settings (the right panel) at a config key. */
+  onOpenProjectConfig?: (root: string, key: string) => void;
 }) {
   const t = useT();
   const save = async (patch: Partial<Prefs>) => {
@@ -127,7 +130,7 @@ export function SettingsPage({
           {section === "language" && <LanguageSettings />}
           {section === "agents" && <AgentsSettings prefs={prefs} workspaces={workspaces} save={save} />}
           {section === "personal" && <PersonalSettings folders={folders} root={root} onTerminal={onTerminal} />}
-          {section === "judge" && <JudgeSettings folders={folders} root={root} servers={servers.servers} />}
+          {section === "judge" && <JudgeSettings folders={folders} root={root} servers={servers.servers} onOpenConfig={onOpenProjectConfig} />}
           {section === "usage" && <UsageSettings prefs={prefs} save={save} />}
           {section === "statusbar" && <StatusBarSettings prefs={prefs} save={save} />}
           {section === "terminal" && (

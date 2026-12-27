@@ -8,7 +8,7 @@ vi.mock("../gitStatus", () => ({ useGitStatus: () => ({ status: null, error: "",
 vi.mock("./Files", () => ({ FileTree: () => <div>files body</div> }));
 vi.mock("./SearchPanel", () => ({ SearchPanel: () => <div>search body</div> }));
 vi.mock("./SourceControl", () => ({ SourceControl: () => <div>scm body</div> }));
-vi.mock("./ProjectPanels", () => ({ ProjectSettings: () => <div>config body</div> }));
+vi.mock("./ProjectPanels", () => ({ ProjectSettings: ({ focus }: { focus?: { key: string } }) => <div>config body {focus?.key}</div> }));
 vi.mock("./TaskPage", () => ({ TaskProperties: () => <div>details body</div> }));
 vi.mock("./TaskActivity", () => ({ ProjectActivity: () => <div>activity body</div>, TaskActivity: () => <div>activity body</div> }));
 vi.mock("./TaskChanges", () => ({ TaskChanges: () => <div>changes body</div> }));
@@ -52,5 +52,22 @@ describe("RightSidebar showScm", () => {
     expect(screen.queryByText("scm body")).toBeNull();
     rerender(panel(2));
     expect(screen.getByText("scm body")).toBeTruthy();
+  });
+});
+
+describe("RightSidebar showConfig", () => {
+  const project = { project_id: "app", project_name: "app", root: "/Users/me/app", available: true, in_progress: 0, blocked: 0, done: 0, tasks: [] };
+  const at = (n: number) => (
+    <RightSidebar width={320} onResize={() => {}} task={null} project={project} onOpenTask={() => {}} onChanged={() => {}} root="/Users/me/app" rootName="app" openFile="" onOpenFile={() => {}} onToggle={() => {}} showConfig={n ? { n, key: "verify.enabled" } : undefined} />
+  );
+
+  it("opens Project settings at the key asked for, again on each ask", () => {
+    const { rerender } = render(at(0));
+    expect(screen.getByText("files body")).toBeTruthy();
+    rerender(at(1));
+    expect(screen.getByText("config body verify.enabled")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Files" }));
+    rerender(at(2));
+    expect(screen.getByText("config body verify.enabled")).toBeTruthy();
   });
 });

@@ -173,7 +173,7 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
 // all or nothing, typed, comments kept. Everything else is edited in
 // config.yaml, in an editor tab. A configuration that cannot be read says so
 // in the panel, which has nothing else to show; a save that fails is a toast.
-export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks; onOpenFile: (path: string) => void }) {
+export function ProjectSettings({ project, onOpenFile, focus }: { project: ProjectTasks; onOpenFile: (path: string) => void; focus?: { n: number; key: string } }) {
   const t = useT();
   const url = `${projectBase(project)}/api/config`;
   const [state, setState] = useState<{ data: Effective | null; error: string }>({ data: null, error: "" });
@@ -196,6 +196,16 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
     void load();
   }, [load]);
 
+  // The key another screen asked for, once per ask, when the values are there.
+  const panel = useRef<HTMLDivElement>(null);
+  const read = !!state.data;
+  useEffect(() => {
+    if (!focus || !read) return;
+    const control = panel.current?.querySelector<HTMLElement>(`[data-config="${focus.key}"] :is(button, input, select)`);
+    control?.scrollIntoView?.({ block: "center" });
+    control?.focus();
+  }, [focus, read]);
+
   const { data, error } = state;
   if (!data) return <p className={`px-3 py-6 text-center text-xs ${error ? "text-red-300" : "text-muted-fg"}`}>{error ? t("shell.config.failed", { error }) : t("shell.config.loading")}</p>;
   const values = configValues(data);
@@ -216,7 +226,7 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
   const warnings = [...(data.error ? [data.error] : []), ...(data.warnings ?? [])];
   const button = "flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong px-2 text-2xs text-muted-fg hover:bg-white/10 hover:text-fg disabled:opacity-50";
   return (
-    <div className="flex min-h-full flex-col gap-3 px-3 pt-3 text-xs">
+    <div ref={panel} className="flex min-h-full flex-col gap-3 px-3 pt-3 text-xs">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="font-medium text-muted-fg">{t("shell.config.title")}</h3>
@@ -287,7 +297,7 @@ function ConfigField({ name, value, onChange }: { name: string; value: string; o
   if (field.kind === "bool") {
     const on = value === "true";
     return (
-      <div className="flex items-center gap-3 px-2 py-1.5">
+      <div data-config={name} className="flex items-center gap-3 px-2 py-1.5">
         {head}
         <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(on ? "false" : "true")} className={`relative h-4 w-7 shrink-0 rounded-full ${on ? "bg-accent" : "bg-white/15"}`}>
           <span className={`absolute top-0.5 size-3 rounded-full bg-white transition-[left] ${on ? "left-3.5" : "left-0.5"}`} />
@@ -298,7 +308,7 @@ function ConfigField({ name, value, onChange }: { name: string; value: string; o
   const masked = value === MASKED;
   const shown = masked || value === '""' ? "" : value;
   return (
-    <label className="flex items-center gap-3 px-2 py-1.5">
+    <label data-config={name} className="flex items-center gap-3 px-2 py-1.5">
       {head}
       {field.kind === "select" ? (
         <select aria-label={label} value={shown} onChange={(e) => onChange(e.target.value)} className={`${control} w-[45%]`}>

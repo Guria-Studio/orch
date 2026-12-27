@@ -151,6 +151,13 @@ describe("ProjectSettings", () => {
     expect(onOpenFile).toHaveBeenCalledWith(".orchestrator/config.yaml");
   });
 
+  it("puts the focus on the key it was opened for", async () => {
+    const effective = { path: "/Users/me/app/.orchestrator/config.yaml", sections: [{ name: "dispatch", entries: [{ key: "dispatch.worktree_mode", value: "false" }] }] };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/api/router") ? answer() : effective)));
+    render(<ProjectSettings project={project("app")} onOpenFile={() => {}} focus={{ n: 1, key: "dispatch.worktree_mode" }} />);
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole("switch", { name: "One worktree per task" })));
+  });
+
   it("reads the routes again on Refresh", async () => {
     let key = "before";
     vi.stubGlobal(

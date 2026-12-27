@@ -25,13 +25,14 @@ const state = (over: Partial<JudgeState> = {}): JudgeState => ({ server: false, 
 
 // The project's dashboard: verify and /api/judge. Nothing is written to it.
 let verify = "true";
+let worktree = "true";
 let status: unknown;
 // What the window reads.
 let now: JudgeState;
 const fetchFake = vi.fn((url: string, _init?: RequestInit) => {
   let code = 200;
   let body: unknown = {};
-  if (url.endsWith("/api/config/effective")) body = { sections: [{ name: "verify", entries: [{ key: "verify.enabled", value: verify }] }] };
+  if (url.endsWith("/api/config/effective")) body = { sections: [{ name: "verify", entries: [{ key: "verify.enabled", value: verify }] }, { name: "dispatch", entries: [{ key: "dispatch.worktree_mode", value: worktree }] }] };
   else if (url.endsWith("/api/judge")) [code, body] = status ? [200, status] : [404, {}];
   return Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 });
@@ -39,6 +40,7 @@ const chosen = () => win.choose.mock.calls.map(([, destination, model]) => [dest
 
 beforeEach(() => {
   verify = "true";
+  worktree = "true";
   now = state();
   status = { configured: { destination: "", model: "", url: "", approved: false, key_set: false }, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 } };
   vi.stubGlobal("fetch", fetchFake);
@@ -99,14 +101,10 @@ describe("opening the screen", () => {
       expect(screen.getByText(text)).toBeTruthy();
   });
 
-  it("says when it runs, and that it has nothing to run on with verify off", async () => {
+  it("says when it runs", async () => {
     await open();
     expect(screen.getByText(/at the same time as the reviewer, before the push/)).toBeTruthy();
-    expect(screen.queryByText(/Verify is off/)).toBeNull();
-    cleanup();
-    verify = "false";
-    await open();
-    expect(await screen.findByText(/Verify is off.*nothing to run on.*Project settings/)).toBeTruthy();
+    expect(screen.queryByText(/will not run|would not run/)).toBeNull();
   });
 
   it("says what there is to show without an orch project", () => {
@@ -552,5 +550,67 @@ describe("the languages", () => {
     expect(await screen.findByRole("radiogroup", { name: where })).toBeTruthy();
     expect(screen.getByRole("switch", { name })).toBeTruthy();
     expect(screen.getByText(code)).toBeTruthy();
+  });
+});
+
+describe("a project the judge cannot run in", () => {
+  const openConfig = vi.fn();
+  const app = (over: Partial<ProjectTasks> = {}) => <JudgeSettings folders={[{ root: "/work/app", name: "app", project: { ...project, ...over } }]} root="/work/app" onOpenConfig={openConfig} />;
+  const openOn = async (on = true) => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", on, approved: true, keys: { openrouter: true } });
+    const view = render(app());
+    await loaded();
+    await act(async () => {});
+    return view;
+  };
+  const verifyLine = () => screen.queryByText("check each task before the push (“Verify before the push”).");
+  const worktreeLine = () => screen.queryByText("give each task its own folder (“One worktree per task”).");
+  const button = (name: string) => screen.queryByRole("button", { name });
+
+  it("is never plain On with checks off, and opens the place to turn them on", async () => {
+    verify = "false";
+    await openOn();
+    expect(status1()).toContain("On, but it will not run");
+    expect(screen.getByText("On, but it will not run: this project does not…")).toBeTruthy();
+    expect(verifyLine()).toBeTruthy();
+    expect(worktreeLine()).toBeNull();
+    expect(button("Open “One worktree per task”")).toBeNull();
+    fireEvent.click(button("Open “Verify before the push”")!);
+    expect(openConfig).toHaveBeenCalledWith("/work/app", "verify.enabled");
+    expect(wrote()).toEqual([]);
+  });
+
+  it("says so with one folder per task off, and what turning it on changes", async () => {
+    worktree = "false";
+    await openOn();
+    expect(status1()).toContain("On, but it will not run");
+    expect(worktreeLine()).toBeTruthy();
+    expect(verifyLine()).toBeNull();
+    expect(screen.getByText("Turning that on changes how orch works: each task then runs in its own folder and branch, not in your project folder.")).toBeTruthy();
+    fireEvent.click(button("Open “One worktree per task”")!);
+    expect(openConfig).toHaveBeenCalledWith("/work/app", "dispatch.worktree_mode");
+    expect(wrote()).toEqual([]);
+    expect(fetchFake.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+  });
+
+  it("lists both, and says what would happen while it is off", async () => {
+    verify = "false";
+    worktree = "false";
+    await openOn(false);
+    expect(status1()).not.toContain("will not run");
+    expect(screen.getByText("Turned on, it would not run: this project does not…")).toBeTruthy();
+    expect(verifyLine()).toBeTruthy();
+    expect(worktreeLine()).toBeTruthy();
+  });
+
+  it("is On again once the project's settings are fixed", async () => {
+    worktree = "false";
+    const view = await openOn();
+    expect(status1()).toContain("On, but it will not run");
+    worktree = "true";
+    view.rerender(app({ in_progress: 1 }));
+    await vi.waitFor(() => expect(status1()).not.toContain("will not run"));
+    expect(status1()).toContain("On");
+    expect(worktreeLine()).toBeNull();
   });
 });
