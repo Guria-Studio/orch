@@ -399,3 +399,50 @@ func TestAFailedShutdownLeavesTheDaemonOpeningSessions(t *testing.T) {
 	}
 	open(t, c) // fails the test when the daemon refuses it
 }
+
+// The telemetry messages are frozen with the control set: a computer's "no"
+// reaches a daemon of any build from 0.43.0 on, and the server's own
+// processes of another build hear of it. Their names and shapes never change.
+func TestFrozenTelemetry(t *testing.T) {
+	for got, want := range map[string]string{
+		wire.MethodTelemetryConsent:                             "telemetry.consent",
+		wire.MethodTelemetryAnswer:                              "telemetry.answer",
+		asJSON(t, wire.Consent{Answer: "no", NoticeVersion: 1}): `{"answer":"no","noticeVersion":1}`,
+		asJSON(t, wire.Connected{On: true, Off: true}):          `{"on":true,"off":true}`,
+	} {
+		if got != want {
+			t.Errorf("%s, frozen as %s", got, want)
+		}
+	}
+
+	f := startDaemon(t, withBuild("build-new"))
+	old := dialBuild(t, f.sock, "build-old")
+	said := func(answer string) wire.Connected {
+		t.Helper()
+		if err := old.Call(ctxT(t), wire.MethodTelemetryConsent, wire.Consent{Answer: answer, NoticeVersion: 1}, nil); err != nil {
+			t.Fatalf("telemetry.consent %s: %v", answer, err)
+		}
+		var got wire.Connected
+		if err := old.Call(ctxT(t), wire.MethodTelemetryAnswer, nil, &got); err != nil {
+			t.Fatalf("telemetry.answer: %v", err)
+		}
+		return got
+	}
+	// A yes from another build is not taken: it would end with the connection,
+	// and take what was waiting with it.
+	if got := said("yes"); got.On || got.Off {
+		t.Errorf("after a yes: %+v", got)
+	}
+	if got := said("no"); !got.Off {
+		t.Errorf("after a no: %+v", got)
+	}
+}
+
+func asJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

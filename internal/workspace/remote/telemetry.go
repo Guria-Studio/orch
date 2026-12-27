@@ -25,8 +25,18 @@ func (c *Client) ShareChoice(ctx context.Context, read func() wire.Consent) erro
 	err := c.callWithin(ctx, choiceDeadline, wire.MethodTelemetryConsent, now, nil)
 	var refused *wire.Error
 	if err != nil && (!errors.As(err, &refused) || refused.Code != wire.CodeMethodNotFound) {
+		// The daemon may have taken it: what it holds is not known any more.
+		c.choiceTold = wire.Consent{}
 		return err
 	}
 	c.choiceTold = now
 	return nil
+}
+
+// tellChoice tells cl's daemon the choice before anything else is asked of it.
+// A failure does not stop the connect: ShareChoice is called again later.
+func (c *connector) tellChoice(ctx context.Context, cl *Client) {
+	if c.opts.Consent != nil {
+		_ = cl.ShareChoice(ctx, c.opts.Consent)
+	}
 }

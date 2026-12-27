@@ -329,8 +329,8 @@ func (s *Servers) readHost(c *conn, lk *remote.Link) {
 	}
 	s.mu.Unlock()
 	if cl, err := lk.Client(); err == nil {
+		_ = cl.ShareChoice(ctx, consentNow)    // the connect told it; this is the change since
 		_, _, _ = s.syncFolders(ctx, c.id, cl) // after every connect (FR-31); a failure is retried by the next
-		_ = cl.ShareChoice(ctx, consentNow)    // a failure is retried by the watcher's next look
 	}
 }
 
@@ -592,6 +592,7 @@ func (s *Servers) run(c *conn, srv SavedServer, client string, ask *remote.Upgra
 		Server: srv.ID, Transport: tr, Binaries: binaries, Clock: s.clock, Deadline: s.timeout, Upgrade: ask,
 		Hello:   wire.ClientHello{Proto: wire.ProtoV1, Orch: version, Client: client},
 		Publish: func(st remote.State) { s.publish(c, st) },
+		Consent: consentNow, // told before anything else, also to another build
 	}
 	s.mu.Lock()
 	opts.LastContact = c.st.LastContact

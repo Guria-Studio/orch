@@ -215,6 +215,7 @@ func New(opts Options) (*Daemon, error) {
 	hopts.OrchBin = runBinary(home, opts.Build) // run.start (handlers_runs.go)
 	d.host = local.New(hopts)
 	d.prs = hopts.PRs
+	capture.Serves(folders.union()...) // each may turn error reports off
 	d.portfolio.reopen(folders.union())
 	return d, nil
 }

@@ -47,6 +47,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/telemetry"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
@@ -169,6 +170,7 @@ func (c *connector) runChecked(ctx context.Context) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
+		c.tellChoice(ctx, cl)
 		return cl, nil
 	}
 	if cl, err = c.run(ctx); err != nil {
@@ -181,6 +183,7 @@ func (c *connector) runChecked(ctx context.Context) (*Client, error) {
 		<-cl.Done()
 		return nil, versionMismatch(h.Build, c.opts.Hello.Build, 0)
 	}
+	c.tellChoice(ctx, cl)
 	return cl, nil
 }
 
@@ -202,6 +205,11 @@ func (c *connector) checkBuild(ctx context.Context, cl *Client) error {
 		_ = cl.Close() // the frozen control set is all this connection serves
 		<-cl.Done()
 	}()
+	// The one word for a daemon of another build that may not be replaced: it
+	// goes on running, and may go on sending (ours to it is a "no" only).
+	if c.opts.Consent != nil && c.opts.Consent().Answer == string(telemetry.AnswerNo) {
+		c.tellChoice(ctx, cl)
+	}
 	sessions, err := cl.Sessions(ctx)
 	if err != nil {
 		return err
