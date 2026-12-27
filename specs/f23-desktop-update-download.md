@@ -94,7 +94,8 @@ docs/arch/008-desktop-auto-update.md over the `commandRunner` of
 `spctl --assess --type execute`; `CFBundleShortVersionString` of the candidate
 (`plutil -extract ... raw`) equal to the manifest's version without the `v` and
 greater than the running one (`update.Less`). Every command has a timeout; a
-missing tool, a timeout or unreadable output is a failure. The error carries
+missing tool, a timeout or unreadable output is a failure, but only a definite
+refusal bans the build (arch D5). The error carries
 `team`, `signature`, `gatekeeper` or `version`. No Team ID on the running app is
 `team`. Export the reader as `teamID(ctx, run, app)`: F24.2.T1 also uses it for
 the eligibility code `unsigned`.
@@ -163,7 +164,8 @@ sha256, per FR-12 of docs/prd/008-desktop-auto-update.md: off switches
 (`ORCH_NO_UPDATE_CHECK`, *Update check*, a dev build) decide `none` and say to
 discard what is kept; the automatic switch off decides `none` for an automatic
 call but not for one the person asked for; the version already ready is never
-downloaded again; a verification refusal is final for that sha; three network
+downloaded again; a definite verification refusal is final for that sha and a
+check that gave no answer waits for the next daily check; three network
 failures are final; a network failure waits for the next daily check; a
 cancel stops automatic tries of that sha; no room is not an attempt (reason
 `disk`); a newer version is downloaded while the old one stays.

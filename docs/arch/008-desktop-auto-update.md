@@ -111,7 +111,8 @@ Read in the module source (`pkg/updater/`).
 - **D2 The manifest is not trusted, only convenient.** It is unsigned and can
   be wrong. Its URL must be under this repository's `releases/download/<version>/`;
   its digest and size must match the bytes; and the app inside must pass D5,
-  including a signed version newer than the running one. A disagreement is a
+  including a signed version newer than the running one. A disagreement (not a
+  check that gave no answer, D5) is a
   verification failure of that build: never installed, not downloaded again
   until the manifest's digest changes.
 - **D3 `pkg/updater` downloads and extracts; orch does the rest.**
@@ -150,7 +151,12 @@ Read in the module source (`pkg/updater/`).
   4. `CFBundleShortVersionString` (sealed by the signature) equals the
      manifest's version and is greater than the running one. This refuses an
      old, validly signed release offered as new.
-  A missing tool, a timeout or any doubt is a failure. A program that can
+  A missing tool, a timeout or any doubt is a failure: the app is not
+  installed. Only a definite refusal bans the build: `codesign` ending 1 or 3,
+  `spctl` 3, `plutil` 1, or a version that does not match. No answer (a
+  timeout, a missing or killed tool, any other exit, the running app's team
+  unreadable) is a failed attempt, tried again at the next daily check. A
+  program that can
   change the copy after the check can as well change the installed app, so no
   privilege is gained.
 - **D6 One swap, orch's, for quit and for Restart now.**
@@ -298,12 +304,13 @@ announce only (the release workflow publishes none without one).
  "staging":"/Applications/wails-update-123",
  "ready":{"version":"v0.42.0","sha256":"…"},
  "builds":{"<sha256>":{"networkFailures":1,"retryAfter":"…","refused":"team",
-                       "cancelled":false,"installFailures":0}}}
+                       "unanswered":"","cancelled":false,"installFailures":0}}}
 ```
 
 `triedAt` is the last request made and `manifest` the last one read, checked
 again on every read, as is `ready.version`. `retryAfter` is 24 h after the
-check before a network failure: the next daily check. A download the person
+check before a network failure or an unanswered verification: the next daily
+check. An unanswered one has no count that ends the tries. A download the person
 asks for ignores it, the three failures and a cancellation, never a refusal. The updates folder is mode 0700.
 An unreadable `state.json` is an empty one (the files are verified anyway).
 

@@ -53,7 +53,10 @@ type Build struct {
 	// RetryAfter is when an automatic try may follow a network failure.
 	RetryAfter time.Time `json:"retryAfter,omitzero"`
 	// Refused is the check that refused it; final.
-	Refused         string `json:"refused,omitempty"`
+	Refused string `json:"refused,omitempty"`
+	// Unanswered is the check that gave no answer last time: tried again at
+	// the next daily check, however often it happens.
+	Unanswered      string `json:"unanswered,omitempty"`
 	Cancelled       bool   `json:"cancelled,omitempty"`
 	InstallFailures int    `json:"installFailures,omitempty"`
 }

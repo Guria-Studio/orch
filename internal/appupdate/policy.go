@@ -1,6 +1,7 @@
 package appupdate
 
 import (
+	"errors"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/update"
@@ -85,7 +86,11 @@ func (p *Policy) Decide(m update.Manifest, st State) Decision {
 			return none(ReasonNetwork)
 		// A time further off than a day is a clock that was set back.
 		case now.Before(b.RetryAfter) && b.RetryAfter.Sub(now) <= retryEvery:
-			return Decision{Action: ActionWait, Reason: ReasonNetwork}
+			why := ReasonNetwork
+			if b.Unanswered != "" {
+				why = b.Unanswered
+			}
+			return Decision{Action: ActionWait, Reason: why}
 		}
 	}
 	if p.NoRoom {
@@ -99,18 +104,25 @@ func (p *Policy) Decide(m update.Manifest, st State) Decision {
 // app closing say nothing about the build.
 func Record(st *State, sha string, err error, now time.Time) {
 	b := st.Builds[sha]
-	switch reason := Reason(err); {
-	case err == nil:
-		b.NetworkFailures, b.RetryAfter, b.Cancelled = 0, time.Time{}, false
-	case reason == ReasonCancelled:
-		b.Cancelled = true
-	case reason == ReasonNetwork:
-		b.NetworkFailures++
+	// The next daily check after the one that led to this try.
+	next := func() time.Time {
 		since := st.CheckedAt
 		if since.IsZero() || since.After(now) {
 			since = now
 		}
-		b.RetryAfter = since.Add(retryEvery)
+		return since.Add(retryEvery)
+	}
+	var check *VerifyError
+	switch reason := Reason(err); {
+	case err == nil:
+		b.NetworkFailures, b.RetryAfter, b.Cancelled, b.Unanswered = 0, time.Time{}, false, ""
+	case reason == ReasonCancelled:
+		b.Cancelled = true
+	case reason == ReasonNetwork:
+		b.NetworkFailures++
+		b.RetryAfter, b.Unanswered = next(), ""
+	case errors.As(err, &check) && check.Unanswered:
+		b.RetryAfter, b.Unanswered = next(), check.Check
 	case reason == ReasonChecksum || reason == CheckTeam || reason == CheckSignature ||
 		reason == CheckGatekeeper || reason == CheckVersion:
 		b.Refused = reason

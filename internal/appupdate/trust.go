@@ -50,6 +50,11 @@ type Verifier func(ctx context.Context, app, wantVersion, currentVersion string)
 type VerifyError struct {
 	Check string
 	Err   error
+	// Unanswered is a check that said nothing about the app: a tool that was
+	// late, missing, killed or failed to run its course, or the running app's
+	// team. The app is not installed, and nothing bans it: only a definite
+	// refusal does.
+	Unanswered bool
 }
 
 func (e *VerifyError) Error() string {
@@ -57,6 +62,36 @@ func (e *VerifyError) Error() string {
 }
 
 func (e *VerifyError) Unwrap() error { return e.Err }
+
+// refused reports whether err is name having run and said no: the exit code
+// each tool documents for that. Anything else is no answer.
+func refused(name string, err error) bool {
+	var ran interface {
+		error
+		ExitCode() int
+	}
+	if !errors.As(err, &ran) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	switch code := ran.ExitCode(); name {
+	case codesignTool:
+		return code == 1 || code == 3 // the verification, or the requirement
+	case spctlTool:
+		return code == 3 // rejected; 1 is spctl's own failure
+	case plutilTool:
+		return code == 1
+	}
+	return false
+}
+
+// toolError is a tool that did not succeed.
+type toolError struct {
+	refused bool
+	err     error
+}
+
+func (e *toolError) Error() string { return e.err.Error() }
+func (e *toolError) Unwrap() error { return e.err }
 
 // tool runs one tool within its time. An answer after the time is no answer.
 func tool(ctx context.Context, run Runner, name string, args ...string) ([]byte, error) {
@@ -67,7 +102,10 @@ func tool(ctx context.Context, run Runner, name string, args ...string) ([]byte,
 		err = late
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w: %.500s", filepath.Base(name), err, strings.TrimSpace(string(out)))
+		return nil, &toolError{
+			refused: refused(name, err),
+			err:     fmt.Errorf("%s: %w: %.500s", filepath.Base(name), err, strings.TrimSpace(string(out))),
+		}
 	}
 	return out, nil
 }
@@ -104,7 +142,11 @@ func NewVerifier(run Runner, running string) Verifier {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
-			return &VerifyError{Check: check, Err: err}
+			// A failed tool is a refusal only when it said so; the running
+			// app's team says nothing of the candidate.
+			var ran *toolError
+			unanswered := check == CheckTeam || errors.As(err, &ran) && !ran.refused
+			return &VerifyError{Check: check, Err: err, Unanswered: unanswered}
 		}
 		team, err := TeamID(ctx, run, running)
 		if err != nil {
@@ -112,7 +154,7 @@ func NewVerifier(run Runner, running string) Verifier {
 		}
 		info, err := os.Lstat(app)
 		if err != nil {
-			return refuse(CheckSignature, err)
+			return &VerifyError{Check: CheckSignature, Err: err, Unanswered: true}
 		}
 		if !info.IsDir() {
 			return refuse(CheckSignature, fmt.Errorf("%s is not a bundle", app))

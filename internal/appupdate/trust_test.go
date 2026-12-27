@@ -4,14 +4,22 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
 const testTeam = "ABCDE12345"
+
+// exit is a tool that ran and ended with a code, as *exec.ExitError says it.
+type exit int
+
+func (e exit) Error() string { return "exit status " + strconv.Itoa(int(e)) }
+func (e exit) ExitCode() int { return int(e) }
 
 // tools is a fake of the system's: what each step prints, or how it fails.
 type tools struct {
@@ -99,17 +107,13 @@ func TestTrustRefuses(t *testing.T) {
 		"two lines":        {set: func(f *tools) { f.version = "0.31.0\n0.31.0" }, check: "version"},
 		"dev running":      {current: "dev", check: "version"},
 	}
-	for _, s := range []string{"team", "signature", "gatekeeper", "version"} {
+	// The exit code each tool refuses with.
+	for s, code := range map[string]exit{"signature": 3, "gatekeeper": 3, "version": 1} {
 		cases[s+" fails"] = struct {
 			set           setup
 			want, current string
 			check         string
-		}{set: func(f *tools) { f.fail = map[string]error{s: errors.New("exit 1 or not found")} }, check: s}
-		cases[s+" hangs"] = struct {
-			set           setup
-			want, current string
-			check         string
-		}{set: func(f *tools) { f.hang = s }, check: s}
+		}{set: func(f *tools) { f.fail = map[string]error{s: code} }, check: s}
 	}
 	for name, c := range cases {
 		f := goodTools()
@@ -156,5 +160,62 @@ func TestTrustCancelledIsNoRefusal(t *testing.T) {
 	var v *VerifyError
 	if !errors.Is(err, ErrCancelled) || errors.As(err, &v) {
 		t.Errorf("cancelled: %v", err)
+	}
+}
+
+// A tool that gave no answer refuses nothing: the app is not installed, and
+// the build is tried again, not banned. Only a definite refusal is final.
+func TestTrustNoAnswerIsNotARefusal(t *testing.T) {
+	defer func(d time.Duration) { toolTimeout = d }(toolTimeout)
+	toolTimeout = 50 * time.Millisecond
+	type c struct {
+		check string
+		set   func(*tools)
+		final bool
+	}
+	cases := map[string]c{
+		"the app is signed by no team": {"team", func(f *tools) { f.team = "not set" }, false},
+		"the team cannot be read":      {"team", func(f *tools) { f.fail = map[string]error{"team": exit(1)} }, false},
+		"codesign verify fails":        {"signature", func(f *tools) { f.fail = map[string]error{"signature": exit(1)} }, true},
+		"codesign requirement":         {"signature", func(f *tools) { f.fail = map[string]error{"signature": exit(3)} }, true},
+		"codesign usage":               {"signature", func(f *tools) { f.fail = map[string]error{"signature": exit(2)} }, false},
+		"spctl rejects":                {"gatekeeper", func(f *tools) { f.fail = map[string]error{"gatekeeper": exit(3)} }, true},
+		"spctl itself fails":           {"gatekeeper", func(f *tools) { f.fail = map[string]error{"gatekeeper": exit(1)} }, false},
+		"plutil refuses":               {"version", func(f *tools) { f.fail = map[string]error{"version": exit(1)} }, true},
+		"another version":              {"version", func(f *tools) { f.version = "0.32.0" }, true},
+	}
+	for _, s := range []string{"signature", "gatekeeper", "version"} {
+		cases[s+" hangs"] = c{s, func(f *tools) { f.hang = s }, false}
+		cases[s+" is missing"] = c{s, func(f *tools) { f.fail = map[string]error{s: exec.ErrNotFound} }, false}
+		cases[s+" is killed"] = c{s, func(f *tools) { f.fail = map[string]error{s: exit(-1)} }, false}
+	}
+	m := release("v0.31.0", "aa")
+	for name, c := range cases {
+		f := goodTools()
+		c.set(f)
+		err := NewVerifier(f.run, "/r")(context.Background(), candidate(t), "v0.31.0", "v0.30.0")
+		if Reason(err) != c.check {
+			t.Errorf("%s: %v, want the %s check", name, err, c.check)
+			continue
+		}
+		st := State{CheckedAt: checked}
+		Record(&st, "aa", err, checked.Add(time.Minute))
+		if final := st.Builds["aa"].Refused != ""; final != c.final {
+			t.Errorf("%s: banned = %v, want %v (%+v)", name, final, c.final, st.Builds["aa"])
+		}
+		if c.final {
+			continue
+		}
+		next := checked.Add(24 * time.Hour)
+		if got, want := decide(nil, m, st, next.Add(-time.Second)), (Decision{Action: ActionWait, Reason: c.check}); got != want {
+			t.Errorf("%s: before the next check %+v, want %+v", name, got, want)
+		}
+		// Any number of them: the next daily check tries again.
+		for range 5 {
+			Record(&st, "aa", err, checked.Add(time.Minute))
+		}
+		if got := decide(nil, m, st, next); got.Action != ActionDownload {
+			t.Errorf("%s: at the next check %+v", name, got)
+		}
 	}
 }
