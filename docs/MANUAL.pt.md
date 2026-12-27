@@ -236,7 +236,12 @@ aplica deles. Sem sandbox, um agente que pode rodar as ferramentas do projeto
 roda código com o seu usuário: as regras não são um muro em volta dele. Um
 agente que pode editar arquivos e rodar os checks do projeto pode rodar tudo o
 que esses arquivos disserem; é o sandbox que limita isso. Os agentes de uma rota `acp` não usam essas permissões: o orch permite cada
-pedido uma vez.
+pedido uma vez, inclusive o que você recusou. Por isso, onde você já respondeu,
+uma execução desassistida só inicia um agente ACP depois de
+`orch approve acp <agente>`; as tarefas dele esperam até lá. O chat não é
+segurado: ele pergunta cada pedido a você. Em
+[CONFIG.md](CONFIG.md#approving-an-acp-agent) está o que a aprovação não cobre
+(um pacote fixado pela versão, não pelo conteúdo).
 
 Um projeto novo vem com `report_findings.enabled: false`: o wizard e o
 `orch start` perguntam uma vez, com **não** por padrão, e dizem como ligá-lo
