@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ProjectTasks } from "../api";
 import { hostLabel, parseRoot } from "../hosts";
 import type { ServerInfo } from "../servers";
@@ -25,6 +25,19 @@ type Choice = { destination: string; model: string };
 /** Opens a project's settings at a config key. */
 type OpenConfig = (root: string, key: string) => void;
 
+// A path breaks between its folders, and inside one only when that is too long.
+const bySegments = (path: string) =>
+  path.split("/").map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          /<wbr />
+        </>
+      )}
+      {part}
+    </Fragment>
+  ));
+
 export function JudgeSettings({ folders, root, servers = [], onOpenConfig }: { folders: Folder[]; root: string; servers?: readonly ServerInfo[]; onOpenConfig?: OpenConfig }) {
   const t = useT();
   const mine = folders.filter((f) => f.project);
@@ -40,7 +53,7 @@ export function JudgeSettings({ folders, root, servers = [], onOpenConfig }: { f
         <>
           <Judge key={folder.root} folder={folder.root} project={folder.project} onOpenConfig={onOpenConfig}>
             <SettingsGroup>
-              <SettingsRow title={t("judge.project")} hint={<span className="font-mono break-all select-text">{where(folder.root)}</span>}>
+              <SettingsRow title={t("judge.project")} hint={<span className="font-mono break-words select-text">{bySegments(where(folder.root))}</span>}>
                 <Select value={folder.root} options={mine.map((f) => ({ value: f.root, label: f.name }))} onChange={setPicked} />
               </SettingsRow>
             </SettingsGroup>
@@ -61,10 +74,10 @@ function Header({ children }: { children?: React.ReactNode }) {
   const [how, setHow] = useState(false);
   return (
     <header className="space-y-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold tracking-tight">{t("judge.title")}</h2>
         <span className="rounded-full border border-line-strong px-2 py-px text-2xs text-muted-fg">{t("judge.optional")}</span>
-        <div className="ml-auto flex items-center gap-2">{children}</div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2 @max-[28rem]/settings:ml-0 @max-[28rem]/settings:w-full @max-[28rem]/settings:justify-start">{children}</div>
       </div>
       <p className="text-sm text-muted-fg">
         {t("judge.what")}{" "}
@@ -96,10 +109,10 @@ async function load(folder: string, project: ProjectTasks): Promise<Loaded> {
 
 const modelOf = (state: JudgeState, destination: string) => (state.destination === destination && state.model) || (state.destinations.find((d) => d.id === destination)?.models[0]?.id ?? "");
 
-// What orch needs of a project to ask the judge at all, each with its words.
+// What orch needs of a project to ask the judge at all, each with what it does.
 const NEEDS = [
-  { condition: "verify", key: "verify.enabled", line: "judge.need_verify", open: "judge.open_verify" },
-  { condition: "worktree", key: "dispatch.worktree_mode", line: "judge.need_worktree", open: "judge.open_worktree" },
+  { condition: "verify", key: "verify.enabled", does: "judge.does_verify" },
+  { condition: "worktree", key: "dispatch.worktree_mode", does: "judge.does_worktree" },
 ] as const;
 
 function Judge({ folder, project, onOpenConfig, children }: { folder: string; project: ProjectTasks; onOpenConfig?: OpenConfig; children: React.ReactNode }) {
@@ -236,22 +249,28 @@ function Judge({ folder, project, onOpenConfig, children }: { folder: string; pr
         <Switch on={on} label={t("judge.title")} disabled={busy || state.server || (!on && !!missing)} onChange={toggle} />
       </Header>
       {lacking.length > 0 && (
-        <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-          <p>{t(on ? "judge.blocked_on" : "judge.blocked_off")}</p>
-          <ul className="space-y-2">
-            {lacking.map((n) => (
-              <li key={n.key} className="space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>{t(n.line)}</span>
+        <div role="group" aria-labelledby="judge-blocked" className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+          <h3 id="judge-blocked" className="font-semibold text-amber-300">
+            {t(on ? "judge.state_blocked" : "judge.blocked_off")}
+          </h3>
+          <p className="text-muted-fg">{t("judge.blocked_lead")}</p>
+          <ul className="divide-y divide-amber-500/20">
+            {lacking.map((n) => {
+              const name = t(`shell.config.f.${n.key}`);
+              return (
+                <li key={n.key} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <div className="min-w-0 flex-1 basis-48">
+                    <p className="font-semibold">{name}</p>
+                    <p className="text-[13px] text-muted-fg">{t(n.does)}</p>
+                  </div>
                   {onOpenConfig && (
-                    <button type="button" onClick={() => onOpenConfig(folder, n.key)} className={button}>
-                      {t(n.open)}
+                    <button type="button" aria-label={t("judge.open_setting", { name })} onClick={() => onOpenConfig(folder, n.key)} className={button}>
+                      {t("judge.open")}
                     </button>
                   )}
-                </div>
-                {n.condition === "worktree" && <p className="text-xs text-muted-fg">{t("judge.worktree_changes")}</p>}
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -364,7 +383,7 @@ function Cards({ destinations, value, onChange }: { destinations: DestinationInf
       <h3 id="judge-where" className="px-0.5 text-[13px] font-semibold text-fg/90">
         {t("judge.where")}
       </h3>
-      <div role="radiogroup" aria-labelledby="judge-where" className="grid grid-cols-2 gap-2">
+      <div role="radiogroup" aria-labelledby="judge-where" className="grid grid-cols-2 gap-2 @max-[28rem]/settings:grid-cols-1">
         {destinations.map((d, i) => {
           const name = t(`judge.name_${d.id}` as "judge.name_own");
           return (
@@ -402,7 +421,7 @@ function Model({ info, model, onChange }: { info: DestinationInfo; model: string
       {info.models.length > 0 && (
         <div role="group" aria-label={t("judge.suggestions")} className="flex flex-wrap justify-end gap-1.5 px-4 pb-3">
           {info.models.map((m) => (
-            <button key={m.id} type="button" aria-pressed={m.id === model} onClick={() => m.id !== model && onChange(m.id)} className="rounded-full border border-line-strong px-2 py-0.5 font-mono text-2xs hover:bg-white/8 aria-pressed:border-accent/70">
+            <button key={m.id} type="button" aria-pressed={m.id === model} onClick={() => m.id !== model && onChange(m.id)} className="max-w-full rounded-full border border-line-strong px-2 py-0.5 font-mono text-2xs break-all hover:bg-white/8 aria-pressed:border-accent/70">
               {m.id}
             </button>
           ))}
@@ -554,11 +573,11 @@ function Consent({ shown, busy, onApprove, onCancel }: { shown: Shown; busy: boo
   }, [shown.destination, shown.model, shown.address]);
   return (
     <div role="group" aria-label={t("judge.approve")} className="flex flex-col items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-[13px]">
-      <p className="break-words select-text">{shown.destination === "9router" ? t("judge.consent_9router", { address: shown.address, model: shown.model }) : t("judge.consent", { destination: receiver(shown.destination, shown.model), address: shown.address, model: shown.model })}</p>
+      <p className="max-w-full [overflow-wrap:anywhere] select-text">{shown.destination === "9router" ? t("judge.consent_9router", { address: shown.address, model: shown.model }) : t("judge.consent", { destination: receiver(shown.destination, shown.model), address: shown.address, model: shown.model })}</p>
       {inClear(shown.address) && <p className="font-medium text-amber-300">{t("judge.consent_clear")}</p>}
       <p className="text-xs break-all text-muted-fg select-text">{t("judge.folder", { folder: shown.folder })}</p>
       <p className="text-xs break-all text-muted-fg select-text">{t("judge.origin", { origin: shown.origin || t("judge.no_origin") })}</p>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Press tone="primary" disabled={busy || !settled} onPress={() => onApprove(shown)}>
           {t("judge.approve")}
         </Press>

@@ -99,23 +99,24 @@ export function SettingsPage({
 
 
   return (
-    <div className="flex h-full">
-      <nav className="w-48 shrink-0 border-r border-line p-2">
-        <h1 className="px-2 pt-2 pb-3 text-sm font-semibold">{t("settings.title")}</h1>
+    <div className="@container/page flex h-full">
+      <nav className="w-48 shrink-0 overflow-y-auto border-r border-line p-2 @max-[36rem]/page:w-12">
+        <h1 className="px-2 pt-2 pb-3 text-sm font-semibold @max-[36rem]/page:sr-only">{t("settings.title")}</h1>
         {SECTIONS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => onSection(id)}
             aria-current={section === id ? "page" : undefined}
+            title={t(label)}
             className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${section === id ? "bg-sidebar-accent text-fg" : "text-fg/60 hover:bg-white/5 hover:text-fg"}`}
           >
-            <Icon className="size-4" strokeWidth={1.75} /> {t(label)}
+            <Icon className="size-4 shrink-0" strokeWidth={1.75} /> <span className="@max-[36rem]/page:sr-only">{t(label)}</span>
           </button>
         ))}
       </nav>
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl px-8 py-8">
+        <div className="@container/settings mx-auto max-w-3xl px-8 py-8 @max-[36rem]/page:px-3 @max-[36rem]/page:py-4">
           {section === "general" && <GeneralSettings prefs={prefs} save={save} onSaved={onSaved} />}
           {section === "folders" && (
             <Page title={t("settings.section.folders")} hint={t("settings.folders.hint")}>

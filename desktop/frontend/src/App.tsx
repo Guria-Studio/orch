@@ -170,7 +170,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [quickOpen, setQuickOpen] = useState(false);
   const [focusSearch, setFocusSearch] = useState(0);
-  const [showConfig, setShowConfig] = useState<{ n: number; key: string }>(); // Settings > Judge: the panel shows a project's settings at a key
+  const [showConfig, setShowConfig] = useState<{ key: string }>(); // Settings > Judge: the panel shows a project's settings at a key, until it takes the request
   const [showScm, setShowScm] = useState(0); // the footer's branch: the right panel shows Source Control
   const [sessionsRequest, setSessionsRequest] = useState<SessionsRequest | undefined>(); // the footer's server item: Settings > Servers shows that server's sessions
   const searchRef = useRef<HTMLInputElement>(null);
@@ -847,7 +847,7 @@ export default function App() {
             onOpenProjectConfig={(root, key) => {
               setPickedRoot(root);
               setRightOpen(true);
-              setShowConfig((c) => ({ n: (c?.n ?? 0) + 1, key }));
+              setShowConfig({ key });
             }}
           />
         </Suspense>
@@ -1154,6 +1154,7 @@ export default function App() {
               focusSearch={focusSearch}
               showScm={showScm}
               showConfig={showConfig}
+              onConfigShown={() => setShowConfig(undefined)}
               servers={servers}
               onToggle={() => setRightOpen(false)}
             />

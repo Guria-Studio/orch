@@ -462,7 +462,7 @@ describe("a project on a server", () => {
     expect(code.className).not.toMatch(/break-/);
     const words = [...code.querySelectorAll("span")];
     expect(words.map((w) => w.textContent)).toContain("--project-root");
-    expect(words.every((w) => w.className === "whitespace-nowrap")).toBe(true);
+    expect(words.every((w) => w.className === "inline-block max-w-full [overflow-wrap:anywhere]")).toBe(true);
     expect(within(block).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(within(block).getByRole("button", { name: "Copy command" }));
     expect(copied).toHaveBeenCalledWith(lines.join("\n"));
@@ -563,31 +563,33 @@ describe("a project the judge cannot run in", () => {
     await act(async () => {});
     return view;
   };
-  const verifyLine = () => screen.queryByText("check each task before the push (“Verify before the push”).");
-  const worktreeLine = () => screen.queryByText("give each task its own folder (“One worktree per task”).");
+  const box = () => screen.getByRole("group", { name: /will not run/ });
+  const rows = () => within(box()).getAllByRole("listitem").map((li) => li.textContent);
+  const VERIFY = "Verify before the pushorch runs the project's tests after each task.Open";
+  const WORKTREE = "One worktree per taskEach task works in its own folder and branch, not in your project folder. This changes how orch works.Open";
   const button = (name: string) => screen.queryByRole("button", { name });
 
   it("is never plain On with checks off, and opens the place to turn them on", async () => {
     verify = "false";
     await openOn();
     expect(status1()).toContain("On, but it will not run");
-    expect(screen.getByText("On, but it will not run: this project does not…")).toBeTruthy();
-    expect(verifyLine()).toBeTruthy();
-    expect(worktreeLine()).toBeNull();
-    expect(button("Open “One worktree per task”")).toBeNull();
-    fireEvent.click(button("Open “Verify before the push”")!);
+    expect(box().querySelector("h3")?.textContent).toBe("On, but it will not run");
+    expect(within(box()).getByText("This project is missing:")).toBeTruthy();
+    expect(rows()).toEqual([VERIFY]);
+    expect(within(box()).getByText("Verify before the push").className).toMatch(/font-semibold/);
+    const open = button("Open Verify before the push")!;
+    expect(open.textContent).toBe("Open");
+    fireEvent.click(open);
     expect(openConfig).toHaveBeenCalledWith("/work/app", "verify.enabled");
     expect(wrote()).toEqual([]);
   });
 
-  it("says so with one folder per task off, and what turning it on changes", async () => {
+  it("says so with one worktree per task off, and that it changes how orch works", async () => {
     worktree = "false";
     await openOn();
     expect(status1()).toContain("On, but it will not run");
-    expect(worktreeLine()).toBeTruthy();
-    expect(verifyLine()).toBeNull();
-    expect(screen.getByText("Turning that on changes how orch works: each task then runs in its own folder and branch, not in your project folder.")).toBeTruthy();
-    fireEvent.click(button("Open “One worktree per task”")!);
+    expect(rows()).toEqual([WORKTREE]);
+    fireEvent.click(button("Open One worktree per task")!);
     expect(openConfig).toHaveBeenCalledWith("/work/app", "dispatch.worktree_mode");
     expect(wrote()).toEqual([]);
     expect(fetchFake.mock.calls.every(([, init]) => !init?.method)).toBe(true);
@@ -598,9 +600,8 @@ describe("a project the judge cannot run in", () => {
     worktree = "false";
     await openOn(false);
     expect(status1()).not.toContain("will not run");
-    expect(screen.getByText("Turned on, it would not run: this project does not…")).toBeTruthy();
-    expect(verifyLine()).toBeTruthy();
-    expect(worktreeLine()).toBeTruthy();
+    expect(box().querySelector("h3")?.textContent).toBe("If you turn it on, it will not run");
+    expect(rows()).toEqual([VERIFY, WORKTREE]);
   });
 
   it("is On again once the project's settings are fixed", async () => {
@@ -611,6 +612,16 @@ describe("a project the judge cannot run in", () => {
     view.rerender(app({ in_progress: 1 }));
     await vi.waitFor(() => expect(status1()).not.toContain("will not run"));
     expect(status1()).toContain("On");
-    expect(worktreeLine()).toBeNull();
+    expect(screen.queryByRole("group", { name: /will not run/ })).toBeNull();
+  });
+});
+
+describe("a narrow column", () => {
+  it("lets the project's path break between its folders", async () => {
+    await open();
+    const path = screen.getByText("/work/app");
+    expect(path.querySelectorAll("wbr").length).toBe(2);
+    expect(path.textContent).toBe("/work/app");
+    expect(path.className).not.toMatch(/break-all/);
   });
 });

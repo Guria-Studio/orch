@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 // Settings > Judge asks for a project's settings: the window shows that folder's
-// right panel there, beside Settings. Every bound service is a stub, as in App.missingFolder.test.tsx.
+// right panel there, beside Settings, once. Every bound service is a stub, as in App.missingFolder.test.tsx.
 
 const h = vi.hoisted(() => {
   const answers: Record<string, () => unknown> = {};
@@ -22,7 +22,7 @@ vi.mock("@wailsio/runtime", async (importOriginal) => ({
 }));
 
 vi.mock("./shell/Settings", () => ({ SettingsPage: (p: { onOpenProjectConfig: (root: string, key: string) => void }) => <button onClick={() => p.onOpenProjectConfig("/w/b", "verify.enabled")}>ask for b</button> }));
-vi.mock("./shell/RightSidebar", () => ({ RightSidebar: (p: { root: string; showConfig?: { n: number; key: string } }) => <p>panel {p.root} {p.showConfig?.key} {p.showConfig?.n}</p> }));
+vi.mock("./shell/ProjectPanels", async (real) => ({ ...(await real<typeof import("./shell/ProjectPanels")>()), ProjectSettings: (p: { project: { root: string }; focus?: { key: string } }) => <p>config of {p.project.root} {p.focus?.key}</p> }));
 
 import App from "./App";
 
@@ -48,7 +48,11 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => (url === "/api/portfolio" ? new Response(JSON.stringify({ projects: [project("a"), project("b")], unavailable: [] })) : new Response("{}", { status: 503 }))),
+    vi.fn(async (url: string) => {
+      if (url === "/api/portfolio") return new Response(JSON.stringify({ projects: [project("a"), project("b")], unavailable: [] }));
+      if (/^\/p\/[ab]\/api\/tasks$/.test(url)) return new Response(JSON.stringify({ tasks: [] }));
+      return new Response("{}", { status: 503 });
+    }),
   );
 });
 afterEach(() => {
@@ -56,11 +60,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows the asked folder's project settings beside Settings", async () => {
+const press = (init: KeyboardEventInit) => act(async () => void fireEvent.keyDown(window, init));
+// ⌥⌘B: the right panel closed or open again.
+const togglePanel = () => press({ key: "b", code: "KeyB", altKey: true, metaKey: true });
+const ask = async () => {
   render(<App />);
-  await screen.findByText(/^panel \/w\/a/);
-  await act(async () => void fireEvent.keyDown(window, { key: ",", metaKey: true }));
+  await screen.findByRole("button", { name: "Project settings" });
+  await press({ key: ",", metaKey: true });
   await act(async () => fireEvent.click(await screen.findByRole("button", { name: "ask for b" })));
-  expect(screen.getByText("panel /w/b verify.enabled 1")).toBeTruthy();
+};
+
+it("shows the asked folder's project settings beside Settings", async () => {
+  await ask();
+  expect(screen.getByText("config of /w/b verify.enabled")).toBeTruthy();
   expect(screen.getByRole("button", { name: "ask for b" })).toBeTruthy();
+});
+
+it("does not go back there when the panel is closed and opened again", async () => {
+  await ask();
+  await togglePanel();
+  expect(screen.queryByRole("button", { name: "Project settings" })).toBeNull();
+  await togglePanel();
+  expect(screen.getByRole("button", { name: "Project settings" })).toBeTruthy();
+  expect(screen.queryByText(/^config of/)).toBeNull();
 });
