@@ -347,14 +347,37 @@ Verify: `cd desktop && go test ./...`
 
 ### F32.2.T2 — Settings › Judge
 
-A section of its own, lazy like the others: project picker, `judge.what`, the four
-benefits, `judge.not`, the destinations with their words and models, key field (password, write
-only, "a key is set"), own address, consent and Approve (same settle delay as
-`SettingsPersonal`), **Test** with its answers or failure word, the state (off, waiting
-for approval, on), the agreement line, Turn off. Choosing saves `verify.judge.destination`
-and `model` by `PATCH /api/config`, as `SettingsOCR`. A server project shows the commands
-to run there and the state from its `/api/judge`; a server with an older orch says to
-update it. Add the section to `prefs.ts`.
+A section of its own, lazy like the others. The owner approved this screen; where it
+differs from *Words on screen*, from ARCH 009 or from the other tasks here, this wins.
+
+- **Header**: "Judge", an "optional" tag and an on/off switch at the right, off by default.
+  One line: it answers yes-or-no questions about each finished task and only gives an
+  opinion. "How it helps" opens the four benefits (`judge.good_1`..`4`, shortened) and the
+  limits: it does not replace the reviewer, approves and sends back nothing, sees only the
+  change, sometimes only a part, and can be wrong.
+- **When**: after a task's checks pass, beside the reviewer, before the push. With
+  `verify.enabled` off, say the judge has nothing to run on and where to turn it on.
+- **Where to use it**: four cards: OpenRouter, TypeSafe, Your machine (`own`), 9router.
+- **Address**: only for Your machine and 9router, editable (9router's default is
+  `http://localhost:20128`).
+- **Model**: always a free text field, with suggestions under it as buttons. Suggestions,
+  address, whether a key is needed and price tag come from the window's read, not from a
+  list in the frontend. OpenRouter: `typesafe/jev-1.16` (default),
+  `perplexity/pplx-decider-v1.3:free`. 9router: `openrouter/typesafe/jev-1.13`,
+  `oc/jev-1.13-free`.
+- **Key**: missing, saved or optional, and a button to add or change it; write only.
+- **Your code**: one line, who receives it (in 9router, the chosen model's provider).
+  A price only where it is known, else "depends on the model".
+- **Test with an example**: its answers, or why it failed.
+- **Approval**: turning the switch on asks for it, naming destination, address and model.
+  Changing any of the three leaves it off until approved again. No switching on without a
+  model, or without a key where one is needed. Off saves an empty destination and revokes.
+- **Server project**: no key field; the commands to run there and its state.
+
+Choosing saves `verify.judge.destination` and `model` by `PATCH /api/config`, as
+`SettingsOCR`. The agreement line stays. A server with an older orch says to update it.
+Calls to the window and to `/api/judge` live in `desktop/frontend/src/judge.ts`. Add the
+section to `prefs.ts`.
 
 Done when: these tests pass and were seen failing first, in
 `desktop/frontend/src/shell/SettingsJudge.test.tsx` and `judge.test.ts` — nothing is saved
@@ -381,10 +404,11 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
 
 ### F32.2.T3 — Its opinion on the task page
 
-In the evidence block, under the reviewer's line: "Judge (opinion): …", one row per
-question with yes, no, unsure, did not see enough; "partial" and the steering warning when
-so; "no answer: reason" in the muted tone, never red. Model text is plain text. Nothing
-when the evidence has none.
+In the evidence block, under the reviewer's line: "Judge's opinion (model) · does not
+block", one row per question with yes, no, not seen in the change, not sure; its
+confidence only when the engine reports one; "partial" and the steering warning when so;
+"no answer: reason" in the muted tone, never red. Model text is plain text. Nothing when
+the evidence has none. The block is its own lazy chunk (`TaskJudge.tsx`).
 
 Done when: these tests pass and were seen failing first, in
 `desktop/frontend/src/shell/TaskEvidence.judge.test.tsx` — each answer; unavailable;
@@ -398,6 +422,7 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
 - **Dependencies**: F32.2.T2
 - **Files**:
   - `desktop/frontend/src/shell/TaskEvidence.tsx`
+  - `desktop/frontend/src/shell/TaskJudge.tsx`
   - `desktop/frontend/src/shell/TaskEvidence.judge.test.tsx`
   - `desktop/frontend/src/testRuns.ts`
   - `desktop/frontend/src/i18n/parts/judge.ts`
