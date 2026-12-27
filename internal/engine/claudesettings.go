@@ -94,7 +94,7 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 		err = grants.Prune(record, root)
 	}
 	if err == nil {
-		st, err = grants.Check(record, root, workdir != root)
+		st, err = grants.CheckIn(record, root, workdir, workdir != root)
 	} else {
 		st = grants.DenyAll(root)
 	}
@@ -128,10 +128,7 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 	// the person took one back.
 	var scripts []string
 	if err == nil {
-		for _, rule := range grants.Own(root, workdir) {
-			if slices.Contains(st.Refused, rule) {
-				continue
-			}
+		for _, rule := range st.Own {
 			if !slices.Contains(allow, any(rule)) {
 				allow = append(allow, rule)
 			}
@@ -142,9 +139,6 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 				}
 			}
 		}
-	}
-	if len(allow) > 0 {
-		perms["allow"] = allow
 	}
 	deny := []any{"Bash(orch claude-permissions:*)", "Bash(orch agy-permissions:*)"}
 	for _, r := range readingDenials {
@@ -169,7 +163,15 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 	}
 	for _, p := range append(personal, scripts...) {
 		// `//path` is claude's spelling of an absolute path.
-		deny = append(deny, "Edit(/"+p+")")
+		deny = append(deny, "Edit(/"+literalPath(p)+")")
+	}
+	// A rule is never both passed and denied: the deny wins anyway.
+	if merged, ok := perms["deny"].([]any); ok {
+		allow = slices.DeleteFunc(allow, func(a any) bool { return slices.Contains(merged, a) })
+	}
+	allow = slices.DeleteFunc(allow, func(a any) bool { return slices.Contains(deny, a) })
+	if len(allow) > 0 {
+		perms["allow"] = allow
 	}
 	mergeSettings(perms, map[string]any{"deny": deny})
 	out, merr := json.Marshal(doc)
@@ -182,6 +184,31 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 	return string(out), st.Pending, err
 }
 
+// literalPath is path as a file rule's pattern. claude's rules follow
+// gitignore's, and name no escape, so each character that is a pattern there is
+// written as the one that matches any single character: a little more than the
+// path is denied, never less.
+func literalPath(path string) string {
+	return strings.NewReplacer("[", "?", "*", "?", "\\", "?").Replace(path)
+}
+
+// unpassedOwn are orch's rules the settings neither pass nor deny.
+func unpassedOwn(settings string) []string {
+	var doc struct {
+		Permissions struct{ Allow, Deny []string } `json:"permissions"`
+	}
+	if json.Unmarshal([]byte(settings), &doc) != nil {
+		return nil
+	}
+	var out []string
+	for _, rule := range grants.OwnRules {
+		if !slices.Contains(doc.Permissions.Allow, rule) && !slices.Contains(doc.Permissions.Deny, rule) {
+			out = append(out, rule)
+		}
+	}
+	return out
+}
+
 // inProject reports whether the directory item's value, a resolved path, is
 // the project's folder or lies in it.
 func inProject(root, value string) bool {
@@ -189,15 +216,9 @@ func inProject(root, value string) bool {
 	if json.Unmarshal([]byte(value), &dir) != nil {
 		return false
 	}
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return false
-	}
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = real
-	}
-	rel, err := filepath.Rel(abs, dir)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	// By the folders themselves, not their spelling: a name under dir is
+	// inside the project when dir is, or cannot be told.
+	return approvals.Outside(filepath.Join(dir, "_"), root) != nil
 }
 
 // claudeHasIt reports whether claude reads the setting by itself where the
@@ -269,12 +290,23 @@ func (s *Scheduler) claudeSettings(ctx context.Context, taskID, workdir string, 
 		s.saidRules[""] = true
 		s.logger().Warn("claude agents are denied the project's own allow rules: nothing of it is approved", "err", err)
 	}
+	if own := unpassedOwn(out); len(own) > 0 && !s.saidRules["own"] {
+		s.saidRules["own"] = true
+		s.logger().Warn("claude agents are not given rules to report their task: what they run is not orch's own, or was not approved",
+			"rules", strings.Join(own, ", "))
+	}
 	var fresh []string
 	for _, p := range pending {
-		if !p.Approvable || s.saidRules[p.ID] {
+		if !p.Approvable && !p.Unblockable || s.saidRules[p.ID] {
 			continue
 		}
 		s.saidRules[p.ID] = true
+		if p.Unblockable || !p.Approvable {
+			s.logger().Warn("claude applies this of the project's settings by itself: orch cannot deny it",
+				"item", approvals.Printable(cmp.Or(p.Rule, p.Key+" "+p.Value)))
+			fresh = append(fresh, p.ID)
+			continue
+		}
 		fresh = append(fresh, p.ID)
 		s.logger().Warn("claude agents do not get something of the project's settings that nobody approved",
 			"item", approvals.Printable(cmp.Or(p.Rule, p.Key+" "+p.Value)))

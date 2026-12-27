@@ -370,3 +370,116 @@ func TestAnApprovedFolderInsideTheProjectIsTheAgentsOwn(t *testing.T) {
 		}
 	}
 }
+
+// Root and worktree agree on orch's own, and no rule is passed and denied, or
+// neither without the run saying so.
+func TestEveryOwnRuleIsPassedDeniedOrSaid(t *testing.T) {
+	for _, change := range []string{"", "root", "worktree"} {
+		t.Setenv("HOME", t.TempDir())
+		root, wt := t.TempDir(), t.TempDir()
+		for _, dir := range []string{root, wt} {
+			putOrchFiles(t, dir)
+		}
+		putSettings(t, root, map[string]string{"settings.json": `{"permissions":{"allow":["Bash(scripts/task-finish.sh:*)","Bash(cat:*)"]}}`})
+		approveAll(t, root, true)
+		if change != "" {
+			dir := map[string]string{"root": root, "worktree": wt}[change]
+			if err := os.WriteFile(filepath.Join(dir, "scripts", "task-finish.sh"), []byte("#!/bin/sh\n"), 0o700); err != nil { // #nosec G306 -- a script
+				t.Fatal(err)
+			}
+		}
+		out, pending, err := dispatchSettings(root, wt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p passed
+		if err := json.Unmarshal([]byte(out), &p); err != nil {
+			t.Fatal(err)
+		}
+		unsaid := unpassedOwn(out)
+		for _, rule := range grants.OwnRules {
+			allow, deny := slices.Contains(p.Permissions.Allow, rule), slices.Contains(p.Permissions.Deny, rule)
+			said := slices.Contains(unsaid, rule) || slices.ContainsFunc(pending, func(x grants.Pending) bool { return x.Rule == rule })
+			if allow && deny || !allow && !deny && !said {
+				t.Errorf("changed in %q: %q allow=%v deny=%v said=%v", change, rule, allow, deny, said)
+			}
+			if rule == "Bash(scripts/task-finish.sh:*)" && change != "worktree" && !allow {
+				t.Errorf("changed in %q: the report rule is not passed: %q", change, p.Permissions.Deny)
+			}
+		}
+	}
+}
+
+// A folder inside the project is inside it whichever way it is spelled.
+func TestAFolderOfTheProjectIsToldByTheFolderItself(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "proj")
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	spellings := []string{"../proj/sub", filepath.Join(root, "sub")}
+	upper := filepath.Join(base, "PROJ", "sub")
+	if _, err := os.Stat(upper); err == nil {
+		spellings = append(spellings, "../PROJ/sub", upper, filepath.Join(base, "PROJ"), filepath.Join(base, "PROJ", "new"))
+	}
+	for _, dir := range spellings {
+		t.Setenv("HOME", t.TempDir())
+		body, err := json.Marshal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		putSettings(t, root, map[string]string{"settings.json": `{"permissions":{"additionalDirectories":[` + string(body) + `]}}`})
+		approveAll(t, root, true)
+		if got := passedSettings(t, root, t.TempDir()).Permissions.AdditionalDirectories; len(got) != 0 {
+			t.Errorf("%s: passed %q", dir, got)
+		}
+	}
+}
+
+// A new rule that orch can neither pass nor deny is mentioned once.
+func TestTheRunMentionsWhatItCanNeitherPassNorDeny(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := committedRoot(t, `{"permissions":{"allow":["Bash(cat:*)"]}}`)
+	approveAll(t, root, false)
+	putSettings(t, root, map[string]string{"settings.json": `{"permissions":{"allow":["Bash(cat:*)","*"]}}`})
+	events := &eventBackend{fakeBackend: newFakeBackend()}
+	s := &Scheduler{Backend: events, Opts: SchedulerOptions{Cwd: root}}
+	s.claudeSettings(context.Background(), "T1", root, model.BackendClaude)
+	s.claudeSettings(context.Background(), "T2", root, model.BackendClaude)
+	if len(events.events) != 1 {
+		t.Errorf("events = %v", events.events)
+	}
+}
+
+// Edit denials name the project's own folder, whatever characters it has.
+func TestEditDenialsOfAPathWithPatternCharacters(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := filepath.Join(t.TempDir(), "a[1]*?")
+	putSettings(t, root, map[string]string{"settings.json": `{}`})
+	for _, rule := range passedSettings(t, root, root).Permissions.Deny {
+		if path, ok := strings.CutPrefix(rule, "Edit(/"); ok && strings.ContainsAny(strings.TrimSuffix(path, ")"), "[*") {
+			t.Errorf("unescaped: %s", rule)
+		}
+	}
+}
+
+// putOrchFiles writes orch's report scripts and MCP server into dir.
+func putOrchFiles(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{".mcp.json": []byte(`{"mcpServers":{"orch":{"command":"orch","args":["mcp"]}}}`)}
+	for _, name := range []string{"scripts/task-finish.sh", "scripts/task-block.sh"} {
+		body, err := fs.ReadFile(templates.Files(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = body
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o700); err != nil { // #nosec G306 -- a script
+			t.Fatal(err)
+		}
+	}
+}
