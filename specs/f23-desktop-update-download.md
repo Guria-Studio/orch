@@ -159,7 +159,7 @@ When it passes, finish; add no more tests.
 
 ### F23.4.T1 — When to download, and when not to try again
 
-New `desktop/updatepolicy.go`: `policy.Decide` of the arch's *Interfaces* and
+New `internal/appupdate/policy.go`: `Policy.Decide` of the arch's *Interfaces* and
 the recording of outcomes in `state.json` `builds`, keyed by the archive's
 sha256, per FR-12 of docs/prd/008-desktop-auto-update.md: off switches
 (`ORCH_NO_UPDATE_CHECK`, *Update check*, a dev build) decide `none` and say to
@@ -177,11 +177,11 @@ in `settings.go`, kept by `SetPrefs`.
 The policy takes the eligibility and room answers as values: it does not import
 F23.3's probes, so both tasks can run at once.
 
-Done when: these tests pass in `desktop/updatepolicy_test.go`, one row per rule
+Done when: these tests pass in `internal/appupdate/policy_test.go`, one row per rule
 above, with an injected clock; and in `desktop/settings_test.go` — a file
 without the key downloads automatically, and `SetPrefs` keeps it.
 
-Verify: `cd desktop && CGO_ENABLED=0 go test -tags purego -run 'Policy|Prefs' .`.
+Verify: `go test ./internal/appupdate/ -run Policy && cd desktop && CGO_ENABLED=0 go test -tags purego -run Prefs .`.
 When it passes, finish; add no more tests.
 
 - **Model**: claude/sonnet
@@ -189,7 +189,7 @@ When it passes, finish; add no more tests.
 - **Reason**: Rule table; well specified.
 - **Dependencies**: F23.1.T1
 - **Files**:
-  - `desktop/updatepolicy.go`
-  - `desktop/updatepolicy_test.go`
+  - `internal/appupdate/policy.go`
+  - `internal/appupdate/policy_test.go`
   - `desktop/settings.go`
   - `desktop/settings_test.go`

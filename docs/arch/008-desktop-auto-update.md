@@ -324,6 +324,11 @@ Read in the module source (`pkg/updater/`).
   `shell/RestartConfirm.tsx`, the update section of `QuitDialog.tsx`, and
   Settings (switch, progress, last error, reason).
 
+**Amended at F24.3** (see the head of `specs/f24-desktop-update-install.md`):
+the download switch off also stops installing by itself
+(`State.InstallAtQuit` is the person's choice); quit questions name the update;
+no answer at install time bans nothing.
+
 ## Data model
 
 No database change. `desktop.json`: `prefs.updateDownloadOff`.

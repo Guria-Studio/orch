@@ -658,8 +658,10 @@ agent, a terminal, `ssh` to a server, a page in the browser tab):
   (`orch-desktop_vX_macos_universal.zip`, again from
   `*.githubusercontent.com`), checked (signature, notarization, version,
   macOS version) and installed when the app quits; a logout, restart or
-  shutdown installs nothing. Off with `updateDownloadOff` in the settings
-  file, or with the update check. Checking the signature asks Apple's
+  shutdown installs nothing. With *Settings > General > Updates > Download
+  updates automatically* off, nothing is downloaded or installed until you ask
+  (*Install and restart*, *Restart now* or *Install when I quit*); turning
+  *Update check* off stops all of it. Checking the signature asks Apple's
   Gatekeeper, which may use the network. *Settings > General > Updates* shows the last check
   and whether it failed, and says so when the newest release has no app yet. Off with *Update check* there (*Check now* still
   asks), or `ORCH_NO_UPDATE_CHECK=1` in the app's environment (the CLI's

@@ -192,6 +192,17 @@ and downloads nothing. `TestManifestContractIsFrozen` and
 `TestParseManifestFromTheReleaseScript` (`internal/update`) fail when the
 constants or the script's output change.
 
+### The archive check may not loosen alone
+
+`checkarchive` applies the `Inspect` of the tag being released. The apps that
+download the archive apply the `Inspect` they were built with. Loosening it
+(accepting a link, say) makes the release pass here and be refused by every
+installed app. Do not do it without a plan for those versions: first ship the
+looser check, wait until the installed apps have it, or publish under a new
+manifest name. Tightening is free. `TestInspect` and
+`TestInspectRefusesAppleDoubleFiles` (`internal/appupdate`) hold the current
+refusals.
+
 ### The self-check flag is frozen
 
 Before an installed app puts a newer one in its place, it runs the new one's
@@ -202,7 +213,10 @@ program (`CFBundleExecutable`) with `--self-check`. Every release has to:
 - print its version, the release tag (`v1.2.3`), on a line of its own, and
   exit 0 within 30 seconds.
 
-A release that does not is never installed by the apps already out there.
+A release that does not is never installed by the apps already out there. The
+release workflow asks a tag's app before it writes the manifest
+(`desktop/scripts/self-check.sh`): a wrong answer leaves the run red, the DMG
+published and no `desktop.json`.
 `TestSelfCheckContract`, `TestDesktopAnswersTheSelfCheck` and
 `TestMainStartsWithTheHelper` (`internal/appupdate`) fail when the flag or
 `main()` stop keeping it.
@@ -210,6 +224,87 @@ A release that does not is never installed by the apps already out there.
 Raising `LSMinimumSystemVersion` (`desktop/build/darwin/Info.plist`) is safe:
 an older Mac does not install that release, and Settings says which macOS it
 needs.
+
+### Rehearsing an update (before the first release that installs one)
+
+Fixtures stand in for signing, Gatekeeper's first run and the exchange of a
+real app. The rehearsal tries them with two signed test versions, v0.0.1 and
+v0.0.2. It publishes nothing: no tag, no release, no asset, so `latest` does
+not move. **Ask the owner before running it** (it uses the signing secrets).
+
+**Do not tag v0.0.1 or v0.0.2.** A `v*` tag starts the release workflows. The
+release workflow signs tags only, so the rehearsal needs a workflow of its own,
+added for the occasion as `.github/workflows/rehearsal-desktop.yml`.
+`workflow_dispatch` works only for a workflow that is on the default branch.
+
+```yaml
+name: rehearsal-desktop
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: 'Branch to build', required: true }
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      # The checkout, Go, pnpm, Node, `make web` and wails3 steps of
+      # release-desktop.yml's `package` job, with `ref: ${{ inputs.ref }}`.
+      - name: Build, sign and check both versions
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -eu
+          mkdir -p dist
+          for v in v0.0.1 v0.0.2; do
+            (cd desktop && ORCH_DESKTOP_VERSION=$v wails3 task darwin:package:universal)
+            sh desktop/scripts/sign-macos.sh
+            sh desktop/scripts/self-check.sh desktop/bin/orch.app $v
+            sh desktop/scripts/update-archive.sh desktop/bin/orch.app "dist/orch_$v.zip" --verify
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: rehearsal, path: dist/, retention-days: 3 }
+```
+
+Run it **in a second macOS user account or a VM**: the test builds have the real
+app's bundle id, so they share its settings and servers. The app has no way to
+read a manifest from a folder (F24.4 of `specs/f24-desktop-update-install.md`
+is not built), so v0.0.2 is put where a download would have left it. The
+download itself is not rehearsed.
+
+1. Unzip v0.0.1 into `~/Applications` (`ditto -x -k orch_v0.0.1.zip
+   ~/Applications`) and open it. Within 30 seconds, before its first check,
+   turn off *Settings > General > Updates > Download updates automatically*, or
+   it downloads the real latest release. Quit.
+2. Put v0.0.2 in place, with the app closed:
+
+   ```sh
+   up="$HOME/Library/Application Support/orch/updates"
+   mkdir -p "$up/v0.0.2"
+   ditto -x -k orch_v0.0.2.zip "$up/v0.0.2"
+   printf '{"ready":{"version":"v0.0.2","sha256":"%s"}}\n' \
+     "$(shasum -a 256 orch_v0.0.2.zip | cut -d' ' -f1)" > "$up/state.json"
+   ```
+
+3. Open the app. Check: the status bar says *v0.0.2 is ready*, Settings says it
+   will not install by itself. Quit: it stays v0.0.1.
+4. Press *Install when I quit*, quit, open: it is v0.0.2 and says it was
+   updated.
+5. Repeat from step 1 and press *Restart now* instead: the app comes back by
+   itself. With a server session open, check that quitting asks with the three
+   choices.
+6. Log out with a ready update chosen: the logout is not held, nothing is
+   installed, the next quit installs it.
+7. On any surprise keep `updates/swap.log`. Clean up by removing
+   `~/Applications/orch.app` and the `updates` folder, or the whole account,
+   and remove the rehearsal workflow.
 
 ### A release without the app: repair or withdraw
 

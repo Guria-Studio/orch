@@ -181,6 +181,9 @@ func TestInspectRefusesAppleDoubleFiles(t *testing.T) {
 	}
 }
 
+// Every refusal here is one installed apps make: a release they would refuse
+// reaches none of them. Inspect may not loosen without a plan for installed
+// versions (docs/RELEASING.md).
 func TestInspect(t *testing.T) {
 	plist := plistNaming("orch")
 	program := entry{name: "orch.app/Contents/MacOS/orch", mode: 0o755}
