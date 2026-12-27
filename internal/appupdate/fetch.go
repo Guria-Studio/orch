@@ -162,6 +162,9 @@ func Inspect(archive string, limit int64) error {
 		if top != AppName || path.Clean(name) != name || !filepath.IsLocal(name) || strings.ContainsAny(name, "\\\x00") {
 			return refuse("holds %q, which is not inside %s", f.Name, AppName)
 		}
+		// Names that differ only by Unicode normalization or by folding
+		// beyond lower case are not seen as one: it would take a dependency,
+		// and codesign checks the tree as it was unpacked.
 		if key := strings.ToLower(name); seen[key] {
 			return refuse("holds %q twice", name)
 		} else {
