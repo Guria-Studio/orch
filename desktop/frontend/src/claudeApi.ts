@@ -51,11 +51,8 @@ export async function grant(root: string, rules: readonly { rule: string; grante
   if (missing.length) await Files.AllowClaude(root, missing);
 }
 
-// Bound with the engine's grants work; typed here until the bindings carry it.
-type Remover = { RemoveClaudeRules(root: string, rules: string[]): Promise<string[] | null> };
-
 /** Takes rules out of the project's settings. */
-export const removeRules = (root: string, rules: string[]) => (Files as unknown as Remover).RemoveClaudeRules(root, rules);
+export const removeRules = (root: string, rules: string[]) => Files.RemoveClaudeRules(root, rules);
 
 export type RetryReply = { task_id: string; next: string; waiting_for?: string[]; message: string };
 
