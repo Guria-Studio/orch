@@ -129,3 +129,17 @@ func TestClaudePermissionsListsAndRevokes(t *testing.T) {
 		t.Errorf("printed as it is: %v\n%q", err, out)
 	}
 }
+
+// Taking back a rule that no deny can hold says so right there.
+func TestRevokeSaysWhatCannotBeDenied(t *testing.T) {
+	outsideAnAgent(t)
+	dir := bareProject(t)
+	cmd := []string{"claude-permissions", "--project-root", dir}
+	out, err := runOrch(t, "", append(cmd, "--revoke", "Read", "--revoke", "Bash(curl:*)")...)
+	if err != nil {
+		t.Fatalf("--revoke: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "orch cannot deny Read") || strings.Contains(out, "deny Bash(curl:*)") {
+		t.Errorf("out = %s", out)
+	}
+}

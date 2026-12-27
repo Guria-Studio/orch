@@ -231,7 +231,10 @@ Os agentes recebem só o que você aprovou (fica no seu próprio
 sozinhos, então depois de atualizar rode `orch claude-permissions` uma vez.
 Depois que você respondeu, o que não aprovou fica proibido para os agentes
 claude (nunca as ferramentas básicas sem argumentos, nem o que os seus
-próprios settings do claude permitem), e `--approved` e `--revoke` listam o aprovado e o retiram. O claude também lê por conta
+próprios settings do claude permitem).
+`--approved` e `--revoke` listam o aprovado e o retiram. Enquanto um arquivo de
+settings do claude não puder ser lido, as tarefas do claude esperam e a execução
+diz por quê. O claude também lê por conta
 própria os settings do próprio projeto, e o orch não consegue impedir o que ele
 aplica deles. Sem sandbox, um agente que pode rodar as ferramentas do projeto
 roda código com o seu usuário: as regras não são um muro em volta dele. Um

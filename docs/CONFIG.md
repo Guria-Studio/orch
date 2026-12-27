@@ -394,7 +394,19 @@ then reads them from the project's own file, which `orch claude-permissions`
 says: a rule whose denial would shut something you approved, one of orch's own
 or something your own claude settings allow; and, so that an agent keeps its
 tools, a glob of tool names or a bare `Read`, `Grep`, `Glob`, `Edit`, `Write` or
-`Bash`. What you took back stays denied over your own settings too. A damaged record approves nothing and denies
+`Bash`. What you took back stays denied over your own settings, and out of a
+wider rule you approved; when it cannot be (one of the tools above named bare,
+a glob, or a rule that would shut something approved that is no wider than it),
+`--revoke` and the run say so.
+
+**A settings file orch cannot read.** When `.claude/settings.json` or
+`settings.local.json`, in the project or in a task's worktree, does not parse as
+a JSON object (a byte order mark is read past), orch cannot tell what claude
+takes from it. In a folder where you have answered about permissions, tasks on
+claude then wait: not started, not failed, no attempt spent, the other tasks go
+on, and the run names the file and why. Fix it and they start; when the file is
+in the branch a worktree starts from, fix it there and run again. A folder never
+answered is warned once and runs as before. A damaged record approves nothing and denies
 the project's rules, and so does an origin that became another repository (the
 same one through ssh or https is not another).
 

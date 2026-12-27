@@ -76,6 +76,10 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 					return err
 				}
 				say("Revoked %s. Taken out of the project's files: %d.", printable(revoke), len(removed))
+				if left := undenied(paths.Root, revoke); len(left) > 0 {
+					say("But orch cannot deny %s without shutting something approved or a tool agents work with, "+
+						"so claude may still have it from its own settings.", printable(left))
+				}
 				return nil
 			}
 			denied, err := pastClaudeDenials(cmd.Context(), paths, cfg)
@@ -444,4 +448,19 @@ func offerClaudePermissions(ask func(question string) (bool, error), out io.Writ
 	}
 	say("Added %s to %s.", printable(added), path)
 	return false, nil
+}
+
+// undenied are those of the rules just taken back that no deny holds.
+func undenied(root string, taken []string) []string {
+	record, err := grants.Path()
+	if err != nil {
+		return nil
+	}
+	st, err := grants.Check(record, root, doctor.WorktreeMode(root))
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(st.Undenied, func(rule string) bool {
+		return !slices.ContainsFunc(taken, func(id string) bool { return grants.RuleOf(id) == rule })
+	})
 }

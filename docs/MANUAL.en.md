@@ -222,8 +222,9 @@ Agents get only what you approved (recorded in your own
 `~/.orch/claude-grants.json`): the project's settings approve nothing by
 themselves, so after an upgrade run `orch claude-permissions` once. Once you
 have answered, what you did not approve is forbidden to claude agents (never
-the basic tools named bare, nor what your own claude settings allow), and
-`--approved` and `--revoke` list what you approved and take it back. claude also reads the
+the basic tools named bare, nor what your own claude settings allow).
+`--approved` and `--revoke` list what you approved and take it back. While
+claude's settings files do not parse, tasks on claude wait and the run says why. claude also reads the
 project's own settings files by itself, and orch cannot stop what it applies
 from them. Without a sandbox, an agent allowed to run the project's tools runs
 code as you: the rules are not a wall around it. An agent that can edit files
