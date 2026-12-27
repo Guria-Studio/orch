@@ -39,6 +39,15 @@ type WindowApproval struct {
 	Changed bool        `json:"changed"`
 }
 
+// OlderServerWindowState is what is shown of a folder on a server whose orch
+// cannot be set up from here: where it is and the destinations, to write the
+// commands run there.
+func OlderServerWindowState(folder string) WindowState {
+	s := EmptyWindowState()
+	s.Server, s.Supported, s.Folder = true, false, folder
+	return s
+}
+
 // EmptyWindowState has the destinations and nothing of any folder.
 func EmptyWindowState() WindowState {
 	return WindowState{Supported: true, Keys: map[string]bool{}, Destinations: Destinations()}

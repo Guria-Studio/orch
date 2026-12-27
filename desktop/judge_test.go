@@ -231,7 +231,7 @@ func TestJudgeRefusesAServerFolderAndATasksAgent(t *testing.T) {
 func TestJudgeServerCommandsQuoteThePath(t *testing.T) {
 	s, _ := judgeEnv(t, "")
 	root := "remote://ab12cd34/srv/it's here"
-	if st := judgeRead(t, s, root); !st.Server || len(st.Keys) != 0 {
+	if st := judgeRead(t, s, root); !st.Server || st.Supported || st.Folder != "/srv/it's here" || len(st.Destinations) == 0 || len(st.Keys) != 0 {
 		t.Fatalf("state = %+v", st)
 	}
 	got, err := s.Commands(root, judge.NineRouter, "oc/jev-1.13-free", "http://127.0.0.1:20128")

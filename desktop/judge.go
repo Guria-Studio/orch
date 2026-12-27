@@ -160,13 +160,11 @@ func (s *Judge) Read(ctx context.Context, root string) (JudgeState, error) {
 		}
 	}
 	// A server's part from before the judge's methods: its commands only.
-	st := emptyJudgeState()
 	_, path, _, err := workspace.ParseRoot(root)
 	if err != nil {
-		return st, err
+		return emptyJudgeState(), err
 	}
-	st.Server, st.Supported, st.Folder = true, false, approvals.Printable(path)
-	return st, nil
+	return JudgeState(judge.OlderServerWindowState(approvals.Printable(path))), nil
 }
 
 // Commands is bound: what to run on the server of a folder that is on one, for
