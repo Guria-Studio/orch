@@ -216,6 +216,14 @@ con las reglas deny, ask y allow, en ese orden como claude; nombran la regla
 las que faltan después de preguntar; una regla deny o ask la quitas tú. `init`
 y `start` nunca las escriben por su cuenta.
 
+Después `orch claude-permissions` ofrece lo demás que falta, por grupos: leer y
+buscar archivos y las herramientas de este proyecto (recomendados), páginas web
+y otros programas (tú decides), borrar archivos y salir del proyecto
+(riesgosos). Incluye lo rechazado en corridas anteriores. `--recommended`
+agrega los grupos recomendados sin preguntar. Lo que concedes llega al
+siguiente intento de cualquier tarea, esté en un commit o no; solo una persona
+puede conceder, nunca un agente ni una corrida.
+
 Un proyecto nuevo trae `report_findings.enabled: false`: el wizard y
 `orch start` lo preguntan una vez, con **no** por defecto, y dicen cómo
 encenderlo (`orch init --report-findings`, o `report_findings.enabled: true` en

@@ -149,6 +149,14 @@ there. Both work only when the project sets `knowledge.enabled: true` (what
 `orch init` writes). The operator reads and edits them with `orch knowledge
 list`, `show`, `add`, `rm` and `stats`.
 
+## A refused tool call
+
+If claude refuses a command or a tool you need, do not work around it and do not
+grant it to yourself: never edit `.claude/settings*.json`, and never run
+`orch claude-permissions`. Only a person grants. Say in your block reason which
+command was refused and why the task needs it; the person allows it (the
+desktop app, or `orch claude-permissions`) and the next attempt has it.
+
 ## Reporting a problem with orch itself
 
 When **orch** (not the project) gets in your way — a wrong status, a refused

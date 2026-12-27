@@ -210,6 +210,13 @@ agent cannot answer an ask). `orch claude-permissions` adds the missing ones
 after asking; a deny or ask rule is yours to remove. `init` and `start`
 never write them on their own.
 
+`orch claude-permissions` then offers what else is missing, in groups: reading
+and searching files and this project's tools (recommended), web pages and other
+programs (you decide), deleting files and reaching outside the project (risky).
+Past refusals are included. `--recommended` adds the recommended groups without
+asking. What you grant reaches the next attempt of every task, committed or
+not; only a person can grant, never an agent or a run.
+
 A new project has `report_findings.enabled: false`: the wizard and `orch start`
 ask once, **no** by default, and say how to turn it on
 (`orch init --report-findings`, or `report_findings.enabled: true` in

@@ -355,7 +355,15 @@ WebFetch, `mcp__orch__*`…) is refused without a prompt, and the run still ends
 `success`. A worktree only holds what git tracks, so a repo that ignores
 `.claude/` would give the agent no allow-list at all. orch passes the project
 root's `.claude/settings.json` and `.claude/settings.local.json` with
-`--settings` when the worktree lacks them. Refused calls are logged and land
+`--settings` when the worktree lacks them, and the permissions of the
+worktree's own copy when it has one; of that copy's allow rules, only those
+the project's own copy (committed or in its folder) also has. What you grant
+through orch (`orch claude-permissions`, the desktop app's Allow) is recorded
+in `.orchestrator/state/claude-grants.json` and added to every claude dispatch,
+so it reaches the next attempt without a commit; a ledger git tracks, or a
+link, is ignored. A deny or ask rule of any settings file still wins. orch also
+denies the agent editing the project root's settings files and that ledger, and
+running the permission commands. Refused calls are logged and land
 in the outcome event's `permission_denials`. A minimal allow-list for
 dispatched agents:
 
