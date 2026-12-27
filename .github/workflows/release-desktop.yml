@@ -151,6 +151,16 @@ jobs:
           ORCH_DESKTOP_VERSION: ${{ steps.v.outputs.version }}
         run: cd desktop && wails3 task darwin:package:universal
 
+      # The window's sourcemaps, which the build moves out of the app: what
+      # reads the position in an error report of this version (docs/RELEASING.md).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orch-desktop-sourcemaps-${{ steps.v.outputs.version }}
+          path: desktop/frontend/sourcemaps/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 90 }}
+
       - name: Check the bundle carries the version
         env:
           VERSION: ${{ steps.v.outputs.version }}

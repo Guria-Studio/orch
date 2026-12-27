@@ -171,6 +171,21 @@ the manifest, and only then uploads the manifest. goreleaser marks the release
 *latest* before these assets exist, so for some minutes apps get a 404, which
 they read as "nothing yet" and ask again later.
 
+### Reading a window error's position
+
+An error report from the app's window says where in the built code it happened,
+as `assets/<name>.js`, line and column. The app carries no sourcemaps: the
+build moves them out (`desktop/frontend/scripts/sourcemaps.mjs`) and the
+workflow keeps them as the artifact `orch-desktop-sourcemaps-<tag>`, for 90
+days, the longest GitHub keeps one. With the report's version:
+
+```bash
+run=$(gh run list --workflow release-desktop.yml --branch v0.43.0 --json databaseId -q '.[0].databaseId')
+gh run download "$run" -n orch-desktop-sourcemaps-v0.43.0 -D /tmp/maps-v0.43.0
+node desktop/frontend/scripts/sourcemaps.mjs /tmp/maps-v0.43.0 assets/index-AbC123.js:1:4567
+# src/shell/Pane.tsx:42:7
+```
+
 ### The update manifest is frozen
 
 Installed apps cannot be repaired remotely: what the first app with the update
