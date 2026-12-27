@@ -210,12 +210,20 @@ func TestTrustNoAnswerIsNotARefusal(t *testing.T) {
 		if got, want := decide(nil, m, st, next.Add(-time.Second)), (Decision{Action: ActionWait, Reason: c.check}); got != want {
 			t.Errorf("%s: before the next check %+v, want %+v", name, got, want)
 		}
-		// Any number of them: the next daily check tries again.
-		for range 5 {
-			Record(&st, "aa", err, checked.Add(time.Minute))
-		}
 		if got := decide(nil, m, st, next); got.Action != ActionDownload {
 			t.Errorf("%s: at the next check %+v", name, got)
+		}
+		// Bounded: after three the automatic tries end, and the person's
+		// button still downloads it.
+		for range 2 {
+			Record(&st, "aa", err, checked.Add(time.Minute))
+		}
+		later := checked.Add(100 * 24 * time.Hour)
+		if got, want := decide(nil, m, st, later), (Decision{Action: ActionNone, Reason: c.check}); got != want {
+			t.Errorf("%s: after three %+v, want %+v", name, got, want)
+		}
+		if got := decide(func(p *Policy) { p.Asked = true }, m, st, later); got.Action != ActionDownload {
+			t.Errorf("%s: asked, after three %+v", name, got)
 		}
 	}
 }

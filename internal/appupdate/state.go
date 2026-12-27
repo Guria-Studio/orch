@@ -55,8 +55,9 @@ type Build struct {
 	// Refused is the check that refused it; final.
 	Refused string `json:"refused,omitempty"`
 	// Unanswered is the check that gave no answer last time: tried again at
-	// the next daily check, however often it happens.
+	// the next daily check, UnansweredTries times at most.
 	Unanswered      string `json:"unanswered,omitempty"`
+	UnansweredTries int    `json:"unansweredTries,omitempty"`
 	Cancelled       bool   `json:"cancelled,omitempty"`
 	InstallFailures int    `json:"installFailures,omitempty"`
 }

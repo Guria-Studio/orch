@@ -304,13 +304,14 @@ announce only (the release workflow publishes none without one).
  "staging":"/Applications/wails-update-123",
  "ready":{"version":"v0.42.0","sha256":"…"},
  "builds":{"<sha256>":{"networkFailures":1,"retryAfter":"…","refused":"team",
-                       "unanswered":"","cancelled":false,"installFailures":0}}}
+                       "unanswered":"","unansweredTries":0,"cancelled":false,"installFailures":0}}}
 ```
 
 `triedAt` is the last request made and `manifest` the last one read, checked
 again on every read, as is `ready.version`. `retryAfter` is 24 h after the
 check before a network failure or an unanswered verification: the next daily
-check. An unanswered one has no count that ends the tries. A download the person
+check. Three unanswered ones end the automatic tries of that build (the
+button still downloads it); they never ban it. A download the person
 asks for ignores it, the three failures and a cancellation, never a refusal. The updates folder is mode 0700.
 An unreadable `state.json` is an empty one (the files are verified anyway).
 

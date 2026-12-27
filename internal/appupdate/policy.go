@@ -25,6 +25,9 @@ const ReasonInstall = "install"
 
 const (
 	maxNetworkFailures = 3
+	// maxUnanswered ends the automatic tries of a build whose checks give no
+	// answer, so it is not downloaded every day for ever.
+	maxUnanswered      = 3
 	maxInstallFailures = 2
 	// retryEvery is from the check before a network failure to the one that
 	// may try again: the next daily one.
@@ -84,6 +87,8 @@ func (p *Policy) Decide(m update.Manifest, st State) Decision {
 			return none(ReasonCancelled)
 		case b.NetworkFailures >= maxNetworkFailures:
 			return none(ReasonNetwork)
+		case b.UnansweredTries >= maxUnanswered:
+			return none(b.Unanswered)
 		// A time further off than a day is a clock that was set back.
 		case now.Before(b.RetryAfter) && b.RetryAfter.Sub(now) <= retryEvery:
 			why := ReasonNetwork
@@ -115,7 +120,7 @@ func Record(st *State, sha string, err error, now time.Time) {
 	var check *VerifyError
 	switch reason := Reason(err); {
 	case err == nil:
-		b.NetworkFailures, b.RetryAfter, b.Cancelled, b.Unanswered = 0, time.Time{}, false, ""
+		b.NetworkFailures, b.RetryAfter, b.Cancelled, b.Unanswered, b.UnansweredTries = 0, time.Time{}, false, "", 0
 	case reason == ReasonCancelled:
 		b.Cancelled = true
 	case reason == ReasonNetwork:
@@ -123,6 +128,7 @@ func Record(st *State, sha string, err error, now time.Time) {
 		b.RetryAfter, b.Unanswered = next(), ""
 	case errors.As(err, &check) && check.Unanswered:
 		b.RetryAfter, b.Unanswered = next(), check.Check
+		b.UnansweredTries++
 	case reason == ReasonChecksum || reason == CheckTeam || reason == CheckSignature ||
 		reason == CheckGatekeeper || reason == CheckVersion:
 		b.Refused = reason

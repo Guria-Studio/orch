@@ -165,7 +165,7 @@ sha256, per FR-12 of docs/prd/008-desktop-auto-update.md: off switches
 discard what is kept; the automatic switch off decides `none` for an automatic
 call but not for one the person asked for; the version already ready is never
 downloaded again; a definite verification refusal is final for that sha and a
-check that gave no answer waits for the next daily check; three network
+check that gave no answer waits for the next daily check, three times at most; three network
 failures are final; a network failure waits for the next daily check; a
 cancel stops automatic tries of that sha; no room is not an attempt (reason
 `disk`); a newer version is downloaded while the old one stays.
