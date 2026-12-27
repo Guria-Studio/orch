@@ -221,10 +221,14 @@ func (s Steer) stop(ctx context.Context, taskID string, hold bool, note, decisio
 		res.Message = fmt.Sprintf("stop requested: the running orch run ends %s's attempt and %s", taskID, then)
 		// The run's own note of the stop says nothing of who decided it. The
 		// request is written either way, so a record that fails only says so.
-		record := state.Note{Author: OperatorAuthor, Kind: state.NoteKindDecision,
-			Body: cmp.Or(strings.TrimSpace(said), strings.TrimSpace(note), decision), Decision: decision, Via: s.via()}
-		if err := s.addNote(ctx, taskID, record); err != nil {
-			res.Message += fmt.Sprintf(" (the task does not say who asked: %v)", err)
+		// Without a hold, a task that is not running is answered not_running:
+		// nothing was decided about it. t is the database's row.
+		if hold || t.Status == model.StatusInProgress {
+			record := state.Note{Author: OperatorAuthor, Kind: state.NoteKindDecision,
+				Body: cmp.Or(strings.TrimSpace(said), strings.TrimSpace(note), decision), Decision: decision, Via: s.via()}
+			if err := s.addNote(ctx, taskID, record); err != nil {
+				res.Message += fmt.Sprintf(" (the task does not say who asked: %v)", err)
+			}
 		}
 		return res, nil
 	}

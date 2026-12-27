@@ -162,3 +162,25 @@ func TestAQueuedMergeIsRecorded(t *testing.T) {
 		t.Errorf("status = %s, want it untouched", got)
 	}
 }
+
+// Without a hold the run ends only an attempt: on a task that is not running
+// it answers not_running, and there is no decision to show.
+func TestAStopThatStopsNothingRecordsNothing(t *testing.T) {
+	for _, status := range []model.Status{model.StatusBlocked, model.StatusTodo, model.StatusDone} {
+		t.Run(string(status), func(t *testing.T) {
+			steer := commentSteer(t, status)
+			lock, err := engine.AcquireRunLock(steer.StateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Release()
+			before := len(taskRow(t, steer.Backend).Comments)
+			if _, err := steer.Stop(context.Background(), "T-1", false, ""); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(taskRow(t, steer.Backend).Comments); got != before {
+				t.Errorf("comments = %d, want %d: %+v", got, before, lastComment(t, steer))
+			}
+		})
+	}
+}
