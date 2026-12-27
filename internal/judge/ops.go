@@ -30,7 +30,7 @@ func Use(ctx context.Context, root, destination, model, address string) error {
 		return err
 	}
 	if address != "" {
-		approved, err := approvals.Path()
+		approved, err := approvalsPath()
 		if err != nil {
 			return err
 		}
@@ -74,7 +74,7 @@ func Approve(c Current) error {
 	if err != nil {
 		return err
 	}
-	approved, err := approvals.Path()
+	approved, err := approvalsPath()
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,10 @@ func Approve(c Current) error {
 
 // Revoke removes the project's approval of every destination.
 func Revoke(root string) error {
-	approved, err := approvals.Path()
+	if _, err := Path(); err != nil {
+		return err
+	}
+	approved, err := approvalsPath()
 	if err != nil {
 		return err
 	}

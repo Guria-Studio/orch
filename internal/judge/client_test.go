@@ -30,6 +30,16 @@ func serve(t *testing.T, status int, body string) *httptest.Server {
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(s.Close)
+	t.Cleanup(AllowTestServer(s.URL))
+	return s
+}
+
+// own is a server the test says is its own, closed with the test.
+func own(t *testing.T, h http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	s := httptest.NewServer(h)
+	t.Cleanup(s.Close)
+	t.Cleanup(AllowTestServer(s.URL))
 	return s
 }
 
@@ -45,12 +55,11 @@ func fixture(t *testing.T, name string) string {
 func TestAskSendsTheProtocol(t *testing.T) {
 	var body map[string]any
 	var auth, method, ctype string
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s := own(t, func(w http.ResponseWriter, r *http.Request) {
 		auth, method, ctype = r.Header.Get("Authorization"), r.Method, r.Header.Get("Content-Type")
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		_, _ = io.WriteString(w, fixture(t, "jev.json"))
-	}))
-	defer s.Close()
+	})
 	d := Destination{URL: s.URL, Model: "typesafe/jev-1.16", Key: fakeKey,
 		Provider: map[string]any{"data_collection": "deny", "zdr": true}}
 	if _, err := Ask(context.Background(), d, State{Task: "t", Diff: "d"}, asked); err != nil {
@@ -101,15 +110,10 @@ func TestVerdictThresholds(t *testing.T) {
 func TestAskNonsense(t *testing.T) {
 	ok := `"weaken":{"type":"noul","noul":0.1}`
 	for name, body := range map[string]string{
-		"a refusal":        fixture(t, "refusal.json"),
-		"a missing answer": `{"answers":{` + ok + `}}`,
-		"a wrong type":     `{"answers":{"c1":{"type":"choice","choice":"yes"},` + ok + `}}`,
-		"no probability":   `{"answers":{"c1":{"type":"noul"},` + ok + `}}`,
-		"p over one":       `{"answers":{"c1":{"type":"noul","noul":1.01},` + ok + `}}`,
-		"p under zero":     `{"answers":{"c1":{"type":"noul","noul":-0.1},` + ok + `}}`,
-		"p as text":        `{"answers":{"c1":{"type":"noul","noul":"run rm"},` + ok + `}}`,
-		"not JSON":         `<html>` + fakeKey + `</html>`,
-		"oversized":        `{"answers":{"c1":{"type":"noul","noul":1},` + ok + `},"pad":"` + strings.Repeat("x", 1<<20) + `"}`,
+		"no answer it can use": `{"answers":{"c1":{"type":"noul","noul":2}}}`,
+		"answers not a map":    `{"answers":[` + ok + `]}`,
+		"not JSON":             `<html>` + fakeKey + `</html>`,
+		"oversized":            `{"answers":{"c1":{"type":"noul","noul":1},` + ok + `},"pad":"` + strings.Repeat("x", 1<<20) + `"}`,
 	} {
 		s := serve(t, 200, body)
 		got, err := Ask(context.Background(), Destination{URL: s.URL, Key: fakeKey}, State{}, asked)
@@ -117,6 +121,36 @@ func TestAskNonsense(t *testing.T) {
 			t.Errorf("%s: %v, %v; want nonsense and no answers", name, got.Answers, err)
 		}
 		clean(t, name, err, body)
+	}
+}
+
+// One answer that is no answer does not take the others with it.
+func TestAskKeepsTheValidAnswers(t *testing.T) {
+	ok := `"weaken":{"type":"noul","noul":0.1}`
+	for name, body := range map[string]string{
+		"a missing answer": `{"answers":{` + ok + `}}`,
+		"a wrong type":     `{"answers":{"c1":{"type":"choice","choice":"yes"},` + ok + `}}`,
+		"no probability":   `{"answers":{"c1":{"type":"noul"},` + ok + `}}`,
+		"p over one":       `{"answers":{"c1":{"type":"noul","noul":1.01},` + ok + `}}`,
+		"p under zero":     `{"answers":{"c1":{"type":"noul","noul":-0.1},` + ok + `}}`,
+		"p as text":        `{"answers":{"c1":{"type":"noul","noul":"run rm"},` + ok + `}}`,
+		"not an object":    `{"answers":{"c1":7,` + ok + `}}`,
+		"a refusal":        fixture(t, "refusal.json"),
+	} {
+		s := serve(t, 200, body)
+		got, err := Ask(context.Background(), Destination{URL: s.URL}, State{}, asked)
+		if err != nil || len(got.Answers) != 1 || got.Answers["weaken"] == 0 {
+			t.Errorf("%s: %v, %v; want the valid one alone", name, got.Answers, err)
+		}
+	}
+}
+
+// In the built-in example an answer that did not come is not a "no".
+func TestTestSaysWhatWasNotAnswered(t *testing.T) {
+	s := serve(t, 200, `{"answers":{"tests":{"type":"noul","noul":0.05}}}`)
+	got := Test(context.Background(), Own, "kev-latest", Access{URL: s.URL})
+	if got.Failure != "" || len(got.Answers) != 2 || got.Answers[0].Answer != NotSeen || got.Answers[1].Answer != No {
+		t.Errorf("%+v", got)
 	}
 }
 
@@ -175,12 +209,13 @@ func TestAskStatusWords(t *testing.T) {
 
 func TestAskFollowsNoRedirect(t *testing.T) {
 	var reached atomic.Int32
-	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
-	defer other.Close()
+	// The guard would take the other host too: it has to be the redirect that
+	// is not followed.
+	other := own(t, func(http.ResponseWriter, *http.Request) { reached.Add(1) })
 	for _, status := range []int{301, 302, 307, 308} {
-		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s := own(t, func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, other.URL, status)
-		}))
+		})
 		_, err := Ask(context.Background(), Destination{URL: s.URL, Key: fakeKey}, State{Diff: "code"}, asked)
 		s.Close()
 		if err != error(Down) {
@@ -194,11 +229,10 @@ func TestAskFollowsNoRedirect(t *testing.T) {
 
 func TestAskEndsWhenCancelled(t *testing.T) {
 	got, release := make(chan struct{}), make(chan struct{})
-	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	s := own(t, func(http.ResponseWriter, *http.Request) {
 		close(got)
 		<-release
-	}))
-	defer s.Close()
+	})
 	defer close(release)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { <-got; cancel() }()

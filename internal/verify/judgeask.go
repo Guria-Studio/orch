@@ -500,11 +500,14 @@ func (p judgePlan) findingAnswers(findings []string, replies []map[string]float6
 	for i, r := range p.Requests {
 		for n, text := range findings {
 			id := fmt.Sprintf("f%d", n+1)
-			if v, ok := reply(replies, i)[id]; ok {
-				a := contract.JudgeAnswer{ID: id, Kind: contract.JudgeFinding, Text: cutTo(text, maxAsked), Answer: judge.NotSeen}
-				seenOnly(&a, v, p.in.all(r))
-				out = append(out, a)
+			if _, asked := r.Questions[id]; !asked || reply(replies, i) == nil {
+				continue
 			}
+			a := contract.JudgeAnswer{ID: id, Kind: contract.JudgeFinding, Text: cutTo(text, maxAsked), Answer: judge.NotSeen}
+			if v, ok := reply(replies, i)[id]; ok {
+				seenOnly(&a, v, p.in.all(r))
+			}
+			out = append(out, a)
 		}
 	}
 	return out
