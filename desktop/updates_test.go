@@ -357,3 +357,17 @@ func TestUpdateImpact(t *testing.T) {
 		t.Errorf("asked about an update that is not ready: %+v", q)
 	}
 }
+
+// Restart now quits without the quit question, so what would be lost is told
+// from the Go side's own record of the drafts.
+func TestUpdateImpactNamesWhatWouldBeLost(t *testing.T) {
+	u := updatesFor(t, newReleaseSite(t).checker())
+	u.drafts.reported = map[draftKey]draftReport{
+		{"/w", "kept.go"}: {kept: true},
+		{"/w", "lost.go"}: {},
+	}
+	got := u.Impact()
+	if got.Unsaved != 2 || !slices.Equal(got.Lost, []UnsavedFile{{Root: "/w", Path: "lost.go"}}) {
+		t.Errorf("Impact = %+v", got)
+	}
+}

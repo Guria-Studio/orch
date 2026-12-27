@@ -42,6 +42,8 @@ type Progress struct {
 	UpdatedTo string
 	// Failed is the last install that did not happen.
 	Failed *InstallError
+	// AtQuit says that quitting installs the ready update.
+	AtQuit bool
 }
 
 // Manager drives the updates of one running app. Set every field before use.
@@ -74,11 +76,13 @@ type Manager struct {
 
 	// mu guards what follows and is never held while anything is waited for:
 	// Ready is asked on the main thread.
-	mu        sync.Mutex
-	base      context.Context
-	end       context.CancelFunc
-	job       *job
-	ready     string
+	mu    sync.Mutex
+	base  context.Context
+	end   context.CancelFunc
+	job   *job
+	ready string
+	// chosen is State.InstallAtQuit, kept here for the main thread.
+	chosen    string
 	verifying bool
 	decision  Decision
 	updatedTo string
@@ -139,6 +143,9 @@ func (m *Manager) Start(ctx context.Context) {
 	ctx, done := m.within(ctx)
 	defer done()
 	st := m.Store.Read()
+	m.mu.Lock()
+	m.chosen = st.InstallAtQuit
+	m.mu.Unlock()
 	updated := st.Ran != "" && update.Less(st.Ran, m.Current)
 	// An install that failed is past once that version or a later one runs.
 	past := st.InstallError != nil && !update.Less(m.Current, st.InstallError.Version)
@@ -258,6 +265,19 @@ func (m *Manager) decide(ctx context.Context, manifest update.Manifest, asked bo
 
 // begin starts the download of manifest.
 func (m *Manager) begin(manifest update.Manifest, asked bool) {
+	// The person asking starts the counts of tries without an answer again.
+	if sha := manifest.Archive.SHA256; asked && m.Store.Read().Builds[sha] != (Build{}) {
+		m.save(func(s *State) {
+			b := s.Builds[sha]
+			b.Unanswered, b.UnansweredTries, b.RetryAfter = "", 0, time.Time{}
+			b.InstallUnanswered, b.InstallUnansweredAt = 0, time.Time{}
+			if b == (Build{}) {
+				delete(s.Builds, sha)
+				return
+			}
+			s.Builds[sha] = b
+		})
+	}
 	ctx, cancel := context.WithCancelCause(m.life())
 	j := &job{version: manifest.Version, asked: asked, cancel: cancel, done: make(chan struct{})}
 	m.mu.Lock()
@@ -295,6 +315,10 @@ func (m *Manager) finish(j *job, manifest update.Manifest, err error) {
 		return
 	}
 	sha := manifest.Archive.SHA256
+	// A rename or a permission the disk refused says why too.
+	if err != nil && Reason(err) == "" && DiskError(err) {
+		err = failure(ReasonDisk, err)
+	}
 	if err == nil || Reason(err) != "" {
 		m.save(func(s *State) { Record(s, sha, err, m.Now()) })
 	}
@@ -315,6 +339,10 @@ func (m *Manager) finish(j *job, manifest update.Manifest, err error) {
 			d.Needs = v.Needs
 		}
 		log.Printf("appupdate: %s: %v", j.version, err)
+	}
+	// Pressing for the download is saying to install it.
+	if ready != "" && j.asked {
+		m.choose(ready)
 	}
 	m.mu.Lock()
 	m.job, m.decision = nil, d
@@ -366,6 +394,9 @@ func (m *Manager) verifyKept(ctx context.Context) {
 // drop cancels the download and removes what is kept; ops is held.
 func (m *Manager) drop() {
 	m.stop(context.Canceled, false)
+	if m.Store.Read().InstallAtQuit != "" {
+		m.choose("")
+	}
 	m.mu.Lock()
 	m.ready = ""
 	m.mu.Unlock()
@@ -418,6 +449,40 @@ func (m *Manager) Ready() (version string, ok bool) {
 	return version, true
 }
 
+// AtQuit is the ready version that quitting installs: with the download
+// switch off, only one the person chose. It only reads memory.
+func (m *Manager) AtQuit() (version string, ok bool) {
+	version, ok = m.Ready()
+	if !ok {
+		return "", false
+	}
+	_, downloadOff := m.Switches()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if downloadOff && m.chosen != version {
+		return "", false
+	}
+	return version, true
+}
+
+// InstallAtQuit is the person saying whether quitting installs the ready
+// version, with the download switch off.
+func (m *Manager) InstallAtQuit(on bool) {
+	version, ok := m.Ready()
+	if !ok || !on {
+		version = ""
+	}
+	m.choose(version)
+	m.tell()
+}
+
+func (m *Manager) choose(version string) {
+	m.save(func(s *State) { s.InstallAtQuit = version })
+	m.mu.Lock()
+	m.chosen = version
+	m.mu.Unlock()
+}
+
 // Restart marks that the person chose to install now and have the app opened
 // again. The caller then quits.
 func (m *Manager) Restart() error {
@@ -464,7 +529,12 @@ func (m *Manager) Quit(sessionEnding bool) {
 	m.mu.Lock()
 	skip, relaunch := m.skip, m.relaunch
 	m.mu.Unlock()
-	if _, ok := m.Ready(); !ok || skip || sessionEnding {
+	_, ok := m.AtQuit()
+	// Restart now is the person's choice whatever the switch.
+	if relaunch {
+		_, ok = m.Ready()
+	}
+	if !ok || skip || sessionEnding {
 		return
 	}
 	if err := m.Spawn(relaunch); err != nil {
@@ -475,6 +545,7 @@ func (m *Manager) Quit(sessionEnding bool) {
 // Progress is where the update stands.
 func (m *Manager) Progress() Progress {
 	st := m.Store.Read()
+	_, atQuit := m.AtQuit()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := Progress{Phase: PhaseIdle, UpdatedTo: m.updatedTo, Failed: st.InstallError}
@@ -489,7 +560,7 @@ func (m *Manager) Progress() Progress {
 	case m.verifying:
 		p.Phase = PhaseVerifying
 	case m.ready != "":
-		p.Phase, p.Version = PhaseReady, m.ready
+		p.Phase, p.Version, p.AtQuit = PhaseReady, m.ready, atQuit
 	default:
 		switch r := m.decision.Reason; r {
 		case "", OffEnv, OffSetting, OffDev:

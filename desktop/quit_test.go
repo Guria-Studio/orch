@@ -586,3 +586,42 @@ func TestSessionEndingIsNotAskedAboutTheUpdate(t *testing.T) {
 		}
 	})
 }
+
+// The update is named in every question while quitting would install it, with
+// sessions or not; only sessions raise the question by themselves. A question
+// that did not name it installs nothing: it became ready after.
+func TestQuitInstallsOnlyWhatTheQuestionNamed(t *testing.T) {
+	for name, c := range map[string]struct {
+		ready   *QuitUpdate
+		skipped int
+	}{
+		"named":                {ready: &QuitUpdate{Version: "v0.31.0", Servers: []ServerImpact{}}},
+		"ready after it asked": {skipped: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := &fakeApp{files: oneFile().files}
+				q := a.quitter(t)
+				skipped := 0
+				update := c.ready
+				q.update, q.skip = func() *QuitUpdate { return update }, func() { skipped++ }
+				ask(t, q)
+				if got := a.asked[0].Update; got != c.ready {
+					t.Errorf("asked about %+v", got)
+				}
+				update = &QuitUpdate{Version: "v0.31.0"}
+				q.answer(1, true, false)
+				if skipped != c.skipped {
+					t.Errorf("skipped %d times, want %d", skipped, c.skipped)
+				}
+			})
+		})
+	}
+	// With nothing else pending and no session, nothing is asked.
+	a := &fakeApp{}
+	q := a.quitter(t)
+	q.update = func() *QuitUpdate { return &QuitUpdate{Version: "v0.31.0"} }
+	if !q.shouldQuit() {
+		t.Error("asked about an update that ends no session")
+	}
+}

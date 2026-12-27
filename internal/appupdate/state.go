@@ -31,6 +31,9 @@ type State struct {
 	// appear under its own download: the only one it may ever delete.
 	Staging string       `json:"staging,omitempty"`
 	Ready   *ReadyUpdate `json:"ready,omitempty"`
+	// InstallAtQuit is the version the person said to install at quit, which
+	// counts when nothing installs by itself (the download switch off).
+	InstallAtQuit string `json:"installAtQuit,omitempty"`
 	// InstallError is why the ready update was not installed, for Settings.
 	InstallError *InstallError `json:"installError,omitempty"`
 	// Ran is the version of the app that last started, to say once that it
@@ -78,6 +81,11 @@ type Build struct {
 	UnansweredTries int    `json:"unansweredTries,omitempty"`
 	Cancelled       bool   `json:"cancelled,omitempty"`
 	InstallFailures int    `json:"installFailures,omitempty"`
+	// InstallUnanswered counts the days on which installing it got no answer
+	// (a tool or the new version killed or over its time), the last one
+	// counted at InstallUnansweredAt. No ban: the person asking starts again.
+	InstallUnanswered   int       `json:"installUnanswered,omitempty"`
+	InstallUnansweredAt time.Time `json:"installUnansweredAt,omitzero"`
 }
 
 // Store is the one way to state.json: every writer changes it through Update,

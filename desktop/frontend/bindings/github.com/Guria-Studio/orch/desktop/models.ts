@@ -764,8 +764,8 @@ export interface QuitAsk {
     "chats": QuitChat[] | null;
 
     /**
-     * Update is the ready update and the server sessions it would end, absent
-     * when quitting raises no such question.
+     * Update is the update quitting would install and the server sessions it
+     * would end, absent when quitting installs none.
      */
     "update"?: QuitUpdate | null;
 }
@@ -824,6 +824,11 @@ export interface RestartImpact {
     "busy": number;
     "links": number;
     "unsaved": number;
+
+    /**
+     * Lost are the unsaved files with no copy of their last text.
+     */
+    "lost": UnsavedFile[] | null;
     "servers": ServerImpact[] | null;
 }
 
@@ -1328,6 +1333,12 @@ export interface UpdateStatus {
     "phase": string;
     "percent"?: number;
     "version"?: string;
+
+    /**
+     * AtQuit says that quitting installs the ready version; with the download
+     * switch off, only after the person chose it.
+     */
+    "atQuit"?: boolean;
 
     /**
      * Reason is a code, and Needs the macOS version wanted when it is

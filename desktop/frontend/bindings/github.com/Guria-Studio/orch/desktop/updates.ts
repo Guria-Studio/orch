@@ -44,6 +44,14 @@ export function Impact(): $CancellablePromise<$models.RestartImpact> {
 }
 
 /**
+ * InstallAtQuit is bound: with the download switch off, whether quitting
+ * installs the ready version.
+ */
+export function InstallAtQuit(on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1829426571, on);
+}
+
+/**
  * RestartNow is bound: installs the ready update and opens the app again. The
  * page has asked the person, showing Impact.
  */

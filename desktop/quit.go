@@ -13,8 +13,9 @@ import (
 // ask, since it goes on without the app, and neither is a conversation on a
 // server: quitting only detaches from it. With an update ready to install at
 // quit (updateservice.go) it also asks when a server session is known, since
-// the new app ends those. A logout, restart or shutdown is never asked about
-// the update, and installs nothing.
+// the new app ends those, and every question names the update: one that did
+// not installs nothing. A logout, restart or shutdown is never asked about the
+// update, and installs nothing.
 //
 // Every way to quit (⌘Q, the tray, the Dock, a logout, SIGTERM) reaches
 // Options.ShouldQuit, on the main thread, where nothing can wait for the page.
@@ -50,8 +51,8 @@ type QuitAsk struct {
 	Round int           `json:"round"`
 	Files []UnsavedFile `json:"files"`
 	Chats []QuitChat    `json:"chats"`
-	// Update is the ready update and the server sessions it would end, absent
-	// when quitting raises no such question.
+	// Update is the update quitting would install and the server sessions it
+	// would end, absent when quitting installs none.
 	Update *QuitUpdate `json:"update,omitempty"`
 }
 
@@ -88,6 +89,7 @@ type quitter struct {
 	acked    bool   // and the page shows it
 	stop     func() // stops its timer
 	asking   *QuitUpdate
+	named    bool // the question on screen names it
 	// ending is that the quit under way is, or began as, a logout or
 	// shutdown.
 	ending bool
@@ -129,7 +131,7 @@ func (q *quitter) shouldQuit() bool {
 		return true
 	}
 	q.round++
-	q.open, q.acked = true, false
+	q.open, q.acked, q.named = true, false, false
 	round := q.round
 	q.stop = q.after(quitAckTimeout, func() { q.expire(round) })
 	go q.ask(round)
@@ -146,6 +148,9 @@ func (q *quitter) ask(round int) {
 	q.mu.Lock()
 	current, pending := q.isOpen(round), q.pending(files, chats)
 	update := q.asking
+	if current {
+		q.named = update != nil
+	}
 	if current && !pending {
 		q.end()
 	}
@@ -180,13 +185,14 @@ func (q *quitter) ack(round int) {
 func (q *quitter) answer(round int, quit, withoutInstalling bool) {
 	q.mu.Lock()
 	counts := q.isOpen(round)
+	named := q.named
 	if counts {
 		q.end()
 		q.approved = q.approved || quit
 	}
 	q.mu.Unlock()
 	if counts && quit {
-		if withoutInstalling && q.skip != nil {
+		if (withoutInstalling || !named) && q.skip != nil {
 			q.skip()
 		}
 		q.quit()
@@ -203,11 +209,10 @@ func (q *quitter) expire(round int) {
 		q.end()
 		q.approved = true
 	}
-	unasked := late && q.asking != nil
 	q.mu.Unlock()
 	if late {
-		// Nobody said the server sessions may end.
-		if unasked && q.skip != nil {
+		// Nobody was asked: nothing is installed.
+		if q.skip != nil {
 			q.skip()
 		}
 		log.Printf("orch-desktop: the window did not show the quit question in %s; quitting", quitAckTimeout)
@@ -232,7 +237,7 @@ func (q *quitter) sessionWasEnding() bool {
 
 // pending is shouldAsk of now. q.mu is held, as in isOpen and end.
 func (q *quitter) pending(files []UnsavedFile, chats []QuitChat) bool {
-	return shouldAsk(quitState{Approved: q.approved, Files: len(files), Turns: len(chats), Update: q.asking != nil})
+	return shouldAsk(quitState{Approved: q.approved, Files: len(files), Turns: len(chats), Update: q.asking != nil && len(q.asking.Servers) > 0})
 }
 
 // isOpen says whether round is the current question and has no answer.

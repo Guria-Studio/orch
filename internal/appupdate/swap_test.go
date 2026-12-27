@@ -276,7 +276,10 @@ func TestSwapChangesNothing(t *testing.T) {
 			selfCheckTimeout = 50 * time.Millisecond
 			t.Cleanup(func() { selfCheckTimeout = was })
 			r.selfHangs = true
-		}, failures: 1, reason: "self-check"},
+		}, reason: "self-check"},
+		"the self-check is killed":       {set: func(_ *testing.T, r *swapRig) { r.selfErr = exit(-1) }, reason: "self-check"},
+		"the copy is killed":             {set: func(_ *testing.T, r *swapRig) { r.cloneErr, r.dittoErr = boom, exit(-1) }, reason: "install"},
+		"the copy takes too long":        {set: func(_ *testing.T, r *swapRig) { r.cloneErr, r.dittoErr = boom, context.DeadlineExceeded }, reason: "install"},
 		"the app was replaced meanwhile": {set: func(_ *testing.T, r *swapRig) { r.s.Current = "v0.29.0" }, reason: "version"},
 	}
 	for name, c := range cases {
@@ -289,6 +292,41 @@ func TestSwapChangesNothing(t *testing.T) {
 			}
 			r.untouched(c.failures, c.reason)
 		})
+	}
+}
+
+// No answer bans nothing. It is counted once a day, and after three the
+// update is let go until the person asks for it.
+func TestSwapNoAnswerBansNothing(t *testing.T) {
+	r := newSwapRig(t)
+	now := checked
+	r.s.Now = func() time.Time { return now }
+	r.selfErr = exit(-1)
+	try := func(want int) {
+		t.Helper()
+		if err := r.s.Swap(context.Background(), false); err == nil {
+			t.Error("no word of why nothing was installed")
+		}
+		if b := r.s.Store.Read().Builds[sha]; b.InstallUnanswered != want || b.InstallFailures != 0 || b.Refused != "" {
+			t.Errorf("build = %+v, want %d without an answer", b, want)
+		}
+	}
+	try(1)
+	now = now.Add(time.Hour) // another quit the same day
+	try(1)
+	now = now.Add(24 * time.Hour)
+	try(2)
+	now = now.Add(24 * time.Hour)
+	try(3)
+	st := r.s.Store.Read()
+	if st.Ready != nil || exists(filepath.Join(r.root, "updates", "v0.31.0")) {
+		t.Error("still kept after three days without an answer")
+	}
+	if got := decide(nil, release("v0.31.0", sha), st, now); got.Action != ActionNone || got.Reason != ReasonInstall {
+		t.Errorf("by itself: %+v", got)
+	}
+	if got := decide(func(p *Policy) { p.Asked = true }, release("v0.31.0", sha), st, now); got.Action != ActionDownload {
+		t.Errorf("asked by the person: %+v", got)
 	}
 }
 

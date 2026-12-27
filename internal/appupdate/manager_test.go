@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -478,5 +479,92 @@ func TestManagerProgressIsThrottled(t *testing.T) {
 	}
 	if last := r.seen[len(r.seen)-1]; last.Phase != PhaseReady {
 		t.Errorf("the last word is %+v", last)
+	}
+}
+
+// Off means nothing is downloaded and nothing installs by itself, even with a
+// version already downloaded, unless the person says to.
+func TestManagerSwitchOffInstallsOnlyWhenChosen(t *testing.T) {
+	r := newManagerRig(t)
+	r.m.Start(context.Background())
+	r.offer("v0.31.0")
+	r.set(func() { r.noAuto = true })
+	r.m.Reconsider(context.Background())
+	r.ready("v0.31.0") // still there to see, and to restart into
+	if v, ok := r.m.AtQuit(); ok || r.m.Progress().AtQuit {
+		t.Errorf("%q installs at quit with the switch off", v)
+	}
+	r.m.Quit(false)
+	if len(r.spawned) != 0 {
+		t.Fatalf("spawned %v", r.spawned)
+	}
+	r.m.InstallAtQuit(true)
+	if v, _ := r.m.AtQuit(); v != "v0.31.0" || !r.m.Progress().AtQuit {
+		t.Errorf("AtQuit = %q after choosing it", v)
+	}
+	// The choice outlives the app: a logout does not install.
+	next := r.manager("v0.30.0")
+	next.Start(context.Background())
+	next.Quit(false)
+	if !slices.Equal(r.spawned, []bool{false}) {
+		t.Errorf("spawned %v", r.spawned)
+	}
+	next.InstallAtQuit(false)
+	next.Quit(false)
+	if len(r.spawned) != 1 {
+		t.Errorf("spawned %v after unchoosing", r.spawned)
+	}
+}
+
+// Restart now is a choice of its own, and so is pressing for the download.
+func TestManagerSwitchOffChoices(t *testing.T) {
+	r := newManagerRig(t)
+	r.noAuto = true
+	r.kept("v0.31.0")
+	r.m.Start(context.Background())
+	if err := r.m.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Quit(false)
+	if !slices.Equal(r.spawned, []bool{true}) {
+		t.Errorf("Restart now: spawned %v", r.spawned)
+	}
+
+	r = newManagerRig(t)
+	r.noAuto = true
+	r.m.Start(context.Background())
+	r.offer("v0.31.0")
+	r.m.Download(context.Background())
+	r.m.wait()
+	if v, _ := r.m.AtQuit(); v != "v0.31.0" {
+		t.Errorf("asked for, yet AtQuit = %q", v)
+	}
+}
+
+// A disk that refuses is not asked to take the archive again the same day, and
+// the person asking starts the count again.
+func TestManagerRecordsADiskFailure(t *testing.T) {
+	r := newManagerRig(t)
+	r.m.Start(context.Background())
+	r.fetchErr = &fs.PathError{Op: "rename", Path: "x", Err: fs.ErrPermission}
+	r.offer("v0.31.0")
+	r.offer("v0.31.0")
+	if len(r.fetched) != 1 {
+		t.Fatalf("fetched %q", r.fetched)
+	}
+	sha := shaOf("v0.31.0")
+	if b := r.store.Read().Builds[sha]; b.Unanswered != ReasonDisk || b.UnansweredTries != 1 {
+		t.Errorf("build = %+v", b)
+	}
+	if err := r.store.Update(func(s *State) {
+		s.Builds[sha] = Build{Unanswered: ReasonDisk, UnansweredTries: 3, InstallUnanswered: 3}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.set(func() { r.fetchErr = errors.New("x") })
+	r.m.Download(context.Background())
+	r.m.wait()
+	if b := r.store.Read().Builds[sha]; b != (Build{}) {
+		t.Errorf("after the person asked: %+v", b)
 	}
 }

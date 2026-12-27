@@ -2,6 +2,7 @@ package appupdate
 
 import (
 	"errors"
+	"syscall"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/update"
@@ -82,7 +83,8 @@ func (p *Policy) Decide(m update.Manifest, st State) Decision {
 		return Decision{Action: ActionNone, Reason: CheckSystem, Needs: b.NeedsSystem}
 	case b.Refused != "":
 		return none(b.Refused)
-	case b.InstallFailures >= maxInstallFailures:
+	case b.InstallFailures >= maxInstallFailures,
+		b.InstallUnanswered >= maxUnanswered && !p.Asked:
 		return none(ReasonInstall)
 	}
 	if !p.Asked {
@@ -113,7 +115,8 @@ func (p *Policy) Decide(m update.Manifest, st State) Decision {
 
 // Record notes in st what came of trying to download the archive with digest
 // sha: err is what the stager returned. A full disk, another download and the
-// app closing say nothing about the build.
+// app closing say nothing about the build. Anything else the disk refuses is
+// tried again another day, a few times, like a check with no answer.
 func Record(st *State, sha string, err error, now time.Time) {
 	b := st.Builds[sha]
 	// The next daily check after the one that led to this try.
@@ -135,6 +138,9 @@ func Record(st *State, sha string, err error, now time.Time) {
 		b.RetryAfter, b.Unanswered = next(), ""
 	case errors.As(err, &check) && check.Unanswered:
 		b.RetryAfter, b.Unanswered = next(), check.Check
+		b.UnansweredTries++
+	case reason == ReasonDisk && !errors.Is(err, syscall.ENOSPC):
+		b.RetryAfter, b.Unanswered = next(), ReasonDisk
 		b.UnansweredTries++
 	case reason == CheckSystem && errors.As(err, &check):
 		b.NeedsSystem = check.Needs

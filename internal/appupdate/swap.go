@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -91,6 +92,8 @@ type Swapper struct {
 	// Eligible is why the bundle cannot be replaced, "" when it can.
 	Eligible func(bundle string) string
 	Free     func(path string) (uint64, error)
+	// Now counts the days without an answer; nil is time.Now.
+	Now func() time.Time
 	// Stop ends the helper after a step, as a kill would; tests only.
 	Stop func(step string) bool
 
@@ -184,6 +187,11 @@ func (s *Swapper) install(ctx context.Context) error {
 		s.tell(ready, reason, true)
 		return fmt.Errorf("not installed (%s): %w", reason, err)
 	}
+	// unanswered is a failure that says nothing sure about the new version.
+	unanswered := func(reason string, err error) error {
+		s.noAnswer(ready, reason)
+		return fmt.Errorf("not installed (%s, no answer): %w", reason, err)
+	}
 	if why := s.Eligible(s.Target); why != "" {
 		return kept(why, errors.New("this app cannot replace itself"))
 	}
@@ -214,9 +222,17 @@ func (s *Swapper) install(ctx context.Context) error {
 		}
 		limited, cancel := context.WithTimeout(ctx, dittoTimeout)
 		out, err := s.Run(limited, dittoTool, staged, next)
+		late := limited.Err()
 		cancel()
+		if cause := context.Cause(ctx); err != nil && cause != nil {
+			return cause
+		}
 		if err != nil {
-			return failed(ReasonInstall, fmt.Errorf("ditto: %w: %s", err, out))
+			err = fmt.Errorf("ditto: %w: %s", errors.Join(err, late), out)
+			if silent(err) {
+				return unanswered(ReasonInstall, err)
+			}
+			return failed(ReasonInstall, err)
 		}
 	}
 	if s.stop(StepCopied) {
@@ -250,6 +266,9 @@ func (s *Swapper) install(ctx context.Context) error {
 	if err := selfCheck(ctx, s.Run, next, version); err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
+		}
+		if silent(err) {
+			return unanswered(ReasonSelfCheck, err)
 		}
 		return failed(ReasonSelfCheck, err)
 	}
@@ -296,7 +315,7 @@ func (s *Swapper) install(ctx context.Context) error {
 		return nil
 	}
 	keep.save(func(st *State) {
-		st.Ready, st.InstallError = nil, nil
+		st.Ready, st.InstallError, st.InstallAtQuit = nil, nil, ""
 		delete(st.Builds, ready.SHA256)
 	})
 	s.stop(StepForgotten)
@@ -365,13 +384,61 @@ func (s *Swapper) tell(ready ReadyUpdate, reason string, counted bool) {
 		return
 	}
 	if discard {
-		dir, err := s.Store.Dir()
-		if err == nil {
-			err = os.RemoveAll(filepath.Join(dir, ready.Version))
+		s.remove(ready)
+	}
+}
+
+// silent says that what was run gave no answer: it was killed, by a signal or
+// the time it had, or left something holding its output.
+func silent(err error) bool {
+	var ran interface {
+		error
+		ExitCode() int
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay) ||
+		errors.As(err, &ran) && ran.ExitCode() < 0
+}
+
+// noAnswer records an install that got none, once a day. After maxUnanswered
+// days the update is let go; the person can ask for it again.
+func (s *Swapper) noAnswer(ready ReadyUpdate, reason string) {
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	given := false
+	err := s.Store.Update(func(st *State) {
+		b := st.Builds[ready.SHA256]
+		if at := now().UTC(); b.InstallUnansweredAt.IsZero() || at.Sub(b.InstallUnansweredAt).Abs() >= retryEvery {
+			b.InstallUnanswered++
+			b.InstallUnansweredAt = at
 		}
-		if err != nil {
-			log.Printf("appupdate: discarding the update: %v", err)
+		if st.Builds == nil {
+			st.Builds = map[string]Build{}
 		}
+		st.Builds[ready.SHA256] = b
+		if given = b.InstallUnanswered >= maxUnanswered; given {
+			st.Ready = nil
+		}
+		st.InstallError = &InstallError{Version: ready.Version, Reason: reason, At: now().UTC()}
+	})
+	if err != nil {
+		log.Printf("appupdate: %v", err)
+		return
+	}
+	if given {
+		s.remove(ready)
+	}
+}
+
+// remove deletes the folder of an update that is not kept any longer.
+func (s *Swapper) remove(ready ReadyUpdate) {
+	dir, err := s.Store.Dir()
+	if err == nil {
+		err = os.RemoveAll(filepath.Join(dir, ready.Version))
+	}
+	if err != nil {
+		log.Printf("appupdate: discarding the update: %v", err)
 	}
 }
 
@@ -392,13 +459,7 @@ func (s *Swapper) tooOld(ready ReadyUpdate, needs string) {
 		log.Printf("appupdate: %v", err)
 		return
 	}
-	dir, err := s.Store.Dir()
-	if err == nil {
-		err = os.RemoveAll(filepath.Join(dir, ready.Version))
-	}
-	if err != nil {
-		log.Printf("appupdate: discarding the update: %v", err)
-	}
+	s.remove(ready)
 }
 
 // syncTree writes the files of dir, and its folders' names, to the disk. It

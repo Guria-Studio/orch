@@ -3,6 +3,9 @@ package appupdate
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"syscall"
 	"testing"
 	"time"
 
@@ -108,11 +111,14 @@ func TestPolicyRecords(t *testing.T) {
 		err  error
 		want Build
 	}{
-		"checksum":         {failure(ReasonChecksum, errors.New("x")), Build{Refused: "checksum"}},
-		"gatekeeper":       {&VerifyError{Check: CheckGatekeeper, Err: errors.New("x")}, Build{Refused: "gatekeeper"}},
-		"the person":       {ErrCancelled, Build{Cancelled: true}},
-		"the app closing":  {context.Canceled, Build{}},
-		"a full disk":      {failure(ReasonDisk, errors.New("x")), Build{}},
+		"checksum":        {failure(ReasonChecksum, errors.New("x")), Build{Refused: "checksum"}},
+		"gatekeeper":      {&VerifyError{Check: CheckGatekeeper, Err: errors.New("x")}, Build{Refused: "gatekeeper"}},
+		"the person":      {ErrCancelled, Build{Cancelled: true}},
+		"the app closing": {context.Canceled, Build{}},
+		"a full disk":     {failure(ReasonDisk, fmt.Errorf("x: %w", syscall.ENOSPC)), Build{}},
+		// Anything else the disk refuses would have the archive downloaded
+		// again every day: it waits for the next day, a few times.
+		"a rename refused": {failure(ReasonDisk, fs.ErrPermission), Build{Unanswered: ReasonDisk, UnansweredTries: 1, RetryAfter: checked.Add(retryEvery)}},
 		"another download": {ErrBusy, Build{}},
 	} {
 		var st State

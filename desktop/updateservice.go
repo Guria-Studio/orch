@@ -28,6 +28,9 @@ type UpdateStatus struct {
 	Phase   string `json:"phase"`
 	Percent int    `json:"percent,omitempty"`
 	Version string `json:"version,omitempty"`
+	// AtQuit says that quitting installs the ready version; with the download
+	// switch off, only after the person chose it.
+	AtQuit bool `json:"atQuit,omitempty"`
 	// Reason is a code, and Needs the macOS version wanted when it is
 	// "system".
 	Reason string `json:"reason,omitempty"`
@@ -53,12 +56,14 @@ type ServerImpact struct {
 
 // RestartImpact is what restarting would interrupt.
 type RestartImpact struct {
-	Terminals     int            `json:"terminals"`
-	Conversations int            `json:"conversations"`
-	Busy          int            `json:"busy"`
-	Links         int            `json:"links"`
-	Unsaved       int            `json:"unsaved"`
-	Servers       []ServerImpact `json:"servers"`
+	Terminals     int `json:"terminals"`
+	Conversations int `json:"conversations"`
+	Busy          int `json:"busy"`
+	Links         int `json:"links"`
+	Unsaved       int `json:"unsaved"`
+	// Lost are the unsaved files with no copy of their last text.
+	Lost    []UnsavedFile  `json:"lost"`
+	Servers []ServerImpact `json:"servers"`
 }
 
 // Registered so `wails3 generate bindings` types the page's listener.
@@ -128,7 +133,7 @@ func newUpdates(checker *updateChecker, current string, projects *Projects, term
 func (u *Updates) status(d DesktopUpdate) UpdateStatus {
 	p := u.manager.Progress()
 	out := UpdateStatus{DesktopUpdate: d, Phase: p.Phase, Percent: p.Percent, Version: p.Version,
-		Reason: p.Reason, Needs: p.Needs, UpdatedTo: p.UpdatedTo}
+		Reason: p.Reason, Needs: p.Needs, UpdatedTo: p.UpdatedTo, AtQuit: p.AtQuit}
 	if f := p.Failed; f != nil {
 		out.Failed = &UpdateFailure{Version: f.Version, Reason: f.Reason, Needs: f.Needs}
 	}
@@ -153,6 +158,10 @@ func (u *Updates) Download() { u.manager.Download(callCtx()) }
 // Cancel is bound.
 func (u *Updates) Cancel() { u.manager.Cancel() }
 
+// InstallAtQuit is bound: with the download switch off, whether quitting
+// installs the ready version.
+func (u *Updates) InstallAtQuit(on bool) { u.manager.InstallAtQuit(on) }
+
 // RestartNow is bound: installs the ready update and opens the app again. The
 // page has asked the person, showing Impact.
 func (u *Updates) RestartNow() error {
@@ -168,8 +177,14 @@ func (u *Updates) Impact() RestartImpact {
 	out := RestartImpact{
 		Conversations: len(u.chat.held()),
 		Busy:          len(u.chat.runningTurns()),
-		Unsaved:       len(u.drafts.unsaved()),
 		Servers:       u.servers(),
+		Lost:          []UnsavedFile{},
+	}
+	for _, f := range u.drafts.unsaved() {
+		out.Unsaved++
+		if !f.Kept {
+			out.Lost = append(out.Lost, f)
+		}
 	}
 	u.terminals.mu.Lock()
 	for id := range u.terminals.open {
@@ -208,19 +223,14 @@ func (u *Updates) servers() []ServerImpact {
 	return out
 }
 
-// atQuit is what the quit question says about the update: nil with nothing
-// ready, or no server session known. It runs on the main thread and only reads
-// memory.
+// atQuit is what the quit question says about the update: nil when quitting
+// installs none. It runs on the main thread and only reads memory.
 func (u *Updates) atQuit() *QuitUpdate {
-	version, ok := u.manager.Ready()
+	version, ok := u.manager.AtQuit()
 	if !ok {
 		return nil
 	}
-	servers := u.servers()
-	if len(servers) == 0 {
-		return nil
-	}
-	return &QuitUpdate{Version: version, Servers: servers}
+	return &QuitUpdate{Version: version, Servers: u.servers()}
 }
 
 // shutdown is the app ending: the download stops, and with a ready update the
