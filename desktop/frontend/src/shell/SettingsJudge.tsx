@@ -39,10 +39,10 @@ const bySegments = (path: string) =>
     </Fragment>
   ));
 
-// The Go side's judge codes name the server; the others are worded elsewhere.
+// A coded error in the person's language; the judge's own also name the server.
 function reasonOf(err: unknown, server: string) {
   const c = causeOf(err);
-  return c?.code.startsWith("judge.") ? codedText(c.code, { ...c.params, server }, errorText(err)) : errorText(err);
+  return c ? codedText(c.code, { ...c.params, server }, errorText(err)) : errorText(err);
 }
 
 /** A write that may or may not have reached the server. */

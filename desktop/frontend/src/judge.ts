@@ -1,7 +1,7 @@
 // The optional judge (ARCH 009): every call the app makes about it, to the
 // window (desktop/judge.go) and to a project's dashboard, and their types.
 
-import { Judge } from "../bindings/github.com/Guria-Studio/orch/desktop";
+import { Judge, type JudgeState as BoundState } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { projectBase, type ProjectRef } from "./api";
 
 /** A model offered under the model field; `price` only where one is known. */
@@ -26,7 +26,7 @@ export type JudgeState = {
   /** The folder is on a server: every field is the server's, and writes go to it. */
   server: boolean;
   /** Its orch can be set up from here; an older one only with commands run there. */
-  supported?: boolean;
+  supported: boolean;
   folder: string;
   origin: string;
   /** The person's choice, else the project's suggestion (`suggested`), else "". */
@@ -50,12 +50,13 @@ export type TestResult = {
   failure: string;
 };
 
-// Go writes an empty list or map as null.
-type Bound = Omit<JudgeState, "keys" | "destinations"> & { keys: object | null; destinations: (Omit<DestinationInfo, "models"> & { models: object[] | null })[] | null };
-const stateOf = (s: unknown): JudgeState => {
-  const b = s as Bound;
-  return { ...b, keys: (b.keys ?? {}) as JudgeState["keys"], destinations: (b.destinations ?? []).map((d) => ({ ...d, models: (d.models ?? []) as Suggestion[] })) };
-};
+// Go writes an empty list or map as null. The rest is the binding's own, so a
+// field it stops sending fails the typecheck here.
+const stateOf = (b: BoundState): JudgeState => ({
+  ...b,
+  keys: (b.keys ?? {}) as JudgeState["keys"],
+  destinations: (b.destinations ?? []).map((d) => ({ ...d, models: (d.models ?? []) as Suggestion[] })),
+});
 
 /** The window's side (desktop/judge.go). Every write is the person's own, on this Mac or on the folder's server. */
 export const judgeWindow = {

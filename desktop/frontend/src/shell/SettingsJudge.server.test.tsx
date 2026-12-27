@@ -174,6 +174,15 @@ describe("a write that could not be confirmed", () => {
     expect(document.body.innerHTML).not.toContain(KEY);
   });
 
+  it("words the server's other refusals too", async () => {
+    await open();
+    setLanguage("es");
+    win.choose.mockRejectedValue(coded("files.not_added", "srv is not added", { root: "srv" }));
+    fireEvent.click(card(/9router/));
+    await act(async () => {});
+    expect(page()).not.toContain("srv is not added");
+  });
+
   it("says an old server wrote nothing", async () => {
     await open();
     win.choose.mockRejectedValue(coded("judge.server_unsupported"));
