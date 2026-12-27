@@ -1715,3 +1715,100 @@ describe("a run asked for on a server's folder", () => {
     expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("taken back and not deniable", () => {
+  const make = { id: "Bash(make:*)", kind: "rule", rule: "Bash(make:*)", action: "x", risk: "decide", group: "other", at, via: "desktop" };
+  const held = { id: "Bash(make:*)", rule: "Bash(make:*)", note: "orch cannot deny it" };
+  const sure = "You took it back, but claude may still have it from its own settings: orch cannot forbid it without shutting something you approved.";
+  const list = () => screen.getByRole("region", { name: /^(Approved permissions|Project permissions)$/ });
+  const open = async (perms: object) => {
+    server.perms = view(perms);
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+  };
+
+  it("says it under Revoked when it is taken back, once, with the raw rule behind Details", async () => {
+    h.files.RemoveClaudeRules.mockImplementation(async (_root: string, ids: string[]) => ((server.perms = view({ undenied: [held] })), ids));
+    await open({ approved: [make], undenied: [] });
+    await click(screen.getByRole("button", { name: "1 permission approved" }));
+    await click(within(list()).getByRole("button", { name: "Revoke: use make" }));
+    expect(within(list()).getByText("Revoked. It applies from the next task.")).toBeTruthy();
+    expect(within(list()).getAllByText(sure)).toHaveLength(1);
+    expect(list().textContent).not.toContain("Bash(make:*)");
+    expect(list().textContent).not.toContain("orch cannot deny it");
+    fireEvent.click(within(list()).getByRole("button", { name: "Details: use make" }));
+    expect(within(list()).getByText("Bash(make:*)")).toBeTruthy();
+  });
+
+  it("says nothing of it when the one taken back is denied", async () => {
+    h.files.RemoveClaudeRules.mockImplementation(async (_root: string, ids: string[]) => ((server.perms = view()), ids));
+    await open({ approved: [make] });
+    await click(screen.getByRole("button", { name: "1 permission approved" }));
+    await click(within(list()).getByRole("button", { name: "Revoke: use make" }));
+    expect(screen.queryByText(sure)).toBeNull();
+  });
+
+  it("keeps a line for each in the project's permissions, in the rule's words", async () => {
+    await open({ undenied: [held, { id: "Bash(rm:*)", rule: "Bash(rm:*)", note: "n" }], groups: groupsOf([{ ...rm, id: "Bash(rm:*)", action: "delete files with rm" } as Rule]) });
+    await click(screen.getByRole("button", { name: "Project permissions" }));
+    expect(within(list()).getByText("use make")).toBeTruthy();
+    expect(within(list()).getByText("delete files with rm")).toBeTruthy();
+    expect(within(list()).getAllByText(sure)).toHaveLength(2);
+    expect(within(list()).queryByRole("checkbox")).toBeNull();
+  });
+
+  it.each([
+    ["es", "Lo sacaste, pero claude todavía puede tenerlo por sus propios ajustes: orch no lo puede prohibir sin cerrar algo que aprobaste."],
+    ["pt", "Você tirou isto, mas o claude ainda pode tê-lo pelas próprias configurações: o orch não pode proibir sem fechar algo que você aprovou."],
+  ] as const)("says it in %s in the project's settings", async (lang, words) => {
+    setLanguage(lang);
+    server.perms = view({ undenied: [held] });
+    const data = { path: `${root}/config.yaml`, values: {}, config: {} };
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => (url.endsWith("/api/config/effective") ? answer(data) : base(url, init)));
+    try {
+      render(<ProjectSettings project={project([])} onOpenFile={() => {}} />);
+      await settle();
+      expect(screen.getByText(words)).toBeTruthy();
+    } finally {
+      fetchMock.mockImplementation(base);
+    }
+  });
+
+  it("is never in the card before a run", async () => {
+    server.perms = view({ undenied: [held], groups: groupsOf([rule("Bash(cat:*)", "read")]) });
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    const card = screen.getByRole("dialog", { name: "Before the agents start" });
+    expect(within(card).queryByText(sure)).toBeNull();
+    expect(within(card).getAllByRole("checkbox")).toHaveLength(1);
+  });
+});
+
+describe("the engine's sentence on an ACP agent", () => {
+  const said = (command: string, more = "") => `Let demo-agent, run with \`${command}\`, work on this project. It connects through ACP: orch allows everything it asks for, including what you refused for claude.${more}`;
+  const alone = " No task is routed to it: a run can reach it by escalation, failover or handover_to.";
+  const details = async (lang: "es" | "pt", sentence: string) => {
+    setLanguage(lang);
+    server.perms = view({ acp: [{ agent: "demo-agent", command: "demo-agent acp", approved: false, required: true, blocked_tasks: [], sentence, pin: "p1", approve_command: "orch approve acp demo-agent" }] });
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /^(Detalles|Detalhes):/ }));
+    return screen.getByRole("dialog").textContent;
+  };
+
+  it.each([
+    ["es", "Dejar que demo-agent, ejecutado con demo-agent acp, trabaje en este proyecto. Se conecta por ACP: orch le permite todo lo que pida, incluso lo que le negaste a claude.", "Ninguna tarea va a él"],
+    ["pt", "Deixar demo-agent, executado com demo-agent acp, trabalhar neste projeto. Ele se conecta por ACP: o orch permite tudo o que ele pedir, inclusive o que você negou ao claude.", "Nenhuma tarefa vai para ele"],
+  ] as const)("is said in %s in our words", async (lang, ours, noTask) => {
+    const text = await details(lang, said("demo-agent acp", alone));
+    expect(text).toContain(ours);
+    expect(text).toContain(noTask);
+    expect(text).not.toContain("work on this project");
+    expect(text).not.toContain("escalation");
+  });
+
+  it("is shown as sent when it is not one we know", async () => {
+    expect(await details("es", `${said("demo-agent acp")} It can also do something new.`)).toContain("something new");
+  });
+});

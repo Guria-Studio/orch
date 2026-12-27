@@ -72,7 +72,7 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
 
   // orch's own were nobody's to approve: they are not counted, but the list
   // stays in reach while there is any, or one was taken back.
-  const listed = (!!project?.uses_claude && (project.approved.length > 0 || lostOwn(project).length > 0)) || !!project?.acp.length;
+  const listed = (!!project?.uses_claude && (project.approved.length > 0 || lostOwn(project).length > 0)) || !!project?.acp.length || !!project?.undenied.length;
   const approved = project?.uses_claude ? project.approved.filter((r) => !isOwn(r)).length : 0;
 
   // The line stays under its card, to take the focus back.
