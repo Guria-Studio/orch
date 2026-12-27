@@ -356,35 +356,63 @@ be writable, and a project at the filesystem root or one whose name ends in
   task again, and `orch doctor` lists the rest (`worktree.orphans`). The
   scaffolded `.gitignore` keeps ignoring `.worktrees/` for them.
 
-**Claude permissions in a worktree.** `claude` runs with
-`--permission-mode acceptEdits`: every tool that is not allow-listed (Bash,
-WebFetch, `mcp__orch__*`…) is refused without a prompt, and the run still ends
-`success`. A worktree only holds what git tracks, so a repo that ignores
-`.claude/` would give the agent no allow-list at all. orch passes the project
-root's `.claude/settings.json` and `.claude/settings.local.json` with
-`--settings` when the worktree lacks them; when the worktree has its own copy,
-from that copy only its deny rules, its ask rules and the allow rules the
-project's own copy (committed or in its folder) also has. Every other
-permission key, such as `defaultMode` or `additionalDirectories`, comes from
-the project's folder. A deny or ask rule of any settings file still wins.
+**Claude permissions.** `claude` runs with `--permission-mode acceptEdits`:
+every tool that is not allow-listed (Bash, WebFetch, `mcp__orch__*`…) is
+refused without a prompt, and the run still ends `success`. orch hands each
+claude dispatch its settings with `--settings`: the deny and ask rules of the
+project's settings files, which always win, and what you approved.
 
-**Approved allow rules.** A dispatch gets an allow rule only when the project's
-settings have it *and* you approved it. Approvals are kept in your own
-`~/.orch/claude-grants.json`, one record per project folder and git origin,
-never inside the project, so a clone cannot bring its own. What the settings
-allow the first time orch dispatches the folder, or you grant there, is the
-starting point; a rule that appears later, edited by hand or granted from
-claude itself, is left out of dispatches and shown by `orch run`,
-`orch claude-permissions` and the dashboard until you approve or remove it. A
-rule that names no program (`Bash(*)`, `Bash(npx:*)`) is never approved; remove
-it or narrow it. orch also denies the agent editing the project root's settings
-files and that record, running the permission commands, and the options that
-make `git log`/`diff`/`show` and `rg` write files or run programs.
+A task's dispatch and the plan `orch welcome` starts get these settings. The
+reviewer, `orch verify` and the report summary run claude with no tools. A
+session you sit at (`orch start`, a chat, a terminal) is claude's own: claude
+asks you there. `orch acp run` passes no settings and allows each thing its
+agent asks, once.
 
-**What this does not do.** Without a sandbox (`dispatch.sandbox`, Linux), an agent allowed to
-run the project's own tools runs code as you, and code running as you can
-change any of your files, this record included. The rules decide what claude
-asks for; they are not a wall around it.
+**Approvals.** What only restricts (deny, ask) passes as it is. Everything else
+in `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` needs
+your approval: each allow rule, and each other key (`hooks`, `env`,
+`apiKeyHelper`, an MCP server, each `additionalDirectories` entry, any key
+orch does not know), with its exact value, so a change asks again. The `orch`
+server `orch init` writes is not asked about. A mode that skips permission
+prompts is never approved, nor is a rule that names no program (`Bash(*)`,
+`Bash(npx:*)`), one with characters that do not show, or a key with a dot in it,
+which is never read as the nested key it spells. A directory is approved as the
+place it leads to, links followed.
+
+Approvals are kept in your own `~/.orch/claude-grants.json`, one record per
+project folder and git origin, never inside the project. A folder you have not
+approved anything in has nothing approved, whatever its settings say: that
+includes a project from before this record existed, and a folder you moved. A
+run with nobody to ask goes on without what was not approved, says so in its
+output and records a `claude_unapproved` event. Once you have answered anything
+for a folder, every allow rule you have not approved is denied to claude
+dispatches, one that arrived later too, unless denying it would also shut
+something you approved; claude then reads it from the project's own file, and
+`orch claude-permissions` says so. A damaged record approves nothing and denies
+the project's rules, and so does an origin that became another repository (the
+same one through ssh or https is not another).
+
+`orch claude-permissions` shows what is waiting and asks; `--yes` and
+`--recommended` take what is recommended and nothing else. `--approved` lists
+what you approved and `--revoke <rule or id>` takes it back, from the record
+and from the settings file. orch also denies the agent editing the project
+root's settings files and that record, running the permission commands, and the
+options that make `git log`/`diff`/`show` and `rg` write files or run programs.
+
+**What claude reads by itself.** claude loads the project's own settings files
+from the folder it works in, and `--settings` only adds to them. In a folder
+whose trust dialog you accepted, and for hooks, `env`, `apiKeyHelper` and MCP
+servers also where you did not, claude applies what is committed there whether
+or not you approved it in orch. orch shows those as information and cannot stop
+them. A worktree holds only what git tracks, so an ignored or uncommitted
+settings file is not there.
+
+**What this does not do.** Without a sandbox (`dispatch.sandbox`, Linux), an
+agent allowed to run the project's own tools runs code as you, and code running
+as you can change any of your files, this record included. An agent that can
+edit files and run the project's checks can run anything those files say; the
+sandbox is what limits that. The rules decide what claude asks for; they are
+not a wall around it.
 
 For a project on a server, the record is the server user's, on the server.
 Refused calls are logged and land

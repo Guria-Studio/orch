@@ -211,24 +211,29 @@ o `docker compose` y claude se los rechaza. `orch doctor` (`claude.toolchain`)
 y `orch run` comparan cada comando que corren los checks del proyecto
 (`verify.commands`, o los que verify detecta si no hay), con sus argumentos,
 con las reglas deny, ask y allow, en ese orden como claude; nombran la regla
-`Bash(<programa>:*)` que falta y los comandos que una regla deny o ask rechaza
+de cada comando que claude no recibiría y los comandos que una regla deny o ask rechaza
 (un agente headless no puede responder un ask). `orch claude-permissions` agrega
 las que faltan después de preguntar; una regla deny o ask la quitas tú. `init`
 y `start` nunca las escriben por su cuenta.
 
 Después `orch claude-permissions` ofrece lo demás que falta, por grupos: leer y
-buscar archivos y las herramientas de este proyecto (recomendados), páginas web
-y otros programas (tú decides), borrar archivos y salir del proyecto
-(riesgosos). Incluye lo rechazado en corridas anteriores. `--recommended`
+buscar archivos y las herramientas de este proyecto (recomendados), páginas web,
+editar archivos y los checks en otras formas (tú decides), otros programas,
+borrar archivos y salir del proyecto (riesgosos). Incluye lo rechazado en corridas anteriores. `--recommended`
 agrega los grupos recomendados sin preguntar. Lo que concedes llega al
 siguiente intento de cualquier tarea, esté en un commit o no; solo una persona
 puede conceder, nunca un agente ni una corrida.
 
-Los agentes reciben solo las reglas allow que aprobaste (quedan en tu propio
-`~/.orch/claude-grants.json`). Una regla que aparece después en los settings del
-proyecto la lista `orch claude-permissions` para que la apruebes o la quites.
-Sin sandbox, un agente que puede correr las herramientas del proyecto corre
-código con tu usuario: las reglas no son un muro a su alrededor.
+Los agentes reciben solo lo que aprobaste (queda en tu propio
+`~/.orch/claude-grants.json`): los settings del proyecto no aprueban nada por
+sí solos, así que después de actualizar corre `orch claude-permissions` una
+vez. Una vez que respondiste, lo que no aprobaste queda prohibido para los
+agentes de claude, y `--approved` y `--revoke` listan lo aprobado y lo retiran. claude además lee
+por su cuenta los settings del propio proyecto, y orch no puede impedir lo que
+aplica de ellos. Sin sandbox, un agente que puede correr las herramientas del
+proyecto corre código con tu usuario: las reglas no son un muro a su alrededor.
+Un agente que puede editar archivos y correr los checks del proyecto puede
+correr cualquier cosa que esos archivos digan; el sandbox es lo que limita eso.
 
 Un proyecto nuevo trae `report_findings.enabled: false`: el wizard y
 `orch start` lo preguntan una vez, con **no** por defecto, y dicen cómo
