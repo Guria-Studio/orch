@@ -36,6 +36,7 @@ The Settings section says exactly this.
 | `judge.not` | It does not replace the reviewer, approve or send back tasks, or run your code or tests. It sees only the change, sometimes only part of it, and it can be wrong. | No reemplaza al revisor, no aprueba ni devuelve tareas, y no ejecuta tu código ni tus pruebas. Ve solo el cambio, a veces solo una parte, y puede equivocarse. | Não substitui o revisor, não aprova nem devolve tarefas e não executa seu código nem seus testes. Vê só a mudança, às vezes só parte dela, e pode errar. |
 | `judge.opt_jev` | Jev. Closed, paid: about US$0.001 per task or less. Your code goes to OpenRouter and TypeSafe, on an endpoint that keeps nothing. | Jev. Cerrado, de pago: unos US$0,001 por tarea o menos. Tu código va a OpenRouter y TypeSafe, por un acceso que no guarda nada. | Jev. Fechado, pago: cerca de US$0,001 por tarefa ou menos. Seu código vai para OpenRouter e TypeSafe, por um acesso que não guarda nada. |
 | `judge.opt_decider` | pplx-decider. Open weights, free on OpenRouter today, with a limit of 50 requests a day (1,000 after buying 10 credits). Your code goes to OpenRouter and Perplexity; we could not find what the free access keeps. | pplx-decider. Pesos abiertos, hoy gratis en OpenRouter, con tope de 50 pedidos por día (1.000 tras comprar 10 créditos). Tu código va a OpenRouter y Perplexity; no encontramos qué guarda el acceso gratuito. | pplx-decider. Pesos abertos, hoje grátis no OpenRouter, com limite de 50 pedidos por dia (1.000 após comprar 10 créditos). Seu código vai para OpenRouter e Perplexity; não encontramos o que o acesso grátis guarda. |
+| `judge.opt_typesafe` | Jev with your own TypeSafe key. Closed, paid: about US$0.001 per task or less. Your code goes to TypeSafe. They say they do not train on it without your consent; they delete it only if you asked them for zero retention. | Jev con tu propia clave de TypeSafe. Cerrado, de pago: unos US$0,001 por tarea o menos. Tu código va a TypeSafe. Dicen que no entrenan con él sin tu permiso; solo no lo conservan si les pediste retención cero. | Jev com sua própria chave da TypeSafe. Fechado, pago: cerca de US$0,001 por tarefa ou menos. Seu código vai para a TypeSafe. Dizem que não treinam com ele sem sua permissão; só não o guardam se você pediu retenção zero. |
 | `judge.opt_own` | My own address. Kev or another decision model on your machine or GPU: the code stays where you point. The small ones are clearly less accurate. An ordinary chat model will not work. | Mi propia dirección. Kev u otro modelo de decisión en tu equipo o GPU: el código se queda donde apuntes. Los pequeños aciertan bastante menos. Un modelo de chat común no sirve. | Meu próprio endereço. Kev ou outro modelo de decisão no seu computador ou GPU: o código fica onde você apontar. Os pequenos acertam bem menos. Um modelo de chat comum não serve. |
 | `judge.consent` | The judge will send parts of this project's changes to {destination} (model {model}). | El juez enviará partes de los cambios de este proyecto a {destination} (modelo {model}). | O juiz enviará partes das mudanças deste projeto para {destination} (modelo {model}). |
 | `judge.few` | Not enough tasks to compare yet ({n} of {min}). | Todavía no hay tareas suficientes para comparar ({n} de {min}). | Ainda não há tarefas suficientes para comparar ({n} de {min}). |
@@ -49,7 +50,7 @@ says so if they moved.
 - Tests first, seen failing (checklist rule 24). No `time.Sleep`, no wall clock.
 - Tests never reach a network: an `httptest` server on loopback.
 - No key in a test, fixture, log, event, error text or screen.
-- With `verify.judge.provider` empty, runs, files, events and screens are as before.
+- With `verify.judge.destination` empty, runs, files, events and screens are as before.
 - Words on screen in `en`, `es`, `pt`. No new dependency. Never open the app.
 
 ## F32.1 — Package: the judge
@@ -59,7 +60,7 @@ says so if they moved.
 New leaf package `internal/judge`: the request and response of ARCH 009 *Providers*,
 `Ask(ctx, Destination, state, questions) (Reply, error)`, the yes/no/unsure thresholds
 and the fixed failure words. `Destination` is URL, model, key and OpenRouter's `provider`
-preferences. No redirects, one try, 1 MiB cap, no response body in any error. Fixtures in
+preferences; the `Reply` carries the model the answer names. No redirects, one try, 1 MiB cap, no response body in any error. Fixtures in
 `testdata/` are written from the public docs; its README says so and links them.
 
 Done when: these tests pass and were seen failing first, in `internal/judge/client_test.go`
@@ -82,13 +83,15 @@ Verify: `go test ./internal/judge`
 
 ### F32.1.T2 — Config keys
 
-`verify.judge.*` as ARCH 009 *Config*, with the per-choice defaults and validation
+`verify.judge.*` as ARCH 009 *Config* and *Destinations*, with the per-destination
+defaults, models, limits and validation
 (`block: true` is refused until F33: "not available yet"). There is no address key. Add
 the section to `docs/CONFIG.md`, with the limits and data terms of ARCH 009 and their date.
 
 Done when: these tests pass and were seen failing first, in `internal/config/config_test.go`
-— defaults per provider; each bound; an unknown provider; a model id with a space; a
-`url` key under `verify.judge` warns as unknown; `config.Set` saves provider and model;
+— defaults per destination; each bound, TypeSafe's smaller room included; an unknown
+destination; a model id with a space; a
+`url` key under `verify.judge` warns as unknown; `config.Set` saves destination and model;
 a config without the block loads as before.
 
 Verify: `go test ./internal/config`
@@ -106,8 +109,9 @@ Verify: `go test ./internal/config`
 ### F32.1.T3 — Keys, address and approval
 
 ARCH 009 *Privacy, approval and keys*. `internal/judge/store.go`: `~/.orch/judge.json`,
-0600, atomic, with the address rule. `internal/approvals`: `File.Judge` by project key
-(origin, provider, model, destination), approve, revoke, check, reusing `Origin`,
+0600, atomic, one key per destination, with the address rule; changing the address drops
+its key and every approval of `own`. `internal/approvals`: `File.Judge` by project key and
+destination (origin, model, URL), approve, revoke, check, reusing `Origin`,
 `Outside` and `Printable`. Add `.orch/judge.json` and `.orch/credentials` to the
 sandbox's `privateHome`.
 
@@ -233,9 +237,10 @@ Verify: `go test ./internal/engine ./internal/state ./internal/evidence ./intern
 
 ### F32.1.T7 — `orch judge` and `orch approve judge`
 
-`orch judge key <openrouter|own> [--url]` reads the key from a terminal without echo (or
+`orch judge key <openrouter|typesafe|own> [--url]` reads the key from a terminal without echo (or
 stdin), `orch judge key --remove`, `orch judge test` (a built-in example: a ten-line diff
-that skips a test and two criteria; prints the answers; sends nothing of the project),
+that skips a test and two criteria; prints the answers; sends nothing of the project; works for every
+destination),
 `orch judge status [--json]` (never the key). `orch approve judge` shows
 `judge.consent` and waits for `yes`; `--revoke` removes it. Both refuse when
 `ORCH_TASK_ID` is set. Rows in `docs/CLI.md`.
@@ -282,14 +287,14 @@ Verify: `go test ./internal/doctor ./internal/cli`
 
 ARCH 009 *Data*: `internal/project/judge.go` computes the comparison; `Steer.SendBack`
 and the line-comment batch record `operator_sent_back`; `GET /api/judge` (operator only)
-answers `{configured:{provider, model, destination, approved, key_set},
+answers `{configured:{destination, model, url, approved, key_set},
 tasks:{id:{concern, attempt}}, agreement:{compared, agreed, problems, warned, warnings,
 min:20, block_offer}}`. `block_offer` follows ARCH 009 *Allow it to block*. The
 stakeholder snapshot and portal carry nothing of the judge.
 
 Done when: these tests pass and were seen failing first —
 in `internal/project/judge_test.go`: first attempt only; reviewer, CI and send-back are
-problems; unfinished and no-call are not counted; another model is apart; the four
+problems; unfinished and no-call are not counted; another destination or model is apart; the four
 conditions of `block_offer` at their edges;
 in `internal/project/review_test.go`: the event;
 in `internal/dashboard/judgeroute_test.go`: the shape, no key, a stakeholder is refused;
@@ -343,10 +348,10 @@ Verify: `cd desktop && go test ./...`
 ### F32.2.T2 — Settings › Judge
 
 A section of its own, lazy like the others: project picker, `judge.what`, the four
-benefits, `judge.not`, the three choices with their words, key field (password, write
+benefits, `judge.not`, the destinations with their words and models, key field (password, write
 only, "a key is set"), own address, consent and Approve (same settle delay as
 `SettingsPersonal`), **Test** with its answers or failure word, the state (off, waiting
-for approval, on), the agreement line, Turn off. Choosing saves `verify.judge.provider`
+for approval, on), the agreement line, Turn off. Choosing saves `verify.judge.destination`
 and `model` by `PATCH /api/config`, as `SettingsOCR`. A server project shows the commands
 to run there and the state from its `/api/judge`; a server with an older orch says to
 update it. Add the section to `prefs.ts`.
@@ -449,7 +454,7 @@ For the maintainer, on a Mac, with their own keys (steps 2 and 3 spend money or 
 Agents never open the app.
 
 1. Turned off: a run and every screen are as before.
-2. Test each choice from Settings. Confirm that OpenRouter accepts both with data
+2. Test each destination from Settings. Confirm that OpenRouter accepts both with data
    collection denied (and Jev with zero retention); if it refuses pplx-decider's free
    endpoint, take decision 2 of ARCH 009 before release. Save the three real answers
    (no key) over `internal/judge/testdata/`.
