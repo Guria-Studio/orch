@@ -172,18 +172,23 @@ func TestACPRunGoesByTheHandedPinWhereRecordsCannotBeRead(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
 	}
-	run := func(extra ...string) bool {
+	run := func(extra ...string) (bool, string) {
 		_ = os.Remove(mark)
 		args := append([]string{"acp", "run", "--agent", "fake", "--project-root", root}, extra...)
-		_, _ = runOrch(t, "do nothing", args...)
-		_, err := os.Stat(mark)
-		return err == nil
+		out, err := runOrch(t, "do nothing", args...)
+		if err != nil {
+			out += err.Error()
+		}
+		_, err = os.Stat(mark)
+		return err == nil, out
 	}
-	if run() || run("--approved-pin", "other") {
-		t.Error("started with no pin of this command")
+	for _, extra := range [][]string{nil, {"--approved-pin", "other"}} {
+		if started, out := run(extra...); started || !strings.Contains(out, "its approvals cannot be read here") {
+			t.Errorf("%q: started %v\n%s", extra, started, out)
+		}
 	}
-	if !run("--approved-pin", pin) {
-		t.Error("the pin the engine checked did not start the agent")
+	if started, out := run("--approved-pin", pin); !started {
+		t.Errorf("the pin the engine checked did not start the agent\n%s", out)
 	}
 }
 

@@ -25,8 +25,13 @@ func TestACPRunInTheSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The test binary run as orch makes a temporary folder as it starts, and
+	// /tmp holds the person's home here, so no rule opens it.
+	tmp := t.TempDir()
+	// git would read a configuration the policy does not open.
+	t.Setenv("XDG_CONFIG_HOME", "")
 	policy := sandbox.For(sandbox.Options{
-		Backend: model.BackendACP, Workdir: root, Writable: []string{filepath.Dir(mark)},
+		Backend: model.BackendACP, Workdir: root, Writable: []string{filepath.Dir(mark), tmp},
 		Readable: []string{filepath.Dir(orch)}, Home: os.Getenv("HOME"), PathEnv: os.Getenv("PATH"),
 	})
 	run := func(extra ...string) (bool, string) {
@@ -34,14 +39,16 @@ func TestACPRunInTheSandbox(t *testing.T) {
 		argv := sandbox.Wrap(orch, policy, append([]string{orch, "acp", "run", "--agent", "fake", "--project-root", root}, extra...))
 		cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the test binary as orch
 		cmd.Dir, cmd.Stdin = root, strings.NewReader("do nothing")
+		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 		out, _ := cmd.CombinedOutput()
 		_, err := os.Stat(mark)
 		return err == nil, string(out)
 	}
-	if started, out := run(); started || !strings.Contains(out, "is not approved") {
+	if started, out := run(); started || !strings.Contains(out, "its approvals cannot be read here") {
 		t.Errorf("without the pin: started %v\n%s", started, out)
 	}
-	if started, out := run("--approved-pin", pin); !started {
-		t.Errorf("with the pin the engine checked, not started\n%s", out)
+	// The fake agent speaks no ACP: the bridge's result line says it ran.
+	if started, out := run("--approved-pin", pin); !started || !strings.Contains(out, `"orch_acp_result"`) {
+		t.Errorf("with the pin the engine checked: started %v\n%s", started, out)
 	}
 }

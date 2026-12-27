@@ -111,8 +111,13 @@ func (a Agent) Why() string {
 	if a.Problem != "" {
 		return fmt.Sprintf("ACP agent %s cannot be approved: %s", approvals.Printable(a.Agent), a.Problem)
 	}
-	return fmt.Sprintf("ACP agent %s is not approved, and orch would allow everything it asks for: run `%s`",
-		approvals.Printable(a.Agent), a.ApproveCommand)
+	why := "is not approved"
+	if a.hidden {
+		// In a sandbox, without the pin of this command from the engine.
+		why = "cannot be checked (its approvals cannot be read here, and no pin of this command was handed over), so it counts as not approved"
+	}
+	return fmt.Sprintf("ACP agent %s %s, and orch would allow everything it asks for: run `%s`",
+		approvals.Printable(a.Agent), why, a.ApproveCommand)
 }
 
 // Configured is the acp.agents of the project at root, from the config at
