@@ -123,10 +123,11 @@ docs/arch/008-desktop-auto-update.md state: `Manifest`, `Archive`,
 limit, redirects followed, 404 is its own sentinel error `ErrNoManifest`,
 `Client.HTTP` as for the releases). `ManifestURL` is under `releases/latest/`;
 the URLs inside a manifest never are. `ParseManifest` refuses: unknown `schema`; `version` that
-`parseVersion` does not read; a `url` or `archive.url` not starting with
-`https://github.com/Guria-Studio/orch/releases/`; `archive.url` not under
-`download/<version>/`; a size of zero or less or above 1 GiB; a sha256 that is
-not 64 hex characters.
+`parseVersion` does not read, and a `url` that is not that version's release
+page. An `archive` whose URL is not the version's universal zip, whose size is
+zero or less or above 1 GiB, or whose sha256 is not 64 hex characters is
+dropped: the version is announced and nothing is downloaded. These forms are a
+frozen contract (`docs/RELEASING.md`).
 
 Add only the new files; `desktop.go` stays until F22.3.T1.
 

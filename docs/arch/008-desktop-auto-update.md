@@ -278,9 +278,16 @@ The manifest:
             "size":75000000,"sha256":"<64 hex>"}}
 ```
 
-An unknown `schema`, a `version` that is not `vN.N.N`, a URL outside the
-repository or a bad digest make the whole manifest invalid. No `archive` means
-announce only (the release workflow publishes none without one).
+An unknown `schema`, a `version` that is not `vN.N.N` or a `url` that is not
+that version's release page make the whole manifest invalid. An `archive` that
+is missing or not understood (another address, a bad size or digest) means
+announce only, never a download.
+
+**The manifest is a frozen contract**, because installed apps cannot be
+repaired remotely: the name `desktop.json`, `schema` 1, its keys, the two URL
+forms and the archive's name. A breaking change ships under a new file name
+while `desktop.json` keeps being published (`docs/RELEASING.md`, *The update
+manifest is frozen*).
 
 `updates/state.json`:
 
