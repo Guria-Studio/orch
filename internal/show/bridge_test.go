@@ -137,8 +137,8 @@ func TestEveryCatalogComponentReachesTheChat(t *testing.T) {
 			t.Fatalf("%s never reached the chat", c)
 		}
 	}
-	if len(Components) != 6 {
-		t.Errorf("Components = %v, want tasks, options, estimate, spend, chart and table", Components)
+	if len(Components) != 7 {
+		t.Errorf("Components = %v, want tasks, options, estimate, spend, chart, table and permissions", Components)
 	}
 }
 

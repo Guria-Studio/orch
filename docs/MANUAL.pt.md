@@ -212,10 +212,32 @@ trabalho: quando o Done-when dele é que os testes passem, ele precisa rodar
 (`claude.toolchain`) e `orch run` comparam cada comando que os checks do projeto
 rodam (`verify.commands`, ou o que o verify detecta quando não há), com os seus
 argumentos, com as regras deny, ask e allow, nessa ordem como o claude; citam a
-regra `Bash(<programa>:*)` que falta e os comandos que uma regra deny ou ask
+regra de cada comando que o claude não receberia e os comandos que uma regra deny ou ask
 recusa (um agente headless não pode responder um ask). `orch claude-permissions`
 adiciona as que faltam depois de perguntar; uma regra deny ou ask é você quem
 remove. `init` e `start` nunca as escrevem sozinhos.
+
+Depois o `orch claude-permissions` oferece o resto do que falta, em grupos: ler
+e buscar arquivos e as ferramentas deste projeto (recomendados), páginas web,
+editar arquivos e os checks em outras formas (você decide), outros programas,
+apagar arquivos e sair do projeto (arriscados).
+Inclui o que foi recusado em execuções anteriores. `--recommended` adiciona os
+grupos recomendados sem perguntar. O que você concede chega à próxima tentativa
+de qualquer tarefa, esteja em um commit ou não; só uma pessoa pode conceder,
+nunca um agente nem uma execução.
+
+Os agentes recebem só o que você aprovou (fica no seu próprio
+`~/.orch/claude-grants.json`): os settings do projeto não aprovam nada
+sozinhos, então depois de atualizar rode `orch claude-permissions` uma vez.
+Depois que você respondeu, o que não aprovou fica proibido para os agentes
+claude (nunca as ferramentas básicas sem argumentos, nem o que os seus
+próprios settings do claude permitem), e `--approved` e `--revoke` listam o aprovado e o retiram. O claude também lê por conta
+própria os settings do próprio projeto, e o orch não consegue impedir o que ele
+aplica deles. Sem sandbox, um agente que pode rodar as ferramentas do projeto
+roda código com o seu usuário: as regras não são um muro em volta dele. Um
+agente que pode editar arquivos e rodar os checks do projeto pode rodar tudo o
+que esses arquivos disserem; é o sandbox que limita isso. Os agentes de uma rota `acp` não usam essas permissões: o orch permite cada
+pedido uma vez.
 
 Um projeto novo vem com `report_findings.enabled: false`: o wizard e o
 `orch start` perguntam uma vez, com **não** por padrão, e dizem como ligá-lo

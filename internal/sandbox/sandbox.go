@@ -147,7 +147,7 @@ func For(o Options) Policy {
 // ~/.orch/credentials orch cloud's. A rule on one,
 // on anything inside it or on a directory above it (~/.orch) is dropped;
 // Landlock has no deny rule, so it must never be covered at all.
-var privateHome = []string{".orch/run", ".orch/approvals.json", ".orch/hooks.yaml", ".orch/ocr", ".orch/judge.json", ".orch/credentials"}
+var privateHome = []string{".orch/run", ".orch/approvals.json", ".orch/claude-grants.json", ".orch/hooks.yaml", ".orch/ocr", ".orch/judge.json", ".orch/credentials"}
 
 // clean drops empty, relative and too-wide paths and duplicates, keeping the
 // first occurrence's order so the argv is stable.

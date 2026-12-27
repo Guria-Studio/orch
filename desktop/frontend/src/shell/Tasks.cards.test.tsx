@@ -112,7 +112,8 @@ describe("a card whose CLI refused tool calls", () => {
 
     const marker = screen.getByText("Permissions denied");
     expect(marker.closest("[title]")?.getAttribute("title")).toContain("cat go.mod");
-    fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
+    await lazyChunks(); // the notice's, which finds no permissions route and leaves Allow…
+    fireEvent.click(await screen.findByRole("button", { name: "Allow…" }));
     await lazyChunks();
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(calls[0])).toBeTruthy();

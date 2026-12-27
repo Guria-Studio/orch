@@ -25,6 +25,7 @@ func runOrch(t *testing.T, stdin string, args ...string) (string, error) {
 // #361: the rules are shown before anything is written, and written only on
 // a yes.
 func TestClaudePermissionsAsksBeforeWriting(t *testing.T) {
+	outsideAnAgent(t)
 	dir := filepath.Join(t.TempDir(), "proj")
 	// init would grant them itself (#400).
 	if out, err := runOrch(t, "", "init", dir, "--no-permissions"); err != nil {
@@ -43,7 +44,7 @@ func TestClaudePermissionsAsksBeforeWriting(t *testing.T) {
 	if out, err = runOrch(t, "\n", cmd...); err != nil || !fileExists(settings) {
 		t.Fatalf("answered yes (default): err=%v\n%s", err, out)
 	}
-	if m := doctor.MissingOrchRules(dir); len(m) != 0 {
+	if m := doctor.UnwrittenOrchRules(dir); len(m) != 0 {
 		t.Errorf("still missing %v", m)
 	}
 	if out, _ = runOrch(t, "", cmd...); !strings.Contains(out, "already allow") {
@@ -52,6 +53,7 @@ func TestClaudePermissionsAsksBeforeWriting(t *testing.T) {
 }
 
 func TestClaudePermissionsYesDoesNotAsk(t *testing.T) {
+	outsideAnAgent(t)
 	dir := filepath.Join(t.TempDir(), "proj")
 	if out, err := runOrch(t, "", "init", dir, "--no-permissions"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -59,7 +61,7 @@ func TestClaudePermissionsYesDoesNotAsk(t *testing.T) {
 	if out, err := runOrch(t, "", "claude-permissions", "--project-root", dir, "--yes"); err != nil || strings.Contains(out, "[Y/n]") {
 		t.Fatalf("--yes: err=%v\n%s", err, out)
 	}
-	if m := doctor.MissingOrchRules(dir); len(m) != 0 {
+	if m := doctor.UnwrittenOrchRules(dir); len(m) != 0 {
 		t.Errorf("still missing %v", m)
 	}
 }
@@ -67,6 +69,7 @@ func TestClaudePermissionsYesDoesNotAsk(t *testing.T) {
 // The wizard offers the rules once the project is written, Enter accepts;
 // batch init writes them without asking (#400).
 func TestInitWizardOffersClaudePermissions(t *testing.T) {
+	outsideAnAgent(t)
 	fakeCLIs(t, "claude")
 	// The wizard scaffolds into the current directory (#376).
 	dir := filepath.Join(t.TempDir(), "wiz")
@@ -86,13 +89,13 @@ func TestInitWizardOffersClaudePermissions(t *testing.T) {
 	if strings.Contains(out, "orch claude-permissions --project-root") {
 		t.Errorf("the wizard both lists the command and asks:\n%s", out)
 	}
-	if m := doctor.MissingOrchRules(dir); len(m) != 0 {
+	if m := doctor.UnwrittenOrchRules(dir); len(m) != 0 {
 		t.Errorf("still missing %v after accepting:\n%s", m, out)
 	}
 
 	batch := filepath.Join(t.TempDir(), "batch")
 	out, _ = runOrch(t, "", "init", batch)
-	if strings.Contains(out, "Add them?") || len(doctor.MissingOrchRules(batch)) != 0 {
+	if strings.Contains(out, "Add them?") || len(doctor.UnwrittenOrchRules(batch)) != 0 {
 		t.Errorf("batch init should write the rules without asking:\n%s", out)
 	}
 }
@@ -105,7 +108,7 @@ func fileExists(p string) bool {
 // #618: the programs the project's checks run are offered with orch's own
 // rules, and written on the same yes.
 func TestClaudePermissionsOffersTheToolchain(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	outsideAnAgent(t)
 	dir := filepath.Join(t.TempDir(), "proj")
 	if out, err := runOrch(t, "", "init", dir, "--no-permissions"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -116,9 +119,22 @@ func TestClaudePermissionsOffersTheToolchain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x_test.go"), []byte("package x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// orch runs the checks itself: their commands are recommended, as written.
+	cfg := filepath.Join(dir, ".orchestrator", "config.yaml")
+	b, err := os.ReadFile(cfg) // #nosec G304 -- under t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := strings.Replace(string(b), "dispatch:", "verify:\n  enabled: true\ndispatch:\n  worktree_mode: true", 1)
+	if on == string(b) {
+		on += "\nverify:\n  enabled: true\ndispatch:\n  worktree_mode: true\n"
+	}
+	if err := os.WriteFile(cfg, []byte(on), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cmd := []string{"claude-permissions", "--project-root", dir}
 	out, err := runOrch(t, "", append(cmd, "--dry-run")...)
-	if err != nil || !strings.Contains(out, "Bash(go:*)") || !strings.Contains(out, "mcp__orch") {
+	if err != nil || !strings.Contains(out, "Bash(go test ./...)") || !strings.Contains(out, "mcp__orch") {
 		t.Fatalf("--dry-run: err=%v\n%s", err, out)
 	}
 	if out, err = runOrch(t, "", append(cmd, "--yes")...); err != nil {

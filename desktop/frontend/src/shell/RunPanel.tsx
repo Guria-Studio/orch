@@ -8,8 +8,8 @@ import { hostLabel, hostOf } from "../hosts";
 import { nextRun, type NextRun, type RunOptions } from "../nextRun";
 import { startRun } from "../runStart";
 import { adviceLines } from "../taskSize";
-import { codedToast, toasts } from "../toasts";
-import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
+import { codedToast, toasts, toastError } from "../toasts";
+import { fmt, t as tr, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
 import { boardMark, buildFeed, own, runEvents } from "../runFeed";
 import { hostOffset, macOffset, parseLog } from "../runLog";
@@ -17,6 +17,7 @@ import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewTex
 import { summarize, type RunSummary } from "../runSummary";
 import { initialServers, serversReducer, type ServerInfo } from "../servers";
 import { withRunTrust } from "../runTrust";
+import { usePreRun } from "./perms/PreRun";
 import { RunFeed } from "./RunFeed";
 import { RunTrustPrompt, useRunTrust } from "./RunTrustPrompt";
 import { useRunData } from "./useRunData";
@@ -111,8 +112,12 @@ export function RunPanel({
     return off;
   }, [root]);
 
+  // The latest: a start can run from a press made before the list was read.
+  const serversNow = useRef(servers);
+  serversNow.current = servers;
+
   const act = async (call: () => Promise<{ running: boolean; error?: string; errorCode?: string; params?: { [k: string]: string | undefined } | null }>) => {
-    const gate = guardRun(root, servers);
+    const gate = guardRun(root, serversNow.current);
     if (!gate.ok) return void toasts.push(codedToast("warning", gate.code, gate.params, ""));
     try {
       const st = await call();
@@ -124,17 +129,32 @@ export function RunPanel({
   };
 
   const trust = useRunTrust(root);
-  const launch = async (options: RunOptions) => {
+  const startButton = useRef<HTMLButtonElement>(null); // the header's: focus returns to it
+  const preRun = usePreRun(root, project ? projectBase(project) : undefined, { tasks: tasks?.filter((x) => x.status === "todo").length, back: () => startButton.current });
+  const launch = async (options: RunOptions, answered = false) => {
+    const go = answered || preRun.gate();
+    if (go !== true && !(await go)) return { running: panel.running };
+    // The server may have gone while the permissions were read or asked about.
+    const still = guardRun(root, serversNow.current);
+    if (!still.ok) {
+      toastError(new Error(), () => tr("perms.not_started_offline", { server: still.params.server }));
+      return { running: panel.running };
+    }
     const last = data.now?.run?.run_id;
     const st = await withRunTrust(() => startRun(root, options), { ask: trust.ask, trust: (hash) => Projects.TrustRunCommands(root, hash) });
     if (st.running && !st.error && !st.errorCode) dispatch({ type: "started", replaced: last });
     return st;
   };
   const starting = useRef(new Set<string>()); // the roots whose start has not ended, its question included
-  const start = async (options: RunOptions = { small: false, stop_after_s: 0 }) => {
+  const [pending, setPending] = useState(false); // from the press until the run answers
+  const start = async (options: RunOptions = { small: false, stop_after_s: 0 }, answered = false) => {
     if (starting.current.has(root)) return;
     starting.current.add(root);
-    await act(() => launch(options)).finally(() => starting.current.delete(root));
+    setPending(true);
+    await act(() => launch(options, answered)).finally(() => {
+      starting.current.delete(root);
+      setPending(false);
+    });
     await Projects.AttachRunOutput(root, 0).catch(() => {});
   };
   const stop = () => {
@@ -149,8 +169,25 @@ export function RunPanel({
   }, [confirmRun]);
   const startRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (asking) startRef.current?.focus();
+    if (asking) startRef.current?.focus({ preventScroll: true });
   }, [asking]);
+  // With something to ask about permissions, their card takes the confirmation's
+  // place: one press, not two. Cancel there cancels the run.
+  useEffect(() => {
+    if (!asking) return;
+    let live = true;
+    void preRun.look().then(async (what) => {
+      if (!live || !what) return;
+      live = false;
+      setAsking(false);
+      const go = await preRun.ask(what);
+      onConfirmHandled?.();
+      if (go) void start(undefined, true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [asking, root, !!project]); // eslint-disable-line react-hooks/exhaustive-deps
   const answer = (go: boolean) => {
     setAsking(false);
     onConfirmHandled?.();
@@ -227,7 +264,7 @@ export function RunPanel({
             <span className="@max-[560px]:sr-only">{t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}</span>
           </button>
           {buttons(panel).map((b) => (
-            <button key={b} type="button" className={btn} onClick={() => void on[b]()}>
+            <button key={b} ref={b === "start" ? startButton : undefined} type="button" aria-disabled={(b === "start" && pending) || undefined} className={`${btn} aria-disabled:opacity-50`} onClick={() => (b === "start" && pending ? undefined : void on[b]())}>
               {t(label[b])}
             </button>
           ))}
@@ -275,6 +312,12 @@ export function RunPanel({
           </span>
         </div>
       )}
+      {pending && !live && (
+        <p role="status" className="mt-1 text-muted-fg">
+          {t("perms.starting")}
+        </p>
+      )}
+      {preRun.card}
       {trust.question && <RunTrustPrompt question={trust.question} where={whereIs(trust.question.folder)} onAnswer={trust.answer} />}
       {data.now && <Summary s={summary} />}
       <RunFeed rows={rows} onOpenTask={onOpenTask} logShown={showLog} onHideLog={() => setShowLog(false)} />

@@ -1,13 +1,12 @@
 package doctor
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/grants"
 )
 
 // toolchainCommand is one simple command a check runs: Program its first
@@ -194,8 +193,8 @@ func isLetter(r rune) bool { return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 
 
 // ToolchainCoverage is how the claude allow-list covers toolchainCommands.
 type ToolchainCoverage struct {
-	// Missing are the `Bash(<program>:*)` rules to allow, one per program
-	// with a command no rule allows.
+	// Missing are the exact `Bash(<command>)` rules to allow, one per command
+	// no rule allows.
 	Missing []string
 	// Refused are the commands a deny or an ask rule refuses, each with the
 	// rule: an allow rule cannot fix them, and a headless agent cannot answer
@@ -212,16 +211,8 @@ type ToolchainCoverage struct {
 // nothing and, as a deny or an ask, refuses every command its text before
 // the `*` starts.
 func ToolchainGaps(root string, cfg config.Config) ToolchainCoverage {
-	files := claudePermissions(root)
-	if f, ok := readClaudePermissions(userClaudeSettings()); ok {
-		files = append(files, f)
-	}
-	var allow, ask, deny []string
-	for _, f := range files {
-		allow = append(allow, f.Allow...)
-		ask = append(ask, f.Ask...)
-		deny = append(deny, f.Deny...)
-	}
+	// What an agent would get: the project's allow rules only once approved.
+	allow, ask, deny := claudeRules(root)
 	var out ToolchainCoverage
 	seen := map[string]bool{}
 	for _, c := range toolchainCommands(root, cfg) {
@@ -240,7 +231,12 @@ func ToolchainGaps(root string, cfg config.Config) ToolchainCoverage {
 		if allowed(allow, c.Line) {
 			continue
 		}
-		if rule := "Bash(" + c.Program + ":*)"; !seen[rule] {
+		rule := "Bash(" + c.Line + ")"
+		if strings.ContainsAny(c.Line, "*$`()\\") {
+			out.Unread = append(out.Unread, c.Raw)
+			continue
+		}
+		if !seen[rule] {
 			seen[rule] = true
 			out.Missing = append(out.Missing, rule)
 		}
@@ -309,16 +305,7 @@ func bashRuleMatches(rule, line string) (match, known bool) {
 
 // userClaudeSettings is claude's user settings file: it applies in every
 // project, so its rules count here too.
-func userClaudeSettings() string {
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return filepath.Join(dir, "settings.json")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", "settings.json")
-}
+func userClaudeSettings() string { return grants.UserSettings() }
 
 // CheckClaudeToolchain warns when a project whose tasks route to claude does
 // not let claude run the commands its checks run (#618), and does not say ok

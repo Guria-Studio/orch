@@ -205,10 +205,31 @@ Done-when is that the tests pass, it has to run `pnpm`, `uv` or
 and `orch run` match each command the project's checks run (`verify.commands`,
 or what verify detects when there are none), with its arguments, against the
 deny, ask and allow rules, in that order as claude does; they name each missing
-`Bash(<program>:*)` rule and each command a deny or ask rule refuses (a headless
+rule of those claude would not be given and each command a deny or ask rule refuses (a headless
 agent cannot answer an ask). `orch claude-permissions` adds the missing ones
 after asking; a deny or ask rule is yours to remove. `init` and `start`
 never write them on their own.
+
+`orch claude-permissions` then offers what else is missing, in groups: reading
+and searching files and this project's tools (recommended), web pages, editing
+files and the checks in other forms (you decide), other programs, deleting files
+and reaching outside the project (risky).
+Past refusals are included. `--recommended` adds the recommended groups without
+asking. What you grant reaches the next attempt of every task, committed or
+not; only a person can grant, never an agent or a run.
+
+Agents get only what you approved (recorded in your own
+`~/.orch/claude-grants.json`): the project's settings approve nothing by
+themselves, so after an upgrade run `orch claude-permissions` once. Once you
+have answered, what you did not approve is forbidden to claude agents (never
+the basic tools named bare, nor what your own claude settings allow), and
+`--approved` and `--revoke` list what you approved and take it back. claude also reads the
+project's own settings files by itself, and orch cannot stop what it applies
+from them. Without a sandbox, an agent allowed to run the project's tools runs
+code as you: the rules are not a wall around it. An agent that can edit files
+and run the project's checks can run anything those files say; the sandbox is
+what limits that. Agents on an `acp` route do not use these permissions: orch allows each request
+once.
 
 A new project has `report_findings.enabled: false`: the wizard and `orch start`
 ask once, **no** by default, and say how to turn it on

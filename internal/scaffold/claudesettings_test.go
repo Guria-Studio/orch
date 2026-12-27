@@ -85,7 +85,7 @@ func TestAllowOrchTools(t *testing.T) {
 			if string(got) != tt.want {
 				t.Errorf("file:\n%s\nwant:\n%s", got, tt.want)
 			}
-			if m := doctor.MissingOrchRules(root); len(m) != 0 {
+			if m := doctor.UnwrittenOrchRules(root); len(m) != 0 {
 				t.Errorf("still missing %v", m)
 			}
 		})

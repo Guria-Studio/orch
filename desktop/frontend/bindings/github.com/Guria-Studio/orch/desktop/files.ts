@@ -23,14 +23,14 @@ import * as workspace$0 from "../internal/workspace/models.js";
 import * as $models from "./models.js";
 
 /**
- * AllowClaude is bound: adds rules to permissions.allow in root's
- * .claude/settings.json, creating the folder and the file when there are
- * none, and returns the rules it added (none when all were there). Every
- * other key and rule is kept, in its order; a rule already allowed is not
- * repeated. A blanket rule (doctor.IsBlanketRule) is refused before anything
- * is read, and a file that is not a settings object is refused, never
- * rewritten. A server's folder is read and written on the server, through
- * the seam the editor saves with.
+ * AllowClaude is bound: a person allowing root's claude agents rules. They
+ * are added to permissions.allow in the folder's .claude/settings.json and
+ * approved in the person's own ~/.orch record (internal/grants), which is
+ * what a dispatch passes. It returns the rules settings.json did not have. A
+ * server's folder is written on the server, by the app's part there, into the
+ * server user's record; a part from before that answers
+ * claude.server_unsupported and writes nothing. Bound to the window only: a
+ * person grants, never an agent.
  */
 export function AllowClaude(root: string, rules: string[] | null): $CancellablePromise<string[] | null> {
     return $Call.ByID(2350703316, root, rules);
@@ -150,6 +150,15 @@ export function Import(root: string, rel: string, srcPaths: string[] | null): $C
 }
 
 /**
+ * LeaveClaudeRules is bound: a person was shown these ids and approved none of
+ * them, so the rules among them are denied to claude dispatches until approved.
+ * A server's folder as AllowClaude.
+ */
+export function LeaveClaudeRules(root: string, ids: string[] | null): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3296794817, root, ids);
+}
+
+/**
  * List is bound: the entries of rel ("" is the folder itself) in root,
  * folders first; .git is left out.
  */
@@ -188,6 +197,16 @@ export function Paste(root: string, srcRel: string, dirRel: string): $Cancellabl
  */
 export function Read(root: string, rel: string): $CancellablePromise<$models.FileContent> {
     return $Call.ByID(1757410417, root, rel);
+}
+
+/**
+ * RemoveClaudeRules is bound: a person refusing allow rules. They are taken
+ * out of the folder's settings files and recorded as refused, so no dispatch
+ * passes them; it returns those that were there. A server's folder as
+ * AllowClaude.
+ */
+export function RemoveClaudeRules(root: string, rules: string[] | null): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3890010330, root, rules);
 }
 
 /**

@@ -6,7 +6,7 @@ import { useT } from "../i18n";
 // happens now. The whole text is on hover, and in the open form (the page).
 export function DecisionLine({ task, decision, project, layout }: { task: Task; decision: Shown; project: ProjectTasks; layout: "card" | "row" | "page" }) {
   const t = useT();
-  const { line, full, next } = decisionText(t, decision, nextStep(task, decision, project.tasks, project.run));
+  const { line, full, next } = decisionText(t, decision, decision.next ?? nextStep(task, decision, project.tasks, project.run));
   if (layout === "row") {
     return (
       <span title={`${full}\n${next}`.trim()} className="min-w-0 truncate text-2xs text-sky-300">

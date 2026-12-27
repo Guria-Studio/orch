@@ -1,4 +1,4 @@
-import { fromCode, type Vars } from "./i18n";
+import { fromCode, hasKey, t, type MessageKey, type Vars } from "./i18n";
 
 // The page's half of desktop/coded.go: a reason the Go side sends as English
 // text with a stable code beside it, shown in the current language when the
@@ -10,6 +10,9 @@ export type CodeParams = { [name: string]: string | undefined } | null | undefin
 const varsOf = (params: CodeParams): Vars => {
   const out: Vars = {};
   for (const [k, v] of Object.entries(params ?? {})) if (typeof v === "string") out[k] = v;
+  // A server's state is a word of the Go side's, not of the person's language.
+  const state = `remote.servers.state.${out.state}`;
+  if (out.state && hasKey(state)) out.state = t(state as MessageKey).toLowerCase();
   return out;
 };
 

@@ -1,10 +1,11 @@
 package doctor
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Guria-Studio/orch/internal/grants"
 )
 
 // CheckClaudeDoneChannel warns when the project's own claude settings deny a
@@ -39,14 +40,27 @@ func CheckClaudeDoneChannel(root string) Check {
 // OrchToolRules are the claude allow rules the dispatch prompt's channels
 // need: orch's MCP tools and the two scripts that report a task done or
 // blocked. Without them an agent is refused every one of them (#361).
-var OrchToolRules = []string{"mcp__orch", "Bash(scripts/task-finish.sh:*)", "Bash(scripts/task-block.sh:*)"}
+var OrchToolRules = grants.OwnRules
 
 // ClaudePermissionsCommand adds OrchToolRules to the project's settings.
 const ClaudePermissionsCommand = "orch claude-permissions"
 
-// MissingOrchRules is the part of OrchToolRules no project settings file
-// allows, in OrchToolRules' order.
+// MissingOrchRules is the part of OrchToolRules a claude agent of the project
+// would not get: neither orch's own, nor approved, nor the user's.
 func MissingOrchRules(root string) []string {
+	allow, _, _ := claudeRules(root)
+	var missing []string
+	for _, rule := range OrchToolRules {
+		if !ruleAllowed(allow, rule) {
+			missing = append(missing, rule)
+		}
+	}
+	return missing
+}
+
+// UnwrittenOrchRules is the part of OrchToolRules no project settings file
+// allows, in OrchToolRules' order: what a person's command writes there.
+func UnwrittenOrchRules(root string) []string {
 	allowed := map[string]bool{}
 	for _, f := range claudePermissions(root) {
 		for _, rule := range f.Allow {
@@ -80,7 +94,7 @@ func CheckClaudePermissions(root string, usesClaude bool) Check {
 	}
 	return Check{
 		Name: name, Status: StatusWarn,
-		Detail:      "claude agents will be refused orch's tools — not in .claude/settings.json: " + strings.Join(missing, ", "),
+		Detail:      "claude agents will be refused orch's tools — not approved, nor orch's own: " + strings.Join(missing, ", "),
 		Remediation: "Run `" + ClaudePermissionsCommand + "` (it shows the rules and asks before writing), or add them to permissions.allow by hand.",
 	}
 }
@@ -110,17 +124,11 @@ func readClaudePermissions(path string) (claudePermissionFile, bool) {
 	if err != nil {
 		return claudePermissionFile{}, false
 	}
-	var doc struct {
-		Permissions struct {
-			Allow []string `json:"allow"`
-			Ask   []string `json:"ask"`
-			Deny  []string `json:"deny"`
-		} `json:"permissions"`
-	}
-	if json.Unmarshal(raw, &doc) != nil {
+	allow, ask, deny, ok := grants.PermissionLists(raw)
+	if !ok {
 		return claudePermissionFile{}, false
 	}
-	return claudePermissionFile{File: path, Allow: doc.Permissions.Allow, Ask: doc.Permissions.Ask, Deny: doc.Permissions.Deny}, true
+	return claudePermissionFile{File: path, Allow: allow, Ask: ask, Deny: deny}, true
 }
 
 // deniesDoneChannel reports whether a claude deny rule covers

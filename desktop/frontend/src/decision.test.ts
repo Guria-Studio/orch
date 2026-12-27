@@ -95,6 +95,13 @@ describe("what happens now", () => {
   });
 });
 
+describe("allow and try again", () => {
+  it("the move that follows allowing rules is that same decision", () => {
+    const moved: TaskComment = { author: "operator", body: "queued again with the permissions allowed", via: "desktop", at: "2026-12-26T22:50:01Z" };
+    expect(recordedDecision(task("todo", [block, by("allowed", "Bash(ffmpeg:*)", "desktop", { kind: "allowed" }), moved]))).toMatchObject({ kind: "allowed", note: "ffmpeg" });
+  });
+});
+
 const url = "/p/app/api/task/T1";
 const record = (decision: string, body: string, via = "desktop") => by(decision, body, via, { kind: "operator_decision" });
 const note = (body: string): TaskComment => ({ author: "operator", body, kind: "operator_note" });

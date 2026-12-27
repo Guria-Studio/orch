@@ -34,3 +34,13 @@ describe("codedText", () => {
     expect(codedText(undefined, { port: undefined }, "as sent")).toBe("as sent");
   });
 });
+
+describe("a server that is offline", () => {
+  it("has its state translated", () => {
+    setLanguage("es");
+    const text = codedText("remote.offline", { server: "Lab", state: "offline", since: "ayer" }, "x");
+    setLanguage("en");
+    expect(text).toContain("(sin conexión desde ayer)");
+    expect(text).not.toContain("offline");
+  });
+});

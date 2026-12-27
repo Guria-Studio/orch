@@ -14,7 +14,8 @@ export type DecisionKind =
 // mine is this app's click; agent is an agent over MCP, never a person.
 export type Decision = { kind: DecisionKind; note: string; at: string; via: string; mine: boolean; agent: boolean };
 // status is the task's, or where the decision just taken leaves it.
-export type Shown = Decision & { status: TaskStatus };
+// next is what the server said happens, when it did.
+export type Shown = Decision & { status: TaskStatus; next?: Next };
 
 const KINDS = new Set<string>(["unblocked", "todo", "blocked", "backlog", "done", "sent_back", "answered", "approved", "approved_tests", "held", "stopped", "allowed", "merge_queued"]);
 // What an agent can decide over MCP.
@@ -64,8 +65,10 @@ function noteOf(kind: DecisionKind, comments: TaskComment[], i: number): string 
 }
 
 // Notes and the run starting the task are no outcome of it.
+// So is the move that follows allowing rules: that decision is already recorded.
 const passing = (c: TaskComment) =>
-  c.kind === "operator_note" || c.kind === "operator_answer" || c.kind === "review_pushed" || (c.author === "orch" && !!c.body?.startsWith("dispatched to "));
+  c.kind === "operator_note" || c.kind === "operator_answer" || c.kind === "review_pushed" || (c.author === "orch" && !!c.body?.startsWith("dispatched to ")) ||
+  (!c.decision && c.body === "queued again with the permissions allowed");
 // The run's own words for a stop it was asked to make.
 const runStopped = (c: TaskComment) => c.author === "orch" && (c.body === "held by the operator" || !!c.body?.startsWith("stopped by the operator"));
 
@@ -95,9 +98,10 @@ const LEAVES: Partial<Record<DecisionKind, TaskStatus>> = {
   done: "done", sent_back: "todo", answered: "todo", approved_tests: "todo", stopped: "todo",
 };
 
-// The clicks of this session not yet served, by the task's endpoint; and, for
-// an orch that does not say who asked, the served comment each one became.
-type Pending = Decision & { seen: number };
+// The clicks of this session not yet served, by the task's endpoint (with what
+// the server said of one that allowed rules); and, for an orch that does not say
+// who asked, the served comment each one became.
+type Pending = Decision & { seen: number; status?: TaskStatus; next?: Next };
 const pending = new Map<string, Pending>();
 const claimed = new Map<string, string>();
 const listeners = new Set<() => void>();
@@ -131,11 +135,19 @@ export async function decide<T>(url: string, task: Task, kind: DecisionKind, not
   }
 }
 
+/** What the server answered about the click just taken. */
+export function replied(url: string, after: { status: TaskStatus; next: Next }) {
+  const p = pending.get(url);
+  if (!p) return;
+  pending.set(url, { ...p, ...after });
+  changed();
+}
+
 // The click until the trail has something after it, then the trail alone.
 function merge(task: Task, url: string | undefined): Shown | null {
   let p = url ? pending.get(url) : undefined;
   if (url && p) {
-    if (!task.comments?.slice(p.seen).some((c) => !passing(c))) return { ...p, status: LEAVES[p.kind] ?? task.status };
+    if (!task.comments?.slice(p.seen).some((c) => !passing(c))) return { ...p, status: p.status ?? LEAVES[p.kind] ?? task.status };
     pending.delete(url);
     const d = recordedDecision(task);
     if (d && d.kind === p.kind && !d.via) claimed.set(url, d.at);
@@ -155,7 +167,8 @@ export function useDecision(url: string, task: Task): Shown | null {
   return merge(task, url);
 }
 
-export type Next = { key: "queued" | "relaunch" | "waiting" | "running" | "next_attempt" | "still_blocked" | "backlog" | "merge_queued"; ids?: string };
+// msg, when set, is said instead of the key's own words.
+export type Next = { key: "queued" | "relaunch" | "waiting" | "running" | "next_attempt" | "still_blocked" | "backlog" | "merge_queued"; msg?: MessageKey; ids?: string };
 
 // What happens now, so nobody has to guess whether the decision started anything.
 export function nextStep(task: Task, d: Pick<Shown, "kind" | "status">, tasks: Task[], run: Pick<ProjectRun, "status"> | null | undefined): Next | null {
@@ -189,6 +202,6 @@ export function decisionText(t: Translate, d: Shown, next: Next | null): { line:
   return {
     line: say(d.note.split("\n").find((l) => l.trim() !== "")?.trim() ?? ""),
     full: say(d.note),
-    next: next ? t(`tasks.decision.next.${next.key}` as MessageKey, next.ids ? { ids: next.ids } : undefined) : "",
+    next: next ? t(next.msg ?? (`tasks.decision.next.${next.key}` as MessageKey), next.ids ? { ids: next.ids } : undefined) : "",
   };
 }

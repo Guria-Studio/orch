@@ -31,7 +31,7 @@ func CheckPermissions(used []string, root, agySettings string, codexHelp func() 
 				Detail: "orch runs `muse exec --approval-mode never --disable-sandbox`: no rule needed"})
 		case "acp":
 			out = append(out, Check{Name: name, Status: StatusOK,
-				Detail: "orch's ACP bridge answers the agent's permission requests with allow_once: no rule needed"})
+				Detail: "orch's ACP bridge answers the agent's permission requests with allow_once, so no rule is needed; " + ACPPermissionsNote})
 		case "pi":
 			out = append(out, Check{Name: name, Status: StatusOK,
 				Detail: "pi has no permission prompts: its tools run unasked, so no rule is needed — nor is any enforced"})
@@ -77,3 +77,7 @@ func CodexExecHelp() string {
 	}
 	return stdout.String()
 }
+
+// ACPPermissionsNote is what is said of a project with an acp route, where its
+// claude permissions are asked about or checked.
+const ACPPermissionsNote = "agents on an acp route do not use these permissions: orch allows each request once"

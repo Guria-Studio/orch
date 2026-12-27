@@ -14,6 +14,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/demo"
 	"github.com/Guria-Studio/orch/internal/doctor"
 	"github.com/Guria-Studio/orch/internal/receipt"
+	"github.com/Guria-Studio/orch/internal/scaffold"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -210,6 +211,8 @@ func TestOnboardingClaudePermissions(t *testing.T) {
 	t.Cleanup(func() { checkBackends = saved })
 	checkBackends = func([]string) []doctor.Check { return nil }
 
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	s := demoServer(t)
 	item := func() (onboardingItem, bool) {
 		var got onboardingPayload
@@ -224,15 +227,24 @@ func TestOnboardingClaudePermissions(t *testing.T) {
 		}
 		return onboardingItem{}, false
 	}
+	// Without orch's own files, its tools pass only once approved.
+	for _, name := range []string{".mcp.json", "scripts"} {
+		if err := os.RemoveAll(filepath.Join(s.paths.Root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	it, ok := item()
 	if !ok || it.Done || it.Optional || it.Command != doctor.ClaudePermissionsCommand {
 		t.Fatalf("claude_permissions = %+v (present %v), want unmet with the command", it, ok)
 	}
-	dir := filepath.Join(s.paths.Root, ".claude")
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	// Written in the settings and approved by nobody, they are still unmet.
+	if _, err := scaffold.AllowOrchTools(s.paths.Root); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"permissions":{"allow":["mcp__orch","Bash"]}}`), 0o600); err != nil {
+	if it, _ := item(); it.Done {
+		t.Errorf("rules nobody approved: %+v, want unmet", it)
+	}
+	if _, err := scaffold.GrantClaudeRules(s.paths.Root, doctor.OrchToolRules, "cli"); err != nil {
 		t.Fatal(err)
 	}
 	if it, _ := item(); !it.Done {

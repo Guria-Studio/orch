@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/grants"
 )
 
 // noUserClaudeSettings points claude's user settings at an empty directory,
@@ -96,7 +97,7 @@ func TestToolchainGaps(t *testing.T) {
 	}{
 		"nothing allowed": {
 			commands: three,
-			missing:  []string{"Bash(pnpm:*)", "Bash(docker:*)", "Bash(uv:*)"},
+			missing:  []string{"Bash(pnpm test)", "Bash(docker compose up -d)", "Bash(uv run pytest)"},
 		},
 		"prefix, subcommand and space-form rules allow what they name": {
 			commands: three,
@@ -106,22 +107,22 @@ func TestToolchainGaps(t *testing.T) {
 		"a rule for a longer name is not a rule for this one": {
 			commands: three,
 			project:  `{"permissions":{"allow":["Bash(pnpmx:*)","Bash(docker:*)","Bash(uvx:*)"]}}`,
-			missing:  []string{"Bash(pnpm:*)", "Bash(uv:*)"},
+			missing:  []string{"Bash(pnpm test)", "Bash(uv run pytest)"},
 		},
 		"all of Bash": {
 			commands: three,
-			project:  `{"permissions":{"allow":["Bash"]}}`,
+			user:     `{"permissions":{"allow":["Bash"]}}`,
 		},
 		// #626 review: a subcommand's rule is not the whole program's.
 		"a subcommand rule does not allow another subcommand": {
 			commands: []string{"docker run --rm imagen"},
 			project:  `{"permissions":{"allow":["Bash(docker compose:*)"]}}`,
-			missing:  []string{"Bash(docker:*)"},
+			missing:  []string{"Bash(docker run --rm imagen)"},
 		},
 		"an exact rule allows that command only": {
 			commands: []string{"pnpm test", "pnpm test --coverage"},
 			project:  `{"permissions":{"allow":["Bash(pnpm test)"]}}`,
-			missing:  []string{"Bash(pnpm:*)"},
+			missing:  []string{"Bash(pnpm test --coverage)"},
 		},
 		"grouping and redirections are not part of the command": {
 			commands: []string{"(docker compose up -d --wait >/dev/null 2>&1)"},
@@ -129,7 +130,8 @@ func TestToolchainGaps(t *testing.T) {
 		},
 		"deny wins over allow": {
 			commands: []string{"docker run --rm imagen", "pnpm test"},
-			project:  `{"permissions":{"allow":["Bash(*)"],"deny":["Bash(docker:*)"]}}`,
+			user:     `{"permissions":{"allow":["Bash(*)"]}}`,
+			project:  `{"permissions":{"deny":["Bash(docker:*)"]}}`,
 			refused:  1,
 		},
 		"a deny in the user's settings counts": {
@@ -159,7 +161,7 @@ func TestToolchainGaps(t *testing.T) {
 		"an allow rule this check cannot read certifies nothing": {
 			commands: []string{"docker compose up"},
 			project:  `{"permissions":{"allow":["Bash(docker * up)"]}}`,
-			missing:  []string{"Bash(docker:*)"},
+			missing:  []string{"Bash(docker compose up)"},
 		},
 		"a deny rule this check cannot read is taken as denying": {
 			commands: []string{"docker run --privileged imagen"},
@@ -183,6 +185,7 @@ func TestToolchainGaps(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			userDir := noUserClaudeSettings(t)
+			t.Setenv("HOME", t.TempDir())
 			root := t.TempDir()
 			if tc.project != "" {
 				writeClaudeSettings(t, root, "settings.json", tc.project)
@@ -190,6 +193,7 @@ func TestToolchainGaps(t *testing.T) {
 			if tc.user != "" {
 				writeFile(t, userDir, "settings.json", tc.user)
 			}
+			approveApprovable(t, root)
 			got := ToolchainGaps(root, config.Config{Verify: config.Verify{Commands: tc.commands}})
 			if !slices.Equal(got.Missing, tc.missing) || len(got.Refused) != tc.refused || len(got.Unread) != tc.unread {
 				t.Errorf("got %+v, want missing %q, %d refused, %d unread", got, tc.missing, tc.refused, tc.unread)
@@ -198,8 +202,30 @@ func TestToolchainGaps(t *testing.T) {
 	}
 }
 
+// approveApprovable approves every rule of the project's that can be.
+func approveApprovable(t *testing.T, root string) {
+	t.Helper()
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, it := range grants.Items(root, false) {
+		if it.Kind == grants.KindRule && it.Reason == "" {
+			ids = append(ids, it.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if err := grants.Approve(path, root, ids, false, "cli", testNow); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCheckClaudeToolchain(t *testing.T) {
 	noUserClaudeSettings(t)
+	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	cfg := config.Config{Verify: config.Verify{Commands: []string{"pnpm build"}}}
 
@@ -210,10 +236,11 @@ func TestCheckClaudeToolchain(t *testing.T) {
 		t.Errorf("no commands: %+v, want skip", c)
 	}
 	c := CheckClaudeToolchain(root, cfg, true)
-	if c.Status != StatusWarn || !strings.Contains(c.Detail, "Bash(pnpm:*)") || !strings.Contains(c.Remediation, ClaudePermissionsCommand) {
-		t.Errorf("missing rule: %+v, want warn naming Bash(pnpm:*) and %s", c, ClaudePermissionsCommand)
+	if c.Status != StatusWarn || !strings.Contains(c.Detail, "Bash(pnpm build)") || !strings.Contains(c.Remediation, ClaudePermissionsCommand) {
+		t.Errorf("missing rule: %+v, want warn naming Bash(pnpm build) and %s", c, ClaudePermissionsCommand)
 	}
 	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(pnpm:*)"]}}`)
+	approveApprovable(t, root)
 	if c := CheckClaudeToolchain(root, cfg, true); c.Status != StatusOK {
 		t.Errorf("rule present: %+v, want ok", c)
 	}

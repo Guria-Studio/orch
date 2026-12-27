@@ -41,13 +41,62 @@ func TestDeniedCallRules(t *testing.T) {
 		},
 		{
 			name:   "programs that run other commands are not offered: allowing them allows anything",
-			denied: []string{"Bash(sudo rm -rf /tmp/x)", "Bash(xargs grep foo)", "Bash(bash -c 'cat x')", "Bash(env FOO=1 make)", "Bash(timeout 5 curl x)"},
+			denied: []string{"Bash(sudo rm -rf /tmp/x)", "Bash(xargs grep foo)", "Bash(bash -c 'cat x')", "Bash(env FOO=1 make)", "Bash(npx prettier .)"},
+			want:   nil,
+		},
+		{
+			// claude matches a rule past these wrappers, so the rule is the
+			// wrapped program's.
+			name:   "a wrapper claude looks past gives the program it wraps",
+			denied: []string{"Bash(timeout -k 2 5 curl x)", "Bash(time nice -n 5 make)", "Bash(nohup node a.js &)", "Bash(command ffmpeg -i a)"},
+			want:   []string{"Bash(curl:*)", "Bash(make:*)", "Bash(node:*)", "Bash(ffmpeg:*)"},
+		},
+		{
+			name:   "a for loop: the body's programs, never do and done",
+			denied: []string{"Bash(for f in a b; do cat $f; done)"},
+			want:   []string{"Bash(cat:*)"},
+		},
+		{
+			name:   "if, elif, else, fi and while",
+			denied: []string{"Bash(if ls a; then cat b; elif grep x c; then head d; else wc e; fi)", "Bash(while read l; do du $l; done < f)"},
+			want:   []string{"Bash(ls:*)", "Bash(cat:*)", "Bash(grep:*)", "Bash(head:*)", "Bash(wc:*)", "Bash(du:*)"},
+		},
+		{
+			name:   "case arms, functions and a called function",
+			denied: []string{"Bash(case $x in a) cat a;; b|c) ls;; esac)", "Bash(function f { wc -l; }; f)", "Bash(g() { du .; }; g)", "Bash(for x in *; do case $x in *.go) head $x;; esac; done)"},
+			want:   []string{"Bash(cat:*)", "Bash(ls:*)", "Bash(wc:*)", "Bash(du:*)", "Bash(head:*)"},
+		},
+		{
+			name:   "subshells, tests and arithmetic",
+			denied: []string{"Bash((test -f x && cat y))", "Bash([[ -f a && -d b ]] && ls)", "Bash(((i++)); wc f)"},
+			want:   []string{"Bash(cat:*)", "Bash(ls:*)", "Bash(wc:*)"},
+		},
+		{
+			name:   "assignments, and what a substitution runs",
+			denied: []string{`Bash(D=$(mktemp -d) && S=x ffmpeg -i "$D/a")`, "Bash(echo \"n: $(wc -l < f)\" `date`)", "Bash(a=(x y); ls)", "Bash(echo $((1+2)) '$(rm x)')"},
+			want:   []string{"Bash(mktemp:*)", "Bash(ffmpeg:*)", "Bash(wc:*)", "Bash(date:*)", "Bash(ls:*)"},
+		},
+		{
+			name:   "comments and heredoc bodies are not commands",
+			denied: []string{"Bash(cat > f <<'EOF'\nrm -rf x\ncurl y\nEOF\nls # then; rm z)"},
+			want:   []string{"Bash(cat:*)", "Bash(ls:*)"},
+		},
+		{
+			name:   "git by subcommand, whole only when it cannot be told",
+			denied: []string{"Bash(git status && git push origin x)", "Bash(git -C d log)"},
+			want:   []string{"Bash(git status:*)", "Bash(git push:*)", "Bash(git:*)"},
+		},
+		{
+			// An agent allowed to run orch could grant itself rules.
+			name:   "orch itself is never offered",
+			denied: []string{"Bash(orch claude-permissions --yes)", "Bash(./bin/orch approve ocr)"},
 			want:   nil,
 		},
 		{
 			name:   "a program the shell would expand is not a rule",
 			denied: []string{"Bash($EDITOR file)", "Bash(`which go` version)"},
-			want:   nil,
+			// The substitution itself runs `which`; what it prints names no rule.
+			want: []string{"Bash(which:*)"},
 		},
 		{
 			name:   "a path to a program is its own rule",
@@ -71,7 +120,7 @@ func TestDeniedCallRules(t *testing.T) {
 // Every rule DeniedCallRules proposes is one IsBlanketRule lets through, and
 // the blanket ones are refused by name.
 func TestIsBlanketRule(t *testing.T) {
-	for _, rule := range []string{"", "  ", "Bash", "Bash(*)", "Bash(:*)", "Bash( *)", "*", "Bash(sudo:*)", "Bash(xargs:*)", "mcp__*"} {
+	for _, rule := range []string{"", "  ", "Bash", "Bash(*)", "Bash(:*)", "Bash( *)", "*", "Bash(sudo:*)", "Bash(xargs:*)", "mcp__*", "Bash(orch:*)", "Bash(/usr/local/bin/orch:*)", "Bash(orch claude-permissions:*)", "Bash(npx:*)"} {
 		if !IsBlanketRule(rule) {
 			t.Errorf("IsBlanketRule(%q) = false, want true", rule)
 		}
