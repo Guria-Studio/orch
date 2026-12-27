@@ -269,8 +269,10 @@ func TestTwoCrashAtOnce(t *testing.T) {
 		wg.Go(func() { r.crash(mode) })
 	}
 	wg.Wait()
-	if len(r.files("crash")) != 2 {
-		t.Fatalf("%q", r.files("crash"))
+	// The one that started last may have found the other dead already, and
+	// queued its report.
+	if c, q := r.files("crash"), r.files("queue"); len(c)+len(q) != 2 {
+		t.Fatalf("crash %q, queued %q", c, q)
 	}
 	r.start()
 	End(true)
