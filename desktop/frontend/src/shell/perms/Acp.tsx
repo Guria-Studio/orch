@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { visible } from "../../agentTrust";
 import type { AcpAgent } from "../../claudePerms";
 import { copyText } from "../../clipboard";
@@ -7,7 +7,11 @@ import { button, RiskBadge } from "./parts";
 
 // One line per agent that works through ACP (internal/acpgate): orch allows all
 // it asks, so it is risky, never ticked beforehand, and apart from the claude
-// rules. A server's is approved there, with the command shown.
+// rules. The project's files choose the command, so it is on screen whole before
+// anyone ticks. A server's agent is approved there.
+
+// Longer than this, the command scrolls in its box and says how long it is.
+const LONG = 400;
 
 type Props = {
   agent: AcpAgent;
@@ -31,6 +35,9 @@ export function AcpRow({ agent, local, disabled, checked, onToggle, onApprove, o
   const vars = { agent: who, command: visible(agent.command) };
   const sentence =
     agent.sentence === known ? t("perms.acp.sentence", vars) : agent.sentence === known + unrouted ? `${t("perms.acp.sentence", vars)} ${t("perms.acp.unrouted")}` : visible(agent.sentence);
+  const id = useId();
+  const command = visible(agent.command);
+  const long = command.length > LONG;
   const can = !agent.approved && !agent.problem;
   const small = "shrink-0 text-3xs text-muted-fg underline underline-offset-2 hover:text-fg";
   return (
@@ -38,7 +45,7 @@ export function AcpRow({ agent, local, disabled, checked, onToggle, onApprove, o
       <div className="flex min-w-0 items-center gap-2">
         {can && local && onToggle ? (
           <label className="flex min-w-0 flex-1 items-center gap-2">
-            <input type="checkbox" name={agent.agent} checked={!!checked} disabled={disabled} onChange={onToggle} />
+            <input type="checkbox" name={agent.agent} checked={!!checked} disabled={disabled} onChange={onToggle} aria-describedby={command ? id : undefined} />
             <span className="min-w-0">{what}</span>
           </label>
         ) : (
@@ -59,6 +66,15 @@ export function AcpRow({ agent, local, disabled, checked, onToggle, onApprove, o
           </button>
         )}
       </div>
+      {sentence && <p className="text-muted-fg">{sentence}</p>}
+      {command && (
+        <>
+          <code id={id} tabIndex={long ? 0 : undefined} className={`block rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-2xs break-all whitespace-pre-wrap select-text ${long ? "max-h-24 overflow-auto" : ""}`}>
+            {command}
+          </code>
+          {long && <p className="text-amber-300">{t("perms.acp.long", { count: command.length })}</p>}
+        </>
+      )}
       {agent.blocked_tasks.length > 0 && <p className="text-muted-fg">{t("perms.acp.waiting", { count: agent.blocked_tasks.length })}</p>}
       {agent.problem && <p className="text-amber-300">{visible(agent.problem)}</p>}
       {can && !local && (
@@ -73,12 +89,7 @@ export function AcpRow({ agent, local, disabled, checked, onToggle, onApprove, o
           )}
         </div>
       )}
-      {open && (
-        <div className="space-y-0.5 text-muted-fg">
-          <p>{sentence}</p>
-          <p className="rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-2xs text-fg select-text">{visible(agent.command)}</p>
-        </div>
-      )}
+      {open && <p className="text-muted-fg">{t("perms.acp.limits")}</p>}
     </li>
   );
 }

@@ -1592,15 +1592,39 @@ describe("agents that work through ACP", () => {
     if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
   }
 
-  it("shows one risky row, unticked, with the tasks that wait and the rest behind Details", async () => {
+  it("shows one risky row, unticked, with the whole command and the limits behind Details", async () => {
     await start({ acp: [agent()] });
     expect(box().checked).toBe(false);
     expect(within(card()).getByText("Risky")).toBeTruthy();
     expect(within(card()).getByText("2 tasks wait for it.")).toBeTruthy();
-    expect(card().textContent).not.toContain("demo-agent acp");
-    fireEvent.click(within(card()).getByRole("button", { name: "Details: Let demo-agent work through ACP" }));
     expect(within(card()).getByText("Let demo-agent work: orch allows all it asks.")).toBeTruthy();
-    expect(within(card()).getByText("demo-agent acp")).toBeTruthy();
+    const command = within(card()).getByText("demo-agent acp");
+    expect(command.tagName).toBe("CODE");
+    expect(command.className).not.toMatch(/truncate|line-clamp|ellipsis/);
+    expect(box().getAttribute("aria-describedby")).toContain(command.id);
+    expect(card().textContent).not.toContain("cannot check");
+    fireEvent.click(within(card()).getByRole("button", { name: "Details: Let demo-agent work through ACP" }));
+    expect(within(card()).getByText(/orch cannot check what the command downloads or finds on PATH/)).toBeTruthy();
+  });
+
+  it("gives a very long command whole, in a box that scrolls, with its size", async () => {
+    const long = `demo-agent ${"x".repeat(900)} --last`;
+    await start({ acp: [agent({ command: long })] });
+    const command = within(card()).getByText(long);
+    expect(command.className).toContain("overflow-auto");
+    expect(command.className).toContain("max-h-");
+    expect(command.getAttribute("tabindex")).toBe("0");
+    expect(within(card()).getByText("The command is 918 characters long: scroll to read all of it.")).toBeTruthy();
+  });
+
+  it("takes each of two agents with one command as its own tick", async () => {
+    approve();
+    await start({ acp: [agent(), agent({ agent: "demo-other", approve_command: "orch approve acp demo-other" })] });
+    fireEvent.click(box());
+    const other = within(card()).getByRole("checkbox", { name: "Let demo-other work through ACP" }) as HTMLInputElement;
+    expect([box().checked, other.checked]).toEqual([true, false]);
+    await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
+    expect(h.personal.ApproveACP.mock.calls).toEqual([[root, "demo-agent", "p1"]]);
   });
 
   it("approves a ticked agent by its pin and starts, outside the claude count", async () => {
@@ -1793,13 +1817,12 @@ describe("the engine's sentence on an ACP agent", () => {
     server.perms = view({ acp: [{ agent: "demo-agent", command: "demo-agent acp", approved: false, required: true, blocked_tasks: [], sentence, pin: "p1", approve_command: "orch approve acp demo-agent" }] });
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
-    fireEvent.click(screen.getByRole("button", { name: /^(Detalles|Detalhes):/ }));
     return screen.getByRole("dialog").textContent;
   };
 
   it.each([
-    ["es", "Dejar que demo-agent, ejecutado con demo-agent acp, trabaje en este proyecto. Se conecta por ACP: orch le permite todo lo que pida, incluso lo que le negaste a claude.", "Ninguna tarea va a él"],
-    ["pt", "Deixar demo-agent, executado com demo-agent acp, trabalhar neste projeto. Ele se conecta por ACP: o orch permite tudo o que ele pedir, inclusive o que você negou ao claude.", "Nenhuma tarefa vai para ele"],
+    ["es", "Dejar que demo-agent, con el comando de abajo, trabaje en este proyecto. Se conecta por ACP: orch le permite todo lo que pida, incluso lo que le negaste a claude.", "Ninguna tarea va a él"],
+    ["pt", "Deixar demo-agent, com o comando abaixo, trabalhar neste projeto. Ele se conecta por ACP: o orch permite tudo o que ele pedir, inclusive o que você negou ao claude.", "Nenhuma tarefa vai para ele"],
   ] as const)("is said in %s in our words", async (lang, ours, noTask) => {
     const text = await details(lang, said("demo-agent acp", alone));
     expect(text).toContain(ours);

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { visible } from "../../agentTrust";
-import { approveAcp, grant, leave, lostOwn, readPermissions, reloadPermissions, type Item, type Perms, type Rule } from "../../claudePerms";
+import { approveAcp, grant, leave, lostOwn, readPermissions, reloadPermissions, type AcpAgent, type Item, type Perms, type Rule } from "../../claudePerms";
 import { causeOf, errorText } from "../../coded";
 import { parseRoot } from "../../hosts";
 import { useT, type MessageKey } from "../../i18n";
@@ -78,12 +78,14 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   const local = parseRoot(root).host === "local";
   const agents = perms.acp.filter((a) => !a.approved);
   const [agreed, setAgreed] = useState<Set<string>>(new Set());
-  const approving = local ? agents.filter((a) => !a.problem && agreed.has(a.pin)) : [];
+  // By agent: two with one command have one pin, and are two decisions.
+  const mine = (a: AcpAgent) => JSON.stringify([a.agent, a.pin]);
+  const approving = local ? agents.filter((a) => !a.problem && agreed.has(mine(a))) : [];
   const count = chosen.length + approving.length;
-  const agree = (pin: string) =>
+  const agree = (key: string) =>
     setAgreed((s) => {
       const next = new Set(s);
-      if (!next.delete(pin)) next.add(pin);
+      if (!next.delete(key)) next.add(key);
       return next;
     });
   const toggle = (r: Row) =>
@@ -220,7 +222,7 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
           {agents.length > 0 && (
             <ul aria-label={t("perms.acp.title")} className="space-y-1">
               {agents.map((a) => (
-                <AcpRow key={a.agent} agent={a} local={local} disabled={busy} checked={agreed.has(a.pin)} onToggle={() => agree(a.pin)} />
+                <AcpRow key={a.agent} agent={a} local={local} disabled={busy} checked={agreed.has(mine(a))} onToggle={() => agree(mine(a))} />
               ))}
             </ul>
           )}
