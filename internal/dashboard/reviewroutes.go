@@ -225,12 +225,13 @@ func parseDiff(out string) []diffFile {
 }
 
 func (s *Server) handleTaskAccept(w http.ResponseWriter, r *http.Request) {
-	if !s.operatorWrite(w, r, s.steer != nil, &struct{}{}) {
+	var body struct {
+		Client string `json:"client"`
+	}
+	if !s.operatorWrite(w, r, s.steer != nil, &body) {
 		return
 	}
-	steer := *s.steer
-	steer.Source = "dashboard"
-	msg, err := steer.Accept(r.Context(), r.PathValue("id"))
+	msg, err := s.steerFor(body.Client).Accept(r.Context(), r.PathValue("id"))
 	if errors.Is(err, project.ErrNoPR) {
 		writeJSON(w, http.StatusConflict, errorPayload{Detail: err.Error()})
 		return

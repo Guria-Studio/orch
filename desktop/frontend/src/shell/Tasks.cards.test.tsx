@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTasks, Task } from "../api";
+import { clearDecisions } from "../decision";
 import { setLanguage } from "../i18n";
 
 // What a task's card and its list row say beyond the column: the PR's CI
@@ -40,6 +41,7 @@ async function mount(tasks: Task[], view: "List" | "Kanban", opts: { onChanged?:
 
 const fetchMock = vi.fn();
 beforeEach(() => {
+  clearDecisions();
   h.servers.List.mockResolvedValue([]);
   h.projects.AttachRunOutput.mockResolvedValue(undefined);
   vi.stubGlobal("fetch", fetchMock);
@@ -50,6 +52,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   setLanguage("en");
   toasts.clear();
+  localStorage.clear();
 });
 
 describe("a card after its agent exits", () => {
@@ -94,7 +97,7 @@ describe("a blocked card", () => {
     await mount([blocked], "Kanban", { onChanged });
     fireEvent.click(screen.getByRole("button", { name: "Unblock" }));
     await act(async () => {});
-    expect(fetchMock).toHaveBeenCalledWith("/p/app/api/task/T3/status", expect.objectContaining({ method: "POST", body: JSON.stringify({ status: "todo", note: "" }) }));
+    expect(fetchMock).toHaveBeenCalledWith("/p/app/api/task/T3/status", expect.objectContaining({ method: "POST", body: JSON.stringify({ status: "todo", note: "", client: "desktop" }) }));
     expect(onChanged).toHaveBeenCalled();
   });
 });
@@ -129,6 +132,21 @@ describe("a card whose CLI refused tool calls", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("says nothing when an older orch has no route to note the rules in", async () => {
+    h.files.ClaudeAllowProposal.mockResolvedValue(["Bash(cat:*)"]);
+    h.files.AllowClaude.mockResolvedValue(["Bash(cat:*)"]);
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? new Response(JSON.stringify({ error: "not found" }), { status: 404 }) : new Response("{}", { status: 404 }),
+    );
+    await mount([task("F1.3.T1", "todo", { permission_denials: { backend: "claude", calls, at: "" } })], "Kanban");
+    fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
+    await lazyChunks();
+    fireEvent.click(await within(screen.getByRole("dialog")).findByRole("button", { name: "Allow 1 rule" }));
+    await act(async () => {});
+    expect(toasts.snapshot().visible.filter((x) => x.kind === "error")).toEqual([]);
+    expect(screen.getByText(/^You allowed: cat/)).toBeTruthy();
+  });
+
   it("another backend's refusals are marked, with no Allow…", async () => {
     await mount([task("T9", "done", { permission_denials: { backend: "agy", calls: ["run_command"], at: "" } })], "Kanban");
     expect(screen.getByText("Permissions denied")).toBeTruthy();
@@ -136,19 +154,92 @@ describe("a card whose CLI refused tool calls", () => {
   });
 });
 
+const column = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}, \\d+ task`) });
+const folded = (name: string) => column(name).getAttribute("aria-expanded") === "false";
+const NAMES = ["Backlog", "To do", "In progress", "Blocked", "Done"];
+
 describe("the board", () => {
-  it("leaves the empty columns out", async () => {
+  it("shows all five columns in order, the empty ones folded", async () => {
     await mount([task("A", "todo"), task("B", "done")], "Kanban");
-    const column = screen.getByText("Title of A").closest("section");
-    const headers = Array.from(column?.parentElement?.children ?? []).map((c) => c.querySelector("header")?.textContent ?? "");
-    expect(headers.length).toBe(2);
-    expect(headers[0]).toContain("To do");
-    expect(headers[1]).toContain("Done");
+    const headers = screen.getAllByRole("button", { expanded: false }).concat(screen.getAllByRole("button", { expanded: true }));
+    expect(headers.filter((b) => b.closest("[data-column]")).length).toBe(5);
+    expect(Array.from(document.querySelectorAll("[data-column]")).map((c) => c.getAttribute("data-column"))).toEqual(["backlog", "todo", "in-progress", "blocked", "done"]);
+    expect(NAMES.map(folded)).toEqual([true, false, true, true, false]);
+    expect(column("To do").getAttribute("aria-label")).toBe("To do, 1 task");
+    expect(column("Backlog").getAttribute("aria-label")).toBe("Backlog, 0 tasks");
+  });
+
+  it("a folded column has no cards, and opening an empty one says so", async () => {
+    await mount([task("A", "todo")], "Kanban");
+    fireEvent.click(column("To do"));
+    expect(folded("To do")).toBe(true);
+    expect(screen.queryByText("Title of A")).toBeNull();
+    fireEvent.click(column("Blocked"));
+    expect(within(column("Blocked").closest("section") as HTMLElement).getByText("No tasks")).toBeTruthy();
+  });
+
+  it("opens an untouched column when its first task arrives, and keeps the person's choice", async () => {
+    const view = (tasks: Task[]) => <Tasks workspace={{ root, name: "app", project: project(tasks) }} selected="" onSelect={() => {}} onInit={() => {}} />;
+    const { rerender } = render(view([task("A", "todo")]));
+    await lazyChunks();
+    fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
+    fireEvent.click(column("To do")); // folded by the person
+    fireEvent.click(column("Done")); // opened by the person while empty
+    rerender(view([task("A", "todo"), task("B", "blocked"), task("C", "todo")]));
+    expect(NAMES.map(folded)).toEqual([true, true, true, false, false]);
+  });
+
+  it("remembers the choice across restarts", async () => {
+    await mount([task("A", "todo")], "Kanban");
+    fireEvent.click(column("To do"));
+    cleanup();
+    await mount([task("A", "todo")], "Kanban");
+    expect(folded("To do")).toBe(true);
+  });
+
+  it("keeps the title to two lines", async () => {
+    await mount([task("A", "todo")], "Kanban");
+    expect(screen.getByText("Title of A").className).toContain("line-clamp-2");
   });
 
   it("says one blocked task in the singular", async () => {
     setLanguage("es");
     await mount([task("A", "blocked")], "Lista" as "List", { counts: { blocked: 1 } });
     expect(screen.getByText(/1 bloqueada$/)).toBeTruthy();
+  });
+});
+
+describe("a task a person decided about", () => {
+  const blocked = task("T3", "blocked", { comments: [{ author: "orch", body: "needs ffmpeg" }] });
+
+  // Only Date is faked, at a fixed time: the line has the date once the day is past.
+  it.each([
+    ["the same day", "2026-12-26T23:00:00", /^You answered · 22:51$/],
+    ["the next day", "2026-12-27T02:50:00", /^You answered · Dec 26,? 22:51$/],
+  ])("shows what was decided and what happens now, %s, in the card and the list", async (_, now, line) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(now));
+    const answered = task("T3", "todo", { comments: [{ author: "operator", body: "answered by the operator", decision: "answered", via: "desktop", at: "2026-12-26T22:51:00" }] });
+    await mount([answered], "Kanban");
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.getByText("Back in the queue")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const row = screen.getByText("Title of T3").closest("tr") as HTMLElement;
+    expect(within(row).getByText(line)).toBeTruthy();
+    vi.useRealTimers();
+  });
+
+  it("changes the card on click, and puts the reason back when the call fails", async () => {
+    let answer = (_: Response) => {};
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? new Promise<Response>((r) => (answer = r)) : Promise.resolve(new Response("{}", { status: 404 })),
+    );
+    await mount([blocked], "Kanban");
+    fireEvent.click(screen.getByRole("button", { name: "Unblock" }));
+    expect(screen.getByText(/^You unblocked it · /)).toBeTruthy();
+    expect(screen.queryByText("needs ffmpeg")).toBeNull();
+    await act(async () => answer(new Response(JSON.stringify({ detail: "no" }), { status: 409 })));
+    expect(screen.queryByText(/^You unblocked it/)).toBeNull();
+    expect(screen.getByText("needs ffmpeg")).toBeTruthy();
   });
 });

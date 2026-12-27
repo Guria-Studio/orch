@@ -164,7 +164,15 @@ func (s *server) move(ctx context.Context, taskID, rawStatus, note, author strin
 	if author == "" {
 		author = defaultAuthor
 	}
-	err = project.SetStatus(ctx, s.opts.Project.Backend, taskID, status, project.Note{Author: author, Body: note})
+	trail := project.Note{Author: author, Body: note}
+	// Putting a task back in the queue is a decision the screens show.
+	if status == model.StatusTodo {
+		trail.Via, trail.Decision = "mcp", string(status)
+		if from == model.StatusBlocked {
+			trail.Decision = "unblocked"
+		}
+	}
+	err = project.SetStatus(ctx, s.opts.Project.Backend, taskID, status, trail)
 	switch {
 	case err == nil:
 		return nil, setStatusOut{

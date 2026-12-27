@@ -21,6 +21,7 @@ func (s *Server) steerRoutes() []route {
 		{pattern: "POST /api/task/{id}/note", name: "api_task_note", handler: s.handleTaskNote},
 		{pattern: "POST /api/task/{id}/comments", name: "api_task_comments", handler: s.handleTaskComments},
 		{pattern: "POST /api/task/{id}/answer", name: "api_task_answer", handler: s.handleTaskAnswer},
+		{pattern: "POST /api/task/{id}/allowed", name: "api_task_allowed", handler: s.handleTaskAllowed},
 	}
 }
 
@@ -38,6 +39,33 @@ type steerBody struct {
 	Answer string `json:"answer"`
 	// Comments are on lines of the task's change.
 	Comments []project.LineComment `json:"comments"`
+	// Rules are the permission rules the operator has just allowed.
+	Rules []string `json:"rules"`
+	// Client is "desktop" from the desktop app.
+	Client string `json:"client"`
+}
+
+// steerFor is Steer for one request: the dashboard's, or the desktop's.
+func (s *Server) steerFor(client string) project.Steer {
+	steer := *s.steer
+	steer.Source = "dashboard"
+	if client == "desktop" {
+		steer.Via = "desktop"
+	}
+	return steer
+}
+
+func (s *Server) handleTaskAllowed(w http.ResponseWriter, r *http.Request) {
+	body, ok := s.steerGate(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.steerFor(body.Client).Allowed(r.Context(), id, body.Rules); err != nil {
+		s.steerFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"task_id": id, "message": "recorded"})
 }
 
 // steerGate answers whether the handler may go on, and the body it sent.
@@ -93,9 +121,7 @@ func (s *Server) handleTaskStop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	steer := *s.steer
-	steer.Source = "dashboard"
-	res, err := steer.Stop(r.Context(), r.PathValue("id"), body.Hold, body.Note)
+	res, err := s.steerFor(body.Client).Stop(r.Context(), r.PathValue("id"), body.Hold, body.Note)
 	if err != nil {
 		s.steerFailed(w, err)
 		return
@@ -110,7 +136,7 @@ func (s *Server) handleTaskNote(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if body.Retry {
-		res, err := s.steer.SendBack(r.Context(), id, body.Note)
+		res, err := s.steerFor(body.Client).SendBack(r.Context(), id, body.Note)
 		if err != nil {
 			s.steerFailed(w, err)
 			return
@@ -118,7 +144,7 @@ func (s *Server) handleTaskNote(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"task_id": id, "message": "sent back with the note: " + res.Message})
 		return
 	}
-	if err := s.steer.Note(r.Context(), id, body.Note); err != nil {
+	if err := s.steerFor(body.Client).Note(r.Context(), id, body.Note); err != nil {
 		s.steerFailed(w, err)
 		return
 	}
@@ -130,9 +156,7 @@ func (s *Server) handleTaskAnswer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	steer := *s.steer
-	steer.Source = "dashboard"
-	res, err := steer.Answer(r.Context(), r.PathValue("id"), body.Answer)
+	res, err := s.steerFor(body.Client).Answer(r.Context(), r.PathValue("id"), body.Answer)
 	if err != nil {
 		s.steerFailed(w, err)
 		return
@@ -145,9 +169,7 @@ func (s *Server) handleTaskComments(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	steer := *s.steer
-	steer.Source = "dashboard"
-	res, err := steer.Comments(r.Context(), r.PathValue("id"), body.Comments)
+	res, err := s.steerFor(body.Client).Comments(r.Context(), r.PathValue("id"), body.Comments)
 	if err != nil {
 		s.steerFailed(w, err)
 		return
