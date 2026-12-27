@@ -27,6 +27,12 @@ type claudePermissionsPayload struct {
 	Problem *settingsProblem         `json:"problem,omitempty"`
 	Groups  []doctor.PermissionGroup `json:"groups"`
 	Tasks   []refusedNotice          `json:"tasks"`
+	// Unapproved are the project's allow rules no dispatch gets until the
+	// person approves them.
+	Unapproved []doctor.UnapprovedRule `json:"unapproved"`
+	// SettingsTracked says git tracks .claude/settings.json, so a change to it
+	// shows in the project's diff.
+	SettingsTracked bool `json:"settings_tracked"`
 }
 
 type settingsProblem struct {
@@ -83,12 +89,14 @@ func (s *Server) handleClaudePermissions(w http.ResponseWriter, r *http.Request)
 
 	denied := project.ClaudeDenials(events)
 	out := claudePermissionsPayload{Version: 1, UsesClaude: len(denied) > 0 || s.usesClaude(view.Tasks),
-		Groups: []doctor.PermissionGroup{}, Tasks: []refusedNotice{}}
+		Groups: []doctor.PermissionGroup{}, Tasks: []refusedNotice{},
+		Unapproved: []doctor.UnapprovedRule{}, SettingsTracked: doctor.ClaudeSettingsTracked(root)}
 	if code, reason := doctor.ClaudeSettingsProblem(root); code != "" {
 		out.Problem = &settingsProblem{Code: code, Reason: reason}
 	}
 	if out.UsesClaude {
 		out.Groups = append(out.Groups, doctor.Proposal(root, cfg.Config, denied)...)
+		out.Unapproved = append(out.Unapproved, doctor.Unapproved(root, cfg.Config)...)
 	}
 	latest := project.LatestDenials(events)
 	for _, t := range view.Tasks {
@@ -135,7 +143,25 @@ func (s *Server) handleRetryAllowed(w http.ResponseWriter, r *http.Request) {
 		s.failRead(w, "retry allowed", err)
 		return
 	}
-	_, denied := project.LatestDenials(events)[id]
+	// What is tried again is this task's refusals: the rules sent must cover
+	// every one of them that a rule can.
+	e, denied := project.LatestDenials(events)[id]
+	cfg, _ := config.Load(s.paths.ConfigYAML, s.paths.Root)
+	asked, _ := doctor.DeniedPermissions(s.paths.Root, cfg.Config, project.RefusedCalls(e))
+	var uncovered []string
+	for _, rule := range asked {
+		if !slices.Contains(body.Rules, rule.Rule) {
+			uncovered = append(uncovered, rule.Rule)
+		}
+	}
+	switch {
+	case !denied || len(asked) == 0:
+		writeJSON(w, http.StatusConflict, errorPayload{Detail: id + " was refused nothing a rule unblocks, so nothing changed"})
+		return
+	case len(uncovered) > 0:
+		writeJSON(w, http.StatusConflict, errorPayload{Detail: id + " also asked for " + strings.Join(uncovered, ", ") + ", so nothing changed"})
+		return
+	}
 	res, err := s.steerFor(body.Client).AllowedRetry(r.Context(), id, body.Rules, denied)
 	if err != nil {
 		s.steerFailed(w, err)

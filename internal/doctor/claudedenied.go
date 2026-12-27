@@ -5,16 +5,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-)
 
-// commandRunners are programs whose job is to run another command. A
-// `Bash(<runner>:*)` rule would allow whatever follows it, which is a blanket
-// allow by another name, so none is ever proposed.
-var commandRunners = map[string]bool{
-	"sudo": true, "su": true, "doas": true, "env": true, "xargs": true, "nohup": true, "timeout": true,
-	"nice": true, "time": true, "watch": true, "sh": true, "bash": true, "zsh": true, "dash": true,
-	"fish": true, "ksh": true, "parallel": true, "npx": true, "pnpx": true, "bunx": true,
-}
+	"github.com/Guria-Studio/orch/internal/grants"
+)
 
 // toolName is a claude tool's name as a permission rule names it: a built-in
 // (WebFetch) or an MCP tool (mcp__server__tool).
@@ -109,5 +102,5 @@ func IsBlanketRule(rule string) bool {
 	}
 	program, _, _ := strings.Cut(prefix, " ")
 	// An agent that may run orch may grant itself rules with it.
-	return commandRunners[program] || path.Base(program) == "orch"
+	return grants.Runners[path.Base(program)] || path.Base(program) == "orch"
 }

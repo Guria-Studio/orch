@@ -36,7 +36,9 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			"and reaching outside the project, with what past attempts were refused.\n" +
 			"--recommended adds only the recommended groups, without asking; --yes adds only\n" +
 			"the first list. What is granted reaches the next attempt of every task, committed\n" +
-			"or not. Only a person grants: inside what orch started, nothing is written.",
+			"or not. Allow rules already in the settings that you never approved are listed\n" +
+			"first, to approve or remove; agents do not get them until then.\n" +
+			"Only a person grants: inside what orch started, nothing is written.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, cfg, err := loadProjectConfig(flags)
@@ -61,16 +63,47 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			if len(gaps.Refused) > 0 {
 				say("Refused by a deny or ask rule, which an allow rule does not undo: %s.", strings.Join(gaps.Refused, ", "))
 			}
+			wrote := false
 			write := func(root string, rules []string) ([]string, error) {
-				return scaffold.GrantClaudeRules(root, rules, "cli")
+				added, err := scaffold.GrantClaudeRules(root, rules, "cli")
+				wrote = wrote || len(added) > 0
+				return added, err
+			}
+			defer func() {
+				if wrote && doctor.ClaudeSettingsTracked(paths.Root) {
+					say(".claude/settings.json is tracked by git, so this change shows in the project's diff.")
+				}
+			}()
+			remove := func(rules []string) error {
+				removed, err := scaffold.RemoveClaudeRules(paths.Root, rules, "cli")
+				wrote = wrote || len(removed) > 0
+				return err
+			}
+			// Asked about above, so no list below offers them a second time.
+			unapproved := doctor.Unapproved(paths.Root, cfg)
+			var pending []string
+			for _, r := range unapproved {
+				pending = append(pending, r.Rule)
+			}
+			if err := offerUnapproved(in, out, unapproved, dryRun || yes || recommended,
+				func(rule string) error { _, err := write(paths.Root, []string{rule}); return err },
+				func(rule string) error { return remove([]string{rule}) }); err != nil {
+				return err
 			}
 			groups := doctor.Proposal(paths.Root, cfg, denied)
+			for i := range groups {
+				groups[i].Rules = slices.DeleteFunc(groups[i].Rules, func(r doctor.PermissionRule) bool { return slices.Contains(pending, r.Rule) })
+			}
+			groups = slices.DeleteFunc(groups, func(g doctor.PermissionGroup) bool { return len(g.Rules) == 0 })
 			if recommended {
 				return grantRecommended(out, paths.Root, groups, dryRun, write)
 			}
 
 			var toolchain []string
 			for _, rule := range gaps.Missing {
+				if slices.Contains(pending, rule) {
+					continue
+				}
 				if doctor.IsBlanketRule(rule) {
 					say("%s is not added: it would allow more than one program.", rule)
 					continue
@@ -91,6 +124,52 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().BoolVar(&recommended, "recommended", false, "Add the recommended groups without asking, and nothing else")
 	cmd.MarkFlagsMutuallyExclusive("yes", "recommended")
 	return cmd
+}
+
+// offerUnapproved lists the allow rules nobody here approved and, unless
+// showOnly, asks about each: approve it, else remove it, else leave it unused.
+// Enter does neither.
+func offerUnapproved(in *bufio.Reader, out io.Writer, rules []doctor.UnapprovedRule, showOnly bool,
+	approve, remove func(rule string) error) error {
+	if len(rules) == 0 {
+		return nil
+	}
+	say := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format+"\n", a...) }
+	say("These allow rules are in the project's settings and nobody here approved them; agents do not get them:")
+	for _, r := range rules {
+		say("  %s  %s", r.Rule, r.Action)
+	}
+	if showOnly {
+		say("`%s` asks about them.", doctor.ClaudePermissionsCommand)
+		return nil
+	}
+	for _, r := range rules {
+		say("\n%s  %s", r.Rule, r.Action)
+		if r.Approvable {
+			ok, err := askYesNo(in, out, "Approve it?", false)
+			if err != nil {
+				return err
+			}
+			if ok {
+				if err := approve(r.Rule); err != nil {
+					return err
+				}
+				continue
+			}
+		} else {
+			say("It names no single program, so it cannot be approved.")
+		}
+		ok, err := askYesNo(in, out, "Remove it from the settings?", false)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if err := remove(r.Rule); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // startedByOrch reports whether what typed the command was started by orch:

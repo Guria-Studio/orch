@@ -18,12 +18,27 @@ import (
 func outsideAnAgent(t *testing.T) {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	for _, name := range []string{"ORCH_TASK_ID", "ORCH_HOOK_EVENT", inRunEnv} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// approvedRules are the rules of dir the person's record approves.
+func approvedRules(t *testing.T, dir string) []string {
+	t.Helper()
+	record, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := grants.Check(record, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Approved
 }
 
 func bareProject(t *testing.T) string {
@@ -43,7 +58,7 @@ func TestClaudePermissionsRecommended(t *testing.T) {
 	if err != nil || strings.Contains(out, "[Y/n]") || strings.Contains(out, "[y/N]") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
-	got := strings.Join(grants.Read(dir), " ")
+	got := strings.Join(approvedRules(t, dir), " ")
 	for _, want := range []string{"mcp__orch", "Bash(cat:*)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("not granted: %s in %q", want, got)
@@ -67,7 +82,7 @@ func TestClaudePermissionsAsksPerGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	got := strings.Join(grants.Read(dir), " ")
+	got := strings.Join(approvedRules(t, dir), " ")
 	if !strings.Contains(got, "Bash(cat:*)") || strings.Contains(got, "Bash(rm:*)") || strings.Contains(got, "WebFetch") {
 		t.Errorf("granted %q\n%s", got, out)
 	}
@@ -86,7 +101,7 @@ func TestClaudePermissionsYesDoesNotWiden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if got := strings.Join(grants.Read(dir), " "); !strings.Contains(got, "mcp__orch") || strings.Contains(got, "Bash(cat:*)") {
+	if got := strings.Join(approvedRules(t, dir), " "); !strings.Contains(got, "mcp__orch") || strings.Contains(got, "Bash(cat:*)") {
 		t.Errorf("granted %q", got)
 	}
 }

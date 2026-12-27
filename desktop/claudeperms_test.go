@@ -146,13 +146,33 @@ func TestAllowClaudeWritesARemoteFolder(t *testing.T) {
 	if err != nil || !slices.Equal(added, []string{"Bash(ls:*)"}) {
 		t.Errorf("second Allow = %q, %v; want only Bash(ls:*)", added, err)
 	}
-	if got := grants.Read(dir); !slices.Equal(got, []string{"Bash(cat:*)", "Bash(ls:*)"}) {
-		t.Errorf("the server's grants = %q", got)
+	wantApproved(t, dir, "Bash(cat:*)", "Bash(ls:*)")
+
+	removed, err := f.RemoveClaudeRules(root, []string{"Bash(cat:*)"})
+	if err != nil || !slices.Equal(removed, []string{"Bash(cat:*)"}) {
+		t.Errorf("Remove = %q, %v", removed, err)
+	}
+	wantApproved(t, dir, "Bash(ls:*)")
+	_, err = f.AllowClaude(root, []string{"Bash(*)"})
+	wantFolderCode(t, err, "claude.blanket_rule")
+}
+
+// wantApproved checks dir's approved rules in the record of this HOME.
+func wantApproved(t *testing.T, dir string, rules ...string) {
+	t.Helper()
+	record, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := grants.Check(record, dir)
+	if err != nil || !slices.Equal(st.Approved, rules) || len(st.Pending) != 0 {
+		t.Errorf("%s: state = %+v, %v; want %q approved", dir, st, err, rules)
 	}
 }
 
-// A grant is recorded as the desktop's, a rule the file already had too, and a
-// read-only settings file or a broken ledger writes nothing.
+// A grant approves the rule in the person's record, one the file already had
+// too, and a read-only settings file or a broken record writes nothing.
+// Removing takes the rule out of the file.
 func TestAllowClaudeRecordsTheGrant(t *testing.T) {
 	f, root := localFolder(t)
 	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o750); err != nil {
@@ -165,10 +185,7 @@ func TestAllowClaudeRecordsTheGrant(t *testing.T) {
 	if _, err := f.AllowClaude(root, []string{"Bash(cat:*)"}); err != nil {
 		t.Fatal(err)
 	}
-	gs, err := grants.Load(root)
-	if err != nil || len(gs) != 1 || gs[0].Via != "desktop" || gs[0].Rule != "Bash(cat:*)" {
-		t.Fatalf("grants = %+v, %v", gs, err)
-	}
+	wantApproved(t, root, "Bash(cat:*)")
 
 	if err := os.Chmod(settings, 0o400); err != nil {
 		t.Fatal(err)
@@ -179,11 +196,21 @@ func TestAllowClaudeRecordsTheGrant(t *testing.T) {
 	if err := os.Chmod(settings, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, grants.Rel), []byte("["), 0o600); err != nil {
+	if removed, err := f.RemoveClaudeRules(root, []string{"Bash(cat:*)"}); err != nil || !slices.Equal(removed, []string{"Bash(cat:*)"}) {
+		t.Errorf("Remove = %q, %v", removed, err)
+	}
+	if got := readSettings(t, root); strings.Contains(got, "Bash(cat:*)") {
+		t.Errorf("still in the settings: %s", got)
+	}
+	record, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, []byte("["), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.AllowClaude(root, []string{"Bash(ls:*)"}); codeOfErr(err) != "claude.grants_invalid" {
-		t.Errorf("broken ledger: %v", err)
+		t.Errorf("broken record: %v", err)
 	}
 	if got := readSettings(t, root); strings.Contains(got, "Bash(ls:*)") {
 		t.Errorf("settings written: %s", got)
@@ -198,10 +225,10 @@ func codeOfErr(err error) string {
 	return ""
 }
 
-// Every code claudeperms.go emits has a message in en, es and pt.
+// Every code a claude decision refuses with has a message in en, es and pt.
 func TestClaudePermsCodesAreTranslated(t *testing.T) {
 	emit := regexp.MustCompile(`(?:codedErr|newCoded|NewCoded)\(\s*"([a-z]+\.[a-z_.]+)"`)
-	b, err := os.ReadFile("claudeperms.go")
+	b, err := os.ReadFile(filepath.Join("..", "internal", "workspace", "local", "claude.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

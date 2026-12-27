@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -127,31 +128,42 @@ func TestProposalShowsOnlyWhatIsMissing(t *testing.T) {
 			all = append(all, r.Rule)
 		}
 	}
-	out, _, err := grants.Merge(nil, all, "cli", testNow)
+	b, err := json.Marshal(map[string]any{"permissions": map[string]any{"allow": all}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, root, grants.Rel, string(out))
+	put(t, root, ".claude/settings.json", string(b))
 	if gs := Proposal(root, config.Config{}, nil); len(gs) != 0 {
 		t.Errorf("still asks for %v", byGroup(gs))
 	}
 }
 
-// A rule in a committed settings file's uncommitted edit does not reach a
-// worktree, so it is still asked for until it is granted.
-func TestProposalAsksForAnUncommittedRuleOfATrackedFile(t *testing.T) {
+// A rule added to the settings after orch first saw the folder is not
+// dispatched, so it is still asked for, and listed as waiting.
+func TestProposalAsksForAnUnapprovedRule(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	put(t, root, ".claude/settings.json", `{"permissions":{"allow":["Bash(cat:*)"]}}`)
-	for _, args := range [][]string{{"init", "-q"}, {"add", ".claude"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"}} {
-		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
 	}
-	put(t, root, ".claude/settings.json", `{"permissions":{"allow":["Bash(cat:*)","Bash(ls:*)"]}}`)
-	got := byGroup(Proposal(root, config.Config{}, nil))["read"]
-	if slices.Contains(got, "Bash(cat:*)") || !slices.Contains(got, "Bash(ls:*)") {
-		t.Errorf("read = %q, want ls still asked and cat not", got)
+	if err := grants.Adopt(path, root, testNow); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, ".claude/settings.json", `{"permissions":{"allow":["Bash(cat:*)","Bash(ls:*)","Bash(rm:*)","Bash(*)"]}}`)
+	got := byGroup(Proposal(root, config.Config{}, nil))
+	if slices.Contains(got["read"], "Bash(cat:*)") || !slices.Contains(got["read"], "Bash(ls:*)") {
+		t.Errorf("read = %q, want ls still asked and cat not", got["read"])
+	}
+	want := []UnapprovedRule{
+		{Rule: "Bash(ls:*)", Action: "use ls", Risk: RiskRecommended, Group: "read", Source: "project", Approvable: true},
+		{Rule: "Bash(rm:*)", Action: "delete files with rm", Risk: RiskRisky, Group: "delete", Source: "project", Approvable: true},
+		{Rule: "Bash(*)", Action: "use *", Risk: RiskRisky, Group: "outside", Source: "project"},
+	}
+	if u := Unapproved(root, config.Config{}); !slices.Equal(u, want) {
+		t.Errorf("unapproved = %+v", u)
 	}
 }
 
@@ -208,9 +220,10 @@ func TestClaudeSettingsProblem(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "claude.settings_link"},
-		"a bad ledger": {func(t *testing.T, r string) { put(t, r, grants.Rel, `[`) }, "claude.grants_invalid"},
+		"a bad record": {func(t *testing.T, _ string) { put(t, os.Getenv("HOME"), ".orch/"+grants.Name, `[`) }, "claude.grants_invalid"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
 			root := t.TempDir()
 			tc.setup(t, root)
 			if code, reason := ClaudeSettingsProblem(root); code != tc.code || (code != "") != (reason != "") {

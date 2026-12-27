@@ -80,6 +80,7 @@ say what the tests prove:
 
 When orch's local verify is on, it runs the repository's checks and a review
 before your work is published, and with `dispatch.tdd` on it sends back a
-change that touches no test file. If it sends the task back, the prompt points
+change that touches no test file. A change made only of documentation (a
+README, a changelog, prose under `docs/`) needs none: do not invent one. If it sends the task back, the prompt points
 you at the file that says what failed: fix that, test-first, rather than
 starting over.

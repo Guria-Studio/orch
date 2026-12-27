@@ -63,7 +63,9 @@ var permissionGroups = []PermissionGroup{
 	{ID: "read", Risk: RiskRecommended, Title: "Read and search files",
 		Detail: "List, open and search files. These programs can also read files outside the project that your user can read."},
 	{ID: "project", Risk: RiskRecommended, Title: "Use this project's tools",
-		Detail: "Run what the project's checks run, save work with git on this machine (not push), and report the task to orch."},
+		Detail: "Run what the project's checks run, search with rg and file, save work with git on this machine (not push), and report the task to orch. " +
+			"These run programs as you: the project's own scripts, what git is configured to start, and programs a search can start. " +
+			"An agent allowed them can change any file you can."},
 	{ID: "web", Risk: RiskDecide, Title: "Read web pages",
 		Detail: "Search the web and open pages. What a page says reaches the agent, and an address can carry data out."},
 	{ID: "other", Risk: RiskDecide, Title: "Other programs and tools",
@@ -85,10 +87,13 @@ func words(s string) map[string]bool {
 }
 
 var (
-	readPrograms   = words("cat ls head tail grep rg wc diff stat du which file pwd basename dirname realpath readlink cmp cut tr jq echo column comm nl")
+	readPrograms   = words("cat ls head tail grep wc diff stat du which pwd basename dirname realpath readlink cmp cut tr jq echo column comm nl")
 	deletePrograms = words("rm rmdir shred unlink truncate")
 	outside        = words("curl wget ssh scp sftp rsync nc ncat telnet ftp docker podman kubectl helm gh glab aws gcloud az terraform mysql psql " +
 		"kill pkill killall chmod chown chgrp dd mkfs launchctl systemctl brew apt apt-get osascript open security crontab defaults")
+	// searchPrograms read, and can also start another program or write a
+	// file, so they are no part of the group that only reads.
+	searchPrograms = words("rg file")
 	// projectGit are the git subcommands that stay on this machine and
 	// discard nothing.
 	projectGit = []string{"status", "diff", "log", "show", "add", "commit", "ls-files", "rev-parse", "blame", "merge-base"}
@@ -128,7 +133,7 @@ func groupOf(rule string, tools map[string]bool) string {
 		return "outside"
 	case readPrograms[base] && program == base:
 		return "read"
-	case tools[program]:
+	case tools[program], searchPrograms[base] && program == base:
 		return "project"
 	}
 	return "other"
@@ -186,13 +191,11 @@ func actionOf(rule string) string {
 }
 
 // claudeRules are the allow, ask and deny rules claude weighs for the
-// project's next attempt. A worktree has the committed settings file, not the
-// working one, so allow comes from the committed copy of a tracked file, the
-// grants and the user's settings; ask and deny come from every file.
+// project's next attempt: allow are the project's rules the person approved
+// (internal/grants) and the user's own; ask and deny come from every file.
 func claudeRules(root string) (allow, ask, deny []string) {
 	for _, file := range []string{"settings.json", "settings.local.json"} {
-		working, ok := readClaudePermissions(filepath.Join(root, ".claude", file))
-		if ok {
+		if working, ok := readClaudePermissions(filepath.Join(root, ".claude", file)); ok {
 			ask = append(ask, working.Ask...)
 			deny = append(deny, working.Deny...)
 		}
@@ -201,25 +204,72 @@ func claudeRules(root string) (allow, ask, deny []string) {
 				Permissions struct{ Allow, Ask, Deny []string }
 			}
 			if json.Unmarshal(raw, &doc) == nil {
-				allow = append(allow, doc.Permissions.Allow...)
 				ask = append(ask, doc.Permissions.Ask...)
 				deny = append(deny, doc.Permissions.Deny...)
 			}
-		} else if ok {
-			allow = append(allow, working.Allow...)
 		}
 	}
-	allow = append(allow, grants.Read(root)...)
+	// A record that cannot be trusted approves nothing.
+	st, _ := claudeState(root)
+	allow = append(allow, st.Approved...)
 	if f, ok := readClaudePermissions(userClaudeSettings()); ok {
 		allow, ask, deny = append(allow, f.Allow...), append(ask, f.Ask...), append(deny, f.Deny...)
 	}
 	return allow, ask, deny
 }
 
+func claudeState(root string) (grants.State, error) {
+	path, err := grants.Path()
+	if err != nil {
+		return grants.State{}, err
+	}
+	return grants.Check(path, root)
+}
+
+// UnapprovedRule is an allow rule that no dispatch gets until the person
+// approves it.
+type UnapprovedRule struct {
+	Rule   string `json:"rule"`
+	Action string `json:"action"`
+	Risk   Risk   `json:"risk"`
+	Group  string `json:"group"`
+	// Source is "project" (its settings have it) or "record" (an entry of the
+	// person's record that is not accepted).
+	Source string `json:"source"`
+	// Approvable is false for a rule that names no particular program.
+	Approvable bool `json:"approvable"`
+}
+
+// Unapproved are the project's allow rules that wait for the person.
+func Unapproved(root string, cfg config.Config) []UnapprovedRule {
+	st, err := claudeState(root)
+	if err != nil {
+		return nil // ClaudeSettingsProblem says why
+	}
+	_, tools := projectTools(root, cfg)
+	var out []UnapprovedRule
+	for _, p := range st.Pending {
+		info := ruleInfo(p.Rule, tools)
+		u := UnapprovedRule{Rule: p.Rule, Action: info.Action, Risk: info.Risk, Group: info.Group, Source: p.Source, Approvable: p.Approvable}
+		if !p.Approvable {
+			// What names no program can do anything.
+			u.Group, u.Risk = "outside", RiskRisky
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
 // committedFile is rel as root's HEAD has it; false when git has none.
 func committedFile(root, rel string) ([]byte, bool) {
 	raw, err := exec.Command("git", "-C", root, "show", "HEAD:./"+rel).Output() // #nosec G204 -- fixed git argv; rel is one of claude's settings files
 	return raw, err == nil
+}
+
+// ClaudeSettingsTracked reports whether git tracks the project's
+// .claude/settings.json.
+func ClaudeSettingsTracked(root string) bool {
+	return exec.Command("git", "-C", root, "ls-files", "--error-unmatch", "--", ".claude/settings.json").Run() == nil // #nosec G204 -- fixed git argv
 }
 
 // ruleAllowed reports whether allow already covers rule.
@@ -387,9 +437,20 @@ func NotGranted(root string, rules []string) []string {
 	return out
 }
 
-// ClaudeSettingsProblem is why orch will not write a grant to the project:
-// a code and the reason, or two empty strings.
+// ClaudeSettingsProblem is why orch will not grant in the project: a code and
+// the reason, or two empty strings.
 func ClaudeSettingsProblem(root string) (code, reason string) {
+	if code, reason = ClaudeFileProblem(root); code != "" {
+		return code, reason
+	}
+	if _, err := claudeState(root); err != nil {
+		return "claude.grants_invalid", err.Error()
+	}
+	return "", ""
+}
+
+// ClaudeFileProblem is the part of it that is the project's settings file.
+func ClaudeFileProblem(root string) (code, reason string) {
 	const rel = ".claude/settings.json"
 	dir := filepath.Join(root, ".claude")
 	file := filepath.Join(dir, "settings.json")
@@ -417,9 +478,6 @@ func ClaudeSettingsProblem(root string) (code, reason string) {
 		if len(strings.TrimSpace(string(raw))) > 0 && json.Unmarshal(raw, &doc) != nil {
 			return "claude.settings_invalid", rel + " is not a settings object orch can read"
 		}
-	}
-	if _, err := grants.Load(root); err != nil {
-		return "claude.grants_invalid", err.Error()
 	}
 	return "", ""
 }

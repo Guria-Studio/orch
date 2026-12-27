@@ -217,6 +217,12 @@ Past refusals are included. `--recommended` adds the recommended groups without
 asking. What you grant reaches the next attempt of every task, committed or
 not; only a person can grant, never an agent or a run.
 
+Agents get only the allow rules you approved (recorded in your own
+`~/.orch/claude-grants.json`). A rule added to the project's settings later is
+listed by `orch claude-permissions` for you to approve or remove. Without a
+sandbox, an agent allowed to run the project's tools runs code as you: the
+rules are not a wall around it.
+
 A new project has `report_findings.enabled: false`: the wizard and `orch start`
 ask once, **no** by default, and say how to turn it on
 (`orch init --report-findings`, or `report_findings.enabled: true` in

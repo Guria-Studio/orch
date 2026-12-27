@@ -808,6 +808,16 @@ func waitForExit(t *testing.T, pid int, within time.Duration) {
 // next run inherit it.
 func TestMain(m *testing.M) {
 	runAsSandboxLauncher()
+	// A dispatch records a project's claude rules in ~/.orch: not this
+	// person's.
+	home, err := os.MkdirTemp("", "orch-test-home-")
+	if err == nil {
+		err = os.Setenv("HOME", home)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "engine tests: no home:", err)
+		os.Exit(1)
+	}
 	code := testenv.Run(m) // no dispatch reaches a CLI installed here (#826)
 	if leaked := leakedChildren(); len(leaked) > 0 {
 		fmt.Fprintf(os.Stderr, "engine tests leaked child processes: %v\n", leaked)
@@ -818,6 +828,7 @@ func TestMain(m *testing.M) {
 			code = 1
 		}
 	}
+	_ = os.RemoveAll(home)
 	os.Exit(code)
 }
 

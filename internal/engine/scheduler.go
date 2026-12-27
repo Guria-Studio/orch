@@ -332,6 +332,8 @@ type Scheduler struct {
 	// approved are the tasks of a route with a server that the operator said
 	// to dispatch, until they are: the server may make them wait a tick more.
 	approved map[string]string // by task id, approvalOf what was approved
+	// saidRules are the claude rules already reported as left out.
+	saidRules map[string]bool
 	// slots numbers the running tasks for ORCH_TASK_SLOT (#343).
 	slots *TaskSlots
 	// now is the clock, injectable so the backoff tests do not wait.
@@ -965,7 +967,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 			Cwd:       workdir,
 			SessionID: providers.NewSessionID(),
 			BudgetUSD: s.Opts.BudgetUSD,
-			Settings:  dispatchClaudeSettings(s.Opts.Cwd, workdir),
+			Settings:  s.claudeSettings(workdir, route.Backend),
 			// The agent reports its task by writing orch.db, outside its
 			// worktree: a sandboxed CLI has to be told it may (#387).
 			WritableDirs: []string{s.dbDir()},

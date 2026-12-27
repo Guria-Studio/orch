@@ -45,10 +45,10 @@ func TestProjectClaudeSettings(t *testing.T) {
 			wantDeny:  []any{"Bash(git push:*)"},
 		},
 		{
-			name:      "the worktree's own copy is the one read",
+			name:      "a worktree's own copy adds to the project's",
 			root:      map[string]string{"settings.json": shared},
 			worktree:  map[string]string{"settings.json": `{"permissions":{"allow":["mcp__orch"]}}`},
-			wantAllow: []any{"mcp__orch"},
+			wantAllow: []any{"Bash(git status)", "mcp__orch"},
 		},
 		{
 			name:      "dispatching in the root passes the permissions only",

@@ -224,6 +224,12 @@ agrega los grupos recomendados sin preguntar. Lo que concedes llega al
 siguiente intento de cualquier tarea, esté en un commit o no; solo una persona
 puede conceder, nunca un agente ni una corrida.
 
+Los agentes reciben solo las reglas allow que aprobaste (quedan en tu propio
+`~/.orch/claude-grants.json`). Una regla que aparece después en los settings del
+proyecto la lista `orch claude-permissions` para que la apruebes o la quites.
+Sin sandbox, un agente que puede correr las herramientas del proyecto corre
+código con tu usuario: las reglas no son un muro a su alrededor.
+
 Un proyecto nuevo trae `report_findings.enabled: false`: el wizard y
 `orch start` lo preguntan una vez, con **no** por defecto, y dicen cómo
 encenderlo (`orch init --report-findings`, o `report_findings.enabled: true` en
