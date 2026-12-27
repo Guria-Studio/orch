@@ -68,10 +68,12 @@ var permissionGroups = []PermissionGroup{
 		Detail: "Run the commands orch already runs to check each task, exactly as written, save work with git on this machine (not push), and report the task to orch. " +
 			"These run programs as you: the project's own scripts and what git is configured to start. " +
 			"An agent allowed them can change any file you can."},
-	{ID: "checks", Risk: RiskDecide, Title: "Run the project's checks in other forms",
-		Detail: "Run the commands the project's checks run, in forms orch does not run by itself. They run the project's own code as you."},
-	{ID: "web", Risk: RiskDecide, Title: "Read web pages",
-		Detail: "Search the web and open pages. What a page says reaches the agent, and an address can carry data out."},
+	{ID: "checks", Risk: RiskRisky, Title: "Run the project's checks in other forms",
+		Detail:  "Run the commands the project's checks run, in forms orch does not run by itself. They run the project's own code as you.",
+		Warning: "Options and arguments can change what such a command runs."},
+	{ID: "web", Risk: RiskRisky, Title: "Read web pages",
+		Detail:  "Search the web and open pages. What a page says reaches the agent, and an address can carry data out.",
+		Warning: "An agent could send what it reads to any address."},
 	{ID: "other", Risk: RiskRisky, Title: "Other programs and tools",
 		Detail:  "Programs and tools orch does not vouch for: they can run other programs or change files.",
 		Warning: "An agent allowed one of these may be able to do anything your user can."},
@@ -115,7 +117,7 @@ var fileTools = words("Read Grep Glob Edit Write MultiEdit NotebookEdit")
 func groupOf(rule string) (group string, risk Risk) {
 	switch rule {
 	case "WebFetch", "WebSearch":
-		return "web", RiskDecide
+		return "web", RiskRisky
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
 		return "outside", RiskRisky
 	case "mcp__orch":
@@ -136,15 +138,18 @@ func groupOf(rule string) (group string, risk Risk) {
 		case tool == "Read" || tool == "Grep" || tool == "Glob":
 			return "read", RiskRecommended
 		}
-		return "other", RiskDecide
+		return "other", RiskRisky
 	}
+	// More than one command, or what the shell expands, is not judged by its
+	// first word.
+	plain := !strings.ContainsAny(prefix, "&|;<>$`()\n\\*")
 	all := strings.Fields(prefix)
 	cmd := grants.Inner(all)
 	if len(cmd) == 0 {
 		return "outside", RiskRisky
 	}
-	wrapped := slices.ContainsFunc(all[:len(all)-len(cmd)], func(w string) bool {
-		return grants.Runners[grants.Program(w)] && !claudeStrips[w]
+	wrapped := !plain || slices.ContainsFunc(all[:len(all)-len(cmd)], func(w string) bool {
+		return grants.Runners[grants.Program(w)] && !claudeStrips[w] || strings.Contains(w, "=")
 	})
 	switch base := grants.Program(cmd[0]); {
 	case deletePrograms[base]:
@@ -218,9 +223,9 @@ func checkRules(root string, cfg config.Config) (order []string, rules map[strin
 		if runs {
 			add(exact, checkRule{group: "project", risk: RiskRecommended, note: NoteOrchRuns})
 		} else {
-			add(exact, checkRule{group: "checks", risk: RiskDecide})
+			add(exact, checkRule{group: "checks", risk: RiskRisky})
 		}
-		add("Bash("+c.Line+" *)", checkRule{group: "checks", risk: RiskDecide,
+		add("Bash("+c.Line+" *)", checkRule{group: "checks", risk: RiskRisky,
 			action: "use " + c.Line + " with other options", note: NoteOtherOptions})
 	}
 	return order, rules

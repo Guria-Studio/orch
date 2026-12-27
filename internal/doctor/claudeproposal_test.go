@@ -131,7 +131,7 @@ func TestProposalProjectTools(t *testing.T) {
 			t.Errorf("verify %v: %+v", on, exact)
 		}
 		other := got["Bash(pnpm test *)"]
-		if other.Group != "checks" || other.Risk != RiskDecide || other.Note != NoteOtherOptions || other.Action != "use pnpm test with other options" {
+		if other.Group != "checks" || other.Risk != RiskRisky || other.Note != NoteOtherOptions || other.Action != "use pnpm test with other options" {
 			t.Errorf("verify %v: %+v", on, other)
 		}
 		for rule, group := range map[string]string{"Bash(docker compose up)": "outside", "Bash(git push)": "outside"} {
@@ -157,7 +157,8 @@ func TestRisk(t *testing.T) {
 		"Bash(flock /tmp/l rm x)", "Bash(busybox sh x)", "Bash(tee:*)", "Bash(python:*)", "Bash(node -e x)", "Bash(npm run x)",
 		"Bash(pnpm:*)", "Bash(npx playwright:*)", "Bash(git config:*)", "Bash(git clean:*)", "Bash(git -C /x status)",
 		"Bash(GIT status:*)", "Bash(env cat:*)", "Bash(rg:*)", "Bash(file:*)", "Bash(someprogram:*)", "Bash(*)", "Bash",
-		"Edit(//**)", "Read(//**)", "Read(~/**)", "Edit(**)", "Edit(../x)", "Write(/etc/x)", "Read", "Write", "Edit",
+		"Edit(//**)", "Read(//**)", "WebFetch", "WebSearch", "Edit(./src/**)",
+		"Bash(cat x && rm y)", "Bash(ls; curl x)", "Bash(cat $(x))", "Bash(A=1 cat:*)", "Bash(GIT_EXTERNAL_DIFF=x git diff:*)", "Read(~/**)", "Edit(**)", "Edit(../x)", "Write(/etc/x)", "Read", "Write", "Edit",
 		"mcp__*", "mcp__github", "mcp__github__create_issue", "mcp__orch__*", "Task", "SomethingNew",
 	}
 	for _, rule := range risky {
@@ -167,7 +168,7 @@ func TestRisk(t *testing.T) {
 	}
 	for rule, want := range map[string]Risk{
 		"Bash(cat:*)": RiskRecommended, "Bash(timeout 60 cat:*)": RiskRecommended, "Bash(git status:*)": RiskRecommended,
-		"mcp__orch": RiskRecommended, "Read(./src/**)": RiskRecommended, "Edit(./src/**)": RiskDecide, "WebFetch": RiskDecide,
+		"mcp__orch": RiskRecommended, "Read(./src/**)": RiskRecommended,
 	} {
 		if _, risk := groupOf(rule); risk != want {
 			t.Errorf("%s: %s, want %s", rule, risk, want)
