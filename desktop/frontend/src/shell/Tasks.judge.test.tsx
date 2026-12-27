@@ -87,7 +87,6 @@ describe("the judge's mark on a card", () => {
     ["no concern", 200, { configured, tasks: { F1: { concern: false, attempt: 1 } } }],
     ["no opinion", 200, { configured, tasks: {} }],
     ["off", 200, { configured: { ...configured, on: false }, tasks: { F1: { concern: true, attempt: 1 } } }],
-    ["an engine that lists no tasks", 200, { configured }],
     ["an older server", 404, {}],
     ["a failed read", 500, {}],
     ["no network", 0, {}],

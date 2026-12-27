@@ -110,6 +110,19 @@ func TestOffKeepsTheChoiceKeyAndApproval(t *testing.T) {
 	}
 }
 
+func TestTheEngineSeesTheWindowsApprovalUntilRevoked(t *testing.T) {
+	s, root := approvedJudge(t)
+	ctx := context.Background()
+	now, err := judge.Resolve(ctx, root, judge.OpenRouter, "")
+	if err != nil || !now.Approved || !now.Choice.On {
+		t.Fatalf("engine sees %+v, %v", now.Choice, err)
+	}
+	st, err := s.Revoke(ctx, root)
+	if err != nil || st.Approved || !st.Keys[judge.OpenRouter] {
+		t.Fatalf("revoked = %+v, %v", st, err)
+	}
+}
+
 func TestAnotherModelIsOffUntilApproved(t *testing.T) {
 	s, root := approvedJudge(t)
 	ctx := context.Background()
@@ -182,7 +195,8 @@ func TestJudgeRefusesAServerFolderAndATasksAgent(t *testing.T) {
 		_, e := s.RemoveKey(ctx, root, judge.OpenRouter)
 		_, f := s.SetAddress(ctx, root, judge.Own, "http://127.0.0.1:1")
 		_, g := s.Test(ctx, root, judge.OpenRouter, "m")
-		return []error{a, b, c, d, e, f, g}
+		_, h := s.Revoke(ctx, root)
+		return []error{a, b, c, d, e, f, g, h}
 	}
 	refused := func(t *testing.T, errs []error) {
 		t.Helper()

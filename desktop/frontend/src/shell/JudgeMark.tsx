@@ -22,7 +22,7 @@ export function JudgeMark({ taskId, project, onOpen }: { taskId: string; project
     void statusOf(project).then((s) => live && setStatus(s));
     return () => void (live = false);
   }, [project]);
-  const mark = status?.configured?.on ? status.tasks?.[taskId] : undefined;
+  const mark = status?.configured.on ? status.tasks[taskId] : undefined;
   if (!mark?.concern) return null;
   return (
     <Suspense fallback={null}>

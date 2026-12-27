@@ -32,7 +32,8 @@ export function Approve(root: string, shown: $models.JudgeShown): $CancellablePr
 
 /**
  * Choose is bound: saves where and with which model. Another of either leaves
- * it off until it is turned on again. It approves nothing.
+ * it off until it is turned on again (judge.Use would turn it on). It approves
+ * nothing.
  */
 export function Choose(root: string, destination: string, model: string): $CancellablePromise<$models.JudgeState> {
     return $Call.ByID(3443460636, root, destination, model);
@@ -61,6 +62,13 @@ export function RemoveKey(root: string, destination: string): $CancellablePromis
 }
 
 /**
+ * Revoke is bound: removes the project's approval of every destination.
+ */
+export function Revoke(root: string): $CancellablePromise<$models.JudgeState> {
+    return $Call.ByID(2100082599, root);
+}
+
+/**
  * SetAddress is bound. A different address drops its key and its approvals.
  */
 export function SetAddress(root: string, destination: string, address: string): $CancellablePromise<$models.JudgeState> {
@@ -75,9 +83,8 @@ export function SetKey(root: string, destination: string, key: string): $Cancell
 }
 
 /**
- * SetOn is bound. Off keeps the choice, the key and the approval, and asks
- * nothing of the project, so it works when the rest does not. On needs what is
- * chosen to be approved already, with its key where one is needed.
+ * SetOn is bound. Off keeps the choice, the key and the approval. On needs what
+ * is chosen to be approved already, with its key where one is needed.
  */
 export function SetOn(root: string, on: boolean): $CancellablePromise<$models.JudgeState> {
     return $Call.ByID(1585995178, root, on);

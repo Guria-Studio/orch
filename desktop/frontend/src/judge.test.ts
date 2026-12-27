@@ -3,7 +3,7 @@ import type { ProjectRef } from "./api";
 import { judgeWindow, readStatus, readVerifyOn } from "./judge";
 import * as parts from "./i18n/parts/judge";
 
-const bound = vi.hoisted(() => ({ Read: vi.fn(), Commands: vi.fn(), Test: vi.fn(), SetOn: vi.fn() }));
+const bound = vi.hoisted(() => ({ Read: vi.fn(), Commands: vi.fn(), Test: vi.fn(), SetOn: vi.fn(), Revoke: vi.fn() }));
 vi.mock("../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Judge: bound }));
 
 const project: ProjectRef = { project_id: "app" };
@@ -50,6 +50,9 @@ describe("the window's calls", () => {
     bound.SetOn.mockResolvedValue({ keys: {}, destinations: null });
     await judgeWindow.setOn("/work/app", false);
     expect(bound.SetOn).toHaveBeenCalledWith("/work/app", false);
+    bound.Revoke.mockResolvedValue({ keys: {}, destinations: [] });
+    await judgeWindow.revoke("/work/app");
+    expect(bound.Revoke).toHaveBeenCalledWith("/work/app");
   });
 });
 

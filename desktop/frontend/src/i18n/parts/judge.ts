@@ -69,8 +69,6 @@ export const en = {
   "judge.server": "This project is on a server. Set up the key and approve it there:",
   "judge.server_path": "This project is on a server. Set up the key and approve it there, from the project's folder.",
   "judge.copy": "Copy command",
-  "judge.few": "Not enough tasks to compare yet ({n} of {min}).",
-  "judge.agreed": "Agreed in {agreed} of {compared} tasks. Of {problems} with a problem, it had warned of {warned}.",
   "judge.opinion": "Judge's opinion ({model}) · does not block",
   "judge.answer_yes": "yes",
   "judge.answer_no": "no",
@@ -99,6 +97,10 @@ export const en = {
   "judge.mark": "Judge: look",
   "judge.mark_why": "Only an opinion, it does not block. Look at: {reasons}",
   "judge.mark_open": "Only an opinion, it does not block. Open the task to read it.",
+  "judge.few": "Not enough yet to say how it has done: {n} of {min} tasks compared.",
+  "judge.agreed": "So far it agreed with what happened in {agreed} of {compared} tasks.",
+  "judge.warned": "Of {problems} that had a problem, it had warned of {warned}.",
+  "judge.revoke": "Remove approval",
 };
 
 export const es: Shape<typeof en> = {
@@ -169,8 +171,6 @@ export const es: Shape<typeof en> = {
   "judge.server": "Este proyecto está en un servidor. Pon la clave y apruébalo allí:",
   "judge.server_path": "Este proyecto está en un servidor. Pon la clave y apruébalo allí, desde la carpeta del proyecto.",
   "judge.copy": "Copiar comando",
-  "judge.few": "Todavía no hay tareas suficientes para comparar ({n} de {min}).",
-  "judge.agreed": "Coincidió en {agreed} de {compared} tareas. De {problems} con problema, había avisado de {warned}.",
   "judge.opinion": "Opinión del juez ({model}) · no bloquea",
   "judge.answer_yes": "sí",
   "judge.answer_no": "no",
@@ -199,6 +199,10 @@ export const es: Shape<typeof en> = {
   "judge.mark": "Juez: revisar",
   "judge.mark_why": "Solo es una opinión, no bloquea. Revisa: {reasons}",
   "judge.mark_open": "Solo es una opinión, no bloquea. Abre la tarea para leerla.",
+  "judge.few": "Todavía no hay suficiente para decir cómo le ha ido: {n} de {min} tareas comparadas.",
+  "judge.agreed": "Hasta ahora coincidió con lo que pasó en {agreed} de {compared} tareas.",
+  "judge.warned": "De {problems} que tuvieron un problema, había avisado de {warned}.",
+  "judge.revoke": "Quitar la aprobación",
 };
 
 export const pt: Shape<typeof en> = {
@@ -269,8 +273,6 @@ export const pt: Shape<typeof en> = {
   "judge.server": "Este projeto está em um servidor. Configure a chave e aprove lá:",
   "judge.server_path": "Este projeto está em um servidor. Configure a chave e aprove lá, na pasta do projeto.",
   "judge.copy": "Copiar comando",
-  "judge.few": "Ainda não há tarefas suficientes para comparar ({n} de {min}).",
-  "judge.agreed": "Coincidiu em {agreed} de {compared} tarefas. Das {problems} com problema, avisou de {warned}.",
   "judge.opinion": "Opinião do juiz ({model}) · não bloqueia",
   "judge.answer_yes": "sim",
   "judge.answer_no": "não",
@@ -299,4 +301,8 @@ export const pt: Shape<typeof en> = {
   "judge.mark": "Juiz: revisar",
   "judge.mark_why": "É só uma opinião, não bloqueia. Revise: {reasons}",
   "judge.mark_open": "É só uma opinião, não bloqueia. Abra a tarefa para ler.",
+  "judge.few": "Ainda não há o suficiente para dizer como foi: {n} de {min} tarefas comparadas.",
+  "judge.agreed": "Até agora coincidiu com o que aconteceu em {agreed} de {compared} tarefas.",
+  "judge.warned": "Das {problems} que tiveram um problema, avisou de {warned}.",
+  "judge.revoke": "Remover a aprovação",
 };

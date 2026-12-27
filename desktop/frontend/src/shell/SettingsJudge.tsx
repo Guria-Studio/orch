@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ProjectTasks } from "../api";
-import { copyText } from "../clipboard";
 import { useT } from "../i18n";
 import "../i18n/judge";
 import { answerText, noAnswer } from "../i18n/judge";
 import { judgeWindow, readStatus, readVerifyOn, type DestinationInfo, type JudgeState, type JudgeStatus, type Shown, type TestResult } from "../judge";
 import { errorText } from "../taskApi";
+import { ServerCommands, withServerState } from "./JudgeServer";
 import { Press, button } from "./Press";
 import { Select, SettingsGroup, SettingsRow, StatusBadge, Switch, TextInput } from "./settingsRows";
 
@@ -79,22 +79,9 @@ function Header({ children }: { children?: React.ReactNode }) {
 
 type Loaded = { state: JudgeState; status: JudgeStatus | null; verify: boolean | null };
 
-// What the window says, with a server project's own state over it: its choice,
-// key and approval are on the server.
 async function load(folder: string, project: ProjectTasks): Promise<Loaded> {
   const [own, status, verify] = await Promise.all([judgeWindow.read(folder), readStatus(project).catch(() => undefined), readVerifyOn(project)]);
-  if (!own.server || !status) return { state: own, status: status ?? null, verify };
-  const c = status.configured;
-  const state: JudgeState = {
-    ...own,
-    destination: c.destination,
-    model: c.model,
-    on: c.on,
-    approved: c.approved,
-    keys: { [c.destination]: c.key_set },
-    destinations: own.destinations.map((d) => (d.id === c.destination && c.url ? { ...d, address: c.url } : d)),
-  };
-  return { state, status, verify };
+  return { state: own.server && status ? withServerState(own, status) : own, status: status ?? null, verify };
 }
 
 const modelOf = (state: JudgeState, destination: string) => (state.destination === destination && state.model) || (state.destinations.find((d) => d.id === destination)?.models[0]?.id ?? "");
@@ -194,6 +181,7 @@ function Judge({ folder, project, children }: { folder: string; project: Project
     setAsking(false);
     void act(async () => show(await judgeWindow.setOn(folder, next)));
   };
+  const revoke = () => void act(async () => show(await judgeWindow.revoke(folder)));
   const approve = (shown: Shown) =>
     void act(async () => {
       const answer = await judgeWindow.approve(folder, shown);
@@ -250,12 +238,20 @@ function Judge({ folder, project, children }: { folder: string; project: Project
         </SettingsGroup>
       )}
       {state.server && <ServerCommands folder={folder} destination={choice.destination} model={choice.model} address={info?.editable ? info.address : ""} />}
-      {agreement && (
+      {agreement && agreement.compared > 0 && (
         <p className="text-xs text-muted-fg">
           {agreement.compared < agreement.min
             ? t("judge.few", { n: agreement.compared, min: agreement.min })
-            : t("judge.agreed", { agreed: agreement.agreed, compared: agreement.compared, problems: agreement.problems, warned: agreement.warned })}
+            : [
+                t("judge.agreed", { agreed: agreement.agreed, compared: agreement.compared }),
+                agreement.problems ? t("judge.warned", { problems: agreement.problems, warned: agreement.warned }) : "",
+              ].join(" ").trim()}
         </p>
+      )}
+      {!state.server && state.approved && (
+        <Press onPress={revoke} disabled={busy}>
+          {t("judge.revoke")}
+        </Press>
       )}
     </>
   );
@@ -477,36 +473,6 @@ function Consent({ shown, busy, onApprove, onCancel }: { shown: Shown; busy: boo
           {t("judge.cancel")}
         </button>
       </div>
-    </div>
-  );
-}
-
-function ServerCommands({ folder, destination, model, address }: { folder: string; destination: string; model: string; address: string }) {
-  const t = useT();
-  const [commands, setCommands] = useState<string[] | null>(null);
-  useEffect(() => {
-    let live = true;
-    judgeWindow.commands(folder, destination, model, address).then(
-      (c) => live && setCommands(c),
-      () => live && setCommands([]),
-    );
-    return () => void (live = false);
-  }, [folder, destination, model, address]);
-  if (!commands) return null;
-  if (commands.length === 0) return <p className="text-sm text-muted-fg">{t("judge.server_path")}</p>;
-  return (
-    <div className="space-y-2">
-      <p className="text-sm text-muted-fg">{t("judge.server")}</p>
-      <SettingsGroup>
-        {commands.map((command) => (
-          <div key={command} className="flex flex-wrap items-center gap-3 px-4 py-3">
-            <code className="min-w-0 flex-1 font-mono text-xs break-all select-text">{command}</code>
-            <button type="button" onClick={() => void copyText(command)} className={button}>
-              {t("judge.copy")}
-            </button>
-          </div>
-        ))}
-      </SettingsGroup>
     </div>
   );
 }

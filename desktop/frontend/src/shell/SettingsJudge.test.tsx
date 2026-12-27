@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTasks } from "../api";
 import { setLanguage } from "../i18n";
 import type { JudgeState } from "../judge";
 import { JudgeSettings } from "./SettingsJudge";
 
-const win = vi.hoisted(() => ({ read: vi.fn(), commands: vi.fn(), choose: vi.fn(), setOn: vi.fn(), approve: vi.fn(), setKey: vi.fn(), removeKey: vi.fn(), setAddress: vi.fn(), test: vi.fn() }));
+const win = vi.hoisted(() => ({ read: vi.fn(), commands: vi.fn(), choose: vi.fn(), setOn: vi.fn(), approve: vi.fn(), revoke: vi.fn(), setKey: vi.fn(), removeKey: vi.fn(), setAddress: vi.fn(), test: vi.fn() }));
 vi.mock("../judge", async (real) => ({ ...(await real<typeof import("../judge")>()), judgeWindow: win }));
 const copied = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("../clipboard", () => ({ copyText: copied }));
@@ -48,6 +48,7 @@ beforeEach(() => {
     const same = destination === now.destination && model === now.model;
     return Promise.resolve((now = { ...now, destination, model, suggested: false, approved: same && now.approved, on: same && now.on }));
   });
+  win.revoke.mockImplementation(() => Promise.resolve((now = { ...now, approved: false })));
   win.setOn.mockImplementation((_: string, on: boolean) => Promise.resolve((now = { ...now, on })));
   win.commands.mockImplementation((_: string, destination: string, model: string, address: string) => Promise.resolve([`orch judge use ${destination} --model '${model}'${address ? ` --address '${address}'` : ""}`, "orch approve judge --project-root '/srv/app'"]));
 });
@@ -63,10 +64,12 @@ const loaded = () => screen.findByRole("radiogroup", { name: "Where to use it" }
 const card = (name: RegExp) => screen.getByRole("radio", { name });
 const toggle = () => screen.getByRole("switch", { name: "Judge" }) as HTMLButtonElement;
 const modelField = () => screen.getByRole("textbox", { name: "Model" }) as HTMLInputElement;
-const wrote = () => [win.choose, win.setOn, win.setKey, win.removeKey, win.setAddress, win.approve, win.test].flatMap((f) => f.mock.calls);
+const wrote = () => [win.choose, win.setOn, win.revoke, win.setKey, win.removeKey, win.setAddress, win.approve, win.test].flatMap((f) => f.mock.calls);
 const open = async () => {
   const view = show();
   await loaded();
+  // The inputs' own effects, so none runs over what a test then types.
+  await act(async () => {});
   return view;
 };
 
@@ -381,15 +384,39 @@ describe("a project on a server", () => {
   });
 });
 
-describe("what it agreed on", () => {
-  it.each([
-    [{ compared: 3, agreed: 2, problems: 1, warned: 1, min: 20 }, "Not enough tasks to compare yet (3 of 20)."],
-    [{ compared: 24, agreed: 19, problems: 6, warned: 4, min: 20 }, "Agreed in 19 of 24 tasks. Of 6 with a problem, it had warned of 4."],
-  ])("%o", async (agreement, line) => {
+describe("how it has done so far", () => {
+  const counts = { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20, warnings: 0, block_offer: false };
+  const openWith = async (agreement: Partial<typeof counts>) => {
     now = state({ destination: "openrouter", model: "typesafe/jev-1.16", on: true, approved: true });
-    status = { configured: { destination: "openrouter", model: "typesafe/jev-1.16" }, agreement };
+    status = { configured: { destination: "openrouter", model: "typesafe/jev-1.16" }, agreement: { ...counts, ...agreement }, tasks: {} };
     await open();
+  };
+
+  it.each([
+    [{ compared: 3, agreed: 2, problems: 1, warned: 1 }, "Not enough yet to say how it has done: 3 of 20 tasks compared."],
+    [{ compared: 50, agreed: 41, problems: 12, warned: 9 }, "So far it agreed with what happened in 41 of 50 tasks. Of 12 that had a problem, it had warned of 9."],
+    [{ compared: 24, agreed: 24 }, "So far it agreed with what happened in 24 of 24 tasks."],
+  ])("%o", async (agreement, line) => {
+    await openWith(agreement);
     expect(await screen.findByText(line)).toBeTruthy();
+  });
+
+  it("says nothing with nothing compared, and never offers to let it block", async () => {
+    await openWith({ block_offer: true });
+    await screen.findByRole("switch");
+    expect(screen.queryByText(/compared|agreed with|block it|let it block/i)).toBeNull();
+  });
+});
+
+describe("the approval", () => {
+  it("can be removed, and is then asked for again", async () => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", on: true, approved: true, keys: { openrouter: true } });
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Remove approval" }));
+    await vi.waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
+    expect(win.revoke).toHaveBeenCalledWith("/work/app");
+    expect(screen.queryByRole("button", { name: "Remove approval" })).toBeNull();
+    expect(screen.getByText("Waiting for your approval")).toBeTruthy();
   });
 });
 
