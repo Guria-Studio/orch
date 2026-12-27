@@ -73,8 +73,6 @@ export async function grant(root: string, items: readonly { id: string; granted?
 /** Refuses an item, or revokes an approved one. */
 export const removeRules = (root: string, ids: string[]) => Files.RemoveClaudeRules(root, ids);
 
-// Bound with the engine's work; typed here until the bindings carry it.
-type Leaver = { LeaveClaudeRules(root: string, ids: string[]): Promise<unknown> };
 const LEAVE_MS = 5000;
 
 /** Records what the person saw and left out, which forbids it to the agents. A server that does not answer in time is a failure. */
@@ -85,18 +83,15 @@ export async function leave(root: string, ids: string[]): Promise<void> {
     timer = setTimeout(() => fail(new Error("timed out")), LEAVE_MS);
   });
   try {
-    await Promise.race([(Files as unknown as Leaver).LeaveClaudeRules(root, ids), late]);
+    await Promise.race([Files.LeaveClaudeRules(root, ids), late]);
   } finally {
     clearTimeout(timer);
   }
 }
 
-// Bound with the engine's work; typed here until the bindings carry it.
-type Approver = { ApproveACP(root: string, agent: string, pin: string): Promise<{ changed?: boolean }>; RevokeACP(root: string, agent: string): Promise<unknown> };
-const approver = () => Personal as unknown as Approver;
 /** Approves the agent as shown; false when it is no longer that, and nothing was written. */
-export const approveAcp = async (root: string, a: AcpAgent) => !(await approver().ApproveACP(root, a.agent, a.pin))?.changed;
-export const revokeAcp = (root: string, a: AcpAgent) => approver().RevokeACP(root, a.agent);
+export const approveAcp = async (root: string, a: AcpAgent) => !(await Personal.ApproveACP(root, a.agent, a.pin))?.changed;
+export const revokeAcp = (root: string, a: AcpAgent) => Personal.RevokeACP(root, a.agent);
 
 export type RetryReply = { task_id: string; next: string; waiting_for?: string[]; message: string };
 

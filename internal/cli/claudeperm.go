@@ -82,8 +82,7 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 				}
 				say("Revoked %s. Taken out of the project's files: %d.", printable(revoke), len(removed))
 				if left := undenied(paths.Root, revoke); len(left) > 0 {
-					say("But orch cannot deny %s without shutting something approved or a tool agents work with, "+
-						"so claude may still have it from its own settings.", printable(left))
+					say("Still with claude: %s. %s.", printable(left), doctor.NoteUndenied)
 				}
 				return nil
 			}

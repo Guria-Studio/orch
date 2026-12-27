@@ -32,6 +32,8 @@ type claudePermissionsPayload struct {
 	// until the person approves them; Approved those the person did.
 	Unapproved []doctor.UnapprovedRule `json:"unapproved"`
 	Approved   []doctor.ApprovedItem   `json:"approved"`
+	// Undenied are the rules taken back that no deny holds.
+	Undenied []doctor.UndeniedRule `json:"undenied"`
 	// SettingsTracked says git tracks .claude/settings.json, so a change to it
 	// shows in the project's diff.
 	SettingsTracked bool `json:"settings_tracked"`
@@ -95,7 +97,7 @@ func (s *Server) handleClaudePermissions(w http.ResponseWriter, r *http.Request)
 	denied := project.ClaudeDenials(events)
 	out := claudePermissionsPayload{Version: 1, UsesClaude: len(denied) > 0 || s.usesClaude(view.Tasks),
 		Groups: []doctor.PermissionGroup{}, Tasks: []refusedNotice{},
-		Unapproved: []doctor.UnapprovedRule{}, Approved: []doctor.ApprovedItem{}, SettingsTracked: doctor.ClaudeSettingsTracked(root)}
+		Unapproved: []doctor.UnapprovedRule{}, Approved: []doctor.ApprovedItem{}, Undenied: []doctor.UndeniedRule{}, SettingsTracked: doctor.ClaudeSettingsTracked(root)}
 	if code, reason := doctor.ClaudeSettingsProblem(root); code != "" {
 		out.Problem = &settingsProblem{Code: code, Reason: reason}
 	}
@@ -103,6 +105,7 @@ func (s *Server) handleClaudePermissions(w http.ResponseWriter, r *http.Request)
 		out.Groups = append(out.Groups, doctor.Proposal(root, cfg.Config, denied)...)
 		out.Unapproved = append(out.Unapproved, doctor.Unapproved(root, cfg.Config)...)
 		out.Approved = append(out.Approved, doctor.Approved(root, cfg.Config)...)
+		out.Undenied = doctor.Undenied(root)
 	}
 	// A router that does not load names no acp route.
 	rtr, _ := router.Load(s.paths.RouterYAML())

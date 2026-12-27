@@ -399,7 +399,7 @@ tools, a glob of tool names or a bare `Read`, `Grep`, `Glob`, `Edit`, `Write` or
 `Bash`. What you took back stays denied over your own settings, and out of a
 wider rule you approved; when it cannot be (one of the tools above named bare,
 a glob, or a rule that would shut something approved that is no wider than it),
-`--revoke` and the run say so. Approving a wider rule afterwards does not lift
+`--revoke` and the run say so, and the window lists it. Approving a wider rule afterwards does not lift
 it: it stays denied until you approve that rule itself. Approving a wider rule
 does lift the denial of a narrower one you only left unapproved.
 

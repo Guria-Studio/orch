@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/Guria-Studio/orch/internal/doctor"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,7 +140,7 @@ func TestRevokeSaysWhatCannotBeDenied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("--revoke: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "orch cannot deny Read") || strings.Contains(out, "deny Bash(curl:*)") {
+	if !strings.Contains(out, "Still with claude: Read. "+doctor.NoteUndenied) {
 		t.Errorf("out = %s", out)
 	}
 }
