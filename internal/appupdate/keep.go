@@ -218,8 +218,12 @@ func (k *Keep) Ready() (version, app string, ok bool) {
 
 // Discard removes the ready update.
 func (k *Keep) Discard() error {
-	r := k.Store.Read().Ready
-	if r == nil {
+	dir, err := k.Store.Dir()
+	if err != nil {
+		return err
+	}
+	// Where nothing was ever kept, nothing is made.
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	unlock, err := k.Lock()
@@ -227,9 +231,10 @@ func (k *Keep) Discard() error {
 		return err
 	}
 	defer unlock()
-	dir, err := k.Store.Dir()
-	if err != nil {
-		return err
+	// Read under the lock: a download may have replaced it.
+	r := k.Store.Read().Ready
+	if r == nil {
+		return nil
 	}
 	if err := os.RemoveAll(filepath.Join(dir, r.Version)); err != nil {
 		return err

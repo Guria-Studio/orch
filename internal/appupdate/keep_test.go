@@ -261,3 +261,18 @@ func TestKeepHas(t *testing.T) {
 		t.Error("another build passes for the kept one")
 	}
 }
+
+// Discard looks at what is ready only once the folder is its own: a download
+// may be replacing it.
+func TestKeepDiscardReadsUnderTheLock(t *testing.T) {
+	k := testKeep(t)
+	mkdir(t, k.dir(t))
+	unlock, err := k.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := k.Discard(); !errors.Is(err, ErrBusy) {
+		t.Errorf("Discard during a download = %v, want busy", err)
+	}
+}

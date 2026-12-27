@@ -230,3 +230,30 @@ func TestSpaceAsked(t *testing.T) {
 		}
 	}
 }
+
+// roundTrip is a client's transport as a func.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A redirect off GitHub, or off TLS, is never asked, even when what waits
+// there would be the very bytes of the manifest.
+func TestDownloadRefusesARedirect(t *testing.T) {
+	body := []byte("orch")
+	for _, to := range []string{"https://example.org/x", "http://objects.githubusercontent.com/x", "https://githubusercontent.com.example.org/x"} {
+		var asked []string
+		client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			asked = append(asked, r.URL.String())
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r, Body: io.NopCloser(bytes.NewReader(body))}
+			if len(asked) == 1 {
+				resp.StatusCode = http.StatusFound
+				resp.Header.Set("Location", to)
+			}
+			return resp, nil
+		})}
+		err := Download(context.Background(), client, archiveOf(body), filepath.Join(t.TempDir(), "z"), func(int64, int64) {})
+		if Reason(err) != ReasonNetwork || len(asked) != 1 {
+			t.Errorf("to %s: %v, asked %q", to, err, asked)
+		}
+	}
+}
