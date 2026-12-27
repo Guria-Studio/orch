@@ -42,9 +42,10 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
   const look = useCallback(async (): Promise<Open | null> => {
     if (!base) return null;
     const read = await readPermissions(base, WAIT_MS);
-    const seen = read?.uses_claude ? usableAnswered(root) : null;
+    const applies = (p: typeof read) => !!p && (p.uses_claude || p.acp.length > 0);
+    const seen = applies(read) ? usableAnswered(root) : null;
     const news = read && seen ? shownBy(read, seen) : null;
-    return read && news && (rowsOf(news, read).length || news.unapproved.some(informs) || lostOwn(read).length) ? { perms: read, seen, run: true } : null;
+    return read && news && (rowsOf(news, read).length || news.unapproved.some(informs) || lostOwn(read).length || news.acp.some((a) => !a.approved)) ? { perms: read, seen, run: true } : null;
   }, [root, base]);
   const ask = useCallback(
     (what: Open): Promise<boolean> => {
@@ -66,12 +67,12 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
   useEffect(() => {
     if (base) void reloadPermissions(base);
   }, [base]);
-  const answered = project?.uses_claude ? readAnswered(root) : null;
+  const answered = project && (project.uses_claude || project.acp.length) ? readAnswered(root) : null;
   const skipped = project && answered ? skippedCount(project, answered) : 0;
 
   // orch's own were nobody's to approve: they are not counted, but the list
   // stays in reach while there is any, or one was taken back.
-  const listed = !!project?.uses_claude && (project.approved.length > 0 || lostOwn(project).length > 0);
+  const listed = (!!project?.uses_claude && (project.approved.length > 0 || lostOwn(project).length > 0)) || !!project?.acp.length;
   const approved = project?.uses_claude ? project.approved.filter((r) => !isOwn(r)).length : 0;
 
   // The line stays under its card, to take the focus back.

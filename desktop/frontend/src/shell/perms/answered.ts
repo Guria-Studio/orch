@@ -1,4 +1,4 @@
-import { type Group, type Item, type Perms, type Rule, type Unapproved } from "../../claudePerms";
+import { type AcpAgent, type Group, type Item, type Perms, type Rule, type Unapproved } from "../../claudePerms";
 
 /** An item's own text: the rule, or the setting with its value. */
 export const textOf = (r: Pick<Item, "rule" | "key" | "value">) => r.rule ?? `${r.key ?? ""}: ${r.value ?? ""}`;
@@ -41,12 +41,15 @@ export function usableAnswered(root: string): Answered | null {
   return read && write(root, read) ? read : null;
 }
 
+// An agent's answer is for what was shown: another command is asked again.
+const acpIdent = (a: AcpAgent) => JSON.stringify(["acp", a.agent, a.pin]);
+
 /** Records everything the card showed. */
 export function recordAnswered(root: string, shown: Perms) {
   const value = readAnswered(root);
   if (!value) return;
   for (const g of shown.groups) value.groups[g.id] = [...new Set([...(value.groups[g.id] ?? []), ...g.rules.map(ident)])];
-  value.found = [...new Set([...value.found, ...shown.unapproved.map(ident)])];
+  value.found = [...new Set([...value.found, ...shown.unapproved.map(ident), ...shown.acp.filter((a) => !a.approved).map(acpIdent)])];
   write(root, value);
 }
 
@@ -58,6 +61,7 @@ export function unanswered(perms: Perms, a: Answered): Perms {
     ...perms,
     groups: perms.groups.map((g) => ({ ...g, rules: g.rules.filter((r) => !answeredIn(a, g, r)) })).filter((g) => g.rules.length),
     unapproved: perms.unapproved.filter((r) => !a.found.includes(ident(r))),
+    acp: perms.acp.filter((x) => !x.approved && !a.found.includes(acpIdent(x))),
   };
 }
 
@@ -65,5 +69,5 @@ export function unanswered(perms: Perms, a: Answered): Perms {
 export function skippedCount(perms: Perms, a: Answered): number {
   const rules = new Set(perms.groups.flatMap((g) => g.rules.filter((r) => answeredIn(a, g, r)).map(ident)));
   for (const r of perms.unapproved) if (!informs(r) && a.found.includes(ident(r))) rules.add(ident(r));
-  return rules.size;
+  return rules.size + perms.acp.filter((x) => !x.approved && a.found.includes(acpIdent(x))).length;
 }

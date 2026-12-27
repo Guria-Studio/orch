@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
-import { grant, isOwn, lostOwn, putPermissions, readPermissions, removeRules, type Approved as Granted, type Item, type Perms, type Rule } from "../../claudePerms";
+import { approveAcp, grant, isOwn, lostOwn, putPermissions, readPermissions, removeRules, revokeAcp, type AcpAgent, type Approved as Granted, type Item, type Perms, type Rule } from "../../claudePerms";
 import { visible } from "../../agentTrust";
 import { errorText } from "../../coded";
+import { parseRoot } from "../../hosts";
 import { fmt, useT } from "../../i18n";
+import { AcpRow } from "./Acp";
 import { textOf } from "./answered";
 import { button, Cut, Exact, ProblemLine, useList, useNames, useWords } from "./parts";
 
@@ -68,7 +70,15 @@ export function Approved({ root, base, perms, onRead, named }: Props) {
   const [revoked, setRevoked] = useState(false);
   const { approved, problem } = perms;
   const lost = lostOwn(perms);
-  if (!approved.length && !revoked && !lost.length) return null;
+  const local = parseRoot(root).host === "local";
+  const agents = perms.acp.filter((a) => a.approved);
+  if (!approved.length && !agents.length && !revoked && !lost.length) return null;
+  const drop = (a: AcpAgent) =>
+    act(async () => {
+      setRevoked(false);
+      await revokeAcp(root, a);
+      setRevoked(true);
+    });
   const give = (r: Rule) =>
     act(async () => {
       setRevoked(false);
@@ -86,7 +96,7 @@ export function Approved({ root, base, perms, onRead, named }: Props) {
       <h4 id="perms-approved-title" className="font-medium">
         {t("perms.approved.title")}
       </h4>
-      {approved.length > 0 && <p className="text-muted-fg">{t("perms.approved.body")}</p>}
+      {(approved.length > 0 || agents.length > 0) && <p className="text-muted-fg">{t("perms.approved.body")}</p>}
       {(lost.length > 0 || approved.some(isOwn)) && <OwnNotice lost={lost} busy={busy || !!problem} onGive={(r) => void give(r)} />}
       <ul className="space-y-1.5">
         {approved.map((r, i) => (
@@ -109,9 +119,46 @@ export function Approved({ root, base, perms, onRead, named }: Props) {
           </li>
         ))}
       </ul>
+      {agents.length > 0 && (
+        <ul className="space-y-1.5">
+          {agents.map((a) => (
+            <AcpRow key={a.agent} agent={a} local={local} disabled={busy} onRevoke={() => void drop(a)} />
+          ))}
+        </ul>
+      )}
       {approved.length > 0 && <Exact rules={exact(approved)} />}
       {problem && <ProblemLine problem={problem} />}
       {revoked && <p role="status">{t("perms.approved.revoked")}</p>}
+      {error && (
+        <p role="alert" className="break-words text-red-300">
+          {t("perms.found.failed", { error })}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The agents not approved yet, each with its own button: for the settings, where there is no card. */
+export function PendingAcp({ root, base, perms }: { root: string; base: string; perms: Perms }) {
+  const t = useT();
+  const { busy, error, act } = useChange(base);
+  const [changed, setChanged] = useState(false);
+  const local = parseRoot(root).host === "local";
+  const agents = perms.acp.filter((a) => !a.approved);
+  if (!agents.length) return null;
+  const approve = (a: AcpAgent) =>
+    act(async () => {
+      setChanged(false);
+      if (!(await approveAcp(root, a))) setChanged(true);
+    });
+  return (
+    <section aria-label={t("perms.acp.title")} className="min-w-0 space-y-1.5 rounded border border-red-500/40 px-2 py-2 [overflow-wrap:anywhere]">
+      <ul className="space-y-1.5">
+        {agents.map((a) => (
+          <AcpRow key={a.agent} agent={a} local={local} disabled={busy} onApprove={() => void approve(a)} />
+        ))}
+      </ul>
+      {changed && <p role="status">{t("perms.changed")}</p>}
       {error && (
         <p role="alert" className="break-words text-red-300">
           {t("perms.found.failed", { error })}
