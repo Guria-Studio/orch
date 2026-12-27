@@ -276,3 +276,24 @@ func TestKeepDiscardReadsUnderTheLock(t *testing.T) {
 		t.Errorf("Discard during a download = %v, want busy", err)
 	}
 }
+
+// A link where the updates folder should be is not followed: nothing is
+// written, or locked, where it points.
+func TestUpdatesFolderThatIsALink(t *testing.T) {
+	elsewhere := t.TempDir()
+	link := filepath.Join(t.TempDir(), "updates")
+	if err := os.Symlink(elsewhere, link); err != nil {
+		t.Fatal(err)
+	}
+	k := &Keep{Store: testStore(link), Beside: t.TempDir(), Current: "v0.30.0"}
+	if err := k.Store.Update(func(*State) {}); err == nil {
+		t.Error("the state was written through a link")
+	}
+	if unlock, err := k.Lock(); err == nil {
+		unlock()
+		t.Error("the folder was locked through a link")
+	}
+	if entries, err := os.ReadDir(elsewhere); err != nil || len(entries) != 0 {
+		t.Errorf("behind the link: %v %v", entries, err)
+	}
+}
