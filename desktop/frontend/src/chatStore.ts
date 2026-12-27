@@ -1,6 +1,6 @@
 import type { LiveChat, SavedConversation } from "./models";
 import { normalizeState } from "./sessionOptions";
-import type { Conversation, Item } from "./chat";
+import { heard, type Conversation, type Item } from "./chat";
 import { canAct, type ServersState } from "./servers";
 import { hostOf } from "./hosts";
 
@@ -65,7 +65,7 @@ export function livePatch(l: LiveChat): Partial<Conversation> {
     usage: st.usage,
     model: st.model,
     capabilities: o.capabilities,
-    commands: o.commands ?? [],
+    ...heard(o.commands),
     busy: l.running,
   };
 }

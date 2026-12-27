@@ -11,7 +11,7 @@ import { terminalTarget } from "./footerActions";
 import { post as postToTerminal } from "./terminalInbox";
 import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
 import { hostOf } from "./hosts";
-import { useConversations, useQueueRunner } from "./chat";
+import { heard, useConversations, useQueueRunner } from "./chat";
 import { fromSaved, livePatch, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage, prefetchShiki } from "./highlight";
@@ -528,7 +528,9 @@ export default function App() {
           version: opened.version,
           ...st,
           capabilities: opened.capabilities,
-          commands: opened.commands ?? [],
+          // None yet is not "none": a resumed agent sends its list after the
+          // answer, and writing [] here would undo the event that brought it.
+          ...heard(opened.commands),
         },
       });
       if (!opened.resumed) dispatch({ type: "note", id: to, text: t("chat.thread.fresh_start") });
@@ -583,12 +585,12 @@ export default function App() {
         items: [],
         busy: false,
         capabilities: opened.capabilities,
-        commands: opened.commands ?? [],
+        ...heard(opened.commands),
       },
     });
     // Commands the agent sent before the conversation was added here, and
     // its state (an effort option may arrive just after session/new).
-    void ChatService.Commands(opened.id).then((commands) => dispatch({ type: "set", id: opened.id, patch: { commands: commands ?? [] } }), () => {});
+    void ChatService.Commands(opened.id).then((commands) => dispatch({ type: "set", id: opened.id, patch: heard(commands) }), () => {});
     void ChatService.State(opened.id).then((st) => dispatch({ type: "set", id: opened.id, patch: normalizeState(st) }), () => {});
     setLayout((l) => panes.replace(l, "new", { kind: "chat", id: opened.id }));
     // A conversation on a server sends its events (the answer, the turn's
