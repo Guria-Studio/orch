@@ -16,7 +16,11 @@ export function keepSelection(t: Terminal): { all(): void; forget(): void; dispo
   if (service) service.disable = () => void (service._enabled = false);
 
   let seen = ""; // the text as it was selected; "" while there is none to hold it to
-  const changed = t.onSelectionChange(() => void (seen = t.getSelection()));
+  const hold = () => void (seen = t.getSelection());
+  const changed = t.onSelectionChange(hold);
+  // A drag fires that event only when its range differs from the last one it
+  // fired: the release says it every time.
+  window.addEventListener("mouseup", hold, true);
   const check = () => {
     if (!seen || !t.hasSelection() || t.getSelection() === seen) return;
     seen = "";
@@ -32,6 +36,7 @@ export function keepSelection(t: Terminal): { all(): void; forget(): void; dispo
     },
     forget: () => void (seen = ""),
     dispose() {
+      window.removeEventListener("mouseup", hold, true);
       changed.dispose();
       parsed.dispose();
       resized.dispose();

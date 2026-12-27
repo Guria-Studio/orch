@@ -43,6 +43,16 @@ it("drops it when what was selected is written over: never other text", async ()
   expect(t.hasSelection()).toBe(false);
 });
 
+// A drag fires xterm's selection event only when its range is not the last
+// one's: the same words dragged twice are told by the button's release alone.
+it("holds a selection to its text from the release, event or not", async () => {
+  const keep = await setup();
+  keep.forget(); // the press
+  window.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+  await write("\x1b7\x1b[1;1HZULU-YANKEE\x1b8");
+  expect(t.hasSelection()).toBe(false);
+});
+
 it("keeps a select-all as output arrives", async () => {
   const keep = await setup();
   keep.all();
