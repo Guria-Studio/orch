@@ -84,6 +84,10 @@ func properties(component string) map[string]*jsonschema.Schema {
 				Description: fmt.Sprintf("spend: the last this many UTC days, today included (%d..%d, default %d)", MinSpendDays, MaxSpendDays, DefaultSpendDays),
 			},
 		}
+	case Permissions:
+		return map[string]*jsonschema.Schema{
+			"task": str(1, MaxFilterLen, "permissions: only what this task was refused"),
+		}
 	case Chart:
 		return map[string]*jsonschema.Schema{
 			"title": agentTitle(),
@@ -153,12 +157,13 @@ func Schema(components ...string) *jsonschema.Schema {
 
 // componentHelp says what each component is, in the advertised schema.
 var componentHelp = map[string]string{
-	Tasks:    "the project's tasks, figures from orch",
-	Options:  "a decision for the operator, who answers with a click",
-	Estimate: "what the next run would cost and take, figures from orch",
-	Spend:    "what the project spent per provider and day, figures from orch",
-	Chart:    "bars or lines of figures the agent supplies, marked as the agent's",
-	Table:    "columns and rows of text the agent supplies, marked as the agent's",
+	Tasks:       "the project's tasks, figures from orch",
+	Options:     "a decision for the operator, who answers with a click",
+	Estimate:    "what the next run would cost and take, figures from orch",
+	Spend:       "what the project spent per provider and day, figures from orch",
+	Chart:       "bars or lines of figures the agent supplies, marked as the agent's",
+	Table:       "columns and rows of text the agent supplies, marked as the agent's",
+	Permissions: "what claude agents are missing or were refused, which only the operator can allow",
 }
 
 // ToolSchema is the schema orch_show advertises, which the go-sdk checks
