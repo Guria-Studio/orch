@@ -38,6 +38,9 @@ func TestMain(m *testing.M) {
 	case "nil":
 		var p *struct{ n int }
 		p.n++
+	case "crash":
+		crashes[os.Getenv("REPORT_TEST_NAME")].die()
+		os.Exit(0)
 	case "queue":
 		r := Reporter{Dir: os.Getenv("REPORT_TEST_DIR"), Version: "v1.2.3"}
 		for i := range 40 {
