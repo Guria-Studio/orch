@@ -10,12 +10,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -135,9 +137,38 @@ func TestDesktopReleaseManifest(t *testing.T) {
 	}
 }
 
+// zipped is one entry of the archive the fake ditto makes.
+type zipped struct {
+	name string
+	mode os.FileMode
+	body string
+}
+
+// appPlist is an Info.plist that names orch as the program.
+const appPlist = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>orch</string></dict></plist>`
+
+// asBuilt gives each name the mode and content the built app has there.
+func asBuilt(names ...string) []zipped {
+	var out []zipped
+	for _, name := range names {
+		z := zipped{name: name, mode: 0o644, body: "x"}
+		switch {
+		case strings.HasSuffix(name, "/"):
+			z = zipped{name: name, mode: os.ModeDir | 0o755}
+		case name == "orch.app/Contents/Info.plist":
+			z.body = appPlist
+		case name == "orch.app/Contents/MacOS/orch":
+			z.mode = 0o755
+		}
+		out = append(out, z)
+	}
+	return out
+}
+
 // archiveEnv fakes ditto: making an archive copies a zip holding the given
-// entries, extracting one creates <dir>/orch.app.
-func archiveEnv(t *testing.T, entries ...string) *appEnv {
+// entries, extracting one creates <dir>/orch.app. `go` is the real one, so the
+// archive is checked by the app's own code.
+func archiveEnv(t *testing.T, entries ...zipped) *appEnv {
 	t.Helper()
 	e := newAppEnv(t)
 	fixture := filepath.Join(e.dir, "fixture.zip")
@@ -146,8 +177,14 @@ func archiveEnv(t *testing.T, entries ...string) *appEnv {
 		t.Fatal(err)
 	}
 	w := zip.NewWriter(f)
-	for _, name := range entries {
-		if _, err := w.Create(name); err != nil {
+	for _, entry := range entries {
+		h := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
+		h.SetMode(entry.mode)
+		body, err := w.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(body, entry.body); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -157,7 +194,7 @@ func archiveEnv(t *testing.T, entries ...string) *appEnv {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	e.write("orch.app/Contents/Info.plist", "x")
+	e.write("orch.app/Contents/Info.plist", appPlist)
 	e.fake("ditto", `case "$1" in
 -c) for last; do :; done; cp "`+fixture+`" "$last" ;;
 -x) mkdir "$4/orch.app" ;;
@@ -165,13 +202,25 @@ esac`)
 	e.fake("codesign", `exit ${CODESIGN_EXIT:-0}`)
 	e.fake("spctl", `exit ${SPCTL_EXIT:-0}`)
 	e.fake("xcrun", `exit ${XCRUN_EXIT:-0}`)
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The script's HOME is the test's folder: go keeps its own caches.
+	cache, err := exec.Command(goTool, "env", "GOCACHE", "GOMODCACHE", "GOPATH").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := strings.Split(strings.TrimSpace(string(cache)), "\n")
+	e.extraVars = []string{"GOCACHE=" + dirs[0], "GOMODCACHE=" + dirs[1], "GOPATH=" + dirs[2]}
+	e.fake("go", `exec "`+goTool+`" "$@"`)
 	return e
 }
 
 func TestDesktopReleaseArchive(t *testing.T) {
 	good := []string{"orch.app/", "orch.app/Contents/Info.plist", "orch.app/Contents/MacOS/orch"}
 
-	e := archiveEnv(t, good...)
+	e := archiveEnv(t, asBuilt(good...)...)
 	if _, errOut, err := e.run("update-archive.sh", "orch.app", "dist/"+appZip, "--verify"); err != nil {
 		t.Fatalf("%v: %s", err, errOut)
 	}
@@ -200,7 +249,7 @@ func TestDesktopReleaseArchive(t *testing.T) {
 	}
 
 	// A dry run checks the entries only.
-	e = archiveEnv(t, good...)
+	e = archiveEnv(t, asBuilt(good...)...)
 	if _, errOut, err := e.run("update-archive.sh", "orch.app", "dist/"+appZip); err != nil {
 		t.Fatalf("%v: %s", err, errOut)
 	}
@@ -220,12 +269,26 @@ func TestDesktopReleaseArchive(t *testing.T) {
 		}
 	}
 	for _, extra := range []string{"__MACOSX/x", "orch.app/Contents/._Info.plist", "README", "other.app/Contents/Info.plist"} {
-		refused(extra, archiveEnv(t, append([]string{extra}, good...)...))
+		refused(extra, archiveEnv(t, asBuilt(append([]string{extra}, good...)...)...))
 	}
-	refused("no app inside", archiveEnv(t, "orch.app/"))
+	refused("no app inside", archiveEnv(t, asBuilt("orch.app/")...))
+
+	// What the app's own check would refuse on a person's Mac is not published.
+	for name, change := range map[string]func([]zipped) []zipped{
+		"a program nobody can run": func(z []zipped) []zipped { z[2].mode = 0o644; return z },
+		"a group may write":        func(z []zipped) []zipped { z[2].mode = 0o775; return z },
+		"anyone may write":         func(z []zipped) []zipped { z[1].mode = 0o646; return z },
+		"a link": func(z []zipped) []zipped {
+			return append(z, zipped{name: "orch.app/Contents/link", mode: os.ModeSymlink | 0o755, body: "MacOS/orch"})
+		},
+		"no program": func(z []zipped) []zipped { return z[:2] },
+	} {
+		refused(name, archiveEnv(t, change(asBuilt(good...))...))
+	}
+
 	for _, v := range []string{"CODESIGN_EXIT=1", "SPCTL_EXIT=1", "XCRUN_EXIT=1"} {
-		e := archiveEnv(t, good...)
-		e.extraVars = []string{v}
+		e := archiveEnv(t, asBuilt(good...)...)
+		e.extraVars = append(e.extraVars, v)
 		refused(v, e)
 	}
 }
@@ -500,5 +563,80 @@ func TestDesktopReleaseSigningSecrets(t *testing.T) {
 				t.Errorf("only %v set: %q %q %v; want a failure", set, out, calls, err)
 			}
 		}
+	}
+}
+
+// The app just built answers the self-check installed apps will ask it, with
+// the tag: a release that would not is one no installed app can move to.
+func TestDesktopReleaseSelfCheck(t *testing.T) {
+	for name, c := range map[string]struct {
+		program string
+		ok      bool
+	}{
+		"the tag":               {program: "echo a warning; echo v1.2.3", ok: true},
+		"another version":       {program: "echo v1.2.2"},
+		"the tag inside a line": {program: "echo orch v1.2.3"},
+		"a failure":             {program: "echo v1.2.3; exit 1"},
+		"no answer":             {program: "exec sleep 30"},
+		// Signals a program can ignore, as a Go one ignores SIGALRM; the
+		// sleep is a child that holds the output.
+		"signals ignored":          {program: "trap '' ALRM TERM HUP INT; sleep 30; echo v1.2.3"},
+		"a child left on the pipe": {program: "sleep 30 & echo v1.2.3", ok: true},
+		"the flag ignored":         {program: `[ "$1" = --self-check ] || echo v1.2.3`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAppEnv(t)
+			if err := os.Chmod(e.write("orch.app/Contents/MacOS/orch", "#!/bin/sh\n"+c.program+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			e.extraVars = []string{"SELF_CHECK_SECONDS=2"}
+			began := time.Now()
+			out, errs, err := e.run("self-check.sh", "orch.app", appTag)
+			if took := time.Since(began); took > 15*time.Second {
+				t.Errorf("took %s with a limit of 2 s", took)
+			}
+			if (err == nil) != c.ok {
+				t.Errorf("self-check.sh: %v\n%s%s", err, out, errs)
+			}
+		})
+	}
+}
+
+// Before the manifest, and after the DMG, which does not depend on it.
+func TestDesktopReleaseSelfChecksBeforeTheManifest(t *testing.T) {
+	_, zip := readReleaseWorkflow(t).step(t, "Zip the app and write the update manifest")
+	check := strings.Index(zip.Run, "sh desktop/scripts/self-check.sh desktop/bin/orch.app \"$VERSION\"")
+	if check < 0 || check > strings.Index(zip.Run, "update-manifest.sh") {
+		t.Errorf("the app is not self-checked before the manifest is written:\n%s", zip.Run)
+	}
+}
+
+// A step that hangs must not take the job, and the DMG, with it.
+func TestDesktopReleaseZipStepIsBounded(t *testing.T) {
+	data, err := os.ReadFile("../.github/workflows/release-desktop.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name, Uses, If string
+				Timeout        int `yaml:"timeout-minutes"`
+			}
+		}
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	bounded, uploaded := false, false
+	for _, s := range w.Jobs["package"].Steps {
+		if s.Name == "Zip the app and write the update manifest" {
+			bounded = s.Timeout > 0 && s.Timeout <= 15
+		} else if bounded && strings.HasPrefix(s.Uses, "actions/upload-artifact@") {
+			uploaded = strings.Contains(s.If, "!cancelled()")
+		}
+	}
+	if !bounded || !uploaded {
+		t.Errorf("zip step bounded %v, DMG uploaded after it fails %v", bounded, uploaded)
 	}
 }

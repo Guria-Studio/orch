@@ -350,6 +350,7 @@ export const pt = {
   "task.ev.model_mismatch": "rodou algo diferente do que sua rota pedia",
   "task.ev.agent_waiting": "avisa que o agente está calado, mas trabalhando",
   "task.ev.agent_resumed": "avisa que o agente voltou a avançar",
+  "task.ev.operator_sent_back": "devolveu o trabalho",
   "task.ev.operator_stop": "parou a tentativa",
   "task.ev.escalate": "passou a tarefa para outro modelo",
   "task.ev.escalate_verify": "repassou a tarefa: as verificações continuaram falhando",

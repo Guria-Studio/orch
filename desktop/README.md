@@ -654,8 +654,17 @@ agent, a terminal, `ssh` to a server, a page in the browser tab):
   window closed. Nothing about you, this Mac or your projects is sent (GitHub
   sees the request's IP address, as for any request). When that release is
   newer than the app, the status bar shows *orch vX is available*: the link
-  opens the release page in your browser, × hides that version. Nothing is
-  downloaded or installed. *Settings > General > Updates* shows the last check
+  opens the release page in your browser, × hides that version.
+- **In-app update** (`updateservice.go`). A newer app that this copy can
+  replace is downloaded by itself from the same release
+  (`orch-desktop_vX_macos_universal.zip`, again from
+  `*.githubusercontent.com`), checked (signature, notarization, version,
+  macOS version) and installed when the app quits; a logout, restart or
+  shutdown installs nothing. With *Settings > General > Updates > Download
+  updates automatically* off, nothing is downloaded or installed until you ask
+  (*Install and restart*, *Restart now* or *Install when I quit*); turning
+  *Update check* off stops all of it. Checking the signature asks Apple's
+  Gatekeeper, which may use the network. *Settings > General > Updates* shows the last check
   and whether it failed, and says so when the newest release has no app yet. Off with *Update check* there (*Check now* still
   asks), or `ORCH_NO_UPDATE_CHECK=1` in the app's environment (the CLI's
   switch); a dev build never checks.

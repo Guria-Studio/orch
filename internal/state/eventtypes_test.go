@@ -158,6 +158,7 @@ var goOnlyEventTypes = map[string]bool{
 	// A model server that is down pauses its routes, one that answers again
 	// resumes them, and the cap that stops a run from handing over more (F29).
 	"route_paused": true, "route_resumed": true, "handover_capped": true,
+	"operator_sent_back": true,
 }
 
 // The four names the plan's FR-STATE-7 listed are not event types.

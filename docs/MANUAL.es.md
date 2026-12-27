@@ -562,7 +562,7 @@ siempre.
 
 ### Revisión, tests E2E y tus propios hooks
 
-Las dos primeras son parte de la verificación local, el control que orch hace
+Las tres primeras son parte de la verificación local, el control que orch hace
 del trabajo de una tarea antes de publicarlo. Necesita `verify.enabled: true`
 (lo que escribe `orch init`) y `dispatch.worktree_mode: true`. Cada clave está
 descrita en [`CONFIG.md`](CONFIG.md#verify--new).
@@ -700,6 +700,39 @@ en la tarea nombra los archivos. Mira el cambio y después:
 orch no lo ve todo: un archivo auxiliar fuera de tus carpetas de tests, o un
 cambio en el script que ejecuta un comando, pasan inadvertidos. Sin
 `e2e_report` tampoco sabe qué tests corrieron.
+
+#### El juez: una segunda opinión (opcional)
+
+Un modelo de decisión pequeño contesta sí o no sobre cada tarea terminada: si se cumplió cada criterio escrito, si se debilitó una prueba, si el cambio muestra lo que señala el revisor. Es **solo una opinión**: no aprueba, no bloquea, no devuelve nada y no reemplaza la revisión.
+
+**Cuándo corre.** En cada intento, después de que pasan los comandos y las pruebas E2E de la verificación local, a la vez que la revisión y antes del push. No se le pregunta si antes falla una verificación.
+
+**Encendelo** (app de escritorio, *Ajustes > Juez*; viene apagado, y la elección es tuya, por carpeta de proyecto):
+
+1. En *Configuración del proyecto*, dejá encendidos **Verificar antes del push** (`verify.enabled`) y **Un worktree por tarea** (`dispatch.worktree_mode`); sin los dos el juez no corre nunca, y *Ajustes > Juez* dice cuál falta. El segundo cambia cómo trabaja orch: cada tarea corre en su propia carpeta y rama.
+2. Elegí dónde usarlo: **OpenRouter** (pide tu clave de OpenRouter), **TypeSafe** (tu clave de TypeSafe), **Tu propio modelo** (la dirección de un servidor que hable el protocolo *System One*; un endpoint de chat común no sirve; clave opcional) o **9router** (su dirección, por defecto `http://localhost:20128`; clave opcional; necesita una versión que sirva `/v1/systemone`). La dirección es `https`, o `http` en tu computadora o en una red privada.
+3. Escribí un modelo o tocá una sugerencia, y poné la clave o la dirección. Cambiar una dirección borra su clave y sus aprobaciones.
+4. Tocá **Probar con un ejemplo**. No envía nada de tu proyecto, y puede costar algo.
+5. Encendé el interruptor, leé qué se va a enviar y tocá **Aprobar**.
+
+**Qué se envía.** El título de la tarea, el cambio (entero, o la parte que entra) con los nombres de sus archivos, los criterios escritos de la tarea (la lista *Done when* o *Criterios de aceptación* de su sección de la spec o de su descripción) y el título y el archivo de cada hallazgo bloqueante. Va al servicio que elegiste: por OpenRouter también a la empresa del modelo, por 9router al proveedor que conectaste allí. Por defecto, para Jev cada pedido lleva unos 11.000 tokens (30.000 solo en TypeSafe), así que un cambio grande puede juzgarse solo en parte.
+
+**Qué lo frena.** El interruptor apagado, o falta de aprobación para ese proyecto, dirección y modelo; falta de clave o de dirección cuando hace falta; un cambio que toca un archivo que parece secreto o de `guard.protected_paths`, o que contiene un secreto conocido (no se envía nada; la detección no atrapa todos los secretos); un modelo juez que escribió la tarea; un presupuesto `judge` pasado de su tope. Quedan afuera `.env*`, `.gitignore`, `.gitattributes`, `.opencodereview/` y los archivos con contenido binario.
+
+**Costo.** Le pagás al servicio; mirá el precio en la página del modelo en OpenRouter o en la lista de modelos de TypeSafe (con 9router o tu servidor, lo que corra ahí). Un intento envía como máximo `max_requests` pedidos (4). Para bajarlo para vos, agregá `"limits": {"max_requests": 1}` en `~/.orch/judge.json`, sin tocar el resto. Usá una clave con un límite de gasto bajo. El gasto suma en el total de la tarea cuando el servicio informa el costo (TypeSafe no lo informa); una entrada `judge` en `budgets.yaml` le pone tope.
+
+**Leé las respuestas** en la página de la tarea. *Revisar* es un criterio no cumplido o una prueba debilitada; *Bien* lo contrario; *Dato* un sí o no sobre lo que señala el revisor; *No sabe* junta "no está seguro" y "no visto". "Parcial" significa que vio solo una parte. Un aviso de texto dirigido a una IA significa: creele menos. *Revisar* también marca la tarjeta de la tarea. Ajustes dice cuántas veces coincidió con lo que pasó (revisión bloqueante, CI fallida o tu devolución), a partir de 20 tareas comparadas. Si casi nunca avisa de los problemas, marca trabajo que estaba bien o no lo leés, apagalo.
+
+**Terminal**, y por ahora la forma para un proyecto en un servidor (corré esto allí, en la carpeta del proyecto; Ajustes muestra los comandos). `orch judge test` y `orch judge status` comprueban el resultado.
+
+```sh
+orch judge use openrouter          # también: typesafe, own, 9router; --model, --address
+orch judge key openrouter          # se escribe sin verse
+orch approve judge                 # escribí yes; --revoke la quita
+orch judge off                     # o: on
+```
+
+**Límites conocidos.** Puede equivocarse, y un texto dentro del cambio puede influirlo. Una verificación repetida tras reiniciar orch vuelve a preguntar, y a pagar. Sin el sandbox (solo Linux), un agente que corre como vos podría leer el archivo con tus claves. El dashboard web y la página del cliente no muestran la opinión. Detalles: [`CONFIG.md`](CONFIG.md#verifyjudge--new).
 
 #### Comentarios en líneas de un cambio
 

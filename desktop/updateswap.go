@@ -30,8 +30,15 @@ var (
 // releaseUpdateLock keeps the running lock's file open for the process's life.
 var releaseUpdateLock func()
 
+// selfChecked answers the self-check another version's helper asks before it
+// puts this one in its place (appupdate.SelfCheckArg): the version, and
+// nothing else. It is main()'s first line.
+func selfChecked() bool {
+	return appupdate.AnswerSelfCheck(os.Args[1:], version, os.Stdout)
+}
+
 // runUpdateHelperIfRequested runs the helper and exits, in a process started
-// by spawnUpdateHelper. It is main()'s first line.
+// by spawnUpdateHelper.
 func runUpdateHelperIfRequested() {
 	if os.Getenv(appupdate.SwapEnv) != "1" {
 		return

@@ -9,6 +9,9 @@ import * as json$0 from "../../../../encoding/json/models.js";
 import * as chat$0 from "../internal/chat/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as judge$0 from "../internal/judge/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as workspace$0 from "../internal/workspace/models.js";
 
 /**
@@ -227,42 +230,6 @@ export type Checkout = workspace$0.Checkout;
  * were: `wails3 generate bindings` follows an alias to the type it names.
  */
 export type CopyResult = workspace$0.CopyResult;
-
-/**
- * DesktopUpdate is what the window shows about a newer app.
- */
-export interface DesktopUpdate {
-    /**
-     * Current is the app's version.
-     */
-    "current": string;
-
-    /**
-     * Latest and URL are a newer version and its release page; "" when the
-     * app is up to date, nothing was read yet, or the check is off.
-     */
-    "latest"?: string;
-    "url"?: string;
-
-    /**
-     * Off says why no check runs: "env" (ORCH_NO_UPDATE_CHECK), "setting" or
-     * "dev" (a build that is not a release has nothing to compare).
-     */
-    "off"?: string;
-
-    /**
-     * CheckedAt is when a release was last read (RFC 3339), and CheckFailed
-     * whether the latest check failed.
-     */
-    "checkedAt"?: string;
-    "checkFailed"?: boolean;
-
-    /**
-     * Pending is a newest release with no manifest yet: its app is still being
-     * built, so nothing says the running one is up to date.
-     */
-    "pending"?: boolean;
-}
 
 /**
  * The result types of Files, Git and Search live in internal/workspace (arch
@@ -526,6 +493,60 @@ export interface InstalledAgent {
 }
 
 /**
+ * JudgeApproval is an approval's answer. Changed: what was shown is not what
+ * is there now, so nothing was written.
+ */
+export interface JudgeApproval {
+    "state": JudgeState;
+    "changed": boolean;
+}
+
+/**
+ * JudgeShown is what an approval holds for. The window gives it back as it
+ * showed it.
+ */
+export interface JudgeShown {
+    "folder": string;
+    "origin": string;
+    "destination": string;
+    "model": string;
+    "address": string;
+}
+
+/**
+ * JudgeState is what the section shows for one folder.
+ */
+export interface JudgeState {
+    /**
+     * Server: the folder is on a server, where Commands set the judge up;
+     * nothing is written here.
+     */
+    "server": boolean;
+    "folder": string;
+    "origin": string;
+
+    /**
+     * Destination and Model are the person's choice, else the project's
+     * suggestion (Suggested), else "".
+     */
+    "destination": string;
+    "model": string;
+    "on": boolean;
+    "suggested": boolean;
+
+    /**
+     * Approved: this destination, model and address are approved.
+     */
+    "approved": boolean;
+
+    /**
+     * Keys says which destinations have a key saved.
+     */
+    "keys": { [_ in string]?: boolean } | null;
+    "destinations": judge$0.DestinationInfo[] | null;
+}
+
+/**
  * Listener is a TCP port some process listens on, on this machine only.
  */
 export interface Listener {
@@ -751,7 +772,7 @@ export interface Prefs {
 
     /**
      * UpdateDownloadOff stops a newer app being downloaded by itself
-     * (updatepolicy.go); a file without the key downloads.
+     * (appupdate.Policy); a file without the key downloads.
      */
     "updateDownloadOff"?: boolean;
 
@@ -798,6 +819,12 @@ export interface QuitAsk {
     "round": number;
     "files": UnsavedFile[] | null;
     "chats": QuitChat[] | null;
+
+    /**
+     * Update is the update quitting would install and the server sessions it
+     * would end, absent when quitting installs none.
+     */
+    "update"?: QuitUpdate | null;
 }
 
 /**
@@ -806,6 +833,14 @@ export interface QuitAsk {
 export interface QuitChat {
     "agent": string;
     "folder": string;
+}
+
+/**
+ * QuitUpdate is the update part of the quit question.
+ */
+export interface QuitUpdate {
+    "version": string;
+    "servers": ServerImpact[] | null;
 }
 
 /**
@@ -835,6 +870,23 @@ export interface RemoteTab {
      * folder's, and closing its tab ends it; a home terminal's only detaches.
      */
     "root"?: string;
+}
+
+/**
+ * RestartImpact is what restarting would interrupt.
+ */
+export interface RestartImpact {
+    "terminals": number;
+    "conversations": number;
+    "busy": number;
+    "links": number;
+    "unsaved": number;
+
+    /**
+     * Lost are the unsaved files with no copy of their last text.
+     */
+    "lost": UnsavedFile[] | null;
+    "servers": ServerImpact[] | null;
 }
 
 /**
@@ -915,6 +967,14 @@ export interface SavedDraft {
  * were: `wails3 generate bindings` follows an alias to the type it names.
  */
 export type SearchEvent = workspace$0.SearchEvent;
+
+/**
+ * ServerImpact is a server with sessions this app knows of.
+ */
+export interface ServerImpact {
+    "name": string;
+    "sessions": number;
+}
 
 /**
  * ServerInfo is a saved server and the state of its connection, as List
@@ -1277,6 +1337,87 @@ export interface UnsavedFile {
     "root": string;
     "path": string;
     "kept": boolean;
+}
+
+/**
+ * UpdateFailure is why a version was not installed.
+ */
+export interface UpdateFailure {
+    "version": string;
+    "reason": string;
+    "needs"?: string;
+}
+
+/**
+ * UpdateStatus is what the window shows about updates, and the "update" event.
+ */
+export interface UpdateStatus {
+    /**
+     * Current is the app's version.
+     */
+    "current": string;
+
+    /**
+     * Latest and URL are a newer version and its release page; "" when the
+     * app is up to date, nothing was read yet, or the check is off.
+     */
+    "latest"?: string;
+    "url"?: string;
+
+    /**
+     * Off says why no check runs: "env" (ORCH_NO_UPDATE_CHECK), "setting" or
+     * "dev" (a build that is not a release has nothing to compare).
+     */
+    "off"?: string;
+
+    /**
+     * CheckedAt is when a release was last read (RFC 3339), and CheckFailed
+     * whether the latest check failed.
+     */
+    "checkedAt"?: string;
+    "checkFailed"?: boolean;
+
+    /**
+     * Pending is a newest release with no manifest yet: its app is still being
+     * built, so nothing says the running one is up to date.
+     */
+    "pending"?: boolean;
+
+    /**
+     * Phase is idle, unavailable, downloading, verifying, ready, restarting
+     * or error, and Version the one downloading or ready.
+     */
+    "phase": string;
+    "percent"?: number;
+    "version"?: string;
+
+    /**
+     * AtQuit says that quitting installs the ready version; with the download
+     * switch off, only after the person chose it.
+     */
+    "atQuit"?: boolean;
+
+    /**
+     * Reason is a code, and Needs the macOS version wanted when it is
+     * "system".
+     */
+    "reason"?: string;
+    "needs"?: string;
+
+    /**
+     * System is this Mac's macOS version, given with a Needs.
+     */
+    "system"?: string;
+
+    /**
+     * UpdatedTo is this version, on the first start after an update.
+     */
+    "updatedTo"?: string;
+
+    /**
+     * Failed is the last install that did not happen.
+     */
+    "failed"?: UpdateFailure | null;
 }
 
 /**

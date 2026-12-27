@@ -154,8 +154,7 @@ are in `internal/verify/testdata/ocr/README.md`):
 - The new screens are in the IDE, as agreed. The web dashboard only gets what keeps it
   from showing something false.
 - OCR's tokens are shown with its review but are not in orch's spend or budgets.
-- The optional judge is out: the design says to start with a script that only records
-  answers.
+- The optional judge is not in this stage: it is F32 (`specs/f32-judge.md`).
 
 ## Contracts
 
@@ -486,7 +485,7 @@ they are.
 
 ## Out of this phase
 
-The judge, a model that records answers. Recipes and the usage guide (stage 4). In the
+The judge, which is F32 (`specs/f32-judge.md`). Recipes and the usage guide (stage 4). In the
 web dashboard: line comments, the delivery screen, OCR's settings and hooks. Editing
 hooks in the IDE, and approving from the IDE for a project on a server. A hook for a run
 that dies. OCR's spend in budgets. E2E runners other than what `verify.e2e` already runs.

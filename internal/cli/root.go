@@ -126,7 +126,7 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 		newSyncCmd(flags), newExportCmd(flags))
 	group("integrations",
 		newMCPCmd(flags), newCICmd(flags, version), newNotifyCmd(flags),
-		newClaudePermissionsCmd(flags), newAgyPermissionsCmd())
+		newClaudePermissionsCmd(flags), newAgyPermissionsCmd(), newJudgeCmd(flags))
 	group("advanced",
 		newConfigCmd(flags), newRouterCmd(flags), newProviderCmd(flags),
 		newBudgetCmd(flags), newKnowledgeCmd(flags), newMigrateCmd(flags),

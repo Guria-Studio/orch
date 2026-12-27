@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -292,6 +293,30 @@ func TestAcceptLocallyConflictChangesNothing(t *testing.T) {
 	for _, e := range events {
 		if e.EventType == project.EventMergedLocally {
 			t.Errorf("a conflicting Accept recorded %+v", e)
+		}
+	}
+}
+
+// A send-back is what the judge's opinions are compared with (ARCH 009).
+func TestASendBackIsAnEvent(t *testing.T) {
+	ctx := context.Background()
+	for name, send := range map[string]func(project.Steer) error{
+		"a note": func(s project.Steer) error { _, err := s.SendBack(ctx, "T-1", "keep the old flag"); return err },
+		"line comments": func(s project.Steer) error {
+			_, err := s.Comments(ctx, "T-1", []state.ReviewComment{{Path: "a.go", Side: "new", Line: 1, Text: "why"}})
+			return err
+		},
+	} {
+		backend := reviewBackend(t, model.StatusDone)
+		if err := send(project.Steer{Backend: backend, StateDir: t.TempDir(), Source: "cli"}); err != nil {
+			t.Fatal(err)
+		}
+		events, err := backend.Events(ctx, "T-1", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(events, func(e state.Event) bool { return e.EventType == project.EventOperatorSentBack }) {
+			t.Errorf("%s: no operator_sent_back: %v", name, events)
 		}
 	}
 }

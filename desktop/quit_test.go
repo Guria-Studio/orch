@@ -189,8 +189,8 @@ func TestAPageThatDoesNotAckDoesNotHoldTheQuit(t *testing.T) {
 		}
 		// The page wakes up late.
 		q.ack(1)
-		q.answer(1, false)
-		q.answer(1, true)
+		q.answer(1, false, false)
+		q.answer(1, true, false)
 		if !q.shouldQuit() {
 			t.Error("a late answer took the approval back")
 		}
@@ -239,10 +239,10 @@ func TestTheAnswerDecides(t *testing.T) {
 					if acked {
 						q.ack(1)
 					}
-					q.answer(1, yes)
+					q.answer(1, yes, false)
 					// Only the first answer counts, and the time is not up any more.
-					q.answer(1, yes)
-					q.answer(1, !yes)
+					q.answer(1, yes, false)
+					q.answer(1, !yes, false)
 					if a.running() != 0 {
 						t.Error("the timer runs on after the answer")
 					}
@@ -273,7 +273,7 @@ func TestOnlyTheCurrentRoundCounts(t *testing.T) {
 		// Nobody asked anything.
 		for _, round := range []int{0, 1} {
 			q.ack(round)
-			q.answer(round, true)
+			q.answer(round, true, false)
 		}
 		a.want(t, "answers to no question")
 
@@ -283,8 +283,8 @@ func TestOnlyTheCurrentRoundCounts(t *testing.T) {
 		if !a.timers[0].stopped || a.timers[1].stopped {
 			t.Errorf("round 1's timer stopped = %v and round 2's %v, want only round 1's", a.timers[0].stopped, a.timers[1].stopped)
 		}
-		q.answer(1, true)
-		q.answer(1, false)
+		q.answer(1, true, false)
+		q.answer(1, false, false)
 		q.ack(1)
 		q.ack(3)
 		a.timers[0].fire()
@@ -292,7 +292,7 @@ func TestOnlyTheCurrentRoundCounts(t *testing.T) {
 		if a.running() != 1 {
 			t.Error("round 1 stopped round 2's timer")
 		}
-		q.answer(2, true)
+		q.answer(2, true, false)
 		a.want(t, "round 2 answers", "show", "emit", "show", "emit", "quit")
 	})
 }
@@ -405,7 +405,7 @@ func TestApproveSkipsTheQuestion(t *testing.T) {
 // main thread's.
 func TestQuitAsksShouldQuitAgain(t *testing.T) {
 	for name, end := range map[string]func(*quitter, *fakeApp){
-		"yes":            func(q *quitter, _ *fakeApp) { q.answer(1, true) },
+		"yes":            func(q *quitter, _ *fakeApp) { q.answer(1, true, false) },
 		"the time is up": func(_ *quitter, a *fakeApp) { a.timers[0].fire() },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -443,7 +443,7 @@ func TestThePageAcksAndAnswers(t *testing.T) {
 		if a.running() != 0 {
 			t.Error("Ack did not stop the timer")
 		}
-		page.Answer(1, true)
+		page.Answer(1, true, false)
 		a.want(t, "Answer(1, true)", "show", "emit", "quit")
 	})
 }
@@ -502,6 +502,11 @@ func TestMainWiresTheQuitter(t *testing.T) {
 		"quitting.show":    "keeper.reveal",
 		"quitting.emit":    "chat.emit",
 		"quitting.quit":    "app.Quit",
+
+		"quitting.update":        "updates.atQuit",
+		"quitting.skip":          "updates.manager.Skip",
+		"quitting.sessionEnding": "sessionEnding",
+		"service updates":        "bound",
 	} {
 		if got[name] != want {
 			t.Errorf("main() has %s = %q, want %q", name, got[name], want)
@@ -516,5 +521,161 @@ func TestMainWiresTheQuitter(t *testing.T) {
 		if !first.IsValid() || !then.IsValid() || first >= then {
 			t.Errorf("main() must have %s before %s", order[0], order[1])
 		}
+	}
+}
+
+// With a ready update and a server session known, quitting asks even with
+// nothing else pending; atQuit is nil in every other case.
+func TestQuittingAsksAboutTheUpdate(t *testing.T) {
+	update := &QuitUpdate{Version: "v0.31.0", Servers: []ServerImpact{{Name: "build box", Sessions: 1}}}
+	for name, c := range map[string]struct {
+		without bool
+		skipped int
+	}{"and install": {}, "without installing": {without: true, skipped: 1}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := &fakeApp{}
+				q := a.quitter(t)
+				skipped := 0
+				q.update, q.skip = func() *QuitUpdate { return update }, func() { skipped++ }
+				ask(t, q)
+				a.want(t, "quitting", "show", "emit")
+				if got := a.asked[0].Update; got != update {
+					t.Errorf("asked about %+v", got)
+				}
+				(&Quit{quitter: q}).Answer(1, true, c.without)
+				a.want(t, "answered", "show", "emit", "quit")
+				if !q.shouldQuit() || skipped != c.skipped || q.sessionWasEnding() {
+					t.Errorf("skipped %d times, session ending %v", skipped, q.sessionWasEnding())
+				}
+			})
+		})
+	}
+}
+
+// A logout, restart or shutdown is never held for the update, and installs
+// nothing; a question it raises for unsaved files says nothing of the update.
+func TestSessionEndingIsNotAskedAboutTheUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := &fakeApp{}
+		q := a.quitter(t)
+		ending := true
+		q.sessionEnding = func() bool { return ending }
+		q.update = func() *QuitUpdate { return &QuitUpdate{Version: "v0.31.0"} }
+		if !q.shouldQuit() {
+			t.Fatal("a logout was held for an update")
+		}
+		if !q.sessionWasEnding() {
+			t.Error("the helper would be started during a logout")
+		}
+
+		a.files = oneFile().files
+		ask(t, q)
+		if got := a.asked[0].Update; got != nil {
+			t.Errorf("a logout's question holds %+v", got)
+		}
+		ending = false // the quit the answer asks for carries no reason
+		q.answer(1, true, false)
+		if !q.shouldQuit() || !q.sessionWasEnding() {
+			t.Error("the answer forgot that a logout asked")
+		}
+		// Restart now, pressed later, installs.
+		q.approve()
+		if !q.shouldQuit() || q.sessionWasEnding() {
+			t.Error("an earlier logout stops Restart now")
+		}
+	})
+}
+
+// The update is named in every question while quitting would install it, with
+// sessions or not; only sessions raise the question by themselves. A question
+// that did not name it installs nothing: it became ready after.
+func TestQuitInstallsOnlyWhatTheQuestionNamed(t *testing.T) {
+	for name, c := range map[string]struct {
+		ready   *QuitUpdate
+		skipped int
+	}{
+		"named":                {ready: &QuitUpdate{Version: "v0.31.0", Servers: []ServerImpact{}}},
+		"ready after it asked": {skipped: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := &fakeApp{files: oneFile().files}
+				q := a.quitter(t)
+				skipped := 0
+				update := c.ready
+				q.update, q.skip = func() *QuitUpdate { return update }, func() { skipped++ }
+				ask(t, q)
+				if got := a.asked[0].Update; got != c.ready {
+					t.Errorf("asked about %+v", got)
+				}
+				update = &QuitUpdate{Version: "v0.31.0"}
+				q.answer(1, true, false)
+				if skipped != c.skipped {
+					t.Errorf("skipped %d times, want %d", skipped, c.skipped)
+				}
+			})
+		})
+	}
+	// With nothing else pending and no session, nothing is asked.
+	a := &fakeApp{}
+	q := a.quitter(t)
+	q.update = func() *QuitUpdate { return &QuitUpdate{Version: "v0.31.0"} }
+	if !q.shouldQuit() {
+		t.Error("asked about an update that ends no session")
+	}
+}
+
+// The update's own ways into quitting: without one of them Restart now quits
+// by the quit question, a ready update is never installed, a new release is
+// never downloaded or a switch changes nothing until the next launch.
+func TestMainWiresTheUpdates(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// wired[name] is what the func main() gives name calls, in order.
+	wired, plain := map[string][]string{}, map[string]string{}
+	calls := func(n ast.Node) (out []string) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				out = append(out, types.ExprString(c))
+			}
+			return true
+		})
+		return out
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			if len(n.Lhs) == 1 {
+				name := types.ExprString(n.Lhs[0])
+				plain[name] = types.ExprString(n.Rhs[0])
+				if f, ok := n.Rhs[0].(*ast.FuncLit); ok {
+					wired[name] = calls(f.Body)
+				}
+			}
+		case *ast.CallExpr:
+			if types.ExprString(n.Fun) == "app.OnShutdown" {
+				if f, ok := n.Args[0].(*ast.FuncLit); ok {
+					wired["app.OnShutdown"] = append(wired["app.OnShutdown"], calls(f.Body)...)
+				}
+			}
+		}
+		return true
+	})
+	for name, want := range map[string][]string{
+		"updates.restart":     {"quitting.approve()", "app.Quit()"},
+		"app.OnShutdown":      {"updates.shutdown(quitting.sessionWasEnding())"},
+		"projects.prefsSaved": {"updates.manager.Reconsider(updatesCtx)"},
+	} {
+		for _, call := range want {
+			if !slices.Contains(wired[name], call) {
+				t.Errorf("main() gives %s %q, want it to call %s", name, wired[name], call)
+			}
+		}
+	}
+	if got := plain["desktopUpdates.after"]; got != "updates.manager.Checked" {
+		t.Errorf("main() has desktopUpdates.after = %q", got)
 	}
 }

@@ -123,7 +123,7 @@ function eventItem(e: Event): Item {
       ? "verify"
       : t.startsWith("ci_") || t.startsWith("pr_")
         ? "CI"
-        : ["operator_stop", "task_edited", "task_added"].includes(t)
+        : ["operator_stop", "operator_sent_back", "task_edited", "task_added"].includes(t)
           ? tr("tasks.who.operator")
           : "orch";
   const said = verbOf(t) ? undefined : feed?.buildFeed({ events: [e], lines: [], offsetMin: 0 })[0];

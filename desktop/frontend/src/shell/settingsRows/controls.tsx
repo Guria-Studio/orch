@@ -5,16 +5,17 @@ import { rowLabelling, useRowIds } from "./layout";
 // The controls a SettingsRow holds on its right. Each is named by the row's
 // title unless given a label of its own.
 
-export function Switch({ on, label, onChange }: { on: boolean; label?: string; onChange: (on: boolean) => void }) {
+export function Switch({ on, label, disabled, onChange }: { on: boolean; label?: string; disabled?: boolean; onChange: (on: boolean) => void }) {
   const ids = useRowIds();
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
+      disabled={disabled}
       {...rowLabelling(ids, label)}
       onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${on ? "bg-accent" : "bg-muted"}`}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-40 ${on ? "bg-accent" : "bg-muted"}`}
     >
       <span className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white transition-transform ${on ? "translate-x-4" : ""}`} />
     </button>
@@ -57,7 +58,7 @@ export function TextInput({
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") setDraft(value);
       }}
-      className={`h-8 w-64 rounded-md border border-line-strong bg-bg px-2.5 text-[13px] outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60 ${mono ? "font-mono text-xs" : ""}`}
+      className={`h-8 w-64 max-w-full rounded-md border border-line-strong bg-bg px-2.5 text-[13px] outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60 ${mono ? "font-mono text-xs" : ""}`}
     />
   );
 }
@@ -84,7 +85,7 @@ export function Select<V extends string>({
       {...rowLabelling(ids, label)}
       lang={lang}
       onChange={(e) => onChange(e.target.value as V)}
-      className="h-8 max-w-64 min-w-40 cursor-pointer rounded-md border border-line-strong bg-bg px-2 text-[13px] outline-none focus:border-accent/60"
+      className="h-8 max-w-64 min-w-40 @max-[28rem]/settings:max-w-full @max-[28rem]/settings:min-w-0 cursor-pointer rounded-md border border-line-strong bg-bg px-2 text-[13px] outline-none focus:border-accent/60"
     >
       {options.map((o) => (
         <option key={o.value} value={o.value} lang={o.lang}>

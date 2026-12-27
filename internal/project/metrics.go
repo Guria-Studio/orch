@@ -175,7 +175,7 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime, src Met
 		}
 		// A task's reviews are part of what it cost.
 		id := row.TaskID
-		if task, _, ok := state.ReviewedTask(id); ok {
+		if task, _, ok := state.PartOf(id); ok {
 			id = task
 		}
 		spend[id] = append(spend[id], row)
@@ -324,7 +324,7 @@ func finish(r *MetricsRow) *MetricsRow {
 // SpendTask is the task a spend row is part of: a review's row is its task's,
 // and an AI summary's is no task's ("").
 func SpendTask(id string) string {
-	if task, _, ok := state.ReviewedTask(id); ok {
+	if task, _, ok := state.PartOf(id); ok {
 		return task
 	}
 	if state.IsSyntheticSpend(id) {

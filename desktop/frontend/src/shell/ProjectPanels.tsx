@@ -173,7 +173,7 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
 // all or nothing, typed, comments kept. Everything else is edited in
 // config.yaml, in an editor tab. A configuration that cannot be read says so
 // in the panel, which has nothing else to show; a save that fails is a toast.
-export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks; onOpenFile: (path: string) => void }) {
+export function ProjectSettings({ project, onOpenFile, focus, onFocused }: { project: ProjectTasks; onOpenFile: (path: string) => void; focus?: { key: string }; onFocused?: () => void }) {
   const t = useT();
   const url = `${projectBase(project)}/api/config`;
   const [state, setState] = useState<{ data: Effective | null; error: string }>({ data: null, error: "" });
@@ -196,6 +196,27 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
     void load();
   }, [load]);
 
+  // The key another screen asked for, once per ask, when the values are there:
+  // its row in view, lit for a moment, and the keyboard on its control.
+  const panel = useRef<HTMLDivElement>(null);
+  const read = !!state.data;
+  const [lit, setLit] = useState("");
+  useEffect(() => {
+    if (!focus || !read) return;
+    const row = panel.current?.querySelector<HTMLElement>(`[data-config="${focus.key}"]`);
+    row?.scrollIntoView?.({ block: "center" });
+    row?.querySelector<HTMLElement>("button, input, select")?.focus({ preventScroll: true });
+    setLit(focus.key);
+    onFocused?.();
+    // onFocused is a new function on each render; the request says when.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, read]);
+  useEffect(() => {
+    if (!lit) return;
+    const timer = setTimeout(() => setLit(""), LIT_MS);
+    return () => clearTimeout(timer);
+  }, [lit]);
+
   const { data, error } = state;
   if (!data) return <p className={`px-3 py-6 text-center text-xs ${error ? "text-red-300" : "text-muted-fg"}`}>{error ? t("shell.config.failed", { error }) : t("shell.config.loading")}</p>;
   const values = configValues(data);
@@ -216,7 +237,7 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
   const warnings = [...(data.error ? [data.error] : []), ...(data.warnings ?? [])];
   const button = "flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong px-2 text-2xs text-muted-fg hover:bg-white/10 hover:text-fg disabled:opacity-50";
   return (
-    <div className="flex min-h-full flex-col gap-3 px-3 pt-3 text-xs">
+    <div ref={panel} className="flex min-h-full flex-col gap-3 px-3 pt-3 text-xs">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="font-medium text-muted-fg">{t("shell.config.title")}</h3>
@@ -247,7 +268,7 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
           <h4 className="mb-1 text-2xs font-medium text-muted-fg">{t(`shell.config.sec.${s.id}` as MessageKey)}</h4>
           <div className="divide-y divide-line rounded-md border border-line">
             {s.keys.map((key) => (
-              <ConfigField key={key} name={key} value={draft[key] ?? values.get(key) ?? ""} onChange={(v) => setDraft((d) => ({ ...d, [key]: v }))} />
+              <ConfigField key={key} name={key} value={draft[key] ?? values.get(key) ?? ""} lit={lit === key} onChange={(v) => setDraft((d) => ({ ...d, [key]: v }))} />
             ))}
           </div>
         </section>
@@ -271,7 +292,12 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
 // One key: a switch, a number, a list or a text field (fieldKind), under a
 // name a person reads and the key docs/CONFIG.md documents. A credential
 // prints MASKED and starts empty; typing replaces it.
-function ConfigField({ name, value, onChange }: { name: string; value: string; onChange: (v: string) => void }) {
+// How long the row another screen asked for stays lit, and how it looks: the
+// ring comes and goes at once for who asked for less motion.
+const LIT_MS = 2000;
+const LIT = "data-[lit]:bg-accent/15 data-[lit]:ring-2 data-[lit]:ring-inset data-[lit]:ring-accent motion-safe:transition-colors motion-safe:duration-300";
+
+function ConfigField({ name, value, lit, onChange }: { name: string; value: string; lit: boolean; onChange: (v: string) => void }) {
   const t = useT();
   const field = fieldKind(name, value);
   const label = t(`shell.config.f.${name}` as MessageKey);
@@ -287,7 +313,7 @@ function ConfigField({ name, value, onChange }: { name: string; value: string; o
   if (field.kind === "bool") {
     const on = value === "true";
     return (
-      <div className="flex items-center gap-3 px-2 py-1.5">
+      <div data-config={name} data-lit={lit || undefined} className={`flex items-center gap-3 px-2 py-1.5 ${LIT}`}>
         {head}
         <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(on ? "false" : "true")} className={`relative h-4 w-7 shrink-0 rounded-full ${on ? "bg-accent" : "bg-white/15"}`}>
           <span className={`absolute top-0.5 size-3 rounded-full bg-white transition-[left] ${on ? "left-3.5" : "left-0.5"}`} />
@@ -298,7 +324,7 @@ function ConfigField({ name, value, onChange }: { name: string; value: string; o
   const masked = value === MASKED;
   const shown = masked || value === '""' ? "" : value;
   return (
-    <label className="flex items-center gap-3 px-2 py-1.5">
+    <label data-config={name} data-lit={lit || undefined} className={`flex items-center gap-3 px-2 py-1.5 ${LIT}`}>
       {head}
       {field.kind === "select" ? (
         <select aria-label={label} value={shown} onChange={(e) => onChange(e.target.value)} className={`${control} w-[45%]`}>

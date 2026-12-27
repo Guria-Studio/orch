@@ -79,7 +79,7 @@ export function SettingsRow({
   const hintId = useId();
   return (
     <RowContext.Provider value={{ labelId, hintId: hint ? hintId : undefined }}>
-      <div className="relative flex items-center gap-3 px-4 py-3">
+      <div className="relative flex items-center gap-3 px-4 py-3 @max-[28rem]/settings:flex-col @max-[28rem]/settings:items-stretch">
         {icon && (
           <div aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line-strong bg-muted/50 text-muted-fg [&_svg]:size-4">
             {icon}
@@ -96,7 +96,7 @@ export function SettingsRow({
           )}
           {badge && <div className="mt-1.5 flex flex-wrap items-center gap-1.5">{badge}</div>}
         </div>
-        {children !== undefined && children !== null && children !== false && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+        {children !== undefined && children !== null && children !== false && <div className="flex shrink-0 items-center gap-2 @max-[28rem]/settings:min-w-0 @max-[28rem]/settings:shrink @max-[28rem]/settings:flex-wrap">{children}</div>}
       </div>
     </RowContext.Provider>
   );

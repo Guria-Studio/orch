@@ -1146,6 +1146,8 @@ verify:
   e2e_report: ""        # Playwright's JSON report, relative to the worktree
   max_attempts: 2
   timeout_s: 600
+  judge:                # a second opinion beside the review; see "verify.judge"
+    destination: ""     # only a suggestion: each person turns it on
 ```
 
 **On in new projects, off when the block is absent**: `orch init` writes
@@ -1564,6 +1566,98 @@ manifest under `evidence`. `orch status --json` shows each task's
 `evidence`, and the task page of the dashboard (operator only) shows it with
 the walk-through's video.
 Without the block, or with `enabled: false`, a clean exit is pushed as before.
+
+#### `verify.judge` — new
+
+A small, fast decision model answers yes or no questions about each finished
+change. It is an opinion: it blocks nothing.
+
+**Each person turns it on for themselves.** Whether it runs, where and with
+which model are kept per project folder in your own `~/.orch/judge.json`
+(`orch judge use`, or Settings > Judge in the desktop app), never in the
+project. In `config.yaml`, `destination` and `model` are only the team's
+suggestion, preselected for someone who has not chosen; alone they turn nothing
+on. The other keys are the project's, and it can only **lower** them (below).
+
+```yaml
+verify:
+  judge:
+    destination: ""     # suggestion: openrouter | typesafe | own | 9router
+    model: ""           # suggestion; "" = the destination's first
+    context_tokens: 0   # 0 = the model's default; 1000..250000; a project can only lower it
+    timeout_s: 20       # 1..120; the wait when no review runs beside it; only lower than 20 counts
+    max_requests: 4     # 1..16; the most an attempt sends, findings included; only lower than 4 counts
+    block: false        # not available yet: true is refused
+```
+
+| Destination | Goes to | Default model (other suggestions) |
+|---|---|---|
+| `openrouter` | OpenRouter, then the model's maker | `typesafe/jev-1.16` (`perplexity/pplx-decider-v1.3:free`) |
+| `typesafe` | TypeSafe, with your TypeSafe key | `jev-1.16.0` (`jev-1.14.0`) |
+| `own` | the address you gave this machine | `kev-latest` (Ollama's `clef-flash`, `clef`) |
+| `9router` | your 9router, by default `http://localhost:20128`, then the provider the model's prefix names | `openrouter/typesafe/jev-1.13` (`oc/jev-1.13-free`) |
+
+The model is open: orch checks only that it looks like a model id, and `orch
+judge test` checks that it answers. By default a request holds 11000 tokens for
+a Jev model (30000 on `typesafe`), 200000 for pplx-decider and 7000 for any other
+(never more than 32000 on `typesafe`). Jev's is that low because OpenRouter runs
+a request with more than about 32,000 bytes of text in TypeSafe's long-context
+mode, slower and less accurate at the same price per token
+([OpenRouter](https://openrouter.ai/docs/guides/community/jev) and
+[TypeSafe](https://docs.typesafe.ai/models), read 2026-12-27).
+
+**Limits.** A `config.yaml` travels with its repository, so it can only lower
+these: a number above the default counts for nothing. To raise them for
+yourself, add them to your own `~/.orch/judge.json`, within the maximums above:
+
+```json
+{"limits": {"context_tokens": 100000, "timeout_s": 60, "max_requests": 8}}
+```
+
+`orch judge status` and `orch doctor` say the limits in use. The judge runs beside
+the local verify, so it needs `verify.enabled` and `dispatch.worktree_mode` (or
+`orch run --worktree-mode`); both commands say when one is off.
+
+There is **no address or key here**: a project's file cannot say where code or
+a key goes. Your own addresses and every key are in `~/.orch/judge.json`, and
+nothing is sent until you approve the project's destination, address and model
+with `orch approve judge` ([personal files](#personal-files)); changing any of
+the three asks again.
+
+The model has to speak the *System One* protocol (questions in, a probability
+out). An ordinary chat model, or an OpenAI-compatible chat endpoint, does not
+work. A 9router without the `/v1/systemone` route (added 2026-09-22) has to be
+updated.
+
+Prices, limits and data terms, **as read on 2026-12-26** from public pages (Jev's
+price and sizes again on 2026-12-27):
+
+| Destination and model | Price | Limits | Data |
+|---|---|---|---|
+| `openrouter`, Jev | US$0.042 per million input tokens (US$0.021 for Jev 1.16 until 2026-12-31); output free. At most about US$0.002 per attempt on `openrouter` and US$0.005 on `typesafe` with the default limits, `max_requests` counted; usually far less | above about 32,000 bytes of text it runs in TypeSafe's long-context mode, slower and less accurate | orch asks for no data collection and the zero-retention endpoint |
+| `openrouter`, pplx-decider `:free` | free | 20 requests a minute, 50 a day (1,000 after buying 10 credits) | orch asks for no data collection; what the free endpoint keeps was not found |
+| `typesafe` | as Jev above; the answer carries no cost, so orch shows "cost not reported" | 32000 tokens per question | TypeSafe says it does not train on it without your consent (business accounts: their own agreement) and keeps nothing only if you asked them for zero retention |
+| `own`, `9router` | whatever serves it | theirs | stays or goes where you point; with 9router, to the provider you connected there |
+
+**Known limits.** A verify that runs again after orch was restarted asks the
+judge again, and sends the change again. Without the sandbox
+(`dispatch.sandbox`, Linux only), an agent running as you can read your files,
+`~/.orch/judge.json` and its keys included. What looks like a secret is found
+line by line, so a token split across two lines or two fields is not
+recognised.
+
+**When something looks like a secret** nothing is sent, and the record names the
+field, never the text: the evidence's `judge.secret_in` and a line of `orch
+status`. The providers' published example keys (AWS's
+`AKIAIOSFODNN7EXAMPLE` and the like), matched exactly, do not count. A review
+finding that holds one is not asked about; the others are.
+
+**What is kept.** The opinion is the `judge` field of the attempt's
+`verify_passed` or `verify_failed` event and of its evidence manifest: who was
+asked, each question with its answer (or why there is none), and what it cost.
+A re-verify keeps the first one. Its spend is a row of backend `judge`, counted
+as its task's. A `judge` entry in `budgets.yaml`, with the keys of any provider,
+caps it: over the cap it is not asked, and no task waits for it.
 
 ### `evidence` — new (#520)
 
@@ -2496,13 +2590,14 @@ never (the lines to set by hand are printed).
 
 ## Personal files
 
-Two files in your home say what may be sent or run in your name on this
+Three files in your home say what may be sent or run in your name on this
 machine. They are yours: no project holds them, and no project config can set
 what is in them (a `hooks` key in `config.yaml` is an unknown key).
 
 | File | Holds | Written by | Refused when |
 |---|---|---|---|
 | `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks`, `orch approve origin` | not a regular file, not yours, any permission for group or others (it is written 0600) |
+| `~/.orch/judge.json` | your judge choice per project, your keys, and the addresses of `own` and `9router` | `orch judge`, the desktop app | as `approvals.json` (it is written 0600) |
 | `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
 
 Both are also refused when `~/.orch` is not yours or is writable by group or
@@ -2625,8 +2720,8 @@ remote workspace daemon, which runs unconfined, for a terminal.
 A cloned project's own `verify.commands` run as you. An approval guards against
 the project's settings, not against code of it that you already run.
 
-With `dispatch.sandbox` (Linux), the agent's own process cannot open either
-file. That does not reach code the agent leaves behind to be run later outside
+With `dispatch.sandbox` (Linux), the agent's own process cannot open any
+of them, nor `~/.orch/credentials`. That does not reach code the agent leaves behind to be run later outside
 the sandbox: your project's `verify.commands`, `verify.e2e` and `verify.app`
 run unconfined, as do git hooks or tool settings in a folder the sandbox lets
 the agent write (its CLI's config, `~/.cache`).

@@ -546,7 +546,7 @@ merges. `orch doctor` does not ask for a remote or `gh`.
 
 ### Review, E2E tests and your own hooks
 
-The first two are part of the local verify, the check orch makes of a task's
+The first three are part of the local verify, the check orch makes of a task's
 work before publishing it. It needs `verify.enabled: true` (what `orch init`
 writes) and `dispatch.worktree_mode: true`. Every key is described in
 [`CONFIG.md`](CONFIG.md#verify--new).
@@ -682,6 +682,39 @@ names the files. Look at the change, then:
 orch cannot see everything: a helper file outside your test folders, or a
 change to the script a command runs, goes unnoticed. Without `e2e_report` it
 also cannot tell which tests ran.
+
+#### The judge: a second opinion (optional)
+
+A small decision model answers yes or no about each finished task: was each written criterion met, was a test weakened, does the reviewer's complaint show in the change. It is **only an opinion**: it approves, blocks and returns nothing, and does not replace the review.
+
+**When it runs.** On each attempt, after the verify's commands and E2E tests pass, beside the review and before the push. It is not asked if a check fails first.
+
+**Turn it on** (desktop app, *Settings > Judge*; it is off, and the choice is yours, per project folder):
+
+1. In *Project settings*, have **Verify before the push** (`verify.enabled`) and **One worktree per task** (`dispatch.worktree_mode`) on; without both the judge never runs, and *Settings > Judge* says which is missing. The second changes how orch works: each task runs in its own folder and branch.
+2. Pick where to use it: **OpenRouter** (needs your OpenRouter key), **TypeSafe** (your TypeSafe key), **Your own model** (the address of a server that speaks the *System One* protocol; an ordinary chat endpoint does not work; key optional) or **9router** (its address, `http://localhost:20128` by default; key optional; it needs a version that serves `/v1/systemone`). An address is `https`, or `http` on your computer or a private network.
+3. Write a model or press a suggestion, and add the key or address. Changing an address removes its key and approvals.
+4. Press **Test with an example**. It sends nothing of your project, and may cost a little.
+5. Turn the switch on, read what will be sent and press **Approve**.
+
+**What is sent.** The task's title, the change (all of it, or the part that fits) with its file names, the task's written criteria (the *Done when* or *Acceptance criteria* list of its spec section or description) and the title and file of each blocking finding. It goes to the service you chose: through OpenRouter also to the model's maker, through 9router to the provider you connected there. By default a request holds about 11,000 tokens (30,000 only on TypeSafe) for Jev, so a large change may be judged only in part.
+
+**What stops it.** The switch off, or no approval for that project, address and model; no key or address where one is needed; a change that touches a secret-looking or `guard.protected_paths` file, or holds a known secret (nothing is sent; detection cannot catch every secret); a judge model that wrote the task; a `judge` budget over its cap. `.env*`, `.gitignore`, `.gitattributes`, `.opencodereview/` and files with binary content are left out.
+
+**Cost.** You pay the service; see the price on the model's page at OpenRouter or in TypeSafe's model list (with 9router or your own server, whatever runs there). An attempt sends at most `max_requests` requests (4). To lower it for yourself, add `"limits": {"max_requests": 1}` to `~/.orch/judge.json`, leaving the rest as it is. Use a key with a low spending limit. Spend counts in the task's total when the service reports a cost (TypeSafe does not); a `judge` entry in `budgets.yaml` caps it.
+
+**Read the answers** on the task's page. *Look* means a criterion was not met or a test was weakened; *Fine* the opposite; *Info* is a yes or no about a reviewer's point; *Unsure* covers "not sure" and "not seen". "Partial" means it saw only part of the change. A warning about text addressed to an AI means: trust the answers less. *Look* also marks the task's card. Settings says how often it agreed with what happened (a blocking review, failed CI or your send-back), after 20 compared tasks. If it rarely warns of problems, warns on good work, or you do not read it, turn it off.
+
+**Terminal**, and for now the way for a project on a server (run these there, in the project's folder; Settings shows them). `orch judge test` and `orch judge status` check the result.
+
+```sh
+orch judge use openrouter          # also: typesafe, own, 9router; --model, --address
+orch judge key openrouter          # typed without echo
+orch approve judge                 # type yes; --revoke removes it
+orch judge off                     # or: on
+```
+
+**Known limits.** It can be wrong, and text in the change can sway it. A verify repeated after orch restarts asks, and pays, again. Without the sandbox (Linux only), an agent running as you could read the file with your keys. The web dashboard and the client page do not show the opinion. Details: [`CONFIG.md`](CONFIG.md#verifyjudge--new).
 
 #### Comments on lines of a change
 

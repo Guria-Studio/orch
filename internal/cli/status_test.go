@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/contract"
 	"github.com/Guria-Studio/orch/internal/evidence"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/pricing"
@@ -454,5 +455,20 @@ func TestStatusJSONUnaffectedByTheTableChange(t *testing.T) {
 	}
 	if !strings.Contains(js, `"id":"F1.T1"`) {
 		t.Errorf("status --json: want the task's id, got:\n%s", js)
+	}
+}
+
+// The table says which tasks the judge was not asked about for what looked
+// like a secret, and in which field; never the text.
+func TestJudgeSecretLine(t *testing.T) {
+	row := func(id string, in ...string) statusRow {
+		return statusRow{ID: id, Evidence: &evidence.Manifest{Judge: &contract.JudgeOpinion{Unavailable: "the change holds a secret", SecretIn: in}}}
+	}
+	if got := judgeSecretLine([]statusRow{{}, {Evidence: &evidence.Manifest{}}, row("T0")}); got != "" {
+		t.Errorf("line = %q with nothing held, want none", got)
+	}
+	want := "Judge not asked, something looks like a secret: T1 (description), T2 (diff, file names)"
+	if got := judgeSecretLine([]statusRow{row("T1", "description"), {}, row("T2", "diff", "file names")}); got != want {
+		t.Errorf("line = %q, want %q", got, want)
 	}
 }

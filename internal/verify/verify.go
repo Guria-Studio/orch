@@ -85,6 +85,9 @@ type Verifier struct {
 	// Approved says whether this person approved this provider and model for
 	// this project (internal/approvals); nil approves nothing.
 	Approved func(ctx context.Context, provider, model string) bool
+	// Judge is the person's optional judge (ARCH 009), asked for each verify
+	// so that turning it off stops it at once; nil, or a nil answer, is off.
+	Judge func(ctx context.Context) *JudgeSetup
 	// KillGrace is how long Open Code Review has to end after SIGTERM; zero
 	// is a few seconds.
 	KillGrace time.Duration
@@ -148,7 +151,15 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) (result
 		res = v.e2e(ctx, req, timeout)
 	}
 	res.Commands = append(ran, res.Commands...)
-	if res.Failure != "" || !v.Cfg.Review || req.SkipReview {
+	if res.Failure != "" || req.SkipReview {
+		return res
+	}
+	// Beside the review, and never in its way (judge.go).
+	j := v.startJudge(ctx, req)
+	if j != nil {
+		defer func() { result.Opinion = v.finish(ctx, j, v.Cfg.Review, result.Findings) }()
+	}
+	if !v.Cfg.Review {
 		return res
 	}
 	review := v.review

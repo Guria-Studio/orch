@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"syscall"
 )
 
 // minFree is what a download needs free at the least.
@@ -28,7 +29,7 @@ func RoomFor(free func(path string) (uint64, error), size int64, paths ...string
 			return failure(ReasonDisk, fmt.Errorf("reading the free space of %s: %w", p, err))
 		}
 		if got < need {
-			return failure(ReasonDisk, fmt.Errorf("%s has %d MB free, the update needs %d", p, got>>20, need>>20))
+			return failure(ReasonDisk, fmt.Errorf("%s has %d MB free, the update needs %d: %w", p, got>>20, need>>20, syscall.ENOSPC))
 		}
 	}
 	return nil

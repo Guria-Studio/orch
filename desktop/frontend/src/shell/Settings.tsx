@@ -1,6 +1,6 @@
 import type { ProjectTasks } from "../api";
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
-import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, ShieldCheck, SlidersHorizontal, SquareTerminal, PanelBottom } from "lucide-react";
+import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Scale, Server, ShieldCheck, SlidersHorizontal, SquareTerminal, PanelBottom } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { CLISpend, CLIUsage, Prefs } from "../models";
 import type { Workspace } from "../api";
@@ -10,6 +10,7 @@ import { ServersSection } from "./Servers";
 import { AgentsSettings } from "./SettingsAgents";
 import { PersonalSettings } from "./SettingsPersonal";
 import "../i18n/personal";
+import { JudgeSettings } from "./SettingsJudge";
 import { GeneralSettings } from "./SettingsGeneral";
 import { StatusBarSettings } from "./SettingsStatusBar";
 import { useAbout } from "./useAbout";
@@ -44,6 +45,7 @@ const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "language", label: "settings.language.title", icon: Languages },
   { id: "agents", label: "settings.section.agents", icon: Bot },
   { id: "personal", label: "personal.nav", icon: ShieldCheck },
+  { id: "judge", label: "judge.nav", icon: Scale },
   { id: "usage", label: "settings.section.usage", icon: Gauge },
   { id: "statusbar", label: "statusbar.settings.title", icon: PanelBottom },
   { id: "terminal", label: "settings.section.terminal", icon: SquareTerminal },
@@ -66,6 +68,7 @@ export function SettingsPage({
   folders = [],
   root = "",
   onTerminal,
+  onOpenProjectConfig,
 }: {
   section: Section;
   onSection: (s: Section) => void;
@@ -80,6 +83,8 @@ export function SettingsPage({
   root?: string;
   /** Runs command in a new terminal tab of root. */
   onTerminal?: (root: string, command: string) => void;
+  /** Shows a project's settings (the right panel) at a config key. */
+  onOpenProjectConfig?: (root: string, key: string) => void;
 }) {
   const t = useT();
   const save = async (patch: Partial<Prefs>) => {
@@ -94,23 +99,24 @@ export function SettingsPage({
 
 
   return (
-    <div className="flex h-full">
-      <nav className="w-48 shrink-0 border-r border-line p-2">
-        <h1 className="px-2 pt-2 pb-3 text-sm font-semibold">{t("settings.title")}</h1>
+    <div className="@container/page flex h-full">
+      <nav className="w-48 shrink-0 overflow-y-auto border-r border-line p-2 @max-[36rem]/page:w-12">
+        <h1 className="px-2 pt-2 pb-3 text-sm font-semibold @max-[36rem]/page:sr-only">{t("settings.title")}</h1>
         {SECTIONS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => onSection(id)}
             aria-current={section === id ? "page" : undefined}
+            title={t(label)}
             className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${section === id ? "bg-sidebar-accent text-fg" : "text-fg/60 hover:bg-white/5 hover:text-fg"}`}
           >
-            <Icon className="size-4" strokeWidth={1.75} /> {t(label)}
+            <Icon className="size-4 shrink-0" strokeWidth={1.75} /> <span className="@max-[36rem]/page:sr-only">{t(label)}</span>
           </button>
         ))}
       </nav>
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl px-8 py-8">
+        <div className="@container/settings mx-auto max-w-3xl px-8 py-8 @max-[36rem]/page:px-3 @max-[36rem]/page:py-4">
           {section === "general" && <GeneralSettings prefs={prefs} save={save} onSaved={onSaved} />}
           {section === "folders" && (
             <Page title={t("settings.section.folders")} hint={t("settings.folders.hint")}>
@@ -125,6 +131,7 @@ export function SettingsPage({
           {section === "language" && <LanguageSettings />}
           {section === "agents" && <AgentsSettings prefs={prefs} workspaces={workspaces} save={save} />}
           {section === "personal" && <PersonalSettings folders={folders} root={root} onTerminal={onTerminal} />}
+          {section === "judge" && <JudgeSettings folders={folders} root={root} servers={servers.servers} onOpenConfig={onOpenProjectConfig} />}
           {section === "usage" && <UsageSettings prefs={prefs} save={save} />}
           {section === "statusbar" && <StatusBarSettings prefs={prefs} save={save} />}
           {section === "terminal" && (

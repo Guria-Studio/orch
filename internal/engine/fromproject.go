@@ -267,7 +267,8 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 		} else if cfg.Verify.Enabled {
 			scheduler.Verifier = verify.Verifier{Root: paths.Root, Cfg: cfg.Verify, Base: cfg.Dispatch.BaseBranch, E2EVideo: cfg.Evidence.Video, RequireTests: cfg.Dispatch.TDD, Rules: cfg.Knowledge.Enabled, SpecRoot: cfg.SpecRoot,
 				Once: OneShot{State: backend, Gate: budgetGate}, Off: providerTurnedOff(backend),
-				Protected: cfg.Guard.ProtectedPaths, Approved: ocrApproval(paths.Root, r.stderr)}
+				Protected: cfg.Guard.ProtectedPaths, Approved: ocrApproval(paths.Root, r.stderr),
+				Judge: judgeSetup(paths.Root, cfg.Verify.Judge, budgetGate, r.stderr)}
 		}
 	} else if cfg.Verify.Enabled {
 		_, _ = fmt.Fprintln(r.stderr, "note: verify.enabled needs dispatch.worktree_mode; the work is not verified before it is published")
