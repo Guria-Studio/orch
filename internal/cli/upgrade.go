@@ -111,10 +111,16 @@ var quietCommands = map[string]bool{
 // a new release. Only a person at a terminal, on a release build, running a
 // command whose output is not machine-read.
 func wantsUpdateNotice(matched *cobra.Command, version string, stderrIsTerminal bool) bool {
-	if matched == nil || !stderrIsTerminal || !update.IsRelease(version) {
+	if !update.IsRelease(version) || os.Getenv(update.DisableEnv) != "" {
 		return false
 	}
-	if os.Getenv(update.DisableEnv) != "" || os.Getenv("CI") != "" {
+	return personIsReading(matched, stderrIsTerminal)
+}
+
+// personIsReading reports whether a notice on stderr would reach a person: at
+// a terminal, outside CI, on a command whose output is not machine-read.
+func personIsReading(matched *cobra.Command, stderrIsTerminal bool) bool {
+	if matched == nil || !stderrIsTerminal || os.Getenv("CI") != "" {
 		return false
 	}
 	for c := matched; c != nil; c = c.Parent() {

@@ -159,6 +159,7 @@ func Run(version string, args []string) int {
 	reportTelemetry(matched, flags, version, time.Since(start), err == nil)
 	// After everything the command printed, its error included.
 	defer printUpdateNotice(matched, version, os.Stderr)
+	defer writeTelemetryNotice(matched, flags, os.Stderr, isTerminal(os.Stderr))
 
 	if err != nil {
 		var ee *exitError
@@ -179,9 +180,9 @@ func Run(version string, args []string) int {
 
 // reportTelemetry sends one best-effort usage ping (G8.6/F4.9) — see
 // internal/telemetry's package doc for exactly what it carries. Off unless
-// the project's own config.yaml sets telemetry.enabled: true, and the
-// standard DO_NOT_TRACK environment variable always overrides that either
-// way. A config load failure, a missing home directory, or any other
+// the person turned it on on this computer (telemetryChoice), which also says
+// where it goes; a project can only turn it off, and the standard
+// DO_NOT_TRACK environment variable overrides both. A config load failure, a missing home directory, or any other
 // resolution problem just means nothing is sent — telemetry is never
 // allowed to change a command's own exit code or print anything of its
 // own; the command already ran to completion by the time this is called.
@@ -199,7 +200,11 @@ func reportTelemetry(matched *cobra.Command, flags *projectFlags, version string
 		return
 	}
 	res, err := config.Load(paths.ConfigYAML, paths.Root)
-	if err != nil || !res.Config.Telemetry.Enabled {
+	if err != nil || res.Config.Telemetry.Off {
+		return
+	}
+	choice, err := telemetryChoice()
+	if err != nil || !choice.On() {
 		return
 	}
 
@@ -215,10 +220,15 @@ func reportTelemetry(matched *cobra.Command, flags *projectFlags, version string
 
 	reporter := telemetry.Reporter{
 		Enabled:   true,
-		Endpoint:  res.Config.Telemetry.Endpoint,
+		Endpoint:  choice.Endpoint,
 		InstallID: installID,
 		Version:   version,
 	}
 	reporter.Report(command, dur, success)
+	// The choice is the computer's, so a command can run where there is no
+	// project: no milestone then, and nothing written there.
+	if !isProject(paths) {
+		return
+	}
 	reportOnboarding(context.Background(), paths, res.Config, reporter)
 }

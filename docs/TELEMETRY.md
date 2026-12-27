@@ -56,26 +56,43 @@ that is their traffic, under their own terms, not orch's.
 
 ## Telemetry: opt-in, and inert today
 
-orch has an opt-in usage ping. **No release build sends it today:** the
+orch has an opt-in usage ping. **No release build sends it on its own:** the
 built-in collector endpoint is empty (`internal/telemetry`'s `defaultEndpoint`),
-so `telemetry.enabled: true` alone sends nothing. An event only leaves when a
-project both turns telemetry on and names a collector of its own:
+so an event only leaves when you turn telemetry on and name a collector of your
+own.
+
+Both are your choice on this computer, in `~/.orch/telemetry.json`, a file you
+write yourself:
+
+```json
+{
+  "enabled": true,
+  "endpoint": "https://your-collector.example/collect"
+}
+```
+
+It covers every project you run orch on here. orch reads it only when it is
+yours and nobody else can write it (nor `~/.orch`); otherwise nothing is sent,
+and `orch doctor` says why.
+
+**A project can only turn telemetry off**, for itself, in its `config.yaml`:
 
 ```yaml
 telemetry:
-  enabled: true
-  endpoint: "https://your-collector.example/collect"
+  enabled: false
 ```
 
-There is no machine-wide switch: enabling it is a per-project decision, like
-every other `config.yaml` key.
+`telemetry.enabled: true` and `telemetry.endpoint` in a project are ignored.
+`orch doctor` and `orch config show` say so, `orch config set` and the
+dashboard do not write them, and the first command you run at a terminal in a
+project that still has `enabled: true` tells you once, unless you have already
+chosen.
 
 ### `DO_NOT_TRACK` always wins
 
 Setting the standard [`DO_NOT_TRACK`](https://consoledonottrack.com)
-environment variable turns telemetry off whatever `config.yaml` says. Its mere
-presence is enough: any value other than `0` opts out. A project cannot
-re-enable telemetry against an operator's own `DO_NOT_TRACK`.
+environment variable turns telemetry off whatever the files say. Its mere
+presence is enough: any value other than `0` opts out.
 
 ### Exactly what one event carries
 
@@ -142,6 +159,7 @@ attempted.
 
 `internal/telemetry` is the whole implementation: `Reporter.Report` builds the
 `Event` above and POSTs it as JSON. `internal/cli.Run` calls it once per
-invocation, after the command has returned, with the decision
-(`telemetry.enabled` AND NOT `DO_NOT_TRACK`, and an endpoint set) already
-resolved.
+invocation, after the command has returned, with the decision (your choice is
+on, the project is not off, no `DO_NOT_TRACK`, and an endpoint set) already
+resolved. Milestones need a project; a command run outside one reports only
+itself.

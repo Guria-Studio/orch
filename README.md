@@ -189,7 +189,7 @@ makes these calls:
 | Critical-release gate | the same cached check | `orch run` and `orch dashboard` refuse to start on a version older than a release marked critical; offline, they start anyway | `ORCH_NO_UPDATE_CHECK=1`, or `--skip-update-check` once |
 | Agent CLI version check | `registry.npmjs.org` | `orch doctor`, `orch run` and the dashboard compare each agent CLI with its latest release, once a day per package | `update.check_clis: false`, or `ORCH_NO_UPDATE_CHECK=1` |
 | Desktop app update check | `github.com` (the newest release's `desktop.json`) | About once a day. When a newer app is out it downloads it from the same release (unless *Download updates automatically* is off) and installs it when you quit | *Settings > General > Updates*, or `ORCH_NO_UPDATE_CHECK=1` |
-| Telemetry | none today | **Opt-in and off by default** (`telemetry.enabled`). No collector is configured in the release build, so even when enabled nothing is sent unless you set `telemetry.endpoint` yourself. `DO_NOT_TRACK` always wins. | Leave it off, or set `DO_NOT_TRACK=1` |
+| Telemetry | none today | **Opt-in and off by default.** You turn it on, and name the collector, in `~/.orch/telemetry.json`; a project can only turn it off. No collector is configured in the release build. `DO_NOT_TRACK` always wins. | Leave it off, or set `DO_NOT_TRACK=1` |
 | `orch publish --to cloud` | a Cloudflare Worker in **your own** Cloudflare account, deployed by `orch cloud setup` | Only when you run it | Do not use it; `orch publish` writes a folder or a `gh-pages` branch instead |
 
 Other traffic happens only when you configure it: `git push` and `gh`/`glab`

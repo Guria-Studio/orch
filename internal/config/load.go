@@ -187,11 +187,36 @@ func Load(path, projectRoot string) (Result, error) {
 		}
 	}
 
+	if t, ok := raw["telemetry"].(map[string]any); ok {
+		cfg.Telemetry.Off = t["enabled"] != nil && !cfg.Telemetry.Enabled
+	}
+	if w := telemetryWarnings(cfg.Telemetry); len(w) > 0 {
+		res.Warnings = append(res.Warnings, w...)
+		sort.Strings(res.Warnings)
+	}
+
 	if err := validate(&cfg); err != nil {
 		return res, err
 	}
 	res.Config = cfg
 	return res, nil
+}
+
+// telemetryChoiceNote is where what a project cannot decide is decided.
+const telemetryChoiceNote = "a project can only turn telemetry off; turning it on " +
+	"and naming the collector are your choice, in ~/.orch/telemetry.json"
+
+// telemetryWarnings says which telemetry keys of a project do nothing. The
+// endpoint is not repeated: it is the project's, not a place to copy from.
+func telemetryWarnings(t Telemetry) []string {
+	var out []string
+	if t.Enabled {
+		out = append(out, "ignoring `telemetry.enabled: true`: "+telemetryChoiceNote)
+	}
+	if t.Endpoint != "" {
+		out = append(out, "ignoring `telemetry.endpoint`: "+telemetryChoiceNote)
+	}
+	return out
 }
 
 // removedTunnelKeys chose between autossh (Pinggy) and bore. The tunnel is a
