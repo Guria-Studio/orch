@@ -1,0 +1,63 @@
+import { useState } from "react";
+import { visible } from "../../agentTrust";
+import { hasKey, useT, type MessageKey } from "../../i18n";
+import { textOf } from "./answered";
+import { RiskBadge, useWords } from "./parts";
+import type { Row } from "./rows";
+
+// One line per thing: a checkbox with its plain name, what tells it apart, and
+// the rest behind Details.
+
+export const reasonKey = (reason = ""): MessageKey => {
+  const key = `perms.reason.${reason}`;
+  return hasKey(key) ? (key as MessageKey) : "perms.reason.other";
+};
+
+export function RowList({ rows, ticked, onToggle, disabled }: { rows: readonly Row[]; ticked: (r: Row) => boolean; onToggle: (r: Row) => void; disabled?: boolean }) {
+  return (
+    <ul className="space-y-1">
+      {rows.map((r) => (
+        <Line key={r.key} row={r} ticked={ticked(r)} onToggle={() => onToggle(r)} disabled={disabled} />
+      ))}
+    </ul>
+  );
+}
+
+function Line({ row, ticked, onToggle, disabled }: { row: Row; ticked: boolean; onToggle: () => void; disabled?: boolean }) {
+  const t = useT();
+  const words = useWords();
+  const [open, setOpen] = useState(false);
+  const name = visible(words(row.item));
+  const note = "shrink-0 text-3xs text-muted-fg";
+  return (
+    <li>
+      <div className="flex min-w-0 items-center gap-2">
+        <label className="flex min-w-0 flex-1 items-center gap-2">
+          <input type="checkbox" name={row.key} checked={ticked} disabled={disabled || !row.approvable} onChange={onToggle} />
+          <span className="truncate">{name}</span>
+        </label>
+        {!row.approvable && <span className="shrink-0 text-3xs text-amber-300">{t("perms.row.never")}</span>}
+        {row.unblockable && <span className="shrink-0 text-3xs text-amber-300">{t("perms.row.unblockable")}</span>}
+        {row.found && <span className={note}>{t("perms.row.found")}</span>}
+        {row.item.risk === "risky" && <RiskBadge risk="risky" />}
+        <button type="button" aria-expanded={open} aria-label={t("perms.row.details_of", { what: name })} onClick={() => setOpen(!open)} className={`${note} underline underline-offset-2 hover:text-fg`}>
+          {t("perms.row.details")}
+        </button>
+      </div>
+      {open && (
+        <div className="ml-6 space-y-0.5 text-muted-fg [overflow-wrap:anywhere]">
+          <p>{name}</p>
+          <p className="rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-2xs text-fg select-text">{visible(textOf(row.item))}</p>
+          {row.examples?.map((e, i) => (
+            <p key={i} className="font-mono text-2xs">
+              {visible(e)}
+            </p>
+          ))}
+          {row.blocked_by && <p className="text-amber-300">{t("perms.blocked_by", { rule: visible(row.blocked_by) })}</p>}
+          {!row.approvable && <p>{t(reasonKey(row.reason))}</p>}
+          {row.unblockable && <p>{t("perms.found.unblockable")}</p>}
+        </div>
+      )}
+    </li>
+  );
+}

@@ -104,17 +104,7 @@ export function Groups({ groups, checked, onToggle, disabled }: { groups: readon
 
 // The rules of a task, grouped as the project's proposal is, for the choice
 // when one of them is risky: the risky groups start unchecked.
-const ORDER = ["read", "project", "web", "other", "delete", "outside"];
 
-export function groupRules(rules: readonly Rule[], sent: readonly Group[]): Group[] {
-  const ids = [...new Set(rules.map((r) => r.group))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
-  return ids.map((id) => {
-    const mine = rules.filter((r) => r.group === id);
-    const risk = mine[0].risk;
-    const g = sent.find((x) => x.id === id);
-    return { id, title: g?.title ?? "", detail: g?.detail ?? "", warning: g?.warning, risk, checked: risk !== "risky", rules: mine };
-  });
-}
 
 /** What orch says about the groups of rules not granted yet, on a notice: always on screen. */
 export function GroupNotes({ rules, groups }: { rules: readonly Rule[]; groups: readonly Group[] }) {
@@ -136,7 +126,7 @@ export function GroupNotes({ rules, groups }: { rules: readonly Rule[]; groups: 
 /** Why nothing can be granted here. What is wrong with what was granted before is orch's own sentence. */
 export function ProblemLine({ problem }: { problem: Problem }) {
   const reason = visible(problem.reason);
-  const text = problem.code.startsWith("claude.settings_") ? codedText(problem.code, { file: SETTINGS, reason }, reason) : reason;
+  const text = problem.code.startsWith("claude.settings_") || problem.code === "claude.server_unsupported" ? codedText(problem.code, { file: SETTINGS, reason }, reason) : reason;
   return <p className="text-amber-300">{text}</p>;
 }
 

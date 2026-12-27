@@ -1,0 +1,184 @@
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { grant, leave, readPermissions, reloadPermissions, type Perms } from "../../claudePerms";
+import { causeOf, errorText } from "../../coded";
+import { t as tr, useT } from "../../i18n";
+import { toastError } from "../../toasts";
+import { informs, recordAnswered, textOf, unanswered, type Answered } from "./answered";
+import { Approved } from "./Approved";
+import { button, Cut, primary, ProblemLine, useWords } from "./parts";
+import { RowList } from "./RowList";
+import { rowsOf, type Row } from "./rows";
+
+// The card before a run, also opened from the run panel's quiet line: one list
+// of checkboxes and one button that says what it does. What is not ticked when
+// a run starts is recorded as left out, which forbids it.
+
+export const WAIT_MS = 1500;
+
+// What a card draws: all of what is missing but what was answered when it opened (seen).
+export type Open = { perms: Perms; seen: Answered | null; run: boolean };
+export const shownBy = (perms: Perms, seen: Answered | null) => (seen ? unanswered(perms, seen) : perms);
+
+const key = (p: Perms) => [...rowsOf(p).map((r) => `${r.ids.join()} ${r.key} ${r.item.risk}`), ...p.unapproved.filter(informs).map(textOf)].join("\n");
+
+export function RunCard({ root, base, open, onChange, onAnswer }: { root: string; base: string; open: Open; onChange: (p: Perms) => void; onAnswer: (go: boolean) => void }) {
+  const t = useT();
+  const words = useWords();
+  const { seen, run } = open;
+  const perms = shownBy(open.perms, seen);
+  const [flipped, setFlipped] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [old, setOld] = useState(false); // the server's part cannot record
+  const [stale, setStale] = useState(false);
+  const running = useRef(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => cancel.current?.focus({ preventScroll: true }), []); // Enter allows nothing
+
+  const { problem } = perms;
+  const blocked = old || !!problem;
+  const rows = rowsOf(perms);
+  const normal = rows.filter((r) => !r.apart);
+  const apart = rows.filter((r) => r.apart);
+  const read = perms.unapproved.filter(informs);
+  const ticked = (r: Row) => !blocked && r.approvable && !r.apart !== flipped.has(r.key);
+  const chosen = rows.filter(ticked);
+  const toggle = (r: Row) =>
+    setFlipped((s) => {
+      const next = new Set(s);
+      if (!next.delete(r.key)) next.add(r.key);
+      return next;
+    });
+
+  // An answer is remembered; Cancel is none. Before a run what was not ticked
+  // is recorded first: when that fails the run still starts, and the person is
+  // told and asked again.
+  const done = async (approved: readonly Row[]) => {
+    if (run) {
+      try {
+        await leave(
+          root,
+          rows.filter((r) => !approved.includes(r)).flatMap((r) => r.ids),
+        );
+      } catch (err) {
+        toastError(err, (error) => tr("perms.leave_failed", { error }));
+        return onAnswer(true);
+      }
+    }
+    recordAnswered(root, perms);
+    onAnswer(true);
+  };
+  // One answer at a time.
+  const answering = async (work: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError("");
+    setStale(false);
+    try {
+      await work();
+    } catch (err) {
+      if (causeOf(err)?.code === "claude.server_unsupported") setOld(true);
+      setError(t("perms.failed", { error: errorText(err) }));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  const allow = () =>
+    answering(async () => {
+      // What is granted is what was shown: a list that changed is shown first.
+      const fresh = await readPermissions(base, WAIT_MS);
+      if (fresh && key(shownBy(fresh, seen)) !== key(perms)) {
+        onChange(fresh);
+        if (!rowsOf(shownBy(fresh, seen)).length) return onAnswer(true);
+        setStale(true);
+        return;
+      }
+      await grant(
+        root,
+        chosen.map((r) => ({ id: r.id })),
+      );
+      void reloadPermissions(base);
+      await done(chosen);
+    });
+  const start = () => answering(() => done([]));
+  // Opened from the quiet line, there is no run to cancel: closing is enough.
+  const close = () => (run ? onAnswer(false) : void done([]));
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && !running.current) {
+      e.preventDefault();
+      close();
+    }
+  };
+  const found = rows.filter((r) => r.found).length;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
+      <div role="dialog" aria-modal="true" aria-labelledby="perms-run-title" onKeyDown={onKeyDown} className="flex max-h-[min(90vh,100%)] w-[560px] max-w-full flex-col gap-3 rounded-xl border border-line-strong bg-card p-4 text-left text-xs text-fg shadow-2xl">
+        <header className="shrink-0 space-y-1">
+          <h2 id="perms-run-title" className="text-sm font-semibold">
+            {t(run ? "perms.run.title" : "perms.optional.title")}
+          </h2>
+          <p className="text-muted-fg">{found ? `${t("perms.found.title", { count: found })} ${t("perms.found.body")}` : t(run ? "perms.run.body" : "perms.optional.body")}</p>
+        </header>
+        <div tabIndex={0} className="min-h-0 flex-1 space-y-3 overflow-auto">
+          {normal.length > 0 && <RowList rows={normal} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />}
+          {apart.length > 0 && (
+            <section aria-labelledby="perms-apart-title" className="space-y-1">
+              <h3 id="perms-apart-title" className="font-medium text-amber-300">
+                {t("perms.run.apart")}
+              </h3>
+              <RowList rows={apart} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />
+            </section>
+          )}
+          {read.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-muted-fg hover:text-fg">{t("perms.read.summary", { count: read.length })}</summary>
+              <ul className="mt-1 space-y-0.5 [overflow-wrap:anywhere]">
+                {read.map((r) => (
+                  <li key={r.id}>
+                    <Cut text={words(r)} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {!run && <Approved root={root} base={base} perms={open.perms} onRead={onChange} />}
+        </div>
+        <footer className="shrink-0 space-y-2">
+          {rows.length > 0 && <p className="text-muted-fg">{t("perms.run.left")}</p>}
+          {perms.settings_tracked && <p className="text-muted-fg">{t("perms.tracked")}</p>}
+          {problem && <ProblemLine problem={problem} />}
+          {stale && <p role="status">{t("perms.changed")}</p>}
+          {error && (
+            <p role="alert" className="break-words text-red-300">
+              {error}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button ref={cancel} type="button" disabled={busy} onClick={close} className="mr-auto rounded px-1.5 py-1 text-muted-fg hover:text-fg disabled:opacity-50">
+              {t(run ? "perms.run.cancel" : "perms.optional.close")}
+            </button>
+            {run && chosen.length > 0 && (
+              <button type="button" disabled={busy} onClick={() => void start()} className={button}>
+                {t("perms.run.skip")}
+              </button>
+            )}
+            {chosen.length > 0 ? (
+              <button type="button" disabled={busy} onClick={() => void allow()} className={primary}>
+                {busy ? t("perms.working") : t(run ? "perms.run.go" : "perms.optional.allow", { count: chosen.length })}
+              </button>
+            ) : (
+              run && (
+                <button type="button" disabled={busy} onClick={() => void start()} className={primary}>
+                  {t("perms.run.start")}
+                </button>
+              )
+            )}
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
+}
