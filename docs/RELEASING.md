@@ -168,11 +168,34 @@ the manifest, and only then uploads the manifest. goreleaser marks the release
 *latest* before these assets exist, so for some minutes apps get a 404, which
 they read as "nothing yet" and ask again later.
 
+### The update manifest is frozen
+
+Installed apps cannot be repaired remotely: what the first app with the update
+check reads, every later release has to keep publishing. Frozen:
+
+- the name `desktop.json` and the address
+  `releases/latest/download/desktop.json`;
+- `"schema":1` and the keys `version` (`vN.N.N`), `url`, `archive.url`,
+  `archive.size`, `archive.sha256`;
+- `url` = `https://github.com/Guria-Studio/orch/releases/tag/<version>`;
+- `archive.url` =
+  `https://github.com/Guria-Studio/orch/releases/download/<version>/orch-desktop_<version>_macos_universal.zip`.
+
+A breaking change ships under a **new file name**, and `desktop.json` keeps
+being published for the apps that read it. Adding a key is not breaking: apps
+ignore keys they do not know. An app that finds a newer version and does not
+understand its `archive` still announces it, with a link to the release page,
+and downloads nothing. `TestManifestContractIsFrozen` and
+`TestParseManifestFromTheReleaseScript` (`internal/update`) fail when the
+constants or the script's output change.
+
 ### A release without the app: repair or withdraw
 
 **Repair.** When the build or an upload fails, the run is red and its last job
 opens the issue *The macOS app of \<tag> was not published* (or comments on the
-open one). The release then has no `desktop.json`. Use *Re-run failed jobs* on
+open one). The release then has no `desktop.json`. When only the update zip or
+its manifest failed, the DMG is published anyway; when the signature or the
+notarization failed, nothing is. Use *Re-run failed jobs* on
 the run (`gh run rerun <run-id> --failed`): every asset is uploaded again and
 the manifest last. When the run is too old to re-run, and this workflow is on
 `main`: `gh workflow run release-desktop.yml -f ref=<tag> -f publish=true`.
@@ -186,7 +209,11 @@ that already updated, publish a newer version.
 Do not enable immutable releases for the repository: these assets are added
 after the release is published.
 
-**Until the secrets exist** the DMG is published anyway, ad-hoc signed and
+With some of the signing secrets set and others missing, the run fails and
+publishes nothing. A tag's run and a repair dispatched for the same tag never
+run at once.
+
+**Until the secrets exist** (none of the six) the DMG is published anyway, ad-hoc signed and
 named `orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`, and a paragraph is
 appended to the release notes (marked `<!-- orch:desktop-unsigned -->`, no
 list item, so the notes' highlights stay the PRs') telling users that macOS

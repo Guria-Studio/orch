@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,9 +45,6 @@ func TestParseManifestFromTheReleaseScript(t *testing.T) {
 		t.Skip("the release script is sh")
 	}
 	script := filepath.Join("..", "..", "desktop", "scripts", "update-manifest.sh")
-	if _, err := os.Stat(script); errors.Is(err, fs.ErrNotExist) {
-		t.Skip("desktop/scripts/update-manifest.sh is not in this tree")
-	}
 	zip := filepath.Join(t.TempDir(), "app.zip")
 	content := []byte("not really an app")
 	if err := os.WriteFile(zip, content, 0o600); err != nil {
@@ -57,6 +53,14 @@ func TestParseManifestFromTheReleaseScript(t *testing.T) {
 	out, err := exec.Command("sh", script, "v0.42.0", zip).Output()
 	if err != nil {
 		t.Fatalf("the script failed: %v", err)
+	}
+	// Byte for byte, the form installed apps were written against.
+	frozen := strings.NewReplacer(
+		"75000000", fmt.Sprint(len(content)),
+		testSHA, fmt.Sprintf("%x", sha256.Sum256(content)),
+	).Replace(signedManifest)
+	if string(out) != frozen {
+		t.Errorf("the script prints\n%swant\n%s%s", out, frozen, frozenContract)
 	}
 	m, err := ParseManifest(out)
 	if err != nil {
@@ -69,6 +73,25 @@ func TestParseManifestFromTheReleaseScript(t *testing.T) {
 	}
 	if m.Version != "v0.42.0" || m.URL != "https://github.com/Guria-Studio/orch/releases/tag/v0.42.0" || m.Archive == nil || *m.Archive != want {
 		t.Errorf("manifest = %+v, archive %+v", m, m.Archive)
+	}
+}
+
+const frozenContract = `
+The update manifest is a frozen contract: installed apps cannot be repaired
+remotely, and they read desktop.json with these names, addresses and schema
+for good. Do not change them. A breaking change ships under a new file name,
+while desktop.json keeps being published for the apps that read it
+(docs/RELEASING.md, "The update manifest is frozen").`
+
+func TestManifestContractIsFrozen(t *testing.T) {
+	if ManifestURL != "https://github.com/Guria-Studio/orch/releases/latest/download/desktop.json" || manifestSchema != 1 {
+		t.Errorf("ManifestURL = %q, schema %d%s", ManifestURL, manifestSchema, frozenContract)
+	}
+	// What an installed app accepts, spelled out rather than built from the
+	// code's own constants.
+	m, err := ParseManifest([]byte(signedManifest))
+	if err != nil || m.Archive == nil {
+		t.Errorf("the published form is no longer read: %+v, %v%s", m, err, frozenContract)
 	}
 }
 
@@ -91,20 +114,39 @@ func TestParseManifestRefuses(t *testing.T) {
 	const page = `"url":"https://github.com/Guria-Studio/orch/releases/tag/v0.42.0"`
 	const zip = `https://github.com/Guria-Studio/orch/releases/download/v0.42.0/orch-desktop_v0.42.0_macos_universal.zip`
 	for name, body := range map[string]string{
-		"not json":                 `<html>`,
-		"empty":                    ``,
-		"null":                     `null`,
-		"trailing data":            signedManifest + `{}`,
-		"no schema":                with(`"schema":1,`, ``),
-		"unknown schema":           with(`"schema":1`, `"schema":2`),
-		"schema as text":           with(`"schema":1`, `"schema":"1"`),
-		"no version":               with(`"version":"v0.42.0",`, ``),
-		"suffixed version":         with(`"version":"v0.42.0"`, `"version":"v0.42.0-rc1"`),
-		"padded version":           strings.ReplaceAll(signedManifest, "v0.42.0", "v0.042.0"),
-		"signed number":            strings.ReplaceAll(signedManifest, "v0.42.0", "v0.+42.0"),
-		"no page":                  with(page, `"url":""`),
-		"page elsewhere":           with(page, `"url":"https://example.com/releases/tag/v0.42.0"`),
-		"page of another version":  with(page, `"url":"https://github.com/Guria-Studio/orch/releases/tag/v0.41.0"`),
+		"not json":                `<html>`,
+		"empty":                   ``,
+		"null":                    `null`,
+		"trailing data":           signedManifest + `{}`,
+		"no schema":               with(`"schema":1,`, ``),
+		"unknown schema":          with(`"schema":1`, `"schema":2`),
+		"schema as text":          with(`"schema":1`, `"schema":"1"`),
+		"no version":              with(`"version":"v0.42.0",`, ``),
+		"suffixed version":        with(`"version":"v0.42.0"`, `"version":"v0.42.0-rc1"`),
+		"padded version":          strings.ReplaceAll(signedManifest, "v0.42.0", "v0.042.0"),
+		"signed number":           strings.ReplaceAll(signedManifest, "v0.42.0", "v0.+42.0"),
+		"no page":                 with(page, `"url":""`),
+		"page elsewhere":          with(page, `"url":"https://example.com/releases/tag/v0.42.0"`),
+		"page of another version": with(page, `"url":"https://github.com/Guria-Studio/orch/releases/tag/v0.41.0"`),
+	} {
+		if m, err := ParseManifest([]byte(body)); err == nil {
+			t.Errorf("%s: accepted as %+v", name, m)
+		}
+	}
+}
+
+// A newer release whose archive is not understood is still announced, with
+// its page, and offers nothing to download: a later release may describe its
+// download in a way this app does not know.
+func TestParseManifestAnnouncesWithAnUnknownArchive(t *testing.T) {
+	with := func(old, new string) string {
+		if !strings.Contains(signedManifest, old) {
+			t.Fatalf("the manifest has no %q", old)
+		}
+		return strings.Replace(signedManifest, old, new, 1)
+	}
+	const zip = `https://github.com/Guria-Studio/orch/releases/download/v0.42.0/orch-desktop_v0.42.0_macos_universal.zip`
+	for name, body := range map[string]string{
 		"archive elsewhere":        with(zip, strings.Replace(zip, "Guria-Studio", "someone", 1)),
 		"archive over http":        with(zip, strings.Replace(zip, "https:", "http:", 1)),
 		"archive of another tag":   with(zip, strings.Replace(zip, "download/v0.42.0/", "download/v0.41.0/", 1)),
@@ -114,7 +156,8 @@ func TestParseManifestRefuses(t *testing.T) {
 		"another system":           with(zip, strings.Replace(zip, "macos", "linux", 1)),
 		"a disk image":             with(zip, strings.Replace(zip, ".zip", ".dmg", 1)),
 		"archive with a query":     with(zip, zip+"?x=1"),
-		"empty archive":            with(`"size":75000000,"sha256":"`+testSHA+`"`, ``),
+		"archive as text":          with(`"archive":{`, `"archive":"x","other":{`),
+		"empty archive":            with(`"archive":{`, `"archive":{},"other":{`),
 		"no size":                  with(`"size":75000000,`, ``),
 		"size zero":                with(`75000000`, `0`),
 		"negative size":            with(`75000000`, `-1`),
@@ -126,9 +169,28 @@ func TestParseManifestRefuses(t *testing.T) {
 		"long sha256":              with(testSHA, testSHA+"0"),
 		"sha256 not hex":           with(testSHA, "g"+testSHA[1:]),
 	} {
-		if m, err := ParseManifest([]byte(body)); err == nil {
-			t.Errorf("%s: accepted as %+v", name, m)
+		m, err := ParseManifest([]byte(body))
+		if err != nil || m.Version != "v0.42.0" || m.URL != "https://github.com/Guria-Studio/orch/releases/tag/v0.42.0" {
+			t.Errorf("%s: %+v, %v; want the version announced", name, m, err)
 		}
+		if m.Archive != nil {
+			t.Errorf("%s: offers to download %+v", name, *m.Archive)
+		}
+	}
+}
+
+// A kept manifest is checked whole, archive included: nothing but what
+// ParseManifest lets through is ever offered for download.
+func TestManifestValidateRefusesABadArchive(t *testing.T) {
+	m, err := ParseManifest([]byte(signedManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := *m.Archive
+	bad.URL = "https://example.com/app.zip"
+	m.Archive = &bad
+	if m.Validate() == nil {
+		t.Error("accepted an archive elsewhere")
 	}
 }
 

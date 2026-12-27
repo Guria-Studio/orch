@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -374,5 +376,129 @@ func TestDesktopReleaseWorkflow(t *testing.T) {
 	}
 	if strings.Contains(wf, "gh release upload") {
 		t.Error("release-desktop.yml uploads by itself: publish-release.sh keeps the manifest last")
+	}
+}
+
+type workflowStep struct {
+	Name string `yaml:"name"`
+	ID   string `yaml:"id"`
+	If   string `yaml:"if"`
+	Uses string `yaml:"uses"`
+	Run  string `yaml:"run"`
+}
+
+type releaseWorkflow struct {
+	Concurrency struct {
+		Group string `yaml:"group"`
+	} `yaml:"concurrency"`
+	Jobs map[string]struct {
+		If    string         `yaml:"if"`
+		Steps []workflowStep `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+func readReleaseWorkflow(t *testing.T) releaseWorkflow {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "release-desktop.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf releaseWorkflow
+	if err := yaml.Unmarshal(b, &wf); err != nil {
+		t.Fatal(err)
+	}
+	return wf
+}
+
+// step returns the package job's step of that name, and its position.
+func (wf releaseWorkflow) step(t *testing.T, name string) (int, workflowStep) {
+	t.Helper()
+	for i, s := range wf.Jobs["package"].Steps {
+		if s.Name == name || (s.Name == "" && strings.HasPrefix(s.Uses, name)) {
+			return i, s
+		}
+	}
+	t.Fatalf("the package job has no step %q", name)
+	return 0, workflowStep{}
+}
+
+// A tag's own run and a repair dispatched for it write the same release, so
+// they queue behind each other.
+func TestDesktopReleaseOneRunPerTag(t *testing.T) {
+	// ref_name is the tag name on a tag push, as the dispatch's `ref` is.
+	if got, want := readReleaseWorkflow(t).Concurrency.Group, "release-desktop-${{ inputs.ref || github.ref_name }}"; got != want {
+		t.Errorf("concurrency group %q, want %q", got, want)
+	}
+}
+
+// A zip that fails leaves the run red and the DMG published; a signature that
+// fails publishes nothing.
+func TestDesktopReleaseDMGDoesNotDependOnTheZip(t *testing.T) {
+	wf := readReleaseWorkflow(t)
+	sign, _ := wf.step(t, "Sign and notarize orch.app")
+	dmg, dmgStep := wf.step(t, "Make the DMG")
+	zip, _ := wf.step(t, "Zip the app and write the update manifest")
+	_, upload := wf.step(t, "actions/upload-artifact@")
+	if sign >= dmg || dmg >= zip {
+		t.Errorf("want sign (%d), then DMG (%d), then zip (%d)", sign, dmg, zip)
+	}
+	// Without a condition of its own, a step is skipped once one has failed.
+	if dmgStep.If != "" {
+		t.Errorf("the DMG step runs after a failed signature: if %q", dmgStep.If)
+	}
+	for _, want := range []string{"!cancelled()", "steps.dmg.outputs.name != ''"} {
+		if !strings.Contains(upload.If, want) {
+			t.Errorf("the artifact upload's if %q lacks %q", upload.If, want)
+		}
+	}
+	for _, want := range []string{"!cancelled()", "needs.package.outputs.publish == 'true'", "needs.package.outputs.dmg != ''"} {
+		if !strings.Contains(wf.Jobs["publish"].If, want) {
+			t.Errorf("publish's if %q lacks %q", wf.Jobs["publish"].If, want)
+		}
+	}
+}
+
+// No secret at all is a fork: unsigned, as before. Some of them is a mistake
+// that must not end in a green, unsigned release.
+func TestDesktopReleaseSigningSecrets(t *testing.T) {
+	_, step := readReleaseWorkflow(t).step(t, "Sign and notarize orch.app")
+	names := []string{"MACOS_CERT_P12", "MACOS_CERT_PASSWORD", "MACOS_SIGN_IDENTITY", "APPLE_API_KEY_P8", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"}
+	run := func(set []string) (output, calls string, err error) {
+		e := newAppEnv(t)
+		e.write("desktop/scripts/sign-macos.sh", `echo sign-macos >> "$CALLS"`)
+		script := e.write("step.sh", step.Run)
+		out := e.write("output", "")
+		cmd := exec.Command("bash", "-e", script)
+		cmd.Dir = e.dir
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "CALLS=" + e.log, "GITHUB_OUTPUT=" + out}
+		for _, n := range names {
+			value := ""
+			for _, s := range set {
+				if s == n {
+					value = "x"
+				}
+			}
+			cmd.Env = append(cmd.Env, n+"="+value)
+		}
+		err = cmd.Run()
+		b, readErr := os.ReadFile(out)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return string(b), e.calls(), err
+	}
+	if out, calls, err := run(names); err != nil || out != "signed=true\n" || !strings.Contains(calls, "sign-macos") {
+		t.Errorf("all secrets: %q %q %v", out, calls, err)
+	}
+	if out, calls, err := run(nil); err != nil || out != "signed=false\n" || calls != "" {
+		t.Errorf("no secrets: %q %q %v", out, calls, err)
+	}
+	for i := range names {
+		missing := append(append([]string{}, names[:i]...), names[i+1:]...)
+		for _, set := range [][]string{missing, {names[i]}} {
+			if out, calls, err := run(set); err == nil || out != "" || calls != "" {
+				t.Errorf("only %v set: %q %q %v; want a failure", set, out, calls, err)
+			}
+		}
 	}
 }

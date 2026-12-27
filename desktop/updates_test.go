@@ -172,8 +172,29 @@ func TestUpdateCheckNotPublishedYet(t *testing.T) {
 	wantAsked(t, "23 hours after the first", s.after(u, 19*time.Hour), 4)
 	wantAsked(t, "a new round", s.after(u, time.Hour), 5)
 	wantAsked(t, "its second", s.after(u, time.Hour), 6)
-	if got := u.answer("v0.30.0", false); got != (DesktopUpdate{Current: "v0.30.0"}) {
-		t.Errorf("answer = %+v, want nothing and no failure", got)
+	if got := u.answer("v0.30.0", false); got != (DesktopUpdate{Current: "v0.30.0", Pending: true}) {
+		t.Errorf("answer = %+v, want pending and no failure", got)
+	}
+}
+
+// Check now against a release without its manifest says so, not "up to date",
+// also after an earlier check read one; reading one ends it.
+func TestCheckForUpdateNowNotPublishedYet(t *testing.T) {
+	s := newReleaseSite(t)
+	s.set(http.StatusOK, "v0.30.0")
+	u := s.checker()
+	s.after(u, 0)
+	s.set(http.StatusNotFound, "")
+	got := u.checkNow(context.Background(), "v0.30.0")
+	if !got.Pending || got.CheckedAt == "" || got.CheckFailed {
+		t.Errorf("Check now = %+v, want pending", got)
+	}
+	if again := s.checker().answer("v0.30.0", false); !again.Pending {
+		t.Errorf("after a restart: %+v", again)
+	}
+	s.set(http.StatusOK, "v0.31.0")
+	if got := u.checkNow(context.Background(), "v0.30.0"); got.Pending || got.Latest != "v0.31.0" {
+		t.Errorf("once published: %+v", got)
 	}
 }
 

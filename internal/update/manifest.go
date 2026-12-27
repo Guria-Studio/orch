@@ -14,8 +14,13 @@ import (
 
 // The desktop app learns of a newer version from a manifest, desktop.json, an
 // asset of each version's own release (docs/arch/008-desktop-auto-update.md).
-// Nobody signs it, so it is read strictly: anything unexpected refuses the
-// whole of it.
+// Nobody signs it, so it is read strictly: an unknown schema, version or
+// release page refuses the whole of it, and an archive that is not exactly the
+// expected one is never downloaded.
+//
+// What is read here is a frozen contract: installed apps cannot be repaired
+// remotely. A breaking change ships under a new file name, while desktop.json
+// keeps being published (docs/RELEASING.md).
 
 // ManifestURL is the newest release's manifest. The addresses inside a
 // manifest are always its own version's, never the newest.
@@ -42,7 +47,7 @@ type Manifest struct {
 	Version string `json:"version"`
 	URL     string `json:"url"`
 	// Archive is the app to download; nil when the release only announces
-	// itself (an unsigned build).
+	// itself: the manifest names none, or one this app does not understand.
 	Archive *Archive `json:"archive,omitempty"`
 }
 
@@ -53,12 +58,16 @@ type Archive struct {
 	SHA256 string `json:"sha256"`
 }
 
-// ParseManifest reads a desktop.json. It does not compare the version with
-// the running one: that is the caller's (Less).
+// ParseManifest reads a desktop.json. A release whose archive is not
+// understood is still returned, without it: the app can say there is a newer
+// version. It does not compare the version with the running one: that is the
+// caller's (Less).
 func ParseManifest(b []byte) (Manifest, error) {
 	var raw struct {
-		Schema int `json:"schema"`
-		Manifest
+		Schema  int             `json:"schema"`
+		Version string          `json:"version"`
+		URL     string          `json:"url"`
+		Archive json.RawMessage `json:"archive"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return Manifest{}, fmt.Errorf("reading the update manifest: %w", err)
@@ -66,10 +75,18 @@ func ParseManifest(b []byte) (Manifest, error) {
 	if raw.Schema != manifestSchema {
 		return Manifest{}, fmt.Errorf("update manifest: unknown schema %d", raw.Schema)
 	}
-	if err := raw.Validate(); err != nil {
+	m := Manifest{Version: raw.Version, URL: raw.URL}
+	if err := m.Validate(); err != nil {
 		return Manifest{}, err
 	}
-	return raw.Manifest, nil
+	var a Archive
+	if json.Unmarshal(raw.Archive, &a) == nil {
+		m.Archive = &a
+		if m.Validate() != nil {
+			m.Archive = nil
+		}
+	}
+	return m, nil
 }
 
 // Validate refuses a manifest whose version is not a release tag, or whose

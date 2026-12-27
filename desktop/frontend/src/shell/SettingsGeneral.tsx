@@ -167,10 +167,12 @@ function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Pref
   const t = useT();
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<DesktopUpdate | null>(null);
-  // What the daily check left, shown until Check now is pressed.
+  // What the daily check left, shown until Check now is pressed. Switching the
+  // check reads it again.
   const [kept, setKept] = useState<DesktopUpdate | null>(null);
   useEffect(() => {
     let live = true;
+    setResult(null);
     void (async () => {
       try {
         const u = await Projects.CheckForUpdate();
@@ -182,7 +184,7 @@ function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Pref
     return () => {
       live = false;
     };
-  }, []);
+  }, [prefs.updateCheckOff]);
   const update = result ?? kept;
   const checkNow = async () => {
     setChecking(true);
@@ -226,7 +228,7 @@ function UpdateResult({ update, asked }: { update: DesktopUpdate; asked: boolean
   if (update.off === "dev") return <StatusBadge>{t("settings.updates.off_dev")}</StatusBadge>;
   const url = update.url;
   // With nothing read and nobody asking, there is no saying it is up to date.
-  const current = !update.off && !update.checkFailed && (asked || !!update.checkedAt);
+  const current = !update.off && !update.checkFailed && !update.pending && (asked || !!update.checkedAt);
   return (
     <>
       {update.latest && url ? (
@@ -236,6 +238,7 @@ function UpdateResult({ update, asked }: { update: DesktopUpdate; asked: boolean
       ) : (
         current && <StatusBadge tone="ok">{t("settings.updates.up_to_date")}</StatusBadge>
       )}
+      {update.pending && <StatusBadge>{t("settings.updates.pending")}</StatusBadge>}
       {update.checkFailed && <StatusBadge tone="warn">{t("settings.updates.check_failed")}</StatusBadge>}
       {update.checkedAt && <span className="text-xs text-muted-fg">{t("settings.updates.last_check", { when: fmt.dateTime(update.checkedAt) })}</span>}
     </>

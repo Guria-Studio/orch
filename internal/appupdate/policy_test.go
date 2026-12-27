@@ -127,3 +127,21 @@ func TestPolicyRecords(t *testing.T) {
 		t.Errorf("after it worked: %+v", st.Builds)
 	}
 }
+
+// A release whose archive this app does not understand is only announced: it
+// is not an attempt, and nothing is recorded against it.
+func TestPolicyUnknownArchiveIsNoAttempt(t *testing.T) {
+	m, err := update.ParseManifest([]byte(`{"schema":1,"version":"v0.31.0",` +
+		`"url":"https://github.com/Guria-Studio/orch/releases/tag/v0.31.0",` +
+		`"archive":{"url":"https://github.com/Guria-Studio/orch/releases/download/v0.31.0/orch.tar.zst","size":1,"sha256":"aa"}}`))
+	if err != nil || m.Archive != nil {
+		t.Fatalf("parsed %+v, %v", m, err)
+	}
+	st := State{CheckedAt: checked}
+	for _, asked := range []bool{false, true} {
+		got := decide(func(p *Policy) { p.Asked = asked }, m, st, checked)
+		if got != (Decision{Action: ActionNone}) || len(st.Builds) != 0 {
+			t.Errorf("asked %v: %+v, builds %+v", asked, got, st.Builds)
+		}
+	}
+}

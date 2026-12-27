@@ -154,6 +154,10 @@ func TestTrustRefuses(t *testing.T) {
 		if c.set != nil {
 			c.set(f)
 		}
+		toolTimeout = time.Minute
+		if f.hang != "" {
+			toolTimeout = 50 * time.Millisecond
+		}
 		if c.want == "" {
 			c.want = "v0.31.0"
 		}
@@ -227,6 +231,12 @@ func TestTrustNoAnswerIsNotARefusal(t *testing.T) {
 	for name, c := range cases {
 		f := goodTools()
 		c.set(f)
+		// Short only where a tool is to run out of time: elsewhere a loaded
+		// machine must not turn an answer into none.
+		toolTimeout = time.Minute
+		if f.hang != "" {
+			toolTimeout = 50 * time.Millisecond
+		}
 		err := NewVerifier(f.run, "/r")(context.Background(), candidate(t), "v0.31.0", "v0.30.0")
 		if Reason(err) != c.check {
 			t.Errorf("%s: %v, want the %s check", name, err, c.check)

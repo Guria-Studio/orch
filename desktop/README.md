@@ -654,7 +654,7 @@ agent, a terminal, `ssh` to a server, a page in the browser tab):
   newer than the app, the status bar shows *orch vX is available*: the link
   opens the release page in your browser, × hides that version. Nothing is
   downloaded or installed. *Settings > General > Updates* shows the last check
-  and whether it failed. Off with *Update check* there (*Check now* still
+  and whether it failed, and says so when the newest release has no app yet. Off with *Update check* there (*Check now* still
   asks), or `ORCH_NO_UPDATE_CHECK=1` in the app's environment (the CLI's
   switch); a dev build never checks.
 - **Live Claude usage**, only if you turn it on (*Use*, item 9).
