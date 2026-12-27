@@ -62,6 +62,8 @@ type Agent struct {
 	key, origin string
 	// hidden: a record is there and may not be read.
 	hidden bool
+	// Runner: the command runs a package (acp.PackageRunner).
+	Runner bool `json:"-"`
 }
 
 // Held reports whether an unattended run must not start this agent.
@@ -216,7 +218,7 @@ func Broken(root, agent string, err error) Agent {
 // Check is Inspect for a command already resolved: the one about to run.
 func Check(ctx context.Context, root, dir, agent string, argv []string) Agent {
 	a, f, key := base(root, agent)
-	a.Command = shown(argv)
+	a.Command, a.Runner = shown(argv), acp.PackageRunner(argv)
 	if err := approvals.ValidACP(agent); err != nil {
 		a.Fail(acp.Coded(acp.ProblemInvalidAgent, "", "", err))
 		return a

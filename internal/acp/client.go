@@ -31,8 +31,8 @@ const ProtocolVersion = 1
 // Client is one running agent process and its JSON-RPC connection.
 type Client struct {
 	cmd *exec.Cmd
-	// tmp is the folder a package runner was started in, "" for others.
-	tmp      string
+	// runner is the folder a package runner was started in, nil for others.
+	runner   *RunnerDir
 	in       io.WriteCloser
 	ownGroup bool
 
@@ -100,6 +100,9 @@ type StartOptions struct {
 	// it. Otherwise (a desktop chat) the agent gets its own group, which
 	// Close stops whole.
 	SameGroup bool
+	// RunnerDir is the folder the engine made for a package runner to start
+	// in; "" and the client makes and removes its own.
+	RunnerDir string
 }
 
 // Start runs the agent under ctx — cancelling it stops the agent — and
@@ -127,17 +130,22 @@ func Start(ctx context.Context, o StartOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if packageRunner(o.Argv) {
-		if c.tmp, err = runnerDir(); err != nil {
+	if PackageRunner(o.Argv) {
+		if o.RunnerDir != "" {
+			c.runner, err = OpenRunnerDir(o.RunnerDir)
+		} else {
+			c.runner, err = NewRunnerDir()
+		}
+		if err != nil {
 			return nil, fmt.Errorf("acp: a folder to start %s in: %w", o.Argv[0], err)
 		}
-		cmd.Dir = c.tmp
+		cmd.Dir, cmd.ExtraFiles = c.runner.Path, []*os.File{c.runner.Lock()}
 		if cmd.Env != nil {
-			cmd.Env = append(slices.Clip(cmd.Env), "PWD="+c.tmp)
+			cmd.Env = append(slices.Clip(cmd.Env), "PWD="+c.runner.Path)
 		}
 	}
 	if err := cmd.Start(); err != nil {
-		c.removeTmp()
+		c.closeRunner()
 		return nil, fmt.Errorf("acp: starting %s: %w", o.Argv[0], err)
 	}
 	c.in = in
@@ -194,9 +202,9 @@ func (c *Client) Exit() error {
 	return c.exit
 }
 
-func (c *Client) removeTmp() {
-	if c.tmp != "" {
-		_ = os.RemoveAll(c.tmp)
+func (c *Client) closeRunner() {
+	if c.runner != nil {
+		c.runner.Close()
 	}
 }
 
@@ -206,7 +214,7 @@ func (c *Client) Close() error {
 	_ = c.signal(syscall.SIGTERM)
 	<-c.done
 	err := c.cmd.Wait()
-	c.removeTmp()
+	c.closeRunner()
 	c.mu.Lock()
 	c.exit = err
 	c.mu.Unlock()

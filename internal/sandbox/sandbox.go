@@ -149,6 +149,11 @@ func For(o Options) Policy {
 // Landlock has no deny rule, so it must never be covered at all.
 var privateHome = []string{".orch/run", ".orch/approvals.json", ".orch/claude-grants.json", ".orch/hooks.yaml", ".orch/ocr", ".orch/judge.json", ".orch/credentials"}
 
+// shared are $HOME folders a policy may open what is inside of, one by one,
+// and never themselves: ~/.orch/acp-run holds the folder each attempt's
+// package runner starts in, and one attempt must not write another's.
+var shared = []string{".orch/acp-run"}
+
 // clean drops empty, relative and too-wide paths and duplicates, keeping the
 // first occurrence's order so the argv is stable.
 func clean(paths []string, home string) []string {
@@ -202,6 +207,12 @@ func follow(p string, links int) string {
 func private(p, home string) bool {
 	if home == "" || home == "/" {
 		return false
+	}
+	for _, rel := range shared {
+		named := filepath.Join(home, rel)
+		if isWithin(named, p) || isWithin(resolve(named), p) {
+			return true
+		}
 	}
 	for _, rel := range privateHome {
 		named := filepath.Join(home, rel)

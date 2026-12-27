@@ -245,3 +245,27 @@ func TestAnAgentLeftBeforeItIsDefinedIsHeld(t *testing.T) {
 		t.Errorf("%+v %v", a, err)
 	}
 }
+
+// A package runner starts in a folder of orch's, so a relative path in its
+// arguments would not be the project's: it is a problem before the approval.
+func TestARunnerTakesNoRelativePath(t *testing.T) {
+	root := project(t)
+	for command, path := range map[string]string{
+		`[npx, "demo@1.0.0", "."]`: ".", `[npx, "demo@1.0.0", ".."]`: "..", `[uvx, "demo==1.0.0", "--config=sub/a.json"]`: "sub/a.json",
+		`[bunx, "demo@1.0.0", "sub/a"]`: "sub/a", `[pnpm, dlx, "demo@1.0.0", "-x", "a/b"]`: "a/b",
+	} {
+		agents(t, root, command)
+		if a := look(t, root); a.ProblemCode != "project_file" || a.ProblemParams["path"] != path || a.Pin != "" {
+			t.Errorf("%s: %q %v", command, a.ProblemCode, a.ProblemParams)
+		}
+	}
+	for _, command := range []string{
+		`[npx, -y, "@a/demo@1.0.0", acp, --stdio, "--url=https://example.invalid/a", "/opt/demo/a.json", "@a/b"]`,
+		`[fake-agent, "a/b", "."]`,
+	} {
+		agents(t, root, command)
+		if a := look(t, root); a.Problem != "" {
+			t.Errorf("%s: %s", command, a.Problem)
+		}
+	}
+}

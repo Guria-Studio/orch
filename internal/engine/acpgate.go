@@ -25,13 +25,22 @@ func (s *Scheduler) acpAgent(ctx context.Context, route model.RouteEntry, dir st
 	return a, true
 }
 
-// checkedPin is the pin of an agent that is not held in dir, handed to the
-// bridge, which may run where it cannot read the records (dispatch.sandbox).
-func (s *Scheduler) checkedPin(ctx context.Context, route model.RouteEntry, dir string) string {
-	if a, ok := s.acpAgent(ctx, route, dir); ok && !a.Held() {
-		return a.Pin
+// acpHandOver is what the bridge of an agent that is not held in dir is handed:
+// the pin, for where it cannot read the records (dispatch.sandbox), and for a
+// package runner the folder to start in, made here, outside the sandbox.
+func (s *Scheduler) acpHandOver(ctx context.Context, route model.RouteEntry, dir string) (string, *acp.RunnerDir, error) {
+	a, ok := s.acpAgent(ctx, route, dir)
+	if !ok || a.Held() {
+		return "", nil, nil
 	}
-	return ""
+	if !a.Runner {
+		return a.Pin, nil, nil
+	}
+	runner, err := acp.NewRunnerDir()
+	if err != nil {
+		return "", nil, fmt.Errorf("a folder to start the package runner in: %w", err)
+	}
+	return a.Pin, runner, nil
 }
 
 // warnUnheldACP warns once about an agent nobody approved, where nothing is

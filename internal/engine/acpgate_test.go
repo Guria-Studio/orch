@@ -226,7 +226,7 @@ func TestTheCheckedPinIsHandedToTheBridge(t *testing.T) {
 	root := f.s.Opts.Cwd
 	ctx := context.Background()
 	acpProject(t, root, true)
-	if pin := f.s.checkedPin(ctx, acpRoutes()[acpKey], root); pin != "" {
+	if pin, _, _ := f.s.acpHandOver(ctx, acpRoutes()[acpKey], root); pin != "" {
 		t.Errorf("held, and handed %q", pin)
 	}
 	approveFake(t, root)
@@ -234,7 +234,7 @@ func TestTheCheckedPinIsHandedToTheBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pin := f.s.checkedPin(ctx, acpRoutes()[acpKey], root); pin == "" || pin != a.Pin {
+	if pin, _, _ := f.s.acpHandOver(ctx, acpRoutes()[acpKey], root); pin == "" || pin != a.Pin {
 		t.Errorf("handed %q, want %q", pin, a.Pin)
 	}
 }
@@ -271,5 +271,84 @@ func TestAnApprovedDispatchCarriesThePin(t *testing.T) {
 	}
 	if !strings.Contains(string(got), "--approved-pin "+a.Pin) {
 		t.Errorf("dispatched %q, want the pin %s", got, a.Pin)
+	}
+}
+
+// A package runner's folder is made by the engine, handed to the bridge, and
+// removed when the attempt is over, whatever ended the bridge.
+func TestTheEngineMakesAndRemovesTheRunnersFolder(t *testing.T) {
+	for _, end := range []string{"exit 0", "kill -9 $$"} {
+		f := newSchedulerFixture(t, []model.Task{task("A-1", 1, acpKey)}, acpRoutes(), SchedulerOptions{
+			Mode: ModeAuto, GlobalMax: 1, PerProvider: map[string]int{"acp": 1},
+		})
+		root := f.s.Opts.Cwd
+		acpProject(t, root, true)
+		write(t, filepath.Join(root, ".orchestrator", "config.yaml"), "acp:\n  agents:\n    fake: [npx, fake-agent@1.0.0]\n")
+		approveFake(t, root)
+		bin := t.TempDir()
+		args, seen := filepath.Join(bin, "args"), filepath.Join(bin, "seen")
+		script := "#!/bin/sh\necho \"$@\" > '" + args + "'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --runner-dir ] && cat \"$2/package.json\" > '" + seen + "'; shift; done\n" + end + "\n"
+		if err := os.WriteFile(filepath.Join(bin, "orch"), []byte(script), 0o700); err != nil { // #nosec G306 -- a test's own script
+			t.Fatal(err)
+		}
+		t.Setenv(FakeProviderEnv, "")
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if started, err := f.s.Refill(context.Background()); err != nil || started != 1 {
+			t.Fatalf("started %d, %v", started, err)
+		}
+		if _, err := f.s.DrainWait(context.Background(), 30*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := os.ReadFile(args)
+		_, dir, ok := strings.Cut(strings.TrimSpace(string(got)), "--runner-dir ")
+		dir, _, _ = strings.Cut(dir, " ")
+		if !ok || filepath.Dir(dir) != filepath.Join(os.Getenv("HOME"), ".orch", "acp-run") {
+			t.Fatalf("%s: dispatched %q", end, got)
+		}
+		if raw, _ := os.ReadFile(seen); string(raw) != "{}\n" {
+			t.Errorf("%s: the bridge found %q", end, raw)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("%s: %s is left behind", end, dir)
+		}
+	}
+}
+
+// What the window takes for "its tasks wait" is what the engine does: a
+// claude answer of either kind, a rule approved or one left, holds the agent.
+func TestAClaudeAnswerOfEitherKindHoldsTheAgent(t *testing.T) {
+	for name, decide := range map[string]func(record, root, id string) error{
+		"approved": func(record, root, id string) error {
+			return grants.Approve(record, root, []string{id}, false, "desktop", time.Now())
+		},
+		"left": func(record, root, id string) error {
+			return grants.Left(record, root, []string{id}, "desktop", time.Now())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSchedulerFixture(t, []model.Task{task("A-1", 1, acpKey)}, acpRoutes(), SchedulerOptions{
+				Mode: ModeAuto, GlobalMax: 1, PerProvider: map[string]int{"acp": 1},
+			})
+			root := f.s.Opts.Cwd
+			acpProject(t, root, false)
+			if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(root, ".claude", "settings.json"), `{"permissions":{"allow":["Bash(pnpm test)"]}}`)
+			record, err := grants.Path()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := decide(record, root, grants.RuleID("Bash(pnpm test)")); err != nil {
+				t.Fatal(err)
+			}
+			a, err := acpgate.Inspect(context.Background(), root, root, "", "fake")
+			if err != nil || !a.Required || !a.Held() {
+				t.Errorf("%+v %v", a, err)
+			}
+			if started, err := f.s.Refill(context.Background()); err != nil || started != 0 {
+				t.Errorf("started %d, %v", started, err)
+			}
+		})
 	}
 }

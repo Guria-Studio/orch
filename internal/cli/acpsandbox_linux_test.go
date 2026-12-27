@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/sandbox"
 )
@@ -30,10 +31,11 @@ func TestACPRunInTheSandbox(t *testing.T) {
 	tmp := t.TempDir()
 	// git would read a configuration the policy does not open.
 	t.Setenv("XDG_CONFIG_HOME", "")
-	policy := sandbox.For(sandbox.Options{
+	options := sandbox.Options{
 		Backend: model.BackendACP, Workdir: root, Writable: []string{filepath.Dir(mark), tmp},
 		Readable: []string{filepath.Dir(orch)}, Home: os.Getenv("HOME"), PathEnv: os.Getenv("PATH"),
-	})
+	}
+	policy := sandbox.For(options)
 	run := func(extra ...string) (bool, string) {
 		_ = os.Remove(mark)
 		argv := sandbox.Wrap(orch, policy, append([]string{orch, "acp", "run", "--agent", "fake", "--project-root", root}, extra...))
@@ -52,8 +54,8 @@ func TestACPRunInTheSandbox(t *testing.T) {
 		t.Errorf("with the pin the engine checked: started %v\n%s", started, out)
 	}
 
-	// A package runner starts in a folder of orch's under the temporary one,
-	// which the same policy lets it read and write.
+	// A package runner starts in the folder the engine makes and hands over,
+	// the only one of ~/.orch/acp-run the policy opens.
 	bin := filepath.Dir(mark)
 	runner := "#!/bin/sh\n{ pwd; cat package.json; : > probe && echo writable; } > '" + mark + "'\n"
 	if err := os.WriteFile(filepath.Join(bin, "npx"), []byte(runner), 0o700); err != nil { // #nosec G306 -- a test's own script
@@ -64,13 +66,17 @@ func TestACPRunInTheSandbox(t *testing.T) {
 		[]byte("acp:\n  agents:\n    fake: [npx, -y, \"demo@1.0.0\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	started, out := run("--approved-pin", approveFakeACP(t, root))
+	folder, err := acp.NewRunnerDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer folder.Close()
+	options.Writable = append(options.Writable, folder.Path)
+	policy = sandbox.For(options)
+	started, out := run("--approved-pin", approveFakeACP(t, root), "--runner-dir", folder.Path)
 	got, _ := os.ReadFile(mark)
 	lines := strings.Split(string(got), "\n")
-	if !started || len(lines) < 3 || !strings.HasPrefix(lines[0], filepath.Join(tmp, "orch-acp-")) || lines[1] != "{}" || lines[2] != "writable" {
+	if !started || len(lines) < 3 || lines[0] != folder.Path || lines[1] != "{}" || lines[2] != "writable" {
 		t.Fatalf("started %v in %q\n%s", started, got, out)
-	}
-	if _, err := os.Stat(lines[0]); !os.IsNotExist(err) {
-		t.Errorf("%s is left behind: %v", lines[0], err)
 	}
 }

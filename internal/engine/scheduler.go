@@ -980,6 +980,18 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	}
 	s.recordLessonsUsed(ctx, task.ID, route.Backend, append(rules, lessons...))
 
+	pin, runner, err := s.acpHandOver(ctx, route, workdir)
+	if err != nil {
+		release()
+		s.logger().Error("acp dispatch refused", "task", task.ID, "err", err)
+		s.blockAtDispatch(ctx, task, route, err.Error())
+		return false, nil
+	}
+	runnerPath, closeRunner := "", func() {}
+	if runner != nil {
+		runnerPath, closeRunner = runner.Path, runner.Close
+	}
+
 	d := Dispatch{
 		Provider: provider,
 		Req: providers.Request{
@@ -993,7 +1005,8 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 			// worktree: a sandboxed CLI has to be told it may (#387).
 			WritableDirs: []string{s.dbDir()},
 			ConfigPath:   s.Opts.ConfigPath,
-			ACPPin:       s.checkedPin(ctx, route, workdir),
+			ACPPin:       pin,
+			ACPRunnerDir: runnerPath,
 		},
 		PromptPath: promptPath,
 		LogPath:    LogPathFor(s.Opts.StateDir, task.ID),
@@ -1011,7 +1024,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Env:        d.Env,
 	}
 	if s.Opts.Cfg.Dispatch.Sandbox {
-		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath)
+		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath, runnerPath)
 	}
 	d.BaseCommit, d.StartCommit = s.dispatchCommits(task.ID) // before the agent can move a ref
 	d.OriginID, d.OriginLocal = s.dispatchOrigin()
@@ -1019,6 +1032,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	server := serverOf(route)     // as the child finds it
 	sp, err := Spawn(ctx, sr)
 	if err != nil {
+		closeRunner()
 		release()
 		// A spawn failure is this task's problem, not the run's: block it
 		// and carry on, which is what Python does.
@@ -1027,6 +1041,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		return false, nil
 	}
 
+	sp.onClose = closeRunner // the runner's folder goes when the child is reaped
 	if err := s.Queue.MarkInFlight(task.ID); err != nil {
 		s.logger().Error("mark in-flight failed", "task", task.ID, "err", err)
 	}

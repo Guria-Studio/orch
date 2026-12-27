@@ -22,6 +22,8 @@ type RunOptions struct {
 	Stderr io.Writer // the agent's stderr and orch's warnings
 	Client string    // clientInfo name and version
 	Ver    string
+	// RunnerDir is StartOptions.RunnerDir.
+	RunnerDir string
 }
 
 // Result is the last line of a transcript: how the turn ended.
@@ -67,7 +69,7 @@ func Run(ctx context.Context, o RunOptions) Result {
 		return final
 	}
 
-	c, err := Start(ctx, StartOptions{Argv: o.Argv, Dir: o.Dir, Env: o.Env, Stderr: o.Stderr, SameGroup: true})
+	c, err := Start(ctx, StartOptions{Argv: o.Argv, Dir: o.Dir, Env: o.Env, Stderr: o.Stderr, SameGroup: true, RunnerDir: o.RunnerDir})
 	if err != nil {
 		return finish(err)
 	}

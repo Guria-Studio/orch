@@ -85,6 +85,9 @@ func fixedPackage(program string, args []string, exact, some *regexp.Regexp) (bo
 	switch {
 	case len(args) == 0:
 	case exact.MatchString(args[0]):
+		if err := relativeArg(args[1:]); err != nil {
+			return false, err
+		}
 		return true, nil
 	case some.MatchString(args[0]):
 		return false, acp.Coded(acp.ProblemNoFixedVersion, "package", approvals.Printable(args[0]),
@@ -92,6 +95,24 @@ func fixedPackage(program string, args []string, exact, some *regexp.Regexp) (bo
 				"name the version", approvals.Printable(args[0])))
 	}
 	return false, unverifiable(program)
+}
+
+// relativeArg refuses an argument that is a relative path: a package runner
+// starts in a folder of orch's, where it would not name the project's.
+func relativeArg(args []string) error {
+	for _, arg := range args {
+		v := arg
+		if _, after, ok := strings.Cut(arg, "="); ok {
+			v = after
+		}
+		if v == "." || v == ".." || !strings.HasPrefix(v, "@") && !filepath.IsAbs(v) &&
+			strings.ContainsRune(v, '/') && !strings.Contains(v, "://") {
+			return acp.Coded(acp.ProblemProjectFile, "path", approvals.Printable(v),
+				fmt.Errorf("the command takes %s, a relative path, and a package runner starts in a folder of orch's: "+
+					"give an absolute path outside the project", approvals.Printable(v)))
+		}
+	}
+	return nil
 }
 
 func unverifiable(program string) error {

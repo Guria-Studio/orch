@@ -2385,10 +2385,14 @@ project:
 names, so they cannot be approved in either form.
 
 **Where a package runner starts.** orch starts `npx`, `uvx`, `pnpm dlx` and
-`bunx` in an empty temporary folder of its own, with a `package.json` of `{}`,
-and removes it at the end, so they resolve the package from the registry your
-own settings name, not from the project's folder. The agent's session still
-works in the task's folder. Chat starts them the same way.
+`bunx` in an empty folder of its own, `~/.orch/acp-run/<random>`, with a
+`package.json` of `{}`, so they take no package or setting from the project's
+folder or from a shared temporary one. orch removes it at the end, and at a
+later start those a crash left. It refuses to use `acp-run` when it is a link,
+belongs to another user or others can write it. With `dispatch.sandbox` the
+agent is given its own folder only. The agent's session still works in the
+task's folder, and chat starts these runners the same way. So a relative path
+among their arguments cannot be approved.
 
 So `node .`, `npm start`, `make agent`, `go run .` or `env NODE_OPTIONS=... node`
 cannot be approved. **For any other program orch cannot know whether it reads or

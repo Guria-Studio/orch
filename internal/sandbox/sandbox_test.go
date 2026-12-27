@@ -209,3 +209,15 @@ func TestWrapPutsTheCommandAfterTheDoubleDash(t *testing.T) {
 		t.Errorf("Wrap = %q, want %q", strings.Join(got, " "), want)
 	}
 }
+
+// A runner's folder is opened alone: what holds them all never is, so one
+// attempt cannot write into another's.
+func TestOnlyARunnersOwnFolderIsOpened(t *testing.T) {
+	home := t.TempDir()
+	all := filepath.Join(home, ".orch", "acp-run")
+	own := filepath.Join(all, "r-1")
+	p := For(Options{Home: home, Workdir: t.TempDir(), Writable: []string{all, own}, Readable: []string{all}, PathEnv: all})
+	if slices.Contains(p.RW, all) || slices.Contains(p.RO, all) || !slices.Contains(p.RW, own) {
+		t.Errorf("RW %q RO %q", p.RW, p.RO)
+	}
+}

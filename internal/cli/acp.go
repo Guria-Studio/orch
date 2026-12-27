@@ -26,7 +26,7 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 		Short:  "Run tasks on Agent Client Protocol agents",
 		Hidden: true,
 	}
-	var agent, effort, pin string
+	var agent, effort, pin, runnerDir string
 	run := &cobra.Command{
 		Use:   "run --agent <id>[/<model>] < prompt",
 		Short: "Run one prompt turn, read from stdin, on an ACP agent",
@@ -61,7 +61,7 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 			defer stop()
 			res := acp.Run(ctx, acp.RunOptions{
 				Argv: argv, Dir: dir, Model: model, Effort: effort, Prompt: string(prompt),
-				MCP: acpOrchServer(), Out: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
+				MCP: acpOrchServer(), RunnerDir: runnerDir, Out: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
 				Client: "orch", Ver: version,
 			})
 			if res.Error != "" || res.StopReason != "end_turn" {
@@ -73,6 +73,7 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 	run.Flags().StringVar(&agent, "agent", "", "the agent id, and the model after a slash (acp.agents or the ACP registry)")
 	run.Flags().StringVar(&effort, "effort", "", "the reasoning effort, when the agent offers one")
 	run.Flags().StringVar(&pin, "approved-pin", "", "the pin the engine checked, for where the approvals cannot be read (dispatch.sandbox)")
+	run.Flags().StringVar(&runnerDir, "runner-dir", "", "the folder the engine made for a package runner to start in")
 	root.AddCommand(run)
 	return root
 }
