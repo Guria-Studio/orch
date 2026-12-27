@@ -16,10 +16,11 @@ const h = vi.hoisted(() => ({
   projects: { StartRun: vi.fn(), StopRun: vi.fn(), AttachRunOutput: vi.fn() },
   servers: { List: vi.fn() },
   on: vi.fn(),
+  personal: { ApproveACP: vi.fn(), RevokeACP: vi.fn() },
   files: { ClaudeAllowProposal: vi.fn(), AllowClaude: vi.fn(), RemoveClaudeRules: vi.fn(), LeaveClaudeRules: vi.fn(), Worktrees: () => new Promise(() => {}) },
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: (name: string, f: (ev: { data: object }) => void) => h.on(name, f) ?? (() => {}) } }));
-vi.mock("../../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Projects: h.projects, Servers: h.servers, Files: h.files, ChatService: {}, Git: { TaskSource: () => new Promise(() => {}) } }));
+vi.mock("../../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Projects: h.projects, Servers: h.servers, Files: h.files, ChatService: {}, Personal: h.personal, Git: { TaskSource: () => new Promise(() => {}) } }));
 vi.mock("../TaskActivity", () => ({ TaskActivity: () => null }));
 vi.mock("../TaskEvidence", () => ({ TaskEvidence: () => null }));
 vi.mock("../Worktrees", () => ({ useWorktrees: () => ({ list: [], truncated: false, error: "", refresh: () => {} }), Worktrees: () => null }));
@@ -656,13 +657,92 @@ describe("what the person leaves out", () => {
     expect(h.files.LeaveClaudeRules).not.toHaveBeenCalled();
   });
 
-  it("starts the run and says so when it cannot be recorded, and asks again", async () => {
-    h.files.LeaveClaudeRules.mockRejectedValue(new Error("read-only"));
-    await start(all);
+  const lost = "Your answer could not be saved, so the run did not start: read-only";
+  const answered = (at = root) => localStorage.getItem(`orch.perms.answered:${at}`) ?? "";
+  const ticks = () => (within(card()).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => [b.name, b.checked]);
+  const remote = "remote://ab12cd34/srv/demo";
+  const lab = { id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" };
+  async function startAt(at: string, perms: object) {
+    server.perms = view(perms);
+    h.servers.List.mockResolvedValue([lab]);
+    render(<Tasks workspace={{ root: at, name: "app", project: { ...project([task({ status: "todo", permission_denials: undefined })]), root: at } }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun servers={[lab]} />);
+    await settle();
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
+  }
+
+  it.each([
+    ["this Mac", root],
+    ["a server", remote],
+  ])("starts nothing when what was left out cannot be saved on %s, and tries again", async (_where, at) => {
+    h.files.LeaveClaudeRules.mockRejectedValueOnce(new Error("read-only"));
+    await startAt(at, all);
+    fireEvent.click(within(card()).getByRole("checkbox", { name: "use cat" }));
+    const before = ticks();
     await press("Start without allowing any");
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(within(card()).getByRole("alert").textContent).toContain(lost);
+    expect(ticks()).toEqual(before);
+    expect(answered(at)).not.toContain("u1");
+    await press("Try again");
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledTimes(2);
+    expect(toasts.snapshot().visible.map((x) => x.text)).toEqual([]);
     expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
-    expect(toasts.snapshot().visible.map((x) => x.text).join()).toContain("The run started. What was left out could not be recorded, so orch will ask again next time: read-only");
-    expect(localStorage.getItem(`orch.perms.answered:${root}`) ?? "").not.toContain("u1");
+  });
+
+  it.each([
+    ["this Mac", root],
+    ["a server", remote],
+  ])("says what was saved when saving stops halfway on %s", async (_where, at) => {
+    h.files.AllowClaude.mockImplementationOnce(async (_root: string, ids: string[]) => {
+      server.perms = view({ groups: groupsOf([web]), unapproved: [all.unapproved[1]], approved: [{ ...item("u1"), at, via: "desktop" }, { id: "g1", kind: "rule", rule: cat.rule, action: "x", risk: "recommended", group: "read", at, via: "desktop" }] });
+      return ids;
+    });
+    h.files.LeaveClaudeRules.mockRejectedValueOnce(new Error("read-only"));
+    await startAt(at, all);
+    await press("Allow the 2 ticked and start");
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(within(card()).getByRole("alert").textContent).toContain(lost);
+    expect(within(card()).getByText("Saved: use u1 and use cat.")).toBeTruthy();
+    await press("Try again");
+    expect(h.files.LeaveClaudeRules).toHaveBeenLastCalledWith(at, ["g2"]);
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts nothing when the approval itself fails", async () => {
+    h.files.AllowClaude.mockRejectedValueOnce(new Error("read-only"));
+    await startAt(root, all);
+    const before = ticks();
+    await press("Allow the 2 ticked and start");
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(within(card()).getByRole("alert").textContent).toContain(lost);
+    expect(within(card()).queryByText(/^Saved:/)).toBeNull();
+    expect(ticks()).toEqual(before);
+    await press("Try again");
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  const old = Object.assign(new Error("old"), { cause: { code: "claude.server_unsupported" } });
+  const plain = "Nothing can be saved on this server: what you leave unticked is not denied there.";
+
+  it("lets the person start on a server too old to save, saying nothing is denied there", async () => {
+    h.files.LeaveClaudeRules.mockRejectedValue(old);
+    await startAt(remote, all);
+    await press("Start without allowing any");
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(card().textContent).toContain("Update orch on the server");
+    expect(within(card()).getByText(plain)).toBeTruthy();
+    expect(card().textContent).not.toContain("stays forbidden");
+    await press("Start");
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("says it at once when the server already said it is too old", async () => {
+    await startAt(remote, { ...all, problem: { code: "claude.server_unsupported", reason: "" } });
+    expect(within(card()).getByText(plain)).toBeTruthy();
+    await press("Start");
+    expect(h.files.LeaveClaudeRules).not.toHaveBeenCalled();
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -1490,9 +1570,135 @@ describe("what the card and the lists read like", () => {
       const ask = screen.queryByRole("alertdialog");
       if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
       expect(h.projects.StartRun).not.toHaveBeenCalled();
-      expect(toasts.snapshot().visible.map((x) => x.text)).toContain("The run did not start: Lab is offline.");
+      expect(toasts.snapshot().visible.map((x) => x.text)).toContain("The run did not start: Lab is offline. Reconnect from the servers list once it is reachable; your terminals there will be offered again.");
     } finally {
       fetchMock.mockImplementation(base);
     }
+  });
+});
+
+describe("agents that work through ACP", () => {
+  const agent = (more: object = {}) => ({ agent: "demo-agent", command: "demo-agent acp", approved: false, required: true, blocked_tasks: ["T1", "T2"], sentence: "Let demo-agent work: orch allows all it asks.", pin: "p1", approve_command: "orch approve acp demo-agent", ...more });
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  const box = () => within(card()).getByRole("checkbox", { name: "Let demo-agent work through ACP" }) as HTMLInputElement;
+  const approve = () => h.personal.ApproveACP.mockImplementation(async () => ((server.perms = view({ acp: [agent({ approved: true, blocked_tasks: [] })] })), { agent: agent({ approved: true }), changed: false }));
+  const todo = () => project([task({ status: "todo", permission_denials: undefined })]);
+
+  async function start(perms: object, at = root) {
+    server.perms = view(perms);
+    render(<Tasks workspace={{ root: at, name: "app", project: { ...todo(), root: at } }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun servers={[{ id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" }]} />);
+    await settle();
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
+  }
+
+  it("shows one risky row, unticked, with the tasks that wait and the rest behind Details", async () => {
+    await start({ acp: [agent()] });
+    expect(box().checked).toBe(false);
+    expect(within(card()).getByText("Risky")).toBeTruthy();
+    expect(within(card()).getByText("2 tasks wait for it.")).toBeTruthy();
+    expect(card().textContent).not.toContain("demo-agent acp");
+    fireEvent.click(within(card()).getByRole("button", { name: "Details: Let demo-agent work through ACP" }));
+    expect(within(card()).getByText("Let demo-agent work: orch allows all it asks.")).toBeTruthy();
+    expect(within(card()).getByText("demo-agent acp")).toBeTruthy();
+  });
+
+  it("approves a ticked agent by its pin and starts, outside the claude count", async () => {
+    approve();
+    await start({ groups: groupsOf([rm]), acp: [agent()] });
+    expect(card().textContent).toContain("There is 1 permission to review: 1 risky.");
+    fireEvent.click(box());
+    await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
+    expect(h.personal.ApproveACP).toHaveBeenCalledWith(root, "demo-agent", "p1");
+    expect(h.files.AllowClaude).not.toHaveBeenCalled();
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, [rm.rule]);
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start when what was shown changed", async () => {
+    h.personal.ApproveACP.mockImplementation(async () => ((server.perms = view({ acp: [agent({ pin: "p2" })] })), { agent: agent({ pin: "p2" }), changed: true }));
+    await start({ acp: [agent()] });
+    fireEvent.click(box());
+    await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(within(card()).getByText("This changed. Check it and allow again.")).toBeTruthy();
+    expect(box().checked).toBe(false);
+  });
+
+  it("is used with claude rules of its own too, and is not asked again once answered", async () => {
+    await start({ uses_claude: false, acp: [agent()] });
+    await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
+    expect(h.personal.ApproveACP).not.toHaveBeenCalled();
+    cleanup();
+    clearPermissions();
+    h.projects.StartRun.mockClear();
+    await start({ uses_claude: false, acp: [agent()] });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a problem with no way to approve", async () => {
+    await start({ acp: [agent({ problem: "the command runs ./demo, a file of the project", pin: "" })] });
+    expect(within(card()).getByText("the command runs ./demo, a file of the project")).toBeTruthy();
+    expect(within(card()).queryByRole("checkbox")).toBeNull();
+    expect(within(card()).getByRole("button", { name: "Start" })).toBeTruthy();
+  });
+
+  it("shows a server's command to copy instead of a box", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    await start({ acp: [agent()] }, "remote://ab12cd34/srv/demo");
+    expect(within(card()).queryByRole("checkbox")).toBeNull();
+    expect(within(card()).getByText("orch approve acp demo-agent")).toBeTruthy();
+    await click(within(card()).getByRole("button", { name: "Copy the command for demo-agent" }));
+    expect(writeText).toHaveBeenCalledWith("orch approve acp demo-agent");
+  });
+
+  it("approves and revokes in the project's settings", async () => {
+    approve();
+    h.personal.RevokeACP.mockImplementation(async () => ((server.perms = view({ acp: [agent()] })), { agent: agent(), changed: false }));
+    server.perms = view({ acp: [agent()] });
+    const data = { path: `${root}/config.yaml`, values: {}, config: {} };
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => (url.endsWith("/api/config/effective") ? answer(data) : base(url, init)));
+    try {
+      render(<ProjectSettings project={project([])} onOpenFile={() => {}} />);
+      await settle();
+      await click(screen.getByRole("button", { name: "Approve: Let demo-agent work through ACP" }));
+      expect(h.personal.ApproveACP).toHaveBeenCalledWith(root, "demo-agent", "p1");
+      await click(screen.getByRole("button", { name: "Revoke: Let demo-agent work through ACP" }));
+      expect(h.personal.RevokeACP).toHaveBeenCalledWith(root, "demo-agent");
+      expect(screen.getByRole("button", { name: "Approve: Let demo-agent work through ACP" })).toBeTruthy();
+    } finally {
+      fetchMock.mockImplementation(base);
+    }
+  });
+
+  it("keeps the way to the list in the run panel", async () => {
+    server.perms = view({ uses_claude: false, acp: [agent({ approved: true, blocked_tasks: [] })] });
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+    await click(screen.getByRole("button", { name: "Project permissions" }));
+    expect(screen.getByRole("button", { name: "Revoke: Let demo-agent work through ACP" })).toBeTruthy();
+  });
+});
+
+describe("a start refused by a server that is gone", () => {
+  const since = "2026-01-02T14:05:00Z";
+  const remote = "remote://ab12cd34/srv/demo";
+  it.each([
+    ["en", "Start run", /^The run did not start: Lab has been offline since [^(]*05[^(]*\. Reconnect/],
+    ["es", "Iniciar ejecución", /^La ejecución no arrancó: Lab está sin conexión desde las [^(]*05[^(]*\. Reconectá/],
+    ["pt", "Iniciar execução", /^A execução não começou: Lab está offline desde as [^(]*05[^(]*\. Reconecte/],
+  ] as const)("says in %s first that the run did not start, once", async (lang, _button, words) => {
+    setLanguage(lang);
+    h.servers.List.mockResolvedValue([{ id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" }]);
+    h.projects.StartRun.mockRejectedValue(Object.assign(new Error("offline"), { cause: { code: "remote.offline", params: { server: "Lab", state: "offline", since } } }));
+    render(<RunPanel root={remote} server="Lab" running={false} confirmRun />);
+    await settle();
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: new RegExp("^(Start|Iniciar)$") }));
+    const said = toasts.snapshot().visible.map((x) => x.text);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(words);
   });
 });

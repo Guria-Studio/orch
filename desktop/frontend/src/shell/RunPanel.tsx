@@ -8,7 +8,7 @@ import { hostLabel, hostOf } from "../hosts";
 import { nextRun, type NextRun, type RunOptions } from "../nextRun";
 import { startRun } from "../runStart";
 import { adviceLines } from "../taskSize";
-import { codedToast, toasts, toastError } from "../toasts";
+import { codedToast, toasts } from "../toasts";
 import { fmt, t as tr, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
 import { boardMark, buildFeed, own, runEvents } from "../runFeed";
@@ -112,30 +112,43 @@ export function RunPanel({
     return off;
   }, [root]);
 
-  const act = async (call: () => Promise<{ running: boolean; error?: string; errorCode?: string; params?: { [k: string]: string | undefined } | null }>) => {
-    const gate = guardRun(root, servers);
-    if (!gate.ok) return void toasts.push(codedToast("warning", gate.code, gate.params, ""));
+  // The latest: a start can run from a press made before the list was read.
+  const serversNow = useRef(servers);
+  serversNow.current = servers;
+
+  // A start the server's absence refused says that first: the run did not start.
+  const notStarted = (code: string | null | undefined, params: CodeParams, message = "") => {
+    if (code !== "remote.offline") return false;
+    const name = params?.server ?? server;
+    const at = params?.since ?? "";
+    const since = Number.isNaN(Date.parse(at)) ? at : fmt.time(at);
+    toasts.push({ kind: "error", text: tr(since ? "perms.not_started_since" : "perms.not_started_offline", { server: name, since }), detail: message || undefined, code, params: params ?? undefined });
+    return true;
+  };
+
+  const act = async (call: () => Promise<{ running: boolean; error?: string; errorCode?: string; params?: { [k: string]: string | undefined } | null }>, starting = false) => {
+    const gate = guardRun(root, serversNow.current);
+    if (!gate.ok) return void ((starting && notStarted(gate.code, gate.params)) || toasts.push(codedToast("warning", gate.code, gate.params, "")));
     try {
       const st = await call();
-      if (st.errorCode || st.error) fail(st.errorCode, st.params, st.error ?? "");
+      if ((st.errorCode || st.error) && !(starting && notStarted(st.errorCode, st.params, st.error))) fail(st.errorCode, st.params, st.error ?? "");
       dispatch({ type: "dashboard", running: st.running });
     } catch (e) {
-      failed(e);
+      const c = causeOf(e);
+      if (!(starting && notStarted(c?.code, c?.params, String((e as Error | null)?.message ?? e)))) failed(e);
     }
   };
 
   const trust = useRunTrust(root);
   const startButton = useRef<HTMLButtonElement>(null); // the header's: focus returns to it
   const preRun = usePreRun(root, project ? projectBase(project) : undefined, { tasks: tasks?.filter((x) => x.status === "todo").length, back: () => startButton.current });
-  const serversNow = useRef(servers);
-  serversNow.current = servers;
   const launch = async (options: RunOptions, answered = false) => {
     const go = answered || preRun.gate();
     if (go !== true && !(await go)) return { running: panel.running };
     // The server may have gone while the permissions were read or asked about.
     const still = guardRun(root, serversNow.current);
     if (!still.ok) {
-      toastError(new Error(), () => tr("perms.not_started_offline", { server: still.params.server }));
+      notStarted(still.code, still.params);
       return { running: panel.running };
     }
     const last = data.now?.run?.run_id;
@@ -149,7 +162,7 @@ export function RunPanel({
     if (starting.current.has(root)) return;
     starting.current.add(root);
     setPending(true);
-    await act(() => launch(options, answered)).finally(() => {
+    await act(() => launch(options, answered), true).finally(() => {
       starting.current.delete(root);
       setPending(false);
     });
