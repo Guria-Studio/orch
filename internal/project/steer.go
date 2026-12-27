@@ -10,8 +10,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
@@ -40,6 +43,9 @@ type Steer struct {
 	StateDir string
 	// Source names who asked, in the request's extra: cli, mcp, dashboard.
 	Source string
+	// Via, when set, names who asked on a decision's note instead of Source:
+	// the desktop app, which asks through the dashboard.
+	Via string
 	// VCS is vcs.provider and vcs.host: which merge Accept makes.
 	VCS vcs.Config
 	// Provider, when set, is used instead of the one VCS names (tests).
@@ -79,7 +85,43 @@ func (s Steer) Note(ctx context.Context, taskID, body string) error {
 	if body == "" {
 		return errors.New("the note is empty")
 	}
-	note := state.Note{Author: OperatorAuthor, Body: body, Kind: state.NoteKindOperator}
+	return s.addNote(ctx, taskID, state.Note{Author: OperatorAuthor, Body: body, Kind: state.NoteKindOperator})
+}
+
+// The limits of a record of allowed rules.
+const (
+	maxAllowedRules = 50
+	maxAllowedRule  = 200
+)
+
+// Allowed records the permission rules a person has just added for the task's
+// agents. It writes the record only: the rules themselves are already in the
+// project's settings, and nothing moves.
+func (s Steer) Allowed(ctx context.Context, taskID string, rules []string) error {
+	if len(rules) == 0 || len(rules) > maxAllowedRules {
+		return fmt.Errorf("record 1 to %d rules, not %d", maxAllowedRules, len(rules))
+	}
+	for _, r := range rules {
+		if strings.TrimSpace(r) == "" || utf8.RuneCountInString(r) > maxAllowedRule || strings.ContainsFunc(r, unicode.IsControl) {
+			return errors.New("that is not a permission rule")
+		}
+	}
+	body := strings.Join(rules, "\n")
+	if what := guard.Secret(body); what != "" {
+		return fmt.Errorf("a rule holds %s: it was not recorded", what)
+	}
+	return s.addNote(ctx, taskID, state.Note{Author: OperatorAuthor, Kind: state.NoteKindAllowed, Body: body, Decision: "allowed", Via: s.via()})
+}
+
+func (s Steer) via() string {
+	if s.Via != "" {
+		return s.Via
+	}
+	return s.Source
+}
+
+// addNote writes a note, on a task that has no runtime row yet too.
+func (s Steer) addNote(ctx context.Context, taskID string, note state.Note) error {
 	err := s.Backend.AddNote(ctx, taskID, note)
 	if errors.Is(err, state.ErrTaskNotFound) && s.TasksJSON != "" {
 		// A task that has never run has no runtime row yet: seed the
@@ -177,11 +219,11 @@ func (s Steer) Stop(ctx context.Context, taskID string, hold bool, note string) 
 		res.Message = fmt.Sprintf("no orch run is running and %s is %s: nothing to stop", taskID, t.Status)
 		return res, nil
 	}
-	body := HeldReason
+	body, decision := HeldReason, "held"
 	if !hold {
-		body = "stopped by the operator"
+		body, decision = "stopped by the operator", "stopped"
 	}
-	if err := s.Backend.Transition(ctx, taskID, res.To, state.Note{Author: OperatorAuthor, Body: body}); err != nil {
+	if err := s.Backend.Transition(ctx, taskID, res.To, state.Note{Author: OperatorAuthor, Body: body, Decision: decision, Via: s.via()}); err != nil {
 		return StopResult{}, fmt.Errorf("moving %s to %s: %w", taskID, res.To, err)
 	}
 	res.Message = fmt.Sprintf("no orch run is running: %s %s -> %s", taskID, res.From, res.To)
@@ -198,6 +240,11 @@ var ErrRunOwnsTask = errors.New("only orch run starts or finishes a running task
 // blocked it is a Stop (redirect or hold), and nothing moves a task into
 // in-progress or a running one to done but `orch run`.
 func (s Steer) Move(ctx context.Context, taskID string, to model.Status, note string) (StopResult, error) {
+	return s.move(ctx, taskID, to, note, "")
+}
+
+// move is Move with the decision to record; "" reads it off the move itself.
+func (s Steer) move(ctx context.Context, taskID string, to model.Status, note, decision string) (StopResult, error) {
 	note = strings.TrimSpace(note)
 	if to == model.StatusBlocked && note == "" {
 		return StopResult{}, errors.New("blocking a task needs a reason")
@@ -222,7 +269,13 @@ func (s Steer) Move(ctx context.Context, taskID string, to model.Status, note st
 			return StopResult{}, fmt.Errorf("reopening %s: %w", taskID, err)
 		}
 	}
-	if err := s.Backend.Transition(ctx, taskID, to, state.Note{Author: OperatorAuthor, Body: note}); err != nil {
+	if decision == "" {
+		decision = string(to)
+		if to == model.StatusTodo && t.Status == model.StatusBlocked {
+			decision = "unblocked"
+		}
+	}
+	if err := s.Backend.Transition(ctx, taskID, to, state.Note{Author: OperatorAuthor, Body: note, Decision: decision, Via: s.via()}); err != nil {
 		return StopResult{}, fmt.Errorf("moving %s to %s: %w", taskID, to, err)
 	}
 	return StopResult{TaskID: taskID, From: t.Status, To: to,

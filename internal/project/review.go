@@ -322,7 +322,7 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 			m.BranchName(t.ID), base, strings.Join(res.Conflicts, ", "))
 	}
 	if t.Status != model.StatusDone {
-		if err := s.Backend.Transition(ctx, t.ID, model.StatusDone, state.Note{Author: OperatorAuthor, Body: "accepted"}); err != nil {
+		if err := s.Backend.Transition(ctx, t.ID, model.StatusDone, state.Note{Author: OperatorAuthor, Body: "accepted", Decision: "approved", Via: s.via()}); err != nil {
 			return "", fmt.Errorf("the work is on %s, but marking %s done failed: %w", base, t.ID, err)
 		}
 	}
@@ -418,5 +418,5 @@ func (s Steer) SendBack(ctx context.Context, taskID, note string) (StopResult, e
 	if err := s.Note(ctx, taskID, note); err != nil {
 		return StopResult{}, err
 	}
-	return s.Move(ctx, taskID, model.StatusTodo, "sent back by the operator")
+	return s.move(ctx, taskID, model.StatusTodo, "sent back by the operator", "sent_back")
 }

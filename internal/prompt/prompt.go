@@ -895,7 +895,7 @@ func isOperatorNote(raw json.RawMessage) bool {
 		Kind string `json:"kind"`
 	}
 	return json.Unmarshal(raw, &c) == nil && (isOperatorKind(c.Kind) || c.Kind == state.NoteKindReview ||
-		c.Kind == state.NoteKindReviewPushed)
+		c.Kind == state.NoteKindReviewPushed || c.Kind == state.NoteKindAllowed)
 }
 
 // isOperatorKind: a note the operator wrote for the task's agent, or their

@@ -314,3 +314,22 @@ func TestLineComments(t *testing.T) {
 		})
 	}
 }
+
+// The desktop says it is the one asking, so its card can say "you"; what it
+// allowed a task's agent is recorded without moving the task.
+func TestDecisionsSayWhoAsked(t *testing.T) {
+	s, backend := newSteerServer(t, ProfileOperator, "")
+	ctx := context.Background()
+	rec := steerPost(t, s, "/api/task/T-1/allowed", `{"rules":["Bash(ffmpeg:*)"],"client":"desktop"}`, "127.0.0.1:50000", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("allowed = %d: %s", rec.Code, rec.Body)
+	}
+	rt, _ := backend.Task(ctx, "T-1")
+	last := string(rt.Comments[len(rt.Comments)-1])
+	if rt.Status != model.StatusInProgress || !strings.Contains(last, `"via":"desktop"`) || !strings.Contains(last, `"decision":"allowed"`) {
+		t.Errorf("T-1 = %s, %s", rt.Status, last)
+	}
+	if rec := steerPost(t, s, "/api/task/T-1/allowed", `{"rules":["x"]}`, "192.168.1.20:50000", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("not loopback = %d, want 403", rec.Code)
+	}
+}

@@ -36,6 +36,9 @@ var (
 type Note struct {
 	Author string
 	Body   string
+	// Decision and Via are state.Note's: set by a front end whose move a
+	// person decided.
+	Decision, Via string
 }
 
 // StatusWriter is the slice of the backend SetStatus needs.
@@ -48,7 +51,7 @@ type StatusWriter interface {
 // a caller that holds a backend (the MCP server); the rest call
 // Project.SetStatus.
 func SetStatus(ctx context.Context, w StatusWriter, taskID string, to model.Status, note Note) error {
-	return w.Transition(ctx, taskID, to, state.Note{Author: note.Author, Body: note.Body})
+	return w.Transition(ctx, taskID, to, state.Note{Author: note.Author, Body: note.Body, Decision: note.Decision, Via: note.Via})
 }
 
 // SetStatus moves one of the project's tasks; see the package function.

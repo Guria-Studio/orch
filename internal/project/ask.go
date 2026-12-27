@@ -77,6 +77,10 @@ func Ask(ctx context.Context, b AskWriter, taskID, question string, options []st
 // its last comment is an agent's question. Anything written after it — an
 // unblock, a note, an answer — closes it.
 func OpenQuestion(status model.Status, comments []json.RawMessage) (Question, bool) {
+	// A record of allowed rules is not a reply to the question.
+	for len(comments) > 0 && isAllowedRecord(comments[len(comments)-1]) {
+		comments = comments[:len(comments)-1]
+	}
 	if status != model.StatusBlocked || len(comments) == 0 {
 		return Question{}, false
 	}
@@ -89,6 +93,13 @@ func OpenQuestion(status model.Status, comments []json.RawMessage) (Question, bo
 		return Question{}, false
 	}
 	return Question{Text: c.Body, Options: c.Options}, true
+}
+
+func isAllowedRecord(comment json.RawMessage) bool {
+	var c struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(comment, &c) == nil && c.Kind == state.NoteKindAllowed
 }
 
 // Answer answers the question a task is blocked on, in one write: the
@@ -110,7 +121,7 @@ func (s Steer) Answer(ctx context.Context, taskID, answer string) (StopResult, e
 		}
 		return []state.Note{
 			{Author: OperatorAuthor, Kind: state.NoteKindAnswer, Body: "You asked: " + q.Text + " — the operator answered: " + answer},
-			{Author: OperatorAuthor, Body: "answered by the operator"},
+			{Author: OperatorAuthor, Body: "answered by the operator", Decision: "answered", Via: s.via()},
 		}, nil
 	})
 	if err != nil {
@@ -130,7 +141,7 @@ func WithoutQuestions(comments []json.RawMessage) []json.RawMessage {
 			Kind string `json:"kind"`
 		}
 		if json.Unmarshal(c, &k) == nil && (k.Kind == state.NoteKindQuestion || k.Kind == state.NoteKindAnswer ||
-			k.Kind == state.NoteKindReview || k.Kind == state.NoteKindReviewPushed) {
+			k.Kind == state.NoteKindReview || k.Kind == state.NoteKindReviewPushed || k.Kind == state.NoteKindAllowed) {
 			continue
 		}
 		kept = append(kept, c)
