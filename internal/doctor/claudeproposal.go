@@ -34,6 +34,8 @@ const (
 
 // PermissionRule is one claude allow rule, in plain words.
 type PermissionRule struct {
+	// ID is what a decision on the rule sends (grants.RuleID).
+	ID   string `json:"id"`
 	Rule string `json:"rule"`
 	// Action completes "allow agents to ...".
 	Action string `json:"action"`
@@ -598,7 +600,7 @@ func asked(denied []string) (order []string, count map[string]int, examples map[
 }
 
 func ruleInfo(rule string, checks map[string]checkRule) PermissionRule {
-	out := PermissionRule{Rule: rule, Action: actionOf(rule)}
+	out := PermissionRule{ID: grants.RuleID(rule), Rule: rule, Action: actionOf(rule)}
 	if c, ok := checks[rule]; ok {
 		out.Group, out.Risk, out.Note, out.At = c.group, c.risk, c.note, c.at
 		if c.action != "" {

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -259,4 +261,68 @@ func TestClaudePermsCodesAreTranslated(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Leave records exactly the ids shown, a setting's too, for a local folder and
+// for a server's.
+func TestLeaveClaudeRulesRecordsTheIDsShown(t *testing.T) {
+	seed := func(t *testing.T, dir string) []string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.local.json"),
+			[]byte(`{"model":"opus","env":{"A":"1"},"hooks":{"Stop":[]},"permissions":{"allow":["Bash(curl:*)"]}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, it := range grants.Items(dir, false) {
+			ids = append(ids, it.ID)
+		}
+		if len(ids) != 4 {
+			t.Fatalf("ids = %q", ids)
+		}
+		return ids
+	}
+	recorded := func(t *testing.T, ids []string) {
+		t.Helper()
+		path, err := grants.Path()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(path) // #nosec G304 -- under the tests' HOME
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range ids {
+			quoted, err := json.Marshal(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(b, quoted) {
+				t.Errorf("%s is not in the record:\n%s", id, b)
+			}
+		}
+	}
+	t.Run("local", func(t *testing.T) {
+		f, root := localFolder(t)
+		ids := seed(t, root)
+		if _, err := f.LeaveClaudeRules(root, ids); err != nil {
+			t.Fatal(err)
+		}
+		recorded(t, ids)
+	})
+	t.Run("server", func(t *testing.T) {
+		_, s, f, id := folderServer(t)
+		dir := seededDir(t)
+		root, err := s.AddFolder(id, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := seed(t, dir)
+		if _, err := f.LeaveClaudeRules(root, ids); err != nil {
+			t.Fatal(err)
+		}
+		recorded(t, ids)
+	})
 }

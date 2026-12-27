@@ -65,7 +65,7 @@ var launches = map[string]int{
 	"desktop/keepawake.go":                    1,
 	"desktop/servers.go":                      1, // ssh
 	"desktop/settings.go":                     1, // orch --version
-	"desktop/updatestage.go":                  1,
+	"internal/appupdate/run.go":               1, // the app's updater: system tools
 	"desktop/updateswap.go":                   1,
 	"desktop/usage_claude.go":                 1, // reads the keychain for the usage meter
 }

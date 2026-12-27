@@ -423,3 +423,24 @@ func TestATakenBackRuleKeepsItsRisk(t *testing.T) {
 		t.Fatal("nothing proposed")
 	}
 }
+
+// Every rule that is proposed or was refused names the id a decision sends,
+// a rule whose text reads as a setting's id included.
+func TestEveryProposedRuleHasItsID(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	got, _ := DeniedPermissions(root, config.Config{}, []string{"Bash(ffmpeg -i a)"})
+	for _, g := range Proposal(root, config.Config{}, []string{"Bash(ffmpeg -i a)"}) {
+		got = append(got, g.Rules...)
+	}
+	got = append(got, ruleInfo("setting:x", nil))
+	for _, r := range got {
+		if r.ID == "" || r.ID != grants.RuleID(r.Rule) {
+			t.Errorf("%q: id %q", r.Rule, r.ID)
+		}
+	}
+	if last := got[len(got)-1]; last.ID != "rule:setting:x" {
+		t.Errorf("marked id = %q", last.ID)
+	}
+}
