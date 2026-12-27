@@ -457,3 +457,48 @@ func TestDesktopReleaseDMGDoesNotDependOnTheZip(t *testing.T) {
 		}
 	}
 }
+
+// No secret at all is a fork: unsigned, as before. Some of them is a mistake
+// that must not end in a green, unsigned release.
+func TestDesktopReleaseSigningSecrets(t *testing.T) {
+	_, step := readReleaseWorkflow(t).step(t, "Sign and notarize orch.app")
+	names := []string{"MACOS_CERT_P12", "MACOS_CERT_PASSWORD", "MACOS_SIGN_IDENTITY", "APPLE_API_KEY_P8", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"}
+	run := func(set []string) (output, calls string, err error) {
+		e := newAppEnv(t)
+		e.write("desktop/scripts/sign-macos.sh", `echo sign-macos >> "$CALLS"`)
+		script := e.write("step.sh", step.Run)
+		out := e.write("output", "")
+		cmd := exec.Command("bash", "-e", script)
+		cmd.Dir = e.dir
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "CALLS=" + e.log, "GITHUB_OUTPUT=" + out}
+		for _, n := range names {
+			value := ""
+			for _, s := range set {
+				if s == n {
+					value = "x"
+				}
+			}
+			cmd.Env = append(cmd.Env, n+"="+value)
+		}
+		err = cmd.Run()
+		b, readErr := os.ReadFile(out)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return string(b), e.calls(), err
+	}
+	if out, calls, err := run(names); err != nil || out != "signed=true\n" || !strings.Contains(calls, "sign-macos") {
+		t.Errorf("all secrets: %q %q %v", out, calls, err)
+	}
+	if out, calls, err := run(nil); err != nil || out != "signed=false\n" || calls != "" {
+		t.Errorf("no secrets: %q %q %v", out, calls, err)
+	}
+	for i := range names {
+		missing := append(append([]string{}, names[:i]...), names[i+1:]...)
+		for _, set := range [][]string{missing, {names[i]}} {
+			if out, calls, err := run(set); err == nil || out != "" || calls != "" {
+				t.Errorf("only %v set: %q %q %v; want a failure", set, out, calls, err)
+			}
+		}
+	}
+}

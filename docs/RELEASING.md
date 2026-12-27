@@ -209,7 +209,11 @@ that already updated, publish a newer version.
 Do not enable immutable releases for the repository: these assets are added
 after the release is published.
 
-**Until the secrets exist** the DMG is published anyway, ad-hoc signed and
+With some of the signing secrets set and others missing, the run fails and
+publishes nothing. A tag's run and a repair dispatched for the same tag never
+run at once.
+
+**Until the secrets exist** (none of the six) the DMG is published anyway, ad-hoc signed and
 named `orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`, and a paragraph is
 appended to the release notes (marked `<!-- orch:desktop-unsigned -->`, no
 list item, so the notes' highlights stay the PRs') telling users that macOS
