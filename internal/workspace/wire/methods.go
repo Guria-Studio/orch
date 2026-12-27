@@ -138,5 +138,18 @@ const (
 	MethodClaudeRemove = "claude.remove" // {root, rules[]} → {rules[]} removed
 	MethodClaudeLeave  = "claude.leave"  // {root, rules[]} → {rules[]} empty
 
+	// The person's judge for a registered folder, from the app's window
+	// (F32): their choice, key, address and approval in this user's ~/.orch.
+	// No answer holds a key. A daemon without them answers -32601.
+	MethodJudgeRead      = "judge.read"       // {root} → judge.WindowState
+	MethodJudgeChoose    = "judge.choose"     // {root, destination, model} → WindowState
+	MethodJudgeKey       = "judge.key"        // {root, destination, key} → WindowState
+	MethodJudgeKeyRemove = "judge.key.remove" // {root, destination} → WindowState
+	MethodJudgeAddress   = "judge.address"    // {root, destination, address} → WindowState
+	MethodJudgeOn        = "judge.on"         // {root, on} → WindowState
+	MethodJudgeApprove   = "judge.approve"    // {root, shown} → judge.WindowApproval
+	MethodJudgeRevoke    = "judge.revoke"     // {root} → WindowState
+	MethodJudgeTest      = "judge.test"       // {root, destination, model} → judge.TestResult
+
 	MethodCancel = "$/cancel" // notification {id}: cancels a call's context on the far side
 )
