@@ -1,0 +1,393 @@
+---
+type: arch
+project_id: orch
+version: 0.2
+depends_on:
+  - docs/prd/008-desktop-auto-update.md
+generated_by: orch-arch
+generated_at: 2026-12-26
+title: Desktop in-app update — architecture
+---
+
+# Desktop in-app update — architecture
+
+Written against `develop` at `81a2972f` (v0.41.0 plus one fix). 0.1 (2026-12-22,
+`c831c2fc`) is replaced: the owner made background download and install at
+quit the main path, and two of its claims were wrong (D9, D10).
+
+## Context
+
+**Today.** `desktop/updates.go` asks GitHub's releases API through
+`internal/update` (`CheckDesktop`, `updates.go:61`), cached a day in
+`~/.orch/desktop-update-check.json`, and ignores the error. The page asks it
+from `shell/UpdateNotice.tsx` every 6 h (`updates.ts:11`,
+`UpdateNotice.tsx:20`). Three weaknesses:
+
+- `api.github.com` allows 60 anonymous requests an hour per public IP. When it
+  is spent, the app silently learns of nothing.
+- The schedule lives in the webview. The status bar's items are mounted twice
+  (`statusbar/FitRow.tsx` draws them again to measure them) and the window is
+  hidden in the tray for days; nothing guarantees a daily check. F22 moves the
+  schedule to Go.
+- An item of `FitRow` can be folded into *More*, so *vX is ready* must not be
+  one.
+
+**Release side.** On a `v*` tag, `release-desktop.yml` builds the universal
+app, `desktop/scripts/sign-macos.sh` signs, notarizes and **staples the `.app`**
+and zips it to `bin/orch-macos.zip`, which is uploaded to no release. Only the
+DMG and its `.sha256` are. goreleaser creates the release first, so GitHub
+marks it *latest* while the desktop assets are still being built (tens of
+minutes; v0.41.0 carries 74.7 MB of DMG).
+
+**What closes on an update (read from the code).** A server's daemon of another
+build serves only the frozen control set; the build is the app's bundled
+binary's install key, `<version>-<sha12>` (`desktop/servers.go:637`), so **every
+app update changes it**. On the next connect `checkBuild`
+(`internal/workspace/remote/upgrade.go:196`) lists the daemon's sessions: none,
+and it is replaced silently; any, and the person is asked
+(`shell/UpgradeConfirm.tsx`). Yes sends `daemon.shutdown{endSessions}`
+(`internal/workspace/daemon/control.go`, `endSessions`; log line
+`serve.go:387`): every terminal and conversation there ends. No leaves the
+server offline with `remote.version_mismatch`: they keep running and the new
+app cannot open them. Detached runs are not sessions and are never ended. The
+app does not reconnect servers by itself at launch.
+
+| Thing | At restart or quit | At the next connect to that server |
+| --- | --- | --- |
+| Local terminals (and what runs in them), local conversations | **close** (`ServiceShutdown`, `terminal.go`, `chat.go`) | - |
+| Public links | **close** (`main.go:119`) | - |
+| Unsaved files | drafts kept; those without a copy are lost (`quit.go`) | - |
+| Server terminals and conversations | detach, keep running | **end**, after asking; or stay, unreachable from vX |
+| Detached `orch run`, here or on a server | keep running (old binary in `~/.orch/bin/<old key>/`) | keep running |
+
+### `pkg/updater` v3.1.0
+
+Read in the module source (`pkg/updater/`).
+
+- `DownloadAndInstall` streams to disk with the digest computed on the way,
+  fsyncs, verifies, extracts with limits against zip-slip and escaping
+  symlinks (`extract.go`, one top-level entry) and ends at *ready*. It replaces
+  nothing. It removes its folder on every error and on context cancel.
+- It stages in `wails-update-*` **beside the running bundle**
+  (`download.go`, `resolveTarget` in `spawn.go`), not configurable.
+- What is staged is known only in memory; a restart forgets it.
+- `Restart` always relaunches, waits 30 s for the app, copies, `RemoveAll`s
+  and renames (`helper_unix.go`, `replaceTarget`): not atomic, and no apply at
+  quit.
+- The only signature check is `codesign --verify --deep --strict`, after the
+  swap, tolerant of a missing tool or a timeout (`validate.go`,
+  `verifySignature`). No team, no `spctl`, no version check.
+- With `Verification == nil` and no public key, nothing is verified
+  (`verify.go`, `runVerification`).
+
+## Decisions
+
+- **D1 Source: a manifest on a fixed release.**
+  `https://github.com/Guria-Studio/orch/releases/download/desktop-update/desktop.json`,
+  an asset of a release tagged `desktop-update`, marked *prerelease* and never
+  *latest*. Downloads from `github.com` do not count against the API limit.
+  - Rejected: `releases/latest/download/desktop.json`. goreleaser makes each
+    new release *latest* before its desktop assets exist, so every release
+    opens a window of tens of minutes with a 404, and it never closes if the
+    desktop build fails. It also depends on how *latest* is set by hand
+    (`gh release edit --latest`).
+  - Rejected: the releases API (today's), for the limit.
+  - The `desktop-update` tag is no version: the CLI, its notice and
+    `install.sh` skip it (pre-release, no `orch_v*` asset), and no workflow is
+    triggered by it (`v[0-9]*`). If the repository turns immutable releases
+    on, this asset could not be replaced: do not.
+  - The notice uses the manifest too. One source; the app stops calling the
+    API. The CLI is unchanged.
+- **D2 The manifest is not trusted, only convenient.** It is unsigned and can
+  be wrong. Its URL must be under this repository's `releases/download/<version>/`;
+  its digest and size must match the bytes; and the app inside must pass D5,
+  including a signed version newer than the running one. A disagreement is a
+  verification failure of that build: never installed, not downloaded again
+  until the manifest's digest changes.
+- **D3 `pkg/updater` downloads and extracts; orch does the rest.**
+  - Kept: the streaming download with digest, fail-closed because orch's
+    provider always sets `Verification`, the hardened extraction, progress and
+    cancel. Tested upstream, no new dependency.
+  - orch's own, because the package cannot: the manifest (provider), moving
+    the result out of the app's folder, remembering it across restarts, the
+    identity and version checks, the swap, the relaunch and the cleanup.
+  - `app.Updater.Restart` is never called. `HandleHelperMode` stays inside
+    `application.New`, inert without its variables.
+  - Rejected: orch's own downloader and unzip. It would avoid the short-lived
+    `wails-update-*` folder, but rewrite hardened extraction for no gain.
+- **D4 Where it waits: `os.UserConfigDir()/orch/updates/`**
+  (`~/Library/Application Support/orch/updates/`, beside `desktop.json`).
+  - Not `~/Library/Caches`: macOS may purge it on a nearly full disk, and the
+    download would repeat.
+  - Not beside the app: a visible folder in `/Applications` for days.
+  - `wails-update-*` exists beside the app only during the download. After it,
+    the app is renamed into `updates/` (same volume) or copied with `ditto`
+    (another volume), and the folder removed.
+  - Cleanup is the app's, at startup and after a swap. It deletes only what
+    orch recorded: **another Wails app in `/Applications` uses the same
+    `wails-update-*` names.** The provider therefore notes, from inside
+    `Download`, the one folder that appeared since the download began, and
+    writes it to `state.json` before the first byte.
+  - A dev build creates, reads and deletes nothing there.
+- **D5 Trust, fail closed, twice** (after download; on the copy that is about
+  to be swapped, since it may have waited for days in a folder other programs
+  can write to):
+  1. the running app's Team ID (`codesign -d --verbose=2`); none means this
+     build cannot update itself;
+  2. `codesign --verify --deep --strict` with the requirement
+     `anchor apple generic and identifier "us.tryorch.desktop" and certificate leaf[subject.OU] = "<TEAM>"`;
+  3. `spctl --assess --type execute`;
+  4. `CFBundleShortVersionString` (sealed by the signature) equals the
+     manifest's version and is greater than the running one. This refuses an
+     old, validly signed release offered as new.
+  A missing tool, a timeout or any doubt is a failure. A program that can
+  change the copy after the check can as well change the installed app, so no
+  privilege is gained.
+- **D6 One swap, orch's, for quit and for Restart now.**
+  - A helper: the running app's own executable, detached, with
+    `ORCH_DESKTOP_SWAP=1`, the parent's PID and whether to relaunch. No paths
+    come from the environment: it derives the target from its own executable
+    and the rest from `state.json`. It is the same signed team as the bundle it
+    changes, which macOS App Management allows.
+  - It waits for the parent (up to 5 min; else does nothing), puts a copy of
+    the new app beside the target as `.orch-update-<version>.app` (APFS clone,
+    else `ditto`), runs D5 on **that** copy, then exchanges the two folders
+    with `renamex_np(RENAME_SWAP)` (`golang.org/x/sys/unix.RenamexNp`, already
+    in the module graph). There is no instant without a complete app at the
+    target; a crash, a kill or a power-off leaves the old or the new one.
+  - Then it deletes the old app (now at the hidden path), and `updates/<version>`,
+    and relaunches with `open` if asked.
+  - A volume without `RENAME_SWAP` is not eligible (probed with two empty
+    folders beside the app): no two-rename fallback, which has a moment with no
+    app.
+  - Rejected: Wails' `Restart` for *Restart now* plus orch's swap at quit (0.1,
+    D6). Two mechanisms, and the one most used would be the second.
+  - Rejected: swapping inside the quitting process. It would delay every quit
+    and logout by the seconds D5 takes.
+  - Rejected: running the helper from the staged app: it would execute code not
+    yet verified.
+- **D7 No two apps: a running lock.** `updates/running.lock`, `flock`. Every
+  release app takes it **shared**, blocking, early in `main()` and holds it for
+  life; the helper takes it **exclusive, without blocking**, just around the
+  swap. If it cannot, an app is running: it changes nothing and the update
+  stays ready. After getting its shared lock, an app compares the bundle's
+  version on disk with its own; different means it was swapped while starting:
+  it opens the bundle again and exits.
+  - Rejected: Wails' single-instance lock file: an internal of another module.
+- **D8 The helper starts nothing.** `runUpdateHelperIfRequested()` is the first
+  line of `main()`, before askpass, the login-shell PATH, `loadSettings` and
+  every constructor. It never reads or writes `desktop.json`, and it clears its
+  variables before `open`.
+- **D9 Quit tells the truth.** `shouldQuit` cannot wait, so it uses what is in
+  memory: with a ready update and remembered server tabs
+  (`Projects.remoteTabs`), it asks (the existing quit question with an update
+  section and a third answer, *Quit without installing*). Otherwise quitting
+  asks only what it asks today. 0.1's D10 said server sessions reattach after
+  the restart; they do not (table above).
+- **D10 Restart goes through the quit path.** *Restart now* approves the quit
+  (`quitter.approve`) after its own dialog, which lists unsaved files too,
+  marks *relaunch*, and calls `app.Quit`. The helper is spawned from the same
+  `OnShutdown` hook as for a plain quit.
+- **D11 Automatic policy.** The daily check, the once-per-build and no-retry
+  rules of FR-12 and the free space rule live in Go, with their counters in
+  `state.json`. A disk too full is not an attempt. Cancelling stops automatic
+  retries of that build; the button stays. A newer build is downloaded while
+  the old one stays ready, and replaces it only once verified.
+- **D12 Rehearsal without publishing.** A `workflow_dispatch` input builds two
+  signed, notarized apps, `v0.0.1` and `v0.0.2`, and leaves as an artifact the
+  first's DMG, the second's zip and a manifest. A release build reads
+  `ORCH_DESKTOP_UPDATE_DIR` (a local folder with `desktop.json` and the zip)
+  instead of the network. D5 still applies, so the variable can only install a
+  newer app of the same team. Dispatch is a maintainer's action on reviewed
+  code, as signing on a push to `main` already is (`desktop.yml`).
+  - Rejected: pre-release tags. `parseVersion` reads three numbers only, and it
+    would publish.
+
+## Components
+
+- **C1 Release assets** (`release-desktop.yml`, `sign-macos.sh`). Signed builds
+  add `orch-desktop_<tag>_macos_universal.zip` (made with
+  `ditto -c -k --norsrc --keepParent` from the stapled app: Wails restores no
+  xattrs and rejects a second top-level entry) and its `.sha256`. CI unzips it
+  and runs `spctl` and `stapler validate` before uploading.
+- **C2 Manifest publisher** (`desktop/scripts/update-manifest.sh`, a
+  `manifest` job after `publish`). Creates the `desktop-update` release if
+  missing, refuses to replace a newer manifest with an older one, uploads with
+  `--clobber`. Its own concurrency group, separate from `publish`, so a queued
+  run can never cancel an upload. Unsigned builds publish a manifest without
+  `archive`. Pulling a bad release is uploading the previous manifest by hand
+  (documented); installed apps never downgrade.
+- **C3 `internal/update/manifest.go`.** Parse and validate the manifest, read
+  it over HTTP. Replaces `DesktopReleases`, `CheckDesktop` and
+  `DesktopCachePath` in `desktop.go`; `IsDesktopAsset` goes with them.
+- **C4 `desktop/updates.go`.** The checker: the daily schedule in Go by wall
+  clock (it wakes every 15 min, so sleep and App Nap only delay it), retry in
+  an hour after a failure, the last error and time, and later the bound
+  `Updates` service.
+- **C5 Stager** (`desktop/updatestage.go`). `pkg/updater` with orch's provider,
+  the recorded staging folder, the move into `updates/<version>/orch.app`, and
+  `state.json` (written with `writeFileAtomic`).
+- **C6 Trust** (`desktop/updatetrust.go`), D5, over an injected runner.
+- **C7 Eligibility and space** (`desktop/updatelocation.go`, `_darwin.go`,
+  `_other.go`). Reasons: `off-env`, `off-setting`, `dev`, `not-bundle`, `dmg`
+  (`/Volumes/...` mounted read-only), `translocated`, `not-writable`, `volume`
+  (no `RENAME_SWAP`), `unsigned`.
+- **C8 Policy** (`desktop/updatepolicy.go`), D11; `Prefs.UpdateDownloadOff`.
+- **C9 Swap and helper** (`desktop/updateswap.go`, `_darwin.go`, `_other.go`),
+  D6 to D8. `go test -tags purego` on Linux runs the logic over a fake
+  exchange; darwin files hold `flock`, `renamex_np`, clone.
+- **C10 Window.** A shared store in `updates.ts` (the status bar item is
+  mounted twice), *vX is ready · Restart now* outside `FitRow`,
+  `shell/RestartConfirm.tsx`, the update section of `QuitDialog.tsx`, and
+  Settings (switch, progress, last error, reason).
+
+## Data model
+
+No database change. `desktop.json`: `prefs.updateDownloadOff`.
+
+The manifest:
+
+```json
+{"schema":1,"version":"v0.42.0",
+ "url":"https://github.com/Guria-Studio/orch/releases/tag/v0.42.0",
+ "archive":{"url":"https://github.com/Guria-Studio/orch/releases/download/v0.42.0/orch-desktop_v0.42.0_macos_universal.zip",
+            "size":75000000,"sha256":"<64 hex>"}}
+```
+
+An unknown `schema`, a `version` that is not `vN.N.N`, a URL outside the
+repository or a bad digest make the whole manifest invalid. No `archive` means
+announce only.
+
+`updates/state.json`:
+
+```json
+{"checkedAt":"…","checkError":"…",
+ "staging":"/Applications/wails-update-123",
+ "ready":{"version":"v0.42.0","sha256":"…"},
+ "builds":{"<sha256>":{"networkFailures":1,"refused":"team","cancelled":false,"installFailures":0}}}
+```
+
+An unreadable `state.json` is an empty one (the files are verified anyway).
+
+## Interfaces
+
+`internal/update`:
+
+```go
+type Manifest struct{ Version, URL string; Archive *Archive }
+type Archive struct{ URL string; Size int64; SHA256 string }
+const ManifestURL = "https://github.com/Guria-Studio/orch/releases/download/desktop-update/desktop.json"
+func ParseManifest(b []byte) (Manifest, error)
+func (c Client) Manifest(ctx context.Context, url string) (Manifest, error)
+```
+
+`desktop`:
+
+```go
+type commandRunner func(ctx context.Context, name string, args ...string) (out []byte, err error)
+type verifier func(ctx context.Context, app, wantVersion, currentVersion string) error // *verifyError{Check}
+// Check: "team" | "signature" | "gatekeeper" | "version"
+
+type stager struct{ /* dir, current, verify, host, client, app */ }
+func (s *stager) Fetch(ctx context.Context, m update.Manifest, progress func(int)) error
+func (s *stager) Ready() (version, app string, ok bool)
+func (s *stager) Discard() error
+
+func eligibility(in locationFacts) string // "" or a reason
+func (p *policy) Decide(m update.Manifest, st updateState) decision // download | wait | none
+
+type UpdateStatus struct {
+    Current   string `json:"current"`
+    Latest    string `json:"latest,omitempty"`
+    URL       string `json:"url,omitempty"`
+    Phase     string `json:"phase"` // idle | unavailable | downloading | verifying | ready | restarting | error
+    Percent   int    `json:"percent,omitempty"`
+    Reason    string `json:"reason,omitempty"` // eligibility code, or network | disk | checksum | team | signature | gatekeeper | version | cancelled | install
+    CheckedAt string `json:"checkedAt,omitempty"`
+    CheckFailed bool `json:"checkFailed,omitempty"`
+}
+type ServerImpact struct{ Name string `json:"name"`; Sessions int `json:"sessions"` }
+type RestartImpact struct {
+    Terminals int; Conversations int; Busy int; Links int
+    Unsaved []UnsavedFile; Servers []ServerImpact
+}
+// Bound service Updates: Status, CheckNow, Download, Cancel, Impact, RestartNow.
+// Event "update", payload UpdateStatus, at most 4 a second while downloading.
+```
+
+Helper environment: `ORCH_DESKTOP_SWAP=1`, `ORCH_DESKTOP_SWAP_PID=<pid>`,
+`ORCH_DESKTOP_SWAP_RELAUNCH=0|1`. Log: `updates/swap.log`.
+
+## Testing
+
+- **Unit (Linux and macOS):** manifest parsing; the schedule with an injected
+  clock; the stager against an httptest server with the real `pkg/updater`
+  (a fake `Host`); trust with a fake runner; eligibility as a pure function;
+  policy tables; the swap sequence over a fake exchange; hermetic HOME
+  (`hermetic_test.go`).
+- **macOS CI, a real swap** (`desktop.yml`, `desktop-macos`): throwaway bundles
+  in a temporary folder, ad-hoc signed, with a test-only verifier that skips
+  team and `spctl`; the production requirement is checked for syntax
+  (`csreq`) and must **refuse** an ad-hoc app. Cases: success; with relaunch
+  (the fixture writes a marker); parent still alive; lock held; a tampered
+  staged app; a read-only folder; another volume (an APFS and an HFS+ disk
+  image from `hdiutil`); `SIGKILL` at each step, after which the target is a
+  complete app.
+- **Real signed vN to vN+1** (D12): the owner downloads the artifact and runs it
+  **in a second macOS user account or a VM**: it has the real app's bundle id,
+  so in the own account it would meet the running app and use its settings and
+  servers. A signed build in that account points at `ORCH_DESKTOP_UPDATE_DIR`
+  (`launchctl setenv`).
+
+**Stays untested:** a real logout or power-off during the swap (only `SIGKILL`);
+App Management prompts on each macOS version; another macOS user running the
+same `/Applications/orch.app` during a swap (their process survives, the lock
+is per user); Gatekeeper on an offline Mac; the first real download from the
+channel release, which only happens with the release after the first one that
+has the feature; the window in WKWebView.
+
+## Risks
+
+- **Every release now ends server sessions** for people who accept at the next
+  connect, and releases are frequent. *Mitigation:* the truth in FR-6 and
+  FR-7, *Quit without installing*. Making daemons of another build usable is
+  outside this feature.
+- **`pkg/updater` is new.** *Mitigation:* pinned; the stager's tests drive the
+  real package, so an upgrade that changes it fails them.
+- **A second account or `/Applications` owned by another admin.**
+  *Mitigation:* `not-writable`.
+- **`spctl` assessments disabled by the person** pass everything; the team
+  requirement still holds.
+- **The manifest job fails** and apps learn of nothing new. *Mitigation:* the
+  job is red on the release; it can be re-run.
+- **Older apps** (≤ v0.41.0) keep reading the API and the DMG's name: the DMG
+  asset name does not change.
+
+## Requirement coverage
+
+| Requirement | Component |
+| --- | --- |
+| FR-1, FR-2 | C1, C2, C3 |
+| FR-3, FR-4 | C5, C8, C4, C10 |
+| FR-5 | D2, C6 |
+| FR-6, FR-7 | C4, C9, C10, D9, D10 |
+| FR-8 | C9 (relaunch), `localorch.go` unchanged |
+| FR-9 | C7 |
+| FR-10 | C3, C4 |
+| FR-11, FR-12 | C8, C7 |
+| FR-13 | C5, C9, D6, D7 |
+| NFR-1 to 4 | D3, D2, C10 |
+| NFR-5 to 7 | F22, F24; D12 |
+
+## Work breakdown
+
+- **F22** (M1) Release assets and manifest; the app's check reads it, daily,
+  from Go. Releasable alone.
+- **F23** (M2) Download, verify, keep, and the rules for when. Not yet wired to
+  run by itself, so releasable.
+- **F24** (M3) The swap and helper, the CI that really swaps, the service that
+  turns it all on, the window, and the rehearsal.
+
+The specs are `specs/f22-desktop-update-releases.md`,
+`specs/f23-desktop-update-download.md` and
+`specs/f24-desktop-update-install.md`.
