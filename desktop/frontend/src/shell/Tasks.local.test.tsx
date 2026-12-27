@@ -78,21 +78,20 @@ describe("Tasks of a project on this Mac", () => {
     for (const name of ["CI", "Review", "Tests"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
-  // All five columns are there; the open ones share the width, none narrower
-  // than min-w-52, a folded one is a narrow strip, and the board scrolls
-  // sideways only when they do not fit.
-  it("lays the kanban columns out to share the width, with a minimum", async () => {
+  // All five columns are there and the board never scrolls sideways: the open
+  // ones share the width, a folded one is a narrow strip.
+  it("lays the kanban columns out to share the width", async () => {
     await mount([task]);
     fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
     const column = screen.getByText("Do the thing").closest("section");
     const columns = Array.from(column?.parentElement?.children ?? []);
     expect(columns.length).toBe(5);
-    expect(column?.className.split(/\s+/)).toEqual(expect.arrayContaining(["flex-1", "basis-0", "min-w-52"]));
+    expect(column?.className.split(/\s+/)).toEqual(expect.arrayContaining(["flex-1", "basis-0", "min-w-0"]));
     for (const c of columns.filter((c) => c !== column)) {
       const cls = c.className.split(/\s+/);
-      expect(cls).toEqual(expect.arrayContaining(["w-[38px]", "shrink-0"]));
+      expect(cls).toEqual(expect.arrayContaining(["w-8", "shrink-0"]));
       expect(cls).not.toContain("flex-1");
     }
-    expect(column?.parentElement?.className).toContain("overflow-x-auto");
+    expect(column?.parentElement?.className).not.toContain("overflow-x");
   });
 });

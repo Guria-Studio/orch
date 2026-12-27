@@ -64,7 +64,7 @@ export function usePreRun(root: string, base: string | undefined) {
     open && base ? (
       <PreRunCard root={root} base={base} open={open} onChange={(perms) => setOpen((o) => o && { ...o, perms })} onAnswer={answer} />
     ) : project && skipped ? (
-      <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 text-left text-muted-fg underline-offset-2 hover:text-fg hover:underline">
+      <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 max-w-full text-left [overflow-wrap:anywhere] text-muted-fg underline-offset-2 hover:text-fg hover:underline">
         {t("perms.skipped", { count: skipped })}
       </button>
     ) : null;

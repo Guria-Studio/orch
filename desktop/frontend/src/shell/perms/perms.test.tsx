@@ -295,6 +295,18 @@ describe("the engine's words", () => {
   });
 });
 
+// jsdom has no layout: what lets a long rule or path break in a narrow column
+// is read off the classes.
+describe("in a narrow column", () => {
+  const wraps = ["min-w-0", "[overflow-wrap:anywhere]"];
+
+  it("wraps the notice", async () => {
+    const card = await board();
+    const notice = within(card).getByText("use ffmpeg").closest("div") as HTMLElement;
+    expect(notice.className.split(/\s+/)).toEqual(expect.arrayContaining(wraps));
+  });
+});
+
 describe("a refused task's page", () => {
   it("has the same notice, and the decision takes its place", async () => {
     const t = task();
@@ -581,6 +593,13 @@ describe("the card before a run, once answered", () => {
     await skipFirst({ groups: groupsOf([cat]) });
     expect(localStorage.length).toBeGreaterThan(0);
     expect(Object.keys(localStorage).filter((k) => k.includes(root))).toHaveLength(1);
+  });
+
+  it("wraps the quiet line", async () => {
+    await skipFirst({ groups: groupsOf([cat, web]) });
+    await start();
+    const line = screen.getByRole("button", { name: "2 optional permissions not allowed" });
+    expect(line.className.split(/\s+/)).toEqual(expect.arrayContaining(["max-w-full", "[overflow-wrap:anywhere]"]));
   });
 
   it("leaves one quiet line that opens the same card, without starting anything", async () => {

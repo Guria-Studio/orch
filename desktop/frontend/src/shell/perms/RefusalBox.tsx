@@ -87,7 +87,7 @@ export function RefusalBox({
   if (done) {
     const { next } = afterRetry(done.reply);
     return (
-      <div role="status" className="space-y-0.5">
+      <div role="status" className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
         <p className="text-sky-300">{t("perms.notice.allowed", { what: done.rules.map(action).join(", ") })}</p>
         <p className="text-muted-fg">{t(next.msg, next.ids ? { ids: next.ids } : undefined)}</p>
       </div>
@@ -96,7 +96,7 @@ export function RefusalBox({
 
   const off = busy || (!!problem && !granted);
   return (
-    <div className="space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-2">
+    <div className="min-w-0 space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 [overflow-wrap:anywhere]">
       <p className="font-medium text-amber-300">{t("perms.notice.title")}</p>
       {!notice.grantable ? (
         <>
