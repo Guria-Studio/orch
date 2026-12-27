@@ -257,6 +257,9 @@ jobs:
       # the DMG still published. An unsigned release gets neither; a dry run gets both in its
       # artifact (entry checks only, a v0.0.0 manifest) and publishes nothing.
       - name: Zip the app and write the update manifest
+        # Its own limit: a hang here must not reach the job's, which would
+        # skip the DMG's upload.
+        timeout-minutes: 10
         if: steps.sign.outputs.signed == 'true' || steps.v.outputs.publish != 'true'
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -272,6 +275,12 @@ jobs:
           verify=""
           if [ "$SIGNED" = true ]; then verify=--verify; fi
           sh desktop/scripts/update-archive.sh desktop/bin/orch.app "$zip" $verify
+          # A tag's app answers the self-check installed apps ask it before
+          # moving to it; if not, no manifest names it. A tag from before the
+          # flag has nothing to answer.
+          if [ "$IS_TAG" = true ] && [ -f internal/appupdate/selfcheck.go ]; then
+            sh desktop/scripts/self-check.sh desktop/bin/orch.app "$VERSION"
+          fi
           tag=v0.0.0
           if [ "$IS_TAG" = true ]; then tag=$VERSION; fi
           if printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then

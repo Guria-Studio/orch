@@ -52,7 +52,7 @@ type Prefs struct {
 	// file without the key checks.
 	UpdateCheckOff bool `json:"updateCheckOff,omitempty"`
 	// UpdateDownloadOff stops a newer app being downloaded by itself
-	// (updatepolicy.go); a file without the key downloads.
+	// (appupdate.Policy); a file without the key downloads.
 	UpdateDownloadOff bool `json:"updateDownloadOff,omitempty"`
 	// KeepAwake is "run" to keep the Mac from idle sleep while an `orch run`
 	// goes (keepawake.go, macOS only); "" (and every old file) is Off.
@@ -151,6 +151,11 @@ func (p *Projects) SetPrefs(pr Prefs) error {
 	pr.SpendBudgets = p.settings.Prefs.SpendBudgets
 	pr.Language = p.settings.Prefs.Language
 	pr.FindingsAutoSend = p.settings.Prefs.FindingsAutoSend
+	// The updates follow their switches (updateservice.go).
+	was := p.settings.Prefs
+	if p.prefsSaved != nil && (was.UpdateCheckOff != pr.UpdateCheckOff || was.UpdateDownloadOff != pr.UpdateDownloadOff) {
+		defer p.prefsSaved()
+	}
 	p.settings.Prefs = pr
 	s := p.settings
 	p.mu.Unlock()

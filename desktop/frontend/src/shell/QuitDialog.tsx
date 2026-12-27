@@ -10,7 +10,9 @@ import { tabKey } from "../tabs";
 // The question before quitting (quit.ts): the files with unsaved changes,
 // apart those whose text has no copy on disk and would be lost, and the
 // conversations at work, which quitting stops. Cancel has the focus, so Enter
-// does not quit; Escape and a click outside are Cancel too. Tab stays inside,
+// does not quit; Escape and a click outside are Cancel too. With an update to
+// install, it is named, with the server sessions the new version ends, and one
+// may quit without installing. Tab stays inside,
 // and the focus goes back where it was. It sits above the other dialogs (z-50,
 // the file conflict one mounts after this root) and under the toasts (z-60):
 // Go waits for an answer, so nothing may cover it.
@@ -104,13 +106,38 @@ export function QuitDialog({ store = quitStore }: { store?: QuitStore }) {
               </ul>
             </div>
           ) : null}
+          {q.update ? (
+            <div role="group" aria-labelledby="quit-update" className="rounded-md border border-line-strong p-2">
+              <p id="quit-update" className="font-medium">
+                {t("quit.update", { version: q.update.version })}
+              </p>
+              <p className="mt-1">{t("quit.update_installs")}</p>
+              {q.update.servers?.length ? (
+                <>
+                  <p className="mt-2 text-muted-fg">{t("quit.update_servers", { version: q.update.version })}</p>
+                  <ul className="mt-1 space-y-0.5">
+                    {q.update.servers.map((s, i) => (
+                      <li key={i} className="break-all">
+                        {t("quit.update_sessions", { name: visible(s.name), count: s.sessions })}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <button ref={cancel} type="button" onClick={() => store.answer(false)} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("common.cancel")}
           </button>
+          {q.update ? (
+            <button type="button" onClick={() => store.answer(true, true)} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
+              {t("quit.without_installing")}
+            </button>
+          ) : null}
           <button type="button" onClick={() => store.answer(true)} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500">
-            {t("quit.confirm")}
+            {t(q.update ? "quit.and_install" : "quit.confirm")}
           </button>
         </div>
       </div>

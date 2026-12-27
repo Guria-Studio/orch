@@ -1,12 +1,12 @@
 #!/bin/sh
 # Zips the packaged app for the in-app update and writes <zip>.sha256:
 #   sh desktop/scripts/update-archive.sh <path/to/orch.app> <out.zip> [--verify]
-# The zip must hold orch.app and nothing else: no __MACOSX/ or ._ entries (the
-# app's extractor restores no extended attributes and refuses a second
-# top-level entry). With --verify (a signed, stapled app) the copy extracted
+# The zip must pass the check the app applies before unpacking it: only
+# orch.app, no links, no AppleDouble files, nothing others may write, a program
+# its owner can run. With --verify (a signed, stapled app) the copy extracted
 # from the zip must pass codesign, Gatekeeper and stapler, so the bytes that
 # are published are the bytes that were checked. On any failure it leaves no
-# zip and no .sha256. macOS only (ditto); release-desktop.yml runs it.
+# zip and no .sha256. macOS only (ditto), needs go; release-desktop.yml runs it.
 set -eu
 app=$1
 zip=$2
@@ -28,11 +28,12 @@ mkdir -p "$(dirname "$zip")"
 rm -f "$zip" "$zip.sha256"
 ditto -c -k --norsrc --keepParent "$app" "$zip"
 
-entries=$(zipinfo -1 "$zip")
-bad=$(printf '%s\n' "$entries" | awk -F/ '$1 != "orch.app" || /(^|\/)\._/ || /(^|\/)__MACOSX(\/|$)/')
-[ -z "$bad" ] || fail "$zip has entries outside orch.app, or AppleDouble files:
-$bad"
-printf '%s\n' "$entries" | grep -Fqx 'orch.app/Contents/Info.plist' || fail "$zip has no orch.app/Contents/Info.plist"
+# The app's own check of an update archive (internal/appupdate, Inspect): what
+# installed apps would refuse is not published.
+root=$(cd "$(dirname "$0")/../.." && pwd)
+built=$(cd "$(dirname "$zip")" && pwd)/$(basename "$zip")
+(cd "$root" && go run ./internal/appupdate/checkarchive "$built") ||
+	fail "$zip is not an archive the app would install (see the line above)"
 
 if [ "$verify" = --verify ]; then
 	tmp=$(mktemp -d "${TMPDIR:-/tmp}/orch-zip.XXXXXX")

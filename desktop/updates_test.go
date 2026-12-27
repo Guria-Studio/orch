@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/appupdate"
 	"github.com/Guria-Studio/orch/internal/update"
 )
 
@@ -285,36 +287,87 @@ func TestUpdateCheckOff(t *testing.T) {
 	}
 }
 
-// The setting is a preference like the others, and CheckForUpdate reads it.
+// updatesFor is the bound service of a v0.30.0 over checker's folder.
+func updatesFor(t *testing.T, checker *updateChecker) *Updates {
+	t.Helper()
+	p := &Projects{path: filepath.Join(t.TempDir(), "desktop.json")}
+	chat := newChatService()
+	return newUpdates(checker, "v0.30.0", p, &Terminals{projects: p}, chat, newTunnels(newBrowser(p)), newDrafts(filepath.Join(t.TempDir(), "drafts.json"), time.Now))
+}
+
+// The setting is a preference like the others, and Status reads it.
 func TestUpdateCheckOffPref(t *testing.T) {
 	t.Setenv(update.DisableEnv, "")
-	p := &Projects{path: filepath.Join(t.TempDir(), "desktop.json")}
-	if err := p.SetPrefs(Prefs{UpdateCheckOff: true}); err != nil {
+	u := updatesFor(t, newReleaseSite(t).checker())
+	saved := 0
+	u.projects.prefsSaved = func() { saved++ }
+	if err := u.projects.SetPrefs(Prefs{UpdateCheckOff: true}); err != nil {
 		t.Fatal(err)
 	}
-	s, err := loadSettings(p.path)
-	if err != nil || !s.Prefs.UpdateCheckOff {
-		t.Errorf("saved prefs = %+v, %v", s.Prefs, err)
+	s, err := loadSettings(u.projects.path)
+	if err != nil || !s.Prefs.UpdateCheckOff || saved != 1 {
+		t.Errorf("saved prefs = %+v, %v, told %d times", s.Prefs, err, saved)
 	}
-	if got := p.CheckForUpdate(); got.Off != "setting" {
-		t.Errorf("CheckForUpdate = %+v, want off by the setting", got)
+	if got := u.Status(); got.Off != "setting" || got.Phase != appupdate.PhaseIdle {
+		t.Errorf("Status = %+v, want off by the setting", got)
 	}
 }
 
 // Settings' Check now asks even with the daily check off.
-func TestCheckForUpdateNowIgnoresTheSetting(t *testing.T) {
+func TestCheckNowIgnoresTheSetting(t *testing.T) {
+	t.Setenv(update.DisableEnv, "")
 	s := newReleaseSite(t)
-	defer func(d *updateChecker, v string) { desktopUpdates, version = d, v }(desktopUpdates, version)
-	desktopUpdates, version = s.checker(), "v0.30.0"
-	p := &Projects{path: filepath.Join(t.TempDir(), "desktop.json")}
-	if err := p.SetPrefs(Prefs{UpdateCheckOff: true}); err != nil {
+	u := updatesFor(t, s.checker())
+	if err := u.projects.SetPrefs(Prefs{UpdateCheckOff: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.CheckForUpdateNow(); got.Off != "" || got.Latest != "v0.31.0" || s.asked() != 1 {
-		t.Errorf("CheckForUpdateNow = %+v (%d requests)", got, s.asked())
+	if got := u.CheckNow(); got.Off != "" || got.Latest != "v0.31.0" || s.asked() != 1 {
+		t.Errorf("CheckNow = %+v (%d requests)", got, s.asked())
 	}
 	// The history is still said with the setting off, the release is not.
-	if got := p.CheckForUpdate(); got.Off != "setting" || got.Latest != "" || got.CheckedAt == "" {
-		t.Errorf("CheckForUpdate = %+v", got)
+	if got := u.Status(); got.Off != "setting" || got.Latest != "" || got.CheckedAt == "" {
+		t.Errorf("Status = %+v", got)
+	}
+}
+
+// Every manifest read is handed on; a release with none is not.
+func TestManifestIsHandedOn(t *testing.T) {
+	t.Setenv(update.DisableEnv, "")
+	s := newReleaseSite(t)
+	checker := s.checker()
+	var got []string
+	checker.after = func(_ context.Context, m update.Manifest) { got = append(got, m.Version) }
+	checker.checkNow(context.Background(), "v0.30.0")
+	if !slices.Equal(got, []string{"v0.31.0"}) {
+		t.Errorf("handed on %q", got)
+	}
+}
+
+// Impact and the quit question count the server sessions from memory.
+func TestUpdateImpact(t *testing.T) {
+	u := updatesFor(t, newReleaseSite(t).checker())
+	u.projects.settings.Servers = []SavedServer{{ID: "0a1b2c3d", Target: "me@box", Name: "box"}}
+	u.projects.settings.RemoteTabs = []RemoteTab{{Server: "0a1b2c3d", Session: "1"}, {Server: "0a1b2c3d", Session: "2"}}
+	u.terminals.open = map[string]struct{}{"t1": {}, "0a1b2c3d:t2": {}}
+	got := u.Impact()
+	if got.Terminals != 1 || got.Unsaved != 0 || !slices.Equal(got.Servers, []ServerImpact{{Name: "box", Sessions: 2}}) {
+		t.Errorf("Impact = %+v", got)
+	}
+	if q := u.atQuit(); q != nil {
+		t.Errorf("asked about an update that is not ready: %+v", q)
+	}
+}
+
+// Restart now quits without the quit question, so what would be lost is told
+// from the Go side's own record of the drafts.
+func TestUpdateImpactNamesWhatWouldBeLost(t *testing.T) {
+	u := updatesFor(t, newReleaseSite(t).checker())
+	u.drafts.reported = map[draftKey]draftReport{
+		{"/w", "kept.go"}: {kept: true},
+		{"/w", "lost.go"}: {},
+	}
+	got := u.Impact()
+	if got.Unsaved != 2 || !slices.Equal(got.Lost, []UnsavedFile{{Root: "/w", Path: "lost.go"}}) {
+		t.Errorf("Impact = %+v", got)
 	}
 }

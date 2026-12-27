@@ -25,6 +25,20 @@ folders: never `/Applications`, never an installed orch, never the real home.
 the install at quit on; F24.3 is what tells the person. Do not tag while the
 first is on `develop` without the second.
 
+**Amended after the review of F24.2** (owner's decisions, over the text below):
+
+- *Download updates automatically* off means nothing is downloaded **and**
+  nothing installs by itself, also a version already ready. That one stays in
+  Settings with *Install when I quit* (`InstallAtQuit`); *Restart now* and
+  *Install and restart* are choices of their own.
+- Every quit question raised while quitting would install names the update and
+  offers the three choices; server sessions alone still are what raises one. A
+  question that did not name it, or that the page never showed, installs
+  nothing.
+- A check, a copy or a self-check that is killed or out of time is no answer:
+  counted once a day, three days at most, never a ban; asking for the download
+  starts the count again.
+
 ## F24.1 — Package: swap
 
 ### F24.1.T1 — The swap helper and the running lock

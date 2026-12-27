@@ -20,6 +20,7 @@ declare module "@wailsio/runtime" {
             "search": main$0.SearchEvent;
             "server": main$0.ServerInfo;
             "terminal": main$0.TerminalEvent;
+            "update": main$0.UpdateStatus;
         }
     }
 }

@@ -23,7 +23,7 @@ function file(path: string, kept = true, root = "/w/a"): UnsavedFile {
 const chat = { agent: "claude", folder: "/w/b" };
 
 function open(q: Partial<QuitAsk> = {}) {
-  const api = { Ack: vi.fn(async (_: number) => {}), Answer: vi.fn(async (_: number, __: boolean) => {}) };
+  const api = { Ack: vi.fn(async (_: number) => {}), Answer: vi.fn(async (_: number, __: boolean, ___: boolean) => {}) };
   const outcomes: Record<string, boolean> = {};
   const heard = new Set<() => void>();
   const drafts = {
@@ -64,13 +64,13 @@ describe("the quit question", () => {
     h.show();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    expect(h.api.Answer.mock.calls).toEqual([[1, false]]);
+    expect(h.api.Answer.mock.calls).toEqual([[1, false, false]]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     h.ask({ round: 2 });
     fireEvent.mouseDown(screen.getByRole("alertdialog").parentElement!);
     expect(h.api.Answer.mock.calls).toEqual([
-      [1, false],
-      [2, false],
+      [1, false, false],
+      [2, false, false],
     ]);
   });
 
@@ -78,7 +78,7 @@ describe("the quit question", () => {
     const h = open();
     h.show();
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Quit" })));
-    expect(h.api.Answer.mock.calls).toEqual([[1, true]]);
+    expect(h.api.Answer.mock.calls).toEqual([[1, true, false]]);
   });
 
   it("shows five of seven files by name, with their folder, and how many more", () => {
@@ -172,5 +172,40 @@ describe("the quit question over the window", () => {
     expect(within(lost()!).getByText("a.go")).toBeTruthy();
     h.outcome("a.go", true);
     expect(lost()).toBeNull();
+  });
+});
+
+describe("the quit question with an update to install", () => {
+  const update = { version: "v0.32.0", servers: [{ name: "buildbox", sessions: 2 }] };
+  const click = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+
+  it("names the update and the sessions it would end, even with nothing else pending", () => {
+    open({ update }).show();
+    const group = screen.getByRole("group", { name: "orch v0.32.0 is ready to install" });
+    expect(group.textContent).toContain("Quitting installs it. Open orch again to use it.");
+    expect(within(group).getByText("buildbox: 2 sessions")).toBeTruthy();
+    expect(group.textContent).toMatch(/keep running until you next connect.*ends them.*asks you first/);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  it("offers to quit and install, to quit without installing, or to cancel", async () => {
+    for (const [name, answer] of [
+      ["Quit and install", [1, true, false]],
+      ["Quit without installing", [1, true, true]],
+      ["Cancel", [1, false, false]],
+    ] as const) {
+      const h = open({ update });
+      h.show();
+      expect(screen.queryByRole("button", { name: "Quit" })).toBeNull();
+      await click(name);
+      expect(h.api.Answer.mock.calls).toEqual([answer]);
+      cleanup();
+    }
+  });
+
+  it("names it with no server session too", () => {
+    open({ update: { version: "v0.32.0", servers: [] }, chats: [chat] }).show();
+    expect(screen.getByRole("group", { name: "orch v0.32.0 is ready to install" }).textContent).not.toContain("until you next connect");
+    expect(screen.getByRole("button", { name: "Quit without installing" })).toBeTruthy();
   });
 });

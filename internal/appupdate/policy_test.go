@@ -3,6 +3,9 @@ package appupdate
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,7 +62,8 @@ func TestPolicyRules(t *testing.T) {
 		"ready, built again":     {m: release("v0.31.0", "bb"), st: ready, want: download},
 		"refused":                {set: asked, m: m, st: builds(Build{Refused: "team"}), want: none("team")},
 		"refused, another sha":   {m: release("v0.31.0", "bb"), st: builds(Build{Refused: "team"}), want: download},
-		"install failed twice":   {set: asked, m: m, st: builds(Build{InstallFailures: 2}), want: none("install")},
+		"install failed twice":   {m: m, st: builds(Build{InstallFailures: 2}), want: none("install")},
+		"twice, pressed":         {set: asked, m: m, st: builds(Build{InstallFailures: 2}), want: download},
 		"install failed once":    {m: m, st: builds(Build{InstallFailures: 1}), want: download},
 		"cancelled":              {m: m, st: builds(Build{Cancelled: true}), want: none("cancelled")},
 		"cancelled, pressed":     {set: asked, m: m, st: builds(Build{Cancelled: true}), want: download},
@@ -108,11 +112,14 @@ func TestPolicyRecords(t *testing.T) {
 		err  error
 		want Build
 	}{
-		"checksum":         {failure(ReasonChecksum, errors.New("x")), Build{Refused: "checksum"}},
-		"gatekeeper":       {&VerifyError{Check: CheckGatekeeper, Err: errors.New("x")}, Build{Refused: "gatekeeper"}},
-		"the person":       {ErrCancelled, Build{Cancelled: true}},
-		"the app closing":  {context.Canceled, Build{}},
-		"a full disk":      {failure(ReasonDisk, errors.New("x")), Build{}},
+		"checksum":        {failure(ReasonChecksum, errors.New("x")), Build{Refused: "checksum"}},
+		"gatekeeper":      {&VerifyError{Check: CheckGatekeeper, Err: errors.New("x")}, Build{Refused: "gatekeeper"}},
+		"the person":      {ErrCancelled, Build{Cancelled: true}},
+		"the app closing": {context.Canceled, Build{}},
+		"a full disk":     {failure(ReasonDisk, fmt.Errorf("x: %w", syscall.ENOSPC)), Build{}},
+		// Anything else the disk refuses would have the archive downloaded
+		// again every day: it waits for the next day, a few times.
+		"a rename refused": {failure(ReasonDisk, fs.ErrPermission), Build{Unanswered: ReasonDisk, UnansweredTries: 1, RetryAfter: checked.Add(retryEvery)}},
 		"another download": {ErrBusy, Build{}},
 	} {
 		var st State
@@ -142,6 +149,30 @@ func TestPolicyUnknownArchiveIsNoAttempt(t *testing.T) {
 		got := decide(func(p *Policy) { p.Asked = asked }, m, st, checked)
 		if got != (Decision{Action: ActionNone}) || len(st.Builds) != 0 {
 			t.Errorf("asked %v: %+v, builds %+v", asked, got, st.Builds)
+		}
+	}
+}
+
+// Too old a macOS is no ban: the build is left alone while the system is older
+// than it needs, asked for or not, and downloaded once it is not.
+func TestPolicyWaitsForTheSystem(t *testing.T) {
+	var st State
+	Record(&st, sha, &VerifyError{Check: CheckSystem, Needs: "14.0", Err: errors.New("x")}, checked)
+	if b := st.Builds[sha]; b.NeedsSystem != "14.0" || b.Refused != "" || b.InstallFailures != 0 {
+		t.Fatalf("build = %+v", b)
+	}
+	for _, asked := range []bool{false, true} {
+		p := Policy{Current: "v0.30.0", Now: func() time.Time { return checked }, System: "13.6", Asked: asked}
+		if got := p.Decide(release("v0.31.0", sha), st); got != (Decision{Action: ActionNone, Reason: CheckSystem, Needs: "14.0"}) {
+			t.Errorf("asked %v: %+v", asked, got)
+		}
+		p.System = "14.0"
+		if got := p.Decide(release("v0.31.0", sha), st); got.Action != ActionDownload {
+			t.Errorf("after the upgrade: %+v", got)
+		}
+		p.System = "13.6"
+		if got := p.Decide(release("v0.32.0", "bb"), st); got.Action != ActionDownload {
+			t.Errorf("another release: %+v", got)
 		}
 	}
 }
