@@ -15,9 +15,12 @@ import (
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
-// localFolder is a folder added to a Projects, and the Files that serves it.
+// localFolder is a folder added to a Projects, and the Files that serves it,
+// under a HOME of the test's own: a decision writes ~/.orch, and one test
+// leaves it damaged.
 func localFolder(t *testing.T) (*Files, string) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	p := newProjects(Settings{})
 	t.Cleanup(func() { _ = p.ServiceShutdown() })
@@ -128,7 +131,7 @@ func TestAllowClaudeRefuses(t *testing.T) {
 // A server's folder is written on the server, through the same seam the
 // editor saves with.
 func TestAllowClaudeWritesARemoteFolder(t *testing.T) {
-	_, s, f, id := folderServer(t)
+	s, f, id, record := recordedServer(t)
 	dir := seededDir(t)
 	root, err := s.AddFolder(id, dir)
 	if err != nil {
@@ -148,24 +151,54 @@ func TestAllowClaudeWritesARemoteFolder(t *testing.T) {
 	if err != nil || !slices.Equal(added, []string{"Bash(ls:*)"}) {
 		t.Errorf("second Allow = %q, %v; want only Bash(ls:*)", added, err)
 	}
-	wantApproved(t, dir, "Bash(cat:*)", "Bash(ls:*)")
+	wantApproved(t, record, dir, "Bash(cat:*)", "Bash(ls:*)")
 
 	removed, err := f.RemoveClaudeRules(root, []string{"Bash(cat:*)"})
 	if err != nil || !slices.Equal(removed, []string{"Bash(cat:*)"}) {
 		t.Errorf("Remove = %q, %v", removed, err)
 	}
-	wantApproved(t, dir, "Bash(ls:*)")
+	wantApproved(t, record, dir, "Bash(ls:*)")
+	wantNoRecordHere(t)
 	_, err = f.AllowClaude(root, []string{"Bash(*)"})
 	wantFolderCode(t, err, "claude.blanket_rule")
 }
 
-// wantApproved checks dir's approved rules in the record of this HOME.
-func wantApproved(t *testing.T, dir string, rules ...string) {
+// recordedServer is a folderServer and the record of its daemon's HOME, where
+// the decisions on a server's folders are kept.
+func recordedServer(t *testing.T) (s *Servers, f *Files, id, record string) {
+	t.Helper()
+	d := pipeDialer(t)
+	_, s, f, id = folderServerOn(t, d)
+	home, ok := d.Home("devbox")
+	if !ok {
+		t.Fatal("the pipe dialer has no home for devbox")
+	}
+	return s, f, id, filepath.Join(home, ".orch", grants.Name)
+}
+
+// myRecord is the record of this HOME.
+func myRecord(t *testing.T) string {
 	t.Helper()
 	record, err := grants.Path()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return record
+}
+
+// wantNoRecordHere checks that this Mac recorded nothing: a decision on a
+// server's folder is the server's to keep.
+func wantNoRecordHere(t *testing.T) {
+	t.Helper()
+	record := myRecord(t)
+	if _, err := os.Lstat(record); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a decision on a server's folder reached this Mac's %s (%v)", record, err)
+	}
+}
+
+// wantApproved checks dir's approved rules in record.
+func wantApproved(t *testing.T, record, dir string, rules ...string) {
+	t.Helper()
 	st, err := grants.Check(record, dir, false)
 	if err != nil || !slices.Equal(st.Approved, rules) || len(st.Pending) != 0 {
 		t.Errorf("%s: state = %+v, %v; want %q approved", dir, st, err, rules)
@@ -187,7 +220,8 @@ func TestAllowClaudeRecordsTheGrant(t *testing.T) {
 	if _, err := f.AllowClaude(root, []string{"Bash(cat:*)"}); err != nil {
 		t.Fatal(err)
 	}
-	wantApproved(t, root, "Bash(cat:*)")
+	record := myRecord(t)
+	wantApproved(t, record, root, "Bash(cat:*)")
 
 	if err := os.Chmod(settings, 0o400); err != nil {
 		t.Fatal(err)
@@ -203,10 +237,6 @@ func TestAllowClaudeRecordsTheGrant(t *testing.T) {
 	}
 	if got := readSettings(t, root); strings.Contains(got, "Bash(cat:*)") {
 		t.Errorf("still in the settings: %s", got)
-	}
-	record, err := grants.Path()
-	if err != nil {
-		t.Fatal(err)
 	}
 	if err := os.WriteFile(record, []byte("["), 0o600); err != nil {
 		t.Fatal(err)
@@ -284,13 +314,9 @@ func TestLeaveClaudeRulesRecordsTheIDsShown(t *testing.T) {
 		}
 		return ids
 	}
-	recorded := func(t *testing.T, ids []string) {
+	recorded := func(t *testing.T, path string, ids []string) {
 		t.Helper()
-		path, err := grants.Path()
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, err := os.ReadFile(path) // #nosec G304 -- under the tests' HOME
+		b, err := os.ReadFile(path) // #nosec G304 -- under a test's HOME
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,10 +336,10 @@ func TestLeaveClaudeRulesRecordsTheIDsShown(t *testing.T) {
 		if _, err := f.LeaveClaudeRules(root, ids); err != nil {
 			t.Fatal(err)
 		}
-		recorded(t, ids)
+		recorded(t, myRecord(t), ids)
 	})
 	t.Run("server", func(t *testing.T) {
-		_, s, f, id := folderServer(t)
+		s, f, id, record := recordedServer(t)
 		dir := seededDir(t)
 		root, err := s.AddFolder(id, dir)
 		if err != nil {
@@ -323,6 +349,7 @@ func TestLeaveClaudeRulesRecordsTheIDsShown(t *testing.T) {
 		if _, err := f.LeaveClaudeRules(root, ids); err != nil {
 			t.Fatal(err)
 		}
-		recorded(t, ids)
+		recorded(t, record, ids)
+		wantNoRecordHere(t)
 	})
 }
