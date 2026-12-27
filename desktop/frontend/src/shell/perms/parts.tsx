@@ -2,7 +2,8 @@ import { useId, useState } from "react";
 import { visible } from "../../agentTrust";
 import { actionMessage, SETTINGS, type Group, type Item, type Problem, type Risk, type Rule } from "../../claudePerms";
 import { codedText } from "../../coded";
-import { fmt, hasKey, useT, type MessageKey } from "../../i18n";
+import { fmt, hasKey, useLanguage, useT, type MessageKey } from "../../i18n";
+import { textOf } from "./answered";
 import "../../i18n/perms";
 
 // The pieces the permission cards share: rules in plain words, their exact
@@ -32,14 +33,15 @@ export function useAction() {
   };
 }
 
-export function Actions({ rules, badges }: { rules: readonly Rule[]; badges?: boolean }) {
+export function Actions({ rules, badges, nameOf }: { rules: readonly Rule[]; badges?: boolean; nameOf?: (r: Rule) => string }) {
   const t = useT();
-  const action = useAction();
+  const own = useNames(rules.map(ruleItem));
+  const name = nameOf ?? ((r: Rule) => own(ruleItem(r)));
   return (
     <ul className="space-y-0.5">
       {rules.map((r, i) => (
         <li key={i} className="break-words">
-          <span className="mr-1.5">{action(r)}</span>
+          <span className="mr-1.5">{name(r)}</span>
           {badges && r.risk === "risky" && <RiskBadge risk={r.risk} />}
           {r.at && <span className="block text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(r.at) })}</span>}
           {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
@@ -65,6 +67,23 @@ export function Exact({ rules }: { rules: readonly Pick<Rule, "rule">[] }) {
   );
 }
 
+const ruleItem = (r: Rule): Item => ({ id: r.id, kind: "rule", rule: r.rule, action: r.action, risk: r.risk, group: r.group });
+
+/**
+ * The words of each item among all that are shown together: no two read the
+ * same, so one whose words repeat also says its own text.
+ */
+export function useNames(items: readonly Pick<Item, "kind" | "rule" | "action" | "key" | "value">[]) {
+  const words = useWords();
+  const said = (r: (typeof items)[number]) => visible(words(r as Item));
+  const texts = new Map<string, Set<string>>();
+  for (const r of items) texts.set(said(r), (texts.get(said(r)) ?? new Set()).add(textOf(r)));
+  return (r: (typeof items)[number]) => {
+    const name = said(r);
+    return (texts.get(name)?.size ?? 0) > 1 ? `${name} (${visible(textOf(r))})` : name;
+  };
+}
+
 /** A group's text: in the window's language for a group we know, else as orch sent it. */
 export function useGroupText() {
   const t = useT();
@@ -83,6 +102,7 @@ export type Part = Group & { key?: string };
 export function Groups({ groups, checked, onToggle, disabled }: { groups: readonly Part[]; checked: (g: Part) => boolean; onToggle: (g: Part) => void; disabled?: boolean }) {
   const id = useId();
   const text = useGroupText();
+  const names = useNames(groups.flatMap((g) => g.rules.map(ruleItem)));
   return (
     <ul className="space-y-2">
       {groups.map((g) => (
@@ -96,7 +116,7 @@ export function Groups({ groups, checked, onToggle, disabled }: { groups: readon
             {text(g, "detail") && <p>{text(g, "detail")}</p>}
             {text(g, "warning") && <p className="text-red-300">{text(g, "warning")}</p>}
             <div className="text-fg">
-              <Actions rules={g.rules} />
+              <Actions rules={g.rules} nameOf={(r) => names(ruleItem(r))} />
             </div>
             <Exact rules={g.rules} />
           </div>
@@ -142,18 +162,32 @@ const json = (value: string): unknown => {
   }
 };
 
-/** An item in plain words, a setting with its value. Its parts come from the repository: show them through Cut. */
+/** A list in the window's language: "a, b and c". */
+export function useList() {
+  const lang = useLanguage();
+  return (parts: readonly string[]) => new Intl.ListFormat(lang, { type: "conjunction" }).format(parts);
+}
+
+const text = (v: unknown): v is string => typeof v === "string" && v !== "";
+
+/** An item in plain words. Its parts come from the repository: show them through Cut. */
 export function useWords() {
   const t = useT();
   const action = useAction();
-  return (r: Item) => {
+  const list = useList();
+  return (r: Pick<Item, "kind" | "rule" | "action" | "key" | "value">) => {
     if (r.kind !== "setting") return action({ rule: r.rule ?? "", action: r.action });
     // The whole key: one that only ends like these is something else.
-    const name = r.key?.startsWith("permissions.") ? r.key.slice("permissions.".length) : "";
+    const key = r.key ?? "";
     const value = json(r.value ?? "");
-    if (name === "additionalDirectories" && Array.isArray(value)) return t("perms.setting.dirs", { dirs: value.join(", ") });
-    if (name === "defaultMode" && (value === "acceptEdits" || value === "bypassPermissions" || value === "plan")) return t(`perms.setting.mode.${value}`);
-    return `${r.action || r.key}: ${r.value ?? ""}`;
+    if (key === "permissions.additionalDirectories" && text(value)) return t("perms.setting.dirs", { dir: value });
+    if (key === "permissions.defaultMode" && (value === "acceptEdits" || value === "bypassPermissions" || value === "plan")) return t(`perms.setting.mode.${value}`);
+    if (key === "model" && text(value)) return t("perms.setting.model", { model: value });
+    if (key === "env" && value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length) return t("perms.setting.env", { names: list(Object.keys(value)) });
+    if (key === "hooks") return t("perms.setting.hooks");
+    if (key === "apiKeyHelper") return t("perms.setting.key_helper");
+    if (key.startsWith(".mcp.json.")) return t("perms.setting.mcp", { name: key.slice(".mcp.json.".length) });
+    return t("perms.setting.other", { key });
   };
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { isOwn, readPermissions, reloadPermissions, usePermissions } from "../../claudePerms";
+import { isOwn, lostOwn, readPermissions, reloadPermissions, usePermissions } from "../../claudePerms";
 import { t as tr, useT } from "../../i18n";
 import { toastError } from "../../toasts";
 import { informs, readAnswered, skippedCount, usableAnswered } from "./answered";
@@ -44,7 +44,7 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
     const read = await readPermissions(base, WAIT_MS);
     const seen = read?.uses_claude ? usableAnswered(root) : null;
     const news = read && seen ? shownBy(read, seen) : null;
-    return read && news && (rowsOf(news, read).length || news.unapproved.some(informs)) ? { perms: read, seen, run: true } : null;
+    return read && news && (rowsOf(news, read).length || news.unapproved.some(informs) || lostOwn(read).length) ? { perms: read, seen, run: true } : null;
   }, [root, base]);
   const ask = useCallback(
     (what: Open): Promise<boolean> => {
@@ -69,15 +69,17 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
   const answered = project?.uses_claude ? readAnswered(root) : null;
   const skipped = project && answered ? skippedCount(project, answered) : 0;
 
-  // orch's own were nobody's to approve.
+  // orch's own were nobody's to approve: they are not counted, but the list
+  // stays in reach while there is any, or one was taken back.
+  const listed = !!project?.uses_claude && (project.approved.length > 0 || lostOwn(project).length > 0);
   const approved = project?.uses_claude ? project.approved.filter((r) => !isOwn(r)).length : 0;
 
   // The line stays under its card, to take the focus back.
   const card = (
     <>
-      {project && (skipped || approved) && !open?.run ? (
+      {project && (skipped || listed) && !open?.run ? (
         <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 max-w-full cursor-pointer text-left [overflow-wrap:anywhere] text-sky-300 underline underline-offset-2 hover:text-sky-200">
-          {skipped ? t("perms.skipped", { count: skipped }) : t("perms.approved.line", { count: approved })}
+          {skipped ? t("perms.skipped", { count: skipped }) : approved ? t("perms.approved.line", { count: approved }) : t("perms.optional.title")}
           <span aria-hidden="true"> ›</span>
         </button>
       ) : null}

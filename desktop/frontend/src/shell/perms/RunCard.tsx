@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
-import { grant, leave, readPermissions, reloadPermissions, type Perms } from "../../claudePerms";
+import { grant, leave, lostOwn, readPermissions, reloadPermissions, type Item, type Perms, type Rule } from "../../claudePerms";
 import { causeOf, errorText } from "../../coded";
 import { t as tr, useT, type MessageKey } from "../../i18n";
 import { toastError } from "../../toasts";
-import { ident, informs, recordAnswered, unanswered, unknownKey, type Answered } from "./answered";
-import { Approved } from "./Approved";
+import { ident, informs, recordAnswered, textOf, unanswered, unknownKey, type Answered } from "./answered";
+import { Approved, OwnNotice } from "./Approved";
 import { useModal } from "./modal";
-import { button, Cut, primary, ProblemLine, useWords } from "./parts";
+import { button, Cut, Exact, primary, ProblemLine, useList, useNames } from "./parts";
 import { RowList } from "./RowList";
 import { rowsOf, type Row } from "./rows";
 
@@ -34,7 +34,7 @@ type Props = {
 
 export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: Props) {
   const t = useT();
-  const words = useWords();
+  const list = useList();
   const { seen, run } = open;
   const perms = shownBy(open.perms, seen);
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
@@ -55,6 +55,17 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   ].map((s, level) => ({ ...s, rows: rows.filter((r) => r.level === level) }));
   const read = perms.unapproved.filter((r) => informs(r) && !unknownKey(r));
   const unknown = perms.unapproved.filter(unknownKey);
+  // Named over all the card shows, so that no two lines read the same.
+  const words = useNames([...rows.map((r) => r.item), ...read, ...unknown, ...(run ? [] : open.perms.approved)]);
+  const lost = run ? lostOwn(open.perms) : [];
+  const give = (r: Rule) =>
+    answering(async () => {
+      await grant(root, [{ id: r.id }]);
+      const fresh = await readPermissions(base, WAIT_MS);
+      if (fresh) onChange(fresh);
+      void reloadPermissions(base);
+    });
+  const values = (items: readonly Item[]) => <Exact rules={items.map((r) => ({ rule: textOf(r) }))} />;
   const ticked = (r: Row) => !blocked && r.approvable && (r.level === 0) !== flipped.has(r.key);
   const chosen = rows.filter(ticked);
   const toggle = (r: Row) =>
@@ -120,14 +131,16 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   const close = () => (run ? onAnswer(false) : void done([]));
   // Focus starts on Cancel: Enter allows nothing.
   const { box, first } = useModal(() => !running.current && close(), back);
-  const found = rows.filter((r) => r.found).length;
-  const need = rows.length - found;
-  const about =
-    found && need
-      ? `${t("perms.found.both", { need: t("perms.count", { count: need }), found })} ${t("perms.found.both_body")}`
-      : found
-        ? `${t("perms.found.title", { count: found })} ${t("perms.found.body")}`
-        : t(run ? "perms.run.body" : "perms.optional.body");
+  // What there is to look over, by how it comes; a part with none is not said.
+  const at = (n: 0 | 1 | 2) => rows.filter((r) => r.level === n).length;
+  const parts = [
+    at(0) ? t(blocked ? "perms.review.sure" : "perms.review.ticked", { count: at(0) }) : "",
+    at(1) ? t("perms.review.decide", { count: at(1) }) : "",
+    at(2) ? t("perms.review.risky", { count: at(2) }) : "",
+  ].filter(Boolean);
+  const about = rows.length
+    ? [t("perms.review.total", { count: rows.length, parts: list(parts) }), rows.some((r) => r.found) ? t("perms.review.found") : ""].filter(Boolean).join(" ")
+    : t(run ? "perms.run.body" : "perms.optional.body");
   // With only risky things and none ticked, starting without them is the answer.
   const onlyRisky = rows.length > 0 && rows.every((r) => r.level === 2);
 
@@ -142,9 +155,10 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
           <p className="text-muted-fg">{about}</p>
         </header>
         <div tabIndex={0} className="min-h-0 flex-1 space-y-3 overflow-auto">
+          {lost.length > 0 && <OwnNotice lost={lost} busy={busy || blocked} onGive={(r) => void give(r)} />}
           {sections.map(({ id, title, tone, rows }) => {
             if (!rows.length) return null;
-            const list = <RowList rows={rows} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />;
+            const list = <RowList rows={rows} nameOf={(r) => words(r.item)} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />;
             return title ? (
               <section key={id} aria-labelledby={`perms-${id}-title`} className="space-y-1">
                 <h3 id={`perms-${id}-title`} className={`font-medium ${tone}`}>
@@ -166,6 +180,7 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
                   </li>
                 ))}
               </ul>
+              {values(read)}
             </details>
           )}
           {unknown.length > 0 && (
@@ -178,9 +193,10 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
                   </li>
                 ))}
               </ul>
+              {values(unknown)}
             </div>
           )}
-          {!run && <Approved root={root} base={base} perms={open.perms} onRead={onChange} />}
+          {!run && <Approved root={root} base={base} perms={open.perms} onRead={onChange} named={words} />}
         </div>
         <footer className="shrink-0 space-y-2">
           {rows.length > 0 && <p className="text-muted-fg">{t(rows.some((r) => r.unblockable) ? "perms.run.left_except" : "perms.run.left")}</p>}

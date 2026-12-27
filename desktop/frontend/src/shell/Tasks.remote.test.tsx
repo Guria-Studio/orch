@@ -28,3 +28,13 @@ describe("Tasks of a server folder", () => {
     expect(screen.queryByText(/is on devbox/)).toBeNull();
   });
 });
+
+describe("Tasks with the server gone", () => {
+  it("says the server is offline, not that the folder has no tasks, and translates what the server said", () => {
+    render(<Tasks workspace={{ root: "remote://ab12cd34/srv/app", name: "app", project: null, reason: "offline" }} servers={[devbox]} selected="" onSelect={() => {}} onInit={() => {}} />);
+    expect(screen.getByText("devbox is offline")).toBeTruthy();
+    expect(screen.queryByText("app has no orch tasks")).toBeNull();
+    expect(screen.queryByText("offline")).toBeNull();
+    expect(screen.getByText(/app is on devbox/)).toBeTruthy();
+  });
+});

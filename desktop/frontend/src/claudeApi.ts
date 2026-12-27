@@ -20,6 +20,10 @@ export type Approved = Item & { at: string; via: string };
 // orch's own rules pass by themselves: the engine lists them among the
 // approved, with no date, so that they can be taken back.
 export const isOwn = (r: { via: string }) => r.via === "orch";
+// The engine does not say which taken-back rule was orch's own: it is one of
+// these (internal/grants OwnRules), back among what was taken back.
+const OWN_RULES = new Set(["mcp__orch", "Bash(scripts/task-finish.sh:*)", "Bash(scripts/task-block.sh:*)"]);
+export const lostOwn = (p: Perms): Rule[] => p.groups.flatMap((g) => g.rules).filter((r) => r.group === "revoked" && !r.granted && OWN_RULES.has(r.rule));
 export type Problem = { code: string; reason: string };
 export type Perms = { uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; approved: Approved[]; settings_tracked: boolean };
 

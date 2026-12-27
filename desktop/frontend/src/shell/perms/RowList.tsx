@@ -2,7 +2,7 @@ import { useState } from "react";
 import { visible } from "../../agentTrust";
 import { fmt, hasKey, useT, type MessageKey } from "../../i18n";
 import { textOf } from "./answered";
-import { RiskBadge, useNote, useWords } from "./parts";
+import { RiskBadge, useNames, useNote } from "./parts";
 import type { Row } from "./rows";
 
 // One line per thing: a checkbox with its plain name, what tells it apart, and
@@ -16,24 +16,23 @@ export const reasonKey = (reason = ""): MessageKey => {
   return hasKey(key) ? (key as MessageKey) : "perms.reason.other";
 };
 
-type Props = { rows: readonly Row[]; ticked: (r: Row) => boolean; onToggle: (r: Row) => void; disabled?: boolean; commands?: (r: Row) => readonly string[] };
+type Props = { nameOf?: (r: Row) => string; rows: readonly Row[]; ticked: (r: Row) => boolean; onToggle: (r: Row) => void; disabled?: boolean; commands?: (r: Row) => readonly string[] };
 
-export function RowList({ rows, ticked, onToggle, disabled, commands }: Props) {
+export function RowList({ rows, ticked, onToggle, disabled, commands, nameOf }: Props) {
+  const own = useNames(rows.map((r) => r.item));
   return (
     <ul className="space-y-1">
       {rows.map((r) => (
-        <Line key={r.key} row={r} ticked={ticked(r)} onToggle={() => onToggle(r)} disabled={disabled} commands={commands?.(r)} />
+        <Line key={r.key} row={r} name={nameOf?.(r) ?? own(r.item)} ticked={ticked(r)} onToggle={() => onToggle(r)} disabled={disabled} commands={commands?.(r)} />
       ))}
     </ul>
   );
 }
 
-function Line({ row, ticked, onToggle, disabled, commands }: { row: Row; ticked: boolean; onToggle: () => void; disabled?: boolean; commands?: readonly string[] }) {
+function Line({ row, name, ticked, onToggle, disabled, commands }: { row: Row; name: string; ticked: boolean; onToggle: () => void; disabled?: boolean; commands?: readonly string[] }) {
   const t = useT();
-  const words = useWords();
   const say = useNote();
   const [open, setOpen] = useState(false);
-  const name = visible(words(row.item));
   const note = "shrink-0 text-3xs text-muted-fg";
   return (
     <li>
