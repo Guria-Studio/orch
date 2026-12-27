@@ -50,7 +50,11 @@ report may leave only when all of this is true:
 
 Nothing is queued while reports may not leave. Reports are sent after a command
 you are reading at a terminal, and right after a panic orch recovered from. A
-server's daemon also sends on its own.
+server's daemon also sends on its own. A command or daemon working in a project
+that turns telemetry off sends nothing, not even reports from other projects.
+
+A `run` whose `config.yaml` cannot be loaded is not reported: orch cannot tell
+whether that project turns reports off.
 
 ### How to turn it off
 
@@ -94,7 +98,9 @@ say.
 | `reset` | Deletes the pending reports, which carry the old install number, and makes a new one unless telemetry is off |
 
 `on`, `off` and `reset` ask for a person: they refuse without a terminal, and
-inside anything orch started (a task's agent, a hook, a run).
+inside anything orch started (a task's agent, a hook, a run). That guards
+against accidents and is not a barrier: any program running as you can edit
+telemetry's [files](#files-on-disk) and read the reports waiting there.
 
 ### The notice
 
@@ -189,10 +195,14 @@ orch on your servers follows your choice while the app is connected to them. If
 any connected computer, or the server itself, says no, nothing is sent from
 there.
 
-- The app tells the server's orch over the ssh connection it already has: when
-  it connects, at once when you change the setting in the app, and within about
+- The app tells the server's orch over the ssh connection it already has: as
+  it connects, before anything else, at once when you change the setting in the app, and within about
   15 seconds after a change made in a terminal. It writes no file on the server,
   and the server's orch keeps the answer in memory only.
+- A server's daemon of another version than the app is told a **no** too, when
+  the app connects, even if you decline to replace it. It takes no yes from
+  another version, and a change made while the app stays unconnected reaches it
+  at the next connect.
 - The app says **yes** only when you were shown the notice on that computer and
   left error reports on; **no** when you turned them off, `DO_NOT_TRACK` is set
   there or the file cannot be read; and nothing otherwise.
@@ -206,14 +216,18 @@ there.
 - A no deletes the reports waiting on the server and its crash files. So does
   the end of the last yes, unless the server's own file shows the notice.
 - A new daemon has heard nothing: it goes by the server's file until a computer
-  answers, and keeps what was waiting for that first answer. A crash of the
-  server's daemon that waited too long is deleted, whatever the answer.
+  answers. When that file already allows reports, it sends at once. Otherwise it
+  keeps what was waiting for that first answer. A crash of the server's daemon
+  that waited too long is deleted, whatever the answer.
 - The daemon sends what waits at each answer and about every 15 seconds while a
   yes is held, within the [limits](#limits).
 - `orch run` and the other orch processes on the server ask its daemon as they
   start and when an error happens. A daemon that does not answer in time is no
-  permission. A process of another version than the daemon gets no answer and
-  goes by the server's file, as one does with no daemon running.
+  permission. With no daemon running, or one from before this, they go by the
+  server's file.
+- `DO_NOT_TRACK` on a server counts as the daemon's environment has it, and a
+  daemon started over ssh may not have what your shell's profile sets. The sure
+  way to stop a server is `orch telemetry off` there.
 - A program running as your user on the server can change your choice there, as
   it can edit the file; it can never override the server's own off.
 
@@ -243,7 +257,9 @@ An app or a server from before this sends and receives nothing of it.
 | `usage`, `usageEndpoint` | Turn the usage ping on, and where it goes | you |
 
 orch reads the file only when it is yours and nobody else can write it (nor
-`~/.orch`); otherwise nothing is sent, and `orch doctor` says why. What orch
+`~/.orch`) and it is not inside the project you are in (a `HOME` set to a
+repository); otherwise nothing is sent, and `orch doctor` says why. A
+`~/.orch/telemetry` that is a link is not used. What orch
 writes is mode `0600`, and fields it does not know are kept.
 
 ## Limits
