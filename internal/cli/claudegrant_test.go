@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,7 +28,8 @@ func outsideAnAgent(t *testing.T) {
 	}
 }
 
-// approvedRules are the rules of dir the person's record approves.
+// approvedRules are the rules of dir an agent gets in the project's folder:
+// those the person's record approves, and orch's own.
 func approvedRules(t *testing.T, dir string) []string {
 	t.Helper()
 	record, err := grants.Path()
@@ -38,7 +40,7 @@ func approvedRules(t *testing.T, dir string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return st.Approved
+	return slices.Concat(st.Approved, st.Own)
 }
 
 func bareProject(t *testing.T) string {

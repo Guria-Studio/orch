@@ -1,0 +1,72 @@
+package cli
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/grants"
+)
+
+// A rule that is orch's by name only, because the script it runs is not the
+// one orch writes, and one the person took back, are not recommended: no path
+// that answers for the person takes them.
+func TestAutomaticPathsTakeOnlyRecommended(t *testing.T) {
+	const finish, block = "Bash(scripts/task-finish.sh:*)", "Bash(scripts/task-block.sh:*)"
+	for name, run := range map[string]func(t *testing.T, dir string) (string, error){
+		"--yes": func(t *testing.T, dir string) (string, error) {
+			return runOrch(t, "", "claude-permissions", "--project-root", dir, "--yes")
+		},
+		"--recommended": func(t *testing.T, dir string) (string, error) {
+			return runOrch(t, "", "claude-permissions", "--project-root", dir, "--recommended")
+		},
+		"enter at every question": func(t *testing.T, dir string) (string, error) {
+			return runOrch(t, strings.Repeat("\n", 60), "claude-permissions", "--project-root", dir)
+		},
+		"init, asked": func(t *testing.T, dir string) (string, error) {
+			var out strings.Builder
+			yes := func(string) (bool, error) { return true, nil }
+			return "", grantPermissions(yes, false, &out, dir, []string{"claude"}, false)
+		},
+		"start --yes": func(t *testing.T, dir string) (string, error) {
+			var out strings.Builder
+			return "", grantPermissions(nil, true, &out, dir, []string{"claude"}, false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outsideAnAgent(t)
+			git, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fakeCLIs(t, "claude")
+			// The person's record names the folder's origin, which git says.
+			t.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(git))
+			dir := bareProject(t)
+			if err := os.WriteFile(filepath.Join(dir, "scripts", "task-finish.sh"), []byte("#!/bin/sh\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			record, err := grants.Path()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := grants.Refuse(record, dir, []string{block}, "cli", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := run(t, dir); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			got := approvedRules(t, dir)
+			settings, _ := os.ReadFile(filepath.Join(dir, ".claude", "settings.json")) // #nosec G304 -- under t.TempDir()
+			for _, rule := range []string{finish, block, "WebFetch"} {
+				if slices.Contains(got, rule) || strings.Contains(string(settings), rule) {
+					t.Errorf("%s was taken: approved %q, settings %s", rule, got, settings)
+				}
+			}
+		})
+	}
+}

@@ -47,8 +47,8 @@ func find(gs []PermissionGroup, rule string) (PermissionGroup, PermissionRule, b
 	return PermissionGroup{}, PermissionRule{}, false
 }
 
-// A new project is offered four groups; only reading and the project's own
-// tools come checked, and deleting comes with a warning.
+// A bare folder is offered four groups, its orch rules among the unvouched
+// since what they name is not there; only reading comes checked, and deleting comes with a warning.
 func TestProposalGroups(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	gs := Proposal(t.TempDir(), config.Config{}, nil)
@@ -66,11 +66,11 @@ func TestProposalGroups(t *testing.T) {
 			t.Errorf("group %s has no text", g.ID)
 		}
 	}
-	if want := []string{"read", "project", "web", "other", "delete"}; !slices.Equal(ids, want) {
+	if want := []string{"read", "web", "other", "delete"}; !slices.Equal(ids, want) {
 		t.Fatalf("groups = %q, want %q", ids, want)
 	}
 	got := byGroup(gs)
-	if !slices.Contains(got["read"], "Bash(cat:*)") || !slices.Contains(got["project"], "mcp__orch") ||
+	if !slices.Contains(got["read"], "Bash(cat:*)") || !slices.Contains(got["other"], "mcp__orch") ||
 		!slices.Equal(got["web"], []string{"WebFetch", "WebSearch"}) || !slices.Equal(got["delete"], []string{"Bash(rm:*)"}) {
 		t.Errorf("rules = %v", got)
 	}

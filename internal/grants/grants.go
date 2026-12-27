@@ -326,6 +326,10 @@ type State struct {
 	Entries  []Approval
 	Pending  []Pending
 	Deny     []string
+	// Own are orch's own rules that need no approval in the project's folder;
+	// Refused the rules the person refused or took back.
+	Own     []string
+	Refused []string
 }
 
 type folderID struct{ key, origin string }
@@ -413,6 +417,18 @@ func Check(recordPath, root string, worktrees bool) (State, error) {
 	}
 	var s State
 	var allowed []string
+	for _, e := range r.Refused {
+		if !strings.HasPrefix(e.Rule, "setting:") {
+			s.Refused = append(s.Refused, e.Rule)
+		}
+	}
+	for _, rule := range Own(root, root) {
+		if !slices.Contains(s.Refused, rule) {
+			s.Own = append(s.Own, rule)
+		}
+	}
+	// orch's own are never shut by a deny.
+	allowed = append(allowed, s.Own...)
 	items := Items(root, worktrees)
 	for _, it := range items {
 		if e, ok := entry(r.Approved, it.ID); ok && it.Reason != ReasonNoProgram && it.Reason != ReasonHidden && it.Reason != ReasonSkips {
@@ -442,6 +458,9 @@ func Check(recordPath, root string, worktrees bool) (State, error) {
 			if it.Kind == KindRule {
 				deny(it.Rule)
 			}
+			continue
+		}
+		if it.Kind == KindRule && slices.Contains(s.Own, it.Rule) {
 			continue
 		}
 		pend := Pending{Item: it, Source: "project", Approvable: it.Reason == ""}
@@ -510,7 +529,7 @@ func Left(recordPath, root string, ids []string, via string, now time.Time) erro
 		for _, id := range ids {
 			_, approved := entry(r.Approved, id)
 			_, refused := entry(r.Refused, id)
-			if !approved && !refused && slices.ContainsFunc(items, func(it Item) bool { return it.ID == id }) {
+			if !approved && !refused && !slices.Contains(Own(root, root), id) && slices.ContainsFunc(items, func(it Item) bool { return it.ID == id }) {
 				r.Shown = append(drop(r.Shown, id), Entry{id, stamp(now), via})
 			}
 		}

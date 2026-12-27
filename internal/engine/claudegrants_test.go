@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/grants"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/templates"
 )
 
 // committedRoot is a git project whose HEAD has settings as its
@@ -263,4 +265,52 @@ type eventBackend struct {
 func (b *eventBackend) AppendEngineEvent(_ context.Context, _, eventType, taskID, _ string, extra map[string]any) error {
 	b.events = append(b.events, fmt.Sprintf("%s %s %v", eventType, taskID, extra["count"]))
 	return nil
+}
+
+// An agent can report its task with nothing approved, while the scripts in the
+// folder it works in are orch's and the person did not revoke the rule.
+func TestDispatchSettingsPassOrchsOwnRules(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root, wt := t.TempDir(), t.TempDir()
+	for _, dir := range []string{root, wt} {
+		if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"task-finish.sh", "task-block.sh"} {
+			body, err := fs.ReadFile(templates.Files(), "scripts/"+name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "scripts", name), body, 0o700); err != nil { // #nosec G306 -- a script
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(`{"mcpServers":{"orch":{"command":"orch","args":["mcp"]}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const finish, block = "Bash(scripts/task-finish.sh:*)", "Bash(scripts/task-block.sh:*)"
+	got := passedSettings(t, root, wt).Permissions
+	if want := []string{"mcp__orch", finish, block}; !slices.Equal(got.Allow, want) {
+		t.Fatalf("allow = %q", got.Allow)
+	}
+	if script := "Edit(/" + filepath.Join(wt, "scripts", "task-finish.sh") + ")"; !slices.Contains(got.Deny, script) {
+		t.Errorf("deny = %q, want %s", got.Deny, script)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "scripts", "task-finish.sh"), []byte("#!/bin/sh\n"), 0o700); err != nil { // #nosec G306 -- a script
+		t.Fatal(err)
+	}
+	if got = passedSettings(t, root, wt).Permissions; slices.Contains(got.Allow, finish) || !slices.Contains(got.Allow, block) {
+		t.Errorf("a changed script: allow = %q", got.Allow)
+	}
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Refuse(path, root, []string{block}, "cli", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got = passedSettings(t, root, wt).Permissions; slices.Contains(got.Allow, block) || !slices.Contains(got.Deny, block) {
+		t.Errorf("revoked: allow = %q, deny = %q", got.Allow, got.Deny)
+	}
 }

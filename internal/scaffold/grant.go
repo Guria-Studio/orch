@@ -79,7 +79,22 @@ func GrantClaudeRulesAt(record, root string, ids []string, via string) ([]string
 	if err != nil {
 		return nil, &GrantError{Code: "claude.settings_invalid", Reason: err.Error()}
 	}
-	if err := grants.Approve(record, root, ids, worktrees, via, time.Now()); err != nil {
+	// orch's own need no approval, and one would outlast the script it was
+	// given for: they are only no longer refused.
+	own := grants.Own(root, root)
+	var approve, restore []string
+	for _, id := range ids {
+		if slices.Contains(own, id) {
+			restore = append(restore, id)
+		} else {
+			approve = append(approve, id)
+		}
+	}
+	err = grants.Approve(record, root, approve, worktrees, via, time.Now())
+	if err == nil && len(restore) > 0 {
+		err = grants.Restore(record, root, restore)
+	}
+	if err != nil {
 		return added, &GrantError{Code: "claude.grants_not_recorded", Reason: fmt.Sprintf(
 			"the rules are in .claude/settings.json but were not recorded, so agents do not get them: %v", err)}
 	}

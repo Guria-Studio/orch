@@ -135,7 +135,10 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 				}
 				toolchain = append(toolchain, rule)
 			}
-			shown := slices.Concat(doctor.MissingOrchRules(paths.Root), toolchain)
+			orch := slices.DeleteFunc(doctor.MissingOrchRules(paths.Root), func(rule string) bool {
+				return doctor.RuleRisk(paths.Root, cfg, rule) != doctor.RiskRecommended
+			})
+			shown := slices.Concat(orch, toolchain)
 			declined, err := offerClaudePermissions(ask, out, paths.Root, toolchain, dryRun, write)
 			if err != nil || declined {
 				return err
@@ -391,7 +394,10 @@ func grantRecommended(out io.Writer, root string, groups []doctor.PermissionGrou
 func offerClaudePermissions(ask func(question string) (bool, error), out io.Writer, root string, toolchain []string, dryRun bool,
 	write func(root string, rules []string) ([]string, error)) (declined bool, err error) {
 	say := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format+"\n", a...) }
-	orch := doctor.MissingOrchRules(root)
+	// Only what is recommended is taken here; the rest is asked about by name.
+	orch := slices.DeleteFunc(doctor.MissingOrchRules(root), func(rule string) bool {
+		return doctor.RuleRisk(root, config.Config{}, rule) != doctor.RiskRecommended
+	})
 	if len(orch) == 0 && len(toolchain) == 0 {
 		say("claude settings already allow orch's tools; no allow rule is missing for the project's checks.")
 		return false, nil

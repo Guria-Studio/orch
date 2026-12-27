@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Guria-Studio/orch/internal/grants"
 )
 
 // CheckClaudeDoneChannel warns when the project's own claude settings deny a
@@ -39,7 +41,7 @@ func CheckClaudeDoneChannel(root string) Check {
 // OrchToolRules are the claude allow rules the dispatch prompt's channels
 // need: orch's MCP tools and the two scripts that report a task done or
 // blocked. Without them an agent is refused every one of them (#361).
-var OrchToolRules = []string{"mcp__orch", "Bash(scripts/task-finish.sh:*)", "Bash(scripts/task-block.sh:*)"}
+var OrchToolRules = grants.OwnRules
 
 // ClaudePermissionsCommand adds OrchToolRules to the project's settings.
 const ClaudePermissionsCommand = "orch claude-permissions"

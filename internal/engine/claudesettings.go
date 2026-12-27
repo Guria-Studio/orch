@@ -106,6 +106,26 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 			mergeSettings(under, map[string]any{key: value})
 		}
 	}
+	// orch's own rules, for the scripts in the folder the agent works in,
+	// which it may then not edit. A record that cannot be read may hold that
+	// the person took one back.
+	var scripts []string
+	if err == nil {
+		for _, rule := range grants.Own(root, workdir) {
+			if slices.Contains(st.Refused, rule) {
+				continue
+			}
+			if !slices.Contains(allow, any(rule)) {
+				allow = append(allow, rule)
+			}
+			if script, ok := strings.CutPrefix(rule, "Bash("); ok {
+				script = strings.TrimSuffix(script, ":*)")
+				if abs, aerr := filepath.Abs(filepath.Join(workdir, script)); aerr == nil {
+					scripts = append(scripts, abs)
+				}
+			}
+		}
+	}
 	if len(allow) > 0 {
 		perms["allow"] = allow
 	}
@@ -123,7 +143,7 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 	if record != "" {
 		personal = append(personal, record)
 	}
-	for _, p := range personal {
+	for _, p := range append(personal, scripts...) {
 		// `//path` is claude's spelling of an absolute path.
 		deny = append(deny, "Edit(/"+p+")")
 	}

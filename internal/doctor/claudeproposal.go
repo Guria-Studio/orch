@@ -74,6 +74,8 @@ var permissionGroups = []PermissionGroup{
 	{ID: "web", Risk: RiskRisky, Title: "Read web pages",
 		Detail:  "Search the web and open pages. What a page says reaches the agent, and an address can carry data out.",
 		Warning: "An agent could send what it reads to any address."},
+	{ID: "revoked", Risk: RiskDecide, Title: "Permissions you took back",
+		Detail: "You refused or revoked these. Allowing one again is your choice."},
 	{ID: "other", Risk: RiskRisky, Title: "Other programs and tools",
 		Detail:  "Programs and tools orch does not vouch for: they can run other programs or change files.",
 		Warning: "An agent allowed one of these may be able to do anything your user can."},
@@ -191,6 +193,8 @@ type checkRule struct {
 const (
 	NoteOrchRuns     = "orch already runs this command to check each task"
 	NoteOtherOptions = "the same check with other options, for example a single test"
+	// NoteOwn is the action of a rule orch passes by itself.
+	NoteOwn = "orch's own, to report tasks"
 )
 
 // checkRules are the rules for the commands the project's checks run, in
@@ -227,6 +231,24 @@ func checkRules(root string, cfg config.Config) (order []string, rules map[strin
 		}
 		add("Bash("+c.Line+" *)", checkRule{group: "checks", risk: RiskRisky,
 			action: "use " + c.Line + " with other options", note: NoteOtherOptions})
+	}
+	return order, rules
+}
+
+// classify is checkRules with what else the project decides about a rule: one
+// of orch's own whose script or server is not orch's is risky, and one the
+// person took back is theirs to decide.
+func classify(root string, cfg config.Config) (order []string, rules map[string]checkRule) {
+	order, rules = checkRules(root, cfg)
+	own := grants.Own(root, root)
+	for _, rule := range grants.OwnRules {
+		if !slices.Contains(own, rule) {
+			rules[rule] = checkRule{group: "other", risk: RiskRisky}
+		}
+	}
+	st, _ := claudeState(root)
+	for _, rule := range st.Refused {
+		rules[rule] = checkRule{group: "revoked", risk: RiskDecide}
 	}
 	return order, rules
 }
@@ -308,6 +330,7 @@ func claudeRules(root string) (allow, ask, deny []string) {
 			allow = append(allow, a.Rule)
 		}
 	}
+	allow = append(allow, st.Own...)
 	if f, ok := readClaudePermissions(userClaudeSettings()); ok {
 		allow, ask, deny = append(allow, f.Allow...), append(ask, f.Ask...), append(deny, f.Deny...)
 	}
@@ -408,7 +431,7 @@ func claudeItem(it grants.Item, checks map[string]checkRule) ClaudeItem {
 
 // RuleRisk is what a proposal says rule risks in the project.
 func RuleRisk(root string, cfg config.Config, rule string) Risk {
-	_, checks := checkRules(root, cfg)
+	_, checks := classify(root, cfg)
 	return ruleInfo(rule, checks).Risk
 }
 
@@ -418,7 +441,7 @@ func Unapproved(root string, cfg config.Config) []UnapprovedRule {
 	if err != nil {
 		return nil // ClaudeSettingsProblem says why
 	}
-	_, checks := checkRules(root, cfg)
+	_, checks := classify(root, cfg)
 	var out []UnapprovedRule
 	for _, p := range st.Pending {
 		out = append(out, UnapprovedRule{ClaudeItem: claudeItem(p.Item, checks), Source: p.Source,
@@ -433,10 +456,18 @@ func Approved(root string, cfg config.Config) []ApprovedItem {
 	if err != nil {
 		return nil
 	}
-	_, checks := checkRules(root, cfg)
+	_, checks := classify(root, cfg)
 	var out []ApprovedItem
 	for _, a := range st.Entries {
 		out = append(out, ApprovedItem{ClaudeItem: claudeItem(a.Item, checks), At: a.At, Via: a.Via})
+	}
+	// orch's own, which need no approval: listed so they can be taken back.
+	for _, rule := range st.Own {
+		if !slices.Contains(st.Approved, rule) {
+			it := claudeItem(grants.Item{ID: rule, Kind: grants.KindRule, Rule: rule}, checks)
+			it.Action = NoteOwn
+			out = append(out, ApprovedItem{ClaudeItem: it, Via: "orch"})
+		}
 	}
 	return out
 }
@@ -532,13 +563,17 @@ func ruleInfo(rule string, checks map[string]checkRule) PermissionRule {
 		return out
 	}
 	out.Group, out.Risk = groupOf(rule)
+	// A tool of the server is no more orch's than the server.
+	if c, ok := checks["mcp__orch"]; ok && strings.HasPrefix(rule, "mcp__orch__") && out.Risk == RiskRecommended {
+		out.Group, out.Risk = c.group, c.risk
+	}
 	return out
 }
 
 // Proposal is the permissions the project is missing, grouped; denied are the
 // calls past attempts were refused. Nothing missing is no groups.
 func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup {
-	toolRules, checks := checkRules(root, cfg)
+	toolRules, checks := classify(root, cfg)
 	order, count, examples, _ := asked(denied)
 
 	var want []string
@@ -581,7 +616,7 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 // DeniedPermissions are the rules a set of refused calls asked for, the
 // granted ones marked, and the calls no rule unblocks.
 func DeniedPermissions(root string, cfg config.Config, denied []string) (rules []PermissionRule, unfixable []string) {
-	_, checks := checkRules(root, cfg)
+	_, checks := classify(root, cfg)
 	order, count, examples, rest := asked(denied)
 	allow, ask, deny := claudeRules(root)
 	for _, rule := range order {
