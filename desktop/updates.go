@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/appupdate"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture/appcapture"
 	"github.com/Guria-Studio/orch/internal/update"
 )
 
@@ -174,6 +175,7 @@ func (u *updateChecker) ask(ctx context.Context) {
 		default:
 			s.CheckError = err.Error()
 			log.Printf("orch-desktop: update check: %v", err)
+			appcapture.CheckFailed(err)
 		}
 	})
 	if err == nil && u.after != nil {

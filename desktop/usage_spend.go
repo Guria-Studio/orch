@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/pricing"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	_ "modernc.org/sqlite" // read-only access to OpenCode's database; pure Go, no cgo
 )
 
@@ -238,7 +239,8 @@ func readSpend(home string, getenv func(string) string, now, deadline time.Time,
 // spendOne reads one source; a panic in it is that source's error alone.
 func spendOne(src spendSource, home string, getenv func(string) string, now, deadline time.Time) (s CLISpend) {
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			capture.Panic(r) // its kind and where: nothing of its value leaves
 			s = summarizeSpend(src, spendRead{err: codedErr("usage.spend.logs_unreadable", "its logs could not be read")}, now)
 		}
 	}()

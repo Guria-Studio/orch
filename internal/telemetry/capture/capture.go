@@ -41,6 +41,9 @@ type Options struct {
 	// Root and Config are the project it runs in, as --project-root and
 	// --config say; both may be empty.
 	Root, Config string
+	// NoProject is a process that is no project's, such as the desktop app:
+	// only the computer's answer counts.
+	NoProject bool
 }
 
 // project is one whose telemetry.enabled: false holds for a report.
@@ -77,7 +80,9 @@ func Start(o Options) {
 	if paths, err := config.ResolvePaths(o.Root, "", o.Config); err == nil {
 		root = paths.Root
 	}
-	p.projects = []project{{Root: root, Config: o.Config}}
+	if !o.NoProject {
+		p.projects = []project{{Root: root, Config: o.Config}}
+	}
 	mu.Lock()
 	started = p
 	mu.Unlock()
@@ -95,8 +100,9 @@ func Use(f func() telemetry.Conditions) {
 	}
 }
 
-// Arm reads the crashes that are waiting and, when a report may leave, has
-// this process's crash written down. Arming twice changes nothing.
+// Arm reads the crashes that are waiting and has this process's crash written
+// down when a report may leave, and not when it may not. Arming twice changes
+// nothing.
 func Arm() {
 	arming.Lock()
 	defer arming.Unlock()
@@ -108,10 +114,14 @@ func Arm() {
 	mu.Lock()
 	armed, projects := p.crash != nil, p.projects
 	mu.Unlock()
-	if armed {
+	if _, reason := p.conditions(projects); reason != "" {
+		mu.Lock()
+		defer mu.Unlock()
+		p.crash.close()
+		p.crash = nil
 		return
 	}
-	if _, reason := p.conditions(projects); reason != "" {
+	if armed {
 		return
 	}
 	// Under the lock Serves takes, so that no project is left out of the file.
@@ -222,7 +232,9 @@ func (p *process) here(f report.Failure) bool {
 	mu.Lock()
 	projects := p.projects
 	mu.Unlock()
-	f.Component = p.options.Component
+	if f.Component == 0 {
+		f.Component = p.options.Component
+	}
 	return p.queue(p.options.Version, projects, f)
 }
 
@@ -231,6 +243,22 @@ func (p *process) here(f report.Failure) bool {
 func Fail(kind report.Kind, code report.Code) {
 	if p := get(); p != nil {
 		p.here(report.Failure{Kind: kind, Code: code})
+	}
+}
+
+// Report queues a failure this process knows of, its own component unless f
+// names another.
+func Report(f report.Failure) {
+	if p := get(); p != nil {
+		p.here(f)
+	}
+}
+
+// Send sends what waits, behind, under the same limits as at a command's end:
+// a process that goes on for days has no such moment. It returns at once.
+func Send() {
+	if p := get(); p != nil {
+		sending.Go(p.flush)
 	}
 }
 
@@ -243,7 +271,7 @@ func Panic(v any) {
 		return
 	}
 	if p.here(report.Failure{Kind: report.PanicKind(v), Stack: report.Callers()}) {
-		sending.Go(p.flush)
+		Send()
 	}
 }
 
@@ -286,7 +314,7 @@ func (p *process) flush() {
 }
 
 // End closes what Start opened; send is whether this is a moment to send what
-// waits. It must not be deferred: a deferred call runs while a panic unwinds,
+// waits, and without it nothing is waited for. It must not be deferred: a deferred call runs while a panic unwinds,
 // and would close the crash file before the runtime writes to it.
 func End(send bool) {
 	p := get()
@@ -295,8 +323,8 @@ func End(send bool) {
 	}
 	if send {
 		p.flush()
+		sending.Wait()
 	}
-	sending.Wait()
 	arming.Lock()
 	defer arming.Unlock()
 	mu.Lock()

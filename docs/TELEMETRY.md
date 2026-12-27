@@ -63,9 +63,9 @@ never turns on the other:
 - **The usage ping**, described below. It is off unless you write `usage: true`
   and a `usageEndpoint` yourself.
 - **Error reports**, about orch's own failures: a crash or a recovered panic, a
-  `run` that cannot start and an `upgrade` that fails. The desktop app has the
-  switch and the notice, and reports none of its own failures yet. None leaves
-  until the conditions under `orch telemetry` hold.
+  `run` that cannot start and an `upgrade` that fails. From the desktop app: a
+  crash or a recovered panic, an error in its window and an update of the app
+  that fails. None leaves until the conditions under `orch telemetry` hold.
 
 Your choice is per computer, in `~/.orch/telemetry.json`, and covers every
 project you run orch on here. To get the usage ping at your own collector:
@@ -146,6 +146,25 @@ a report could leave; it holds paths, is never sent, and the next command turns
 it into a report and deletes it. Reports are sent after a command you are
 reading at a terminal (and by a running dashboard or daemon after a recovered
 panic), at most once an hour, waiting at most 2 seconds.
+
+The desktop app is no project's, so only this computer's answer counts for its
+own reports. It runs for days, so it sends on its own clock: a minute after it
+starts and then every quarter of an hour, within the same once an hour and 2
+seconds, never as it quits. Turning the switch off removes its crash file at
+once.
+
+- **The window.** An uncaught error, an unhandled rejection and a view that
+  fails to render: the kind of error, and line and column in the app's own
+  built scripts. Never the message, a URL or a component's name. Not reported:
+  cancelled work, the browser's "ResizeObserver loop" notice, a call into the
+  app's Go side that answered with an error, and anything thrown with no place
+  in the app's scripts. At most 5 a minute, and the daily limit of 20 covers
+  everything.
+- **The app's updates.** The step (check, download, verify, install, replace)
+  and a code. Not reported: your computer's own situation (no network, no
+  permission, no room, a read-only disk), GitHub's request limit, a release
+  without the app, Gatekeeper turned off, a macOS too old for the new version,
+  a system tool that gave no answer, and an install that only had to wait.
 
 **A project can only turn telemetry off**, for itself, in its `config.yaml`:
 

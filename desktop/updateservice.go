@@ -11,6 +11,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/Guria-Studio/orch/internal/appupdate"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture/appcapture"
 )
 
 // The window's side of the in-app update: the bound Updates service and the
@@ -128,6 +129,7 @@ func newUpdates(checker *updateChecker, current string, projects *Projects, term
 		Fetch: stage.Fetch, Kept: stage.Ready, Verify: verify, Discard: stage.Discard,
 		Spawn:   spawnUpdateHelper,
 		Changed: func() { u.emit("update", u.Status()) },
+		Report:  appcapture.BuildFailed,
 	}
 	return u
 }

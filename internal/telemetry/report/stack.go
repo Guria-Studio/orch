@@ -199,6 +199,9 @@ func PanicKind(v any) Kind {
 	return runtimeKind(strings.TrimPrefix(err.Error(), "runtime error: "))
 }
 
+// Empty reports a stack with no frame of orch's.
+func (s Stack) Empty() bool { return len(s.frames) == 0 }
+
 // Position is a place in the app window's code, as the window says it.
 type Position struct {
 	File      string

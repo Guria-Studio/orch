@@ -79,6 +79,7 @@ const (
 	GatekeeperOff
 	Version
 	System
+	SelfCheck
 )
 
 // Failure is everything a caller can say about one error.

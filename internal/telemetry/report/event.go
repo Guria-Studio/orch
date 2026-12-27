@@ -29,7 +29,7 @@ var (
 		"update_check", "update_download", "update_verify", "update_install", "update_replace"}
 	codeNames = []string{other, "config", "tasks", "missing_agent", "no_session", "git", "database", "sandbox",
 		"network", "disk", "checksum", "cancelled", "team", "signature", "gatekeeper", "gatekeeper_off",
-		"version", "system"}
+		"version", "system", "self_check"}
 	osNames   = []string{"darwin", "linux", "windows", other}
 	archNames = []string{"amd64", "arm64", other}
 )

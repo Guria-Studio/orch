@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { reportWindowError } from "../errorReport";
 
 type Props = { fallback: (error: unknown, reset: () => void) => ReactNode; children: ReactNode; resetKey?: string };
 
@@ -14,6 +15,7 @@ export class ErrorBoundary extends Component<Props, { error: unknown }> {
 
   componentDidCatch(error: unknown) {
     console.warn("orch: a view failed to render", error);
+    reportWindowError("render", error);
   }
 
   // Only when the fallback showed before this update: a new key whose own
