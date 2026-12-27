@@ -31,6 +31,8 @@ type State struct {
 	// appear under its own download: the only one it may ever delete.
 	Staging string       `json:"staging,omitempty"`
 	Ready   *ReadyUpdate `json:"ready,omitempty"`
+	// InstallError is why the ready update was not installed, for Settings.
+	InstallError *InstallError `json:"installError,omitempty"`
 	// Builds is what came of each archive, by its sha256.
 	Builds map[string]Build `json:"builds,omitempty"`
 }
@@ -45,6 +47,14 @@ type Round struct {
 type ReadyUpdate struct {
 	Version string `json:"version"`
 	SHA256  string `json:"sha256"`
+}
+
+// InstallError is an install that did not happen.
+type InstallError struct {
+	Version string `json:"version"`
+	// Reason is install, disk, a check or an eligibility code.
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
 }
 
 // Build is the history of one archive.

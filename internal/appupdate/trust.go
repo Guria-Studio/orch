@@ -157,6 +157,18 @@ func assessed(out []byte) (string, error) {
 	return "", nil
 }
 
+// BundleVersion is CFBundleShortVersionString of the app at a path, as a
+// release tag.
+func BundleVersion(ctx context.Context, run Runner, app string) (string, error) {
+	// -o - : without it plutil writes its answer over the file.
+	out, err := tool(ctx, run, plutilTool, "-extract", "CFBundleShortVersionString", "raw", "-o", "-",
+		filepath.Join(app, "Contents", "Info.plist"))
+	if err != nil {
+		return "", err
+	}
+	return "v" + strings.TrimSuffix(string(out), "\n"), nil
+}
+
 // NewVerifier checks a candidate against the app that is running: the team is
 // that app's, never anything the candidate says.
 func NewVerifier(run Runner, running string) Verifier {
@@ -197,13 +209,10 @@ func NewVerifier(run Runner, running string) Verifier {
 			}
 			return &VerifyError{Check: check, Err: err, Unanswered: true}
 		}
-		// -o - : without it plutil writes its answer over the file.
-		out, err := tool(ctx, run, plutilTool, "-extract", "CFBundleShortVersionString", "raw", "-o", "-",
-			filepath.Join(app, "Contents", "Info.plist"))
+		signed, err := BundleVersion(ctx, run, app)
 		if err != nil {
 			return refuse(CheckVersion, err)
 		}
-		signed := "v" + strings.TrimSuffix(string(out), "\n")
 		switch {
 		case !canonical(wantVersion) || signed != wantVersion:
 			return refuse(CheckVersion, fmt.Errorf("the app says %q, the release %q", signed, wantVersion))

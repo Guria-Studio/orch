@@ -188,13 +188,30 @@ Read in the module source (`pkg/updater/`).
     and logout by the seconds D5 takes.
   - Rejected: running the helper from the staged app: it would execute code not
     yet verified.
+  - How it is built (`internal/appupdate/swap.go`):
+    - The helper holds `updates/download.lock` for the whole install, so no
+      other helper, download or clean-up touches the staged app or the copy.
+    - The copy is `.orch-update-<version>-<uid>.app`: another user's is never
+      removed. A copy found at the start is removed and made again.
+    - The copy is written to disk (`fsync`, `F_FULLFSYNC` on macOS) before it
+      is verified and exchanged, and the folder after the exchange.
+    - The installed app's version is read again under the running lock: if it
+      is not the helper's own, someone else changed it and nothing is done.
+    - The old app is removed at once, not kept until the new one has run.
+    - Once the parent has ended, *Restart now* opens the app whatever came of
+      the install.
+    - An app owned by another user is `not-writable`.
+    - A failure is told in `state.json`'s `installError`. It counts towards the
+      two only when it says something of the update: not a held lock, a full
+      disk, an ineligible app or a check with no answer.
 - **D7 No two apps: a running lock.** `updates/running.lock`, `flock`. Every
   release app takes it **shared**, blocking, early in `main()` and holds it for
   life; the helper takes it **exclusive, without blocking**, just around the
   swap. If it cannot, an app is running: it changes nothing and the update
   stays ready. After getting its shared lock, an app compares the bundle's
   version on disk with its own; different means it was swapped while starting:
-  it opens the bundle again and exits.
+  it opens the bundle again (`open -n`, with `--orch-reopened`, which opens no
+  further one) and exits.
   - Rejected: Wails' single-instance lock file: an internal of another module.
 - **D8 The helper starts nothing.** `runUpdateHelperIfRequested()` is the first
   line of `main()`, before askpass, the login-shell PATH, `loadSettings` and
@@ -310,6 +327,7 @@ announce only (the release workflow publishes none without one).
  "manifest":{"version":"v0.42.0","url":"…","archive":{"url":"…","size":75000000,"sha256":"<64 hex>"}},
  "staging":"/Applications/wails-update-123",
  "ready":{"version":"v0.42.0","sha256":"…"},
+ "installError":{"version":"v0.42.0","reason":"install","at":"…"},
  "builds":{"<sha256>":{"networkFailures":1,"retryAfter":"…","refused":"team",
                        "unanswered":"","unansweredTries":0,"cancelled":false,"installFailures":0}}}
 ```

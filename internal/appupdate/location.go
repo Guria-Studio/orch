@@ -55,6 +55,9 @@ func Eligibility(f Facts) string {
 	return ""
 }
 
+// getuid is who owns what this app may replace or remove.
+var getuid = os.Getuid
+
 // Bundle is the first .app in the path of exe, links resolved; "" when none.
 func Bundle(exe string) string {
 	real, err := filepath.EvalSymlinks(exe)
@@ -83,7 +86,10 @@ func (f Facts) Look(exe string) Facts {
 		return f
 	}
 	beside := filepath.Dir(f.Bundle)
-	if f.NotWritable = probeWritable(beside) != nil; !f.NotWritable {
+	// Another user's app could be exchanged by an admin, but the old one
+	// could not be removed after.
+	info, err := os.Lstat(f.Bundle)
+	if f.NotWritable = err != nil || !owned(info) || probeWritable(beside) != nil; !f.NotWritable {
 		f.NoSwapVolume = probeSwap(beside) != nil
 	}
 	return f
