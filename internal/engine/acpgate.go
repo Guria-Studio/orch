@@ -24,40 +24,11 @@ func (s *Scheduler) acpAgent(ctx context.Context, route model.RouteEntry) (acpga
 	return a, true
 }
 
-// acpHolds reports whether task waits for the person to approve the ACP agent
-// of route (internal/acpgate): it costs no attempt, and goes once approved.
-// Where nothing is held, an unapproved agent is warned about once.
-func (s *Scheduler) acpHolds(ctx context.Context, task model.Task, route model.RouteEntry) bool {
-	a, ok := s.acpAgent(ctx, route)
-	if !ok || !a.Held() {
-		delete(s.acpWaiting, task.ID)
-		if ok && !a.Approved && a.Problem == "" && !s.acpWarned[a.Agent] {
-			if s.acpWarned == nil {
-				s.acpWarned = map[string]bool{}
-			}
-			s.acpWarned[a.Agent] = true
-			s.acpSay(fmt.Sprintf("warning: ACP agent %s is not approved, and orch allows everything it asks for. `%s` shows what runs.",
-				a.Agent, a.ApproveCommand))
-		}
-		return false
+// warnUnheldACP warns once about an agent nobody approved, where nothing is
+// held for it.
+func (s *Scheduler) warnUnheldACP(ctx context.Context, route model.RouteEntry) {
+	if a, ok := s.acpAgent(ctx, route); ok && !a.Held() && !a.Approved && a.Problem == "" {
+		s.warnOnce("acp:"+a.Agent, fmt.Sprintf("warning: ACP agent %s is not approved, and orch allows everything it asks for. `%s` shows what runs.",
+			a.Agent, a.ApproveCommand))
 	}
-	why := a.Why()
-	if s.acpWaiting[task.ID] == why {
-		return true
-	}
-	if s.acpWaiting == nil {
-		s.acpWaiting = map[string]string{}
-	}
-	s.acpWaiting[task.ID] = why
-	s.acpSay(task.ID + " waits: " + why)
-	return true
-}
-
-// acpSay puts a line where the run's person reads, else in the log.
-func (s *Scheduler) acpSay(line string) {
-	if s.Notices == nil {
-		s.logger().Warn(line)
-		return
-	}
-	_, _ = fmt.Fprintln(s.Notices, line)
 }

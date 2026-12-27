@@ -323,7 +323,7 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		// and the loop never ends and never says why.
 		if stuck := r.permanentlyStuck(ctx); len(stuck) > 0 {
 			advice := " Check the model_router.yaml entries and the concurrency caps for these tasks"
-			if !slices.ContainsFunc(stuck, func(t string) bool { return !strings.Contains(t, "(ACP agent ") }) {
+			if !slices.ContainsFunc(stuck, func(t string) bool { id, _, _ := strings.Cut(t, " "); return s.waiting[id] == "" }) {
 				advice = ""
 			}
 			return endedBy(endStuck, fmt.Errorf(
@@ -936,10 +936,10 @@ func (r *Runner) permanentlyStuck(ctx context.Context) []string {
 	}
 	ready := s.startableReady(ReadyOpts{Only: s.Opts.Only, Deferred: s.deferred})
 
-	// A retry held for an ACP approval is not progress.
+	// A held retry is not progress.
 	var stuck []string
 	for _, item := range s.retryQueue {
-		why := s.acpWaiting[item.Task.ID]
+		why := s.waiting[item.Task.ID]
 		if why != "" && !slices.ContainsFunc(ready, func(t model.Task) bool { return t.ID == item.Task.ID }) {
 			stuck = append(stuck, item.Task.ID+" ("+why+")")
 		}
@@ -966,8 +966,8 @@ func dispatchBlocker(ctx context.Context, task model.Task, s *Scheduler) string 
 	if !ok {
 		return "no route for model " + pyfmt.Quote(key)
 	}
-	if a, ok := s.acpAgent(ctx, route); ok && a.Held() {
-		return a.Why()
+	if why := s.holdReason(ctx, task, route); why != "" {
+		return why
 	}
 	backend := string(route.Backend)
 	if !s.Sems.Knows(backend) {

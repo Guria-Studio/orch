@@ -334,10 +334,11 @@ type Scheduler struct {
 	approved map[string]string // by task id, approvalOf what was approved
 	// saidRules are the claude rules already reported as left out.
 	saidRules map[string]bool
-	// acpWaiting is why each task is held for an ACP approval, acpWarned the
-	// agents already warned about (acpgate.go).
-	acpWaiting map[string]string
-	acpWarned  map[string]bool
+	// waiting is why each held task is held, worktreeHeld the tasks whose
+	// worktree was taken away again, warned what was warned about (hold.go).
+	waiting      map[string]string
+	worktreeHeld map[string]string
+	warned       map[string]bool
 	// slots numbers the running tasks for ORCH_TASK_SLOT (#343).
 	slots *TaskSlots
 	// now is the clock, injectable so the backoff tests do not wait.
@@ -571,7 +572,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 
 		if s.Opts.Mode == ModeSemi && s.Gate != nil && (s.approved[task.ID] == "" || s.approved[task.ID] != approvalOf(task, route)) && IsCritical(gated, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
 			// The operator is not asked about a task that cannot go yet.
-			if s.acpHolds(ctx, task, route) || s.serverHolds(ctx, task, route) {
+			if s.holds(ctx, task, route) || s.serverHolds(ctx, task, route) {
 				continue
 			}
 			stop, dispatch := s.askOperator(gated)
@@ -662,7 +663,7 @@ func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
 			gated := item.Task
 			gated.Model = s.keyOf(ctx, item.Task)
 			if IsCritical(gated, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
-				if s.acpHolds(ctx, item.Task, s.routeFor(item.Route)) || s.serverHolds(ctx, item.Task, s.routeFor(item.Route)) {
+				if s.holds(ctx, item.Task, s.routeFor(item.Route)) || s.serverHolds(ctx, item.Task, s.routeFor(item.Route)) {
 					remaining = append(remaining, item)
 					continue
 				}
@@ -787,8 +788,8 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		}
 	}
 
-	// (1b0) An ACP agent the person has not approved: the task waits.
-	if s.acpHolds(ctx, task, route) {
+	// (1b0) Something only the person can do holds the task (hold.go).
+	if s.holds(ctx, task, route) {
 		lock.Release()
 		return false, nil
 	}
@@ -903,6 +904,16 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 				s.logger().Warn("noting what the agent is asked failed; if orch dies, the next run starts the task over", "task", task.ID, "err", err)
 			}
 		}
+	}
+
+	if s.Worktree != nil && s.Opts.WorktreeMode && s.worktreeHolds(task.ID, route, workdir, retried) {
+		release()
+		if retried {
+			s.retryWorktree[task.ID] = workdir
+		} else if err := s.Worktree.Remove(ctx, task.ID); err != nil {
+			s.logger().Warn("removing the worktree of a held task failed", "task", task.ID, "err", err)
+		}
+		return false, nil
 	}
 
 	// The spec preflight (#341, #342): the prompt is about to tell the agent

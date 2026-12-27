@@ -66,7 +66,7 @@ func (s *Scheduler) leftRed(ctx context.Context, id string, to *ciTarget) bool {
 func (s *Scheduler) startableRetries() int {
 	n := 0
 	for _, item := range s.retryQueue {
-		if !s.left(item.Task.ID, s.routeFor(item.Route)) && s.acpWaiting[item.Task.ID] == "" {
+		if !s.left(item.Task.ID, s.routeFor(item.Route)) && s.waiting[item.Task.ID] == "" {
 			n++
 		}
 	}
