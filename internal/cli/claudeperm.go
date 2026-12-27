@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/acpgate"
 	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
@@ -51,6 +52,10 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			}
 			if slices.Contains(projectBackends(paths.Root), "acp") {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Note: %s.\n", doctor.ACPPermissionsNote)
+				uses := acpgate.Uses(hydrateForDoctor(cmd.Context(), paths, cfg, loadDAG(paths)), loadRouterTolerant(paths), cfg.Supervision.HandoverTo)
+				if c, ok := doctor.CheckACPApproval(cmd.Context(), paths.Root, paths.ConfigYAML, uses); ok {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "ACP agents: %s. %s\n", c.Detail, c.Remediation)
+				}
 			}
 			if approved {
 				printApproved(cmd.OutOrStdout(), doctor.Approved(paths.Root, cfg))

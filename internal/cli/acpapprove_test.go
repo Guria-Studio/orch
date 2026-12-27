@@ -118,3 +118,24 @@ func TestACPRunWhereNothingWasAnswered(t *testing.T) {
 		t.Error("an agent did not start in a folder never answered")
 	}
 }
+
+func TestClaudePermissionsNamesACPAgents(t *testing.T) {
+	root, _ := acpFixture(t, true)
+	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		filepath.Join("scripts", "task-start.sh"): "#!/bin/sh\n",
+		"tasks.json": `{"meta":{"project":"p"},"tasks":[{"id":"A-1","phase":0,"title":"t","model":"acp/fake","status":"todo","dependencies":[],"estimateHours":1}]}`,
+		filepath.Join(".orchestrator", "model_router.yaml"): "acp/fake:\n  backend: acp\n  cli_model: fake\n  tier: standard\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := runOrch(t, "", "claude-permissions", "--dry-run", "--project-root", root)
+	if !strings.Contains(out, "ACP agents: fake (`sh ") || !strings.Contains(out, "orch approve acp fake") ||
+		!strings.Contains(out, "waiting: A-1") {
+		t.Errorf("claude-permissions says: %v %s", err, out)
+	}
+}
