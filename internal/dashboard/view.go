@@ -520,36 +520,12 @@ type deniedPayload struct {
 	At      string   `json:"at"`
 }
 
-// attemptEvents open (dispatch) or close an attempt; an outcome carries the
-// calls the CLI refused in extra.permission_denials (engine/record.go).
-var attemptEvents = map[string]bool{"dispatch": true, "success": true, "fail": true, "timeout": true, "operator_stop": true}
-
-// permissionDenials is, per task, the refused calls of its latest attempt:
-// read off the last of its attempt events, so a new dispatch, or an outcome
-// with nothing refused, clears what an earlier attempt was refused.
+// permissionDenials is, per task, the refused calls of its latest attempt
+// (project.LatestDenials).
 func permissionDenials(events []project.Event) map[string]*deniedPayload {
-	last := map[string]project.Event{}
-	for _, e := range events {
-		if attemptEvents[e.EventType] {
-			last[e.TaskID] = e
-		}
-	}
 	out := map[string]*deniedPayload{}
-	for id, e := range last {
-		var calls []string
-		switch v := e.Extra["permission_denials"].(type) {
-		case []string:
-			calls = v
-		case []any:
-			for _, c := range v {
-				if s, ok := c.(string); ok && s != "" {
-					calls = append(calls, s)
-				}
-			}
-		}
-		if len(calls) > 0 {
-			out[id] = &deniedPayload{Backend: e.Backend, Calls: calls, At: e.TS}
-		}
+	for id, e := range project.LatestDenials(events) {
+		out[id] = &deniedPayload{Backend: e.Backend, Calls: project.RefusedCalls(e), At: e.TS}
 	}
 	return out
 }
