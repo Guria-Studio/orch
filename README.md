@@ -128,13 +128,12 @@ Agent Client Protocol agents (Claude, Codex, Gemini, OpenCode…) beside the
 code, a file tree and editor, source control, terminals, and folders on remote
 machines over your own `ssh`.
 
-**Install.** Releases attach a DMG named
-`orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`. It is **not notarized yet**
-(the signing secrets do not exist yet), so macOS blocks the first launch:
-right-click the app and choose **Open** (on macOS 15 and newer, **System
-Settings → Privacy & Security → Open Anyway**), or run
-`xattr -d com.apple.quarantine /Applications/orch.app`. If the latest release
-has no DMG yet, build it as [desktop/README.md](desktop/README.md) explains.
+**Install.** Releases attach a signed and notarized DMG,
+`orch-desktop_<tag>_macos_universal.dmg`: open it and drag orch to
+Applications. From v0.42.0 the app downloads new versions by itself and installs
+them when you quit; turn that off in *Settings > General > Updates > Download
+updates automatically*. If the latest release has no DMG yet, build it as
+[desktop/README.md](desktop/README.md) explains.
 
 The app bundles its own `orch`, stamped with the app's version, and uses it
 for its runs and conversations; it does not need, or touch, an `orch` on your

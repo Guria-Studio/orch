@@ -2333,7 +2333,7 @@ In an unattended run orch allows **everything** an ACP agent asks for,
 including what you refused for claude, and the project's files choose both
 which tasks go to an agent (the router) and the command that runs it
 (`acp.agents`). So, in a folder where you have answered the
-[claude permissions](#what-claude-agents-may-do), or decided anything about an
+[claude permissions](#dispatch), or decided anything about an
 ACP agent (approved, removed or left one), orch starts an ACP agent only once
 you approved it. A decision on an agent does not answer the claude permissions.
 
