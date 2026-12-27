@@ -706,7 +706,9 @@ A small decision model answers yes or no about each finished task: was each writ
 
 **Read the answers** on the task's page. *Look* means a criterion was not met or a test was weakened; *Fine* the opposite; *Info* is a yes or no about a reviewer's point; *Unsure* covers "not sure" and "not seen". "Partial" means it saw only part of the change. A warning about text addressed to an AI means: trust the answers less. *Look* also marks the task's card. Settings says how often it agreed with what happened (a blocking review, failed CI or your send-back), after 20 compared tasks. If it rarely warns of problems, warns on good work, or you do not read it, turn it off.
 
-**Terminal**, and for now the way for a project on a server (run these there, in the project's folder; Settings shows them). `orch judge test` and `orch judge status` check the result.
+**A project on a server** is set up from the same screen. The key, the choice and the approval are the server user's, in `~/.orch` there, and the server makes the test request and the run's. A key goes to the server only when you type it there; key and address serve all of that user's projects, and people who share the server user share them. *Own machine* and *9router* on `localhost` mean the server's, not your Mac's. With an older orch on the server, Settings shows the commands below instead.
+
+**Terminal** (on a server: there, in the project's folder). `orch judge test` and `orch judge status` check the result.
 
 ```sh
 orch judge use openrouter          # also: typesafe, own, 9router; --model, --address

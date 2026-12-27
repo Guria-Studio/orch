@@ -724,7 +724,9 @@ Un modelo de decisión pequeño contesta sí o no sobre cada tarea terminada: si
 
 **Leé las respuestas** en la página de la tarea. *Revisar* es un criterio no cumplido o una prueba debilitada; *Bien* lo contrario; *Dato* un sí o no sobre lo que señala el revisor; *No sabe* junta "no está seguro" y "no visto". "Parcial" significa que vio solo una parte. Un aviso de texto dirigido a una IA significa: creele menos. *Revisar* también marca la tarjeta de la tarea. Ajustes dice cuántas veces coincidió con lo que pasó (revisión bloqueante, CI fallida o tu devolución), a partir de 20 tareas comparadas. Si casi nunca avisa de los problemas, marca trabajo que estaba bien o no lo leés, apagalo.
 
-**Terminal**, y por ahora la forma para un proyecto en un servidor (corré esto allí, en la carpeta del proyecto; Ajustes muestra los comandos). `orch judge test` y `orch judge status` comprueban el resultado.
+**Un proyecto en un servidor** se configura desde la misma pantalla. La clave, la elección y la aprobación son del usuario del servidor, en su `~/.orch`, y el servidor hace el pedido de prueba y los de la ejecución. Una clave va al servidor solo cuando la escribís ahí; clave y dirección sirven para todos los proyectos de ese usuario, y quienes comparten el usuario del servidor las comparten. *Máquina propia* y *9router* en `localhost` son los del servidor, no los de tu Mac. Con un orch más viejo en el servidor, Ajustes muestra los comandos de abajo.
+
+**Terminal** (en un servidor: allí, en la carpeta del proyecto). `orch judge test` y `orch judge status` comprueban el resultado.
 
 ```sh
 orch judge use openrouter          # también: typesafe, own, 9router; --model, --address

@@ -200,9 +200,13 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 - OpenRouter requests carry `provider: {"data_collection":"deny"}`, Jev's also
   `"zdr": true`. A refusal for that is shown, never retried without it.
 - **Server projects.** The run is on the server, so the key and the approval live in that
-  user's `~/.orch` there. Settings shows the commands to run there (as F30: `orch judge
-  use`, `judge key`, `approve judge`, `judge on` and `judge off`) and reads
-  the state from the project's `GET /api/judge`, which says only whether a key is set.
+  user's `~/.orch` there. Settings reads and writes them through the server's daemon
+  (`judge.read`, `.choose`, `.key`, `.key.remove`, `.address`, `.on`, `.approve`,
+  `.revoke`, `.test`; `internal/workspace/local/judge.go` is the one code path for Mac
+  and server). Each admits the folder as a file write does, writes refuse a task's
+  agent, and no answer, error or log holds a key. Nothing of this is over HTTP. A
+  daemon without the methods is `judge.server_unsupported`, and Settings then shows the
+  commands to run there, with the state from the project's `GET /api/judge`.
 
 ## Data
 
