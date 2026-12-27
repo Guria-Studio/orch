@@ -161,6 +161,11 @@ func Covers(allowed, other string) bool {
 // denyable reports whether denying rule shuts nothing the allowed rules open.
 func denyable(rule string, allowed []string) bool {
 	d := shapeOf(rule)
+	// A glob of tool names, and the bare tools an agent works with, would take
+	// the tool from it altogether.
+	if strings.Contains(d.tool, "*") || workTools[d.tool] && !strings.Contains(rule, "(") {
+		return false
+	}
 	if d.tool == "Bash" && (d.spec == "" || d.spec == "*") || (strings.Contains(rule, "(") && !strings.HasSuffix(rule, ")")) {
 		return false
 	}
@@ -168,6 +173,7 @@ func denyable(rule string, allowed []string) bool {
 }
 
 var (
+	workTools = words("Read Grep Glob Edit Write Bash")
 	readTools = words("Read Grep Glob")
 	editTools = words("Edit Write MultiEdit NotebookEdit")
 )

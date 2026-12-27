@@ -446,6 +446,8 @@ type State struct {
 	OriginChanged bool
 
 	allowed []string
+	// users are what the person's own claude settings allow.
+	users []string
 }
 
 // deny adds rule to Deny, unless that would shut something allowed.
@@ -459,6 +461,17 @@ func (s *State) deny(rule string) bool {
 	return true
 }
 
+// covered reports whether one of rules allows all that rule does.
+func covered(rules []string, rule string) bool {
+	return slices.ContainsFunc(rules, func(a string) bool { return Covers(a, rule) })
+}
+
+// deniable reports whether denying a rule of the project's, which nobody
+// decided, shuts nothing approved, of orch's or of the person's own.
+func (s State) deniable(rule string) bool {
+	return denyable(rule, slices.Concat(s.allowed, s.users))
+}
+
 // DeniedIn are the allow rules of dir's own settings, as they are there and as
 // its HEAD has them, that an agent working in dir is denied.
 func (s State) DeniedIn(dir string) []string {
@@ -467,7 +480,7 @@ func (s State) DeniedIn(dir string) []string {
 	}
 	var out []string
 	for _, rule := range ProjectRules(dir) {
-		if !slices.ContainsFunc(s.allowed, func(a string) bool { return Covers(a, rule) }) && denyable(rule, s.allowed) {
+		if !covered(s.allowed, rule) && !covered(s.users, rule) && s.deniable(rule) {
 			out = append(out, rule)
 		}
 	}
@@ -477,7 +490,7 @@ func (s State) DeniedIn(dir string) []string {
 // DenyAll is the state of a project whose approvals cannot be known: nothing
 // approved, and every rule of its settings that can be denied denied.
 func DenyAll(root string) State {
-	s := State{Answered: true, allowed: Own(root, root)}
+	s := State{Answered: true, allowed: Own(root, root), users: userRules()}
 	s.Deny = s.DeniedIn(root)
 	return s
 }
@@ -544,6 +557,9 @@ func load(p string) (file, error) {
 		return file{}, err
 	}
 	var f file
+	if err := exactRecord(raw); err != nil {
+		return file{}, fmt.Errorf("%s cannot be read: %w", approvals.Printable(p), err)
+	}
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return file{}, fmt.Errorf("%s cannot be read: %w", approvals.Printable(p), err)
 	}
@@ -586,14 +602,20 @@ func entry(list []Entry, id string) (Entry, bool) {
 // Check reads the record and writes nothing. worktrees says where a run works:
 // in worktrees, or in the project's folder.
 func Check(recordPath, root string, worktrees bool) (State, error) {
-	s, err := read(recordPath, root, worktrees)
+	return CheckIn(recordPath, root, root, worktrees)
+}
+
+// CheckIn is Check for an agent working in workdir, whose orch files are the
+// ones that count as orch's own.
+func CheckIn(recordPath, root, workdir string, worktrees bool) (State, error) {
+	s, err := read(recordPath, root, workdir, worktrees)
 	if err != nil {
 		return DenyAll(root), err
 	}
 	return s, nil
 }
 
-func read(recordPath, root string, worktrees bool) (State, error) {
+func read(recordPath, root, workdir string, worktrees bool) (State, error) {
 	p, err := projectOf(recordPath, root)
 	if err != nil {
 		return State{}, err
@@ -621,7 +643,8 @@ func read(recordPath, root string, worktrees bool) (State, error) {
 			s.RefusedAt[rule] = e.At
 		}
 	}
-	for _, rule := range Own(root, root) {
+	s.users = userRules()
+	for _, rule := range Own(root, workdir) {
 		if !slices.Contains(s.Refused, rule) {
 			s.Own = append(s.Own, rule)
 		}
@@ -655,10 +678,10 @@ func read(recordPath, root string, worktrees bool) (State, error) {
 		}
 		pend := Pending{Item: it, Source: "project", Approvable: it.Reason == ""}
 		if it.Kind == KindRule {
-			if slices.ContainsFunc(s.allowed, func(a string) bool { return Covers(a, it.Rule) }) {
+			if covered(s.allowed, it.Rule) || covered(s.users, it.Rule) {
 				continue
 			}
-			if !denyable(it.Rule, s.allowed) {
+			if !s.deniable(it.Rule) {
 				pend.Unblockable = true
 			} else if s.Answered {
 				s.deny(it.Rule)

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // OwnRules are the rules an agent needs to report its task: orch's MCP tools
@@ -75,13 +76,21 @@ func ownMCP(dirs ...string) bool {
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		var doc struct {
-			Servers map[string]any `json:"mcpServers"`
-		}
-		if err != nil || json.Unmarshal(body, &doc) != nil {
+		if err != nil {
 			return false
 		}
-		if server, ok := doc.Servers["orch"]; ok {
+		doc, err := strictObject(body)
+		if err != nil {
+			return false
+		}
+		servers, _ := doc["mcpServers"].(map[string]any)
+		// A server whose name starts so would have tools that read as orch's.
+		for name := range servers {
+			if strings.HasPrefix(name, "orch__") {
+				return false
+			}
+		}
+		if server, ok := servers["orch"]; ok {
 			b, err := json.Marshal(server)
 			if err != nil || string(b) != orchServer {
 				return false
