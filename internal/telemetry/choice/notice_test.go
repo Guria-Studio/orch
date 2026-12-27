@@ -72,7 +72,7 @@ func TestCloseNotice(t *testing.T) {
 
 func TestCloseNoticeTurningOff(t *testing.T) {
 	dir := home(t)
-	put(t, filepath.Join(dir, "install_id"), "abc\n", 0o600)
+	put(t, filepath.Join(dir, "install_id"), "1f2e3d4c5b6a79880716253443526170\n", 0o600)
 	if err := choice.CloseNotice(true); err != nil {
 		t.Fatal(err)
 	}
@@ -96,8 +96,8 @@ func TestDescribeCarriesTheLastReport(t *testing.T) {
 		t.Errorf("nothing yet: %+v", s)
 	}
 	put(t, filepath.Join(dir, telemetry.DataDir, telemetry.LastSentFile), "the body\n", 0o600)
-	put(t, filepath.Join(dir, "install_id"), "abc\n", 0o600)
-	if s := choice.Describe(released()); s.LastSent != "the body\n" || s.InstallID != "abc" {
+	put(t, filepath.Join(dir, "install_id"), "1f2e3d4c5b6a79880716253443526170\n", 0o600)
+	if s := choice.Describe(released()); s.LastSent != "the body\n" || s.InstallID != "1f2e3d4c5b6a79880716253443526170" {
 		t.Errorf("after one: %+v", s)
 	}
 }

@@ -20,7 +20,7 @@ import { TelemetryCard } from "./TelemetryCard";
 import { TelemetryGroup } from "./SettingsTelemetry";
 
 const due = { on: true, destination: true, reason: "no-notice", notice: true, installId: "", lastSent: "" };
-const sending = { ...due, reason: "", notice: false, installId: "1f2e3d4c", lastSent: "" };
+const sending = { ...due, reason: "", notice: false, installId: "1f2e3d4c5b6a79880716253443526170", lastSent: "" };
 const nowhere = { ...due, reason: "no-destination", destination: false, notice: false };
 
 beforeEach(() => {
@@ -148,10 +148,10 @@ describe("Settings > General, error reports", () => {
   it("copies the install number and resets it", async () => {
     await mount(sending);
     fireEvent.click(screen.getByRole("button", { name: "Copy install number" }));
-    await waitFor(() => expect(h.copy).toHaveBeenCalledWith("1f2e3d4c"));
-    h.reset.mockResolvedValue({ ...sending, installId: "aaaa0000" });
+    await waitFor(() => expect(h.copy).toHaveBeenCalledWith("1f2e3d4c5b6a79880716253443526170"));
+    h.reset.mockResolvedValue({ ...sending, installId: "aaaa0000bbbb1111cccc2222dddd3333" });
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(await screen.findByText("aaaa0000")).toBeTruthy();
+    expect(await screen.findByText("aaaa0000bbbb1111cccc2222dddd3333")).toBeTruthy();
   });
 
   it("has no number to copy or reset when there is none", async () => {

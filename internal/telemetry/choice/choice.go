@@ -72,12 +72,13 @@ func Load() (telemetry.Choice, error) {
 	return c, err
 }
 
-// change writes 0600 and in one rename, keeping every field edit leaves
-// alone. A file Load refuses is not written over.
+// set writes the person's choice.
 func set(enabled bool) error {
 	return change(func(raw map[string]any) { raw["enabled"] = enabled })
 }
 
+// change writes 0600 and in one rename, keeping every field edit leaves
+// alone. A file Load refuses is not written over.
 func change(edit func(map[string]any)) error {
 	p, err := path(telemetry.ChoiceFile)
 	if err != nil {
