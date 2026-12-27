@@ -84,8 +84,9 @@ When it passes, finish; add no more tests.
 ### F24.1.T2 — A real swap on macOS CI
 
 New `desktop/updateswap_e2e_darwin_test.go`, build tag `updatee2e`, run by a
-step of the `desktop-macos` job of `.github/workflows/desktop.yml`
-(`cd desktop && go test -tags updatee2e -run UpdateE2E .`). It builds two tiny
+job of its own, `desktop-update-swap`, in `.github/workflows/desktop.yml`
+(`cd desktop && go test -tags updatee2e -run UpdateE2E .`), when the update's
+files change and by hand. It builds two tiny
 bundles in `t.TempDir()` (a small Go program as executable, an `Info.plist`
 with `us.tryorch.desktop` and versions 0.0.1 and 0.0.2), ad-hoc signs them
 with `codesign -s -`. The helper takes its target from its own executable, so
