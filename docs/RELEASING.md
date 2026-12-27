@@ -254,6 +254,11 @@ latest `v*` GitHub Release, and installs the binary to
 `~/.local/bin` (or `$INSTALL_DIR` if set). See its own header comment for
 the exact resolution order.
 
+With no version it asks GitHub's releases API, which allows 60 requests an hour
+without an account per public IP address; when that request fails the script
+says so and suggests naming a version (`sh -s -- vX.Y.Z`), which only downloads
+from `github.com/…/releases/download`.
+
 It checks the tarball against the release's `checksums.txt` and **fails,
 installing nothing**, when `checksums.txt` cannot be downloaded, does not
 list the tarball, or lists a different hash. (Until this was tightened a

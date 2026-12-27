@@ -1349,6 +1349,19 @@ curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/inst
 orch --version
 ```
 
+Os dois perguntam ao GitHub qual é o último release, e o GitHub permite 60
+consultas por hora sem conta, contadas por conexão de internet: todas as
+máquinas da sua rede dividem essas consultas. Quando acabam, `orch upgrade` diz
+a que horas o limite se renova. Indicando a versão, não há consulta:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/install.sh | sh -s -- vX.Y.Z   # uma versão da página de Releases
+```
+
+Uma cópia instalada pelo app de desktop (em `~/.orch/bin/`) é atualizada pelo
+app, não pelo `orch upgrade`: atualize o app no seu computador e depois conecte-se
+a essa máquina por ele.
+
 Atualizar o binário nunca mexe no `.orchestrator/config.yaml`,
 `model_router.yaml` ou `budgets.yaml` próprios de um projeto — se você
 quer levar um padrão novo para um projeto existente, rode `orch init --force`

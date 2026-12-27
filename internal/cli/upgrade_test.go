@@ -6,14 +6,17 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -148,6 +151,102 @@ func TestUpgradeRefusesAnIDEInstalledBinary(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(target); string(got) != "old" { // #nosec G304 -- a temp dir this test made
 		t.Errorf("binary was replaced: %q", got)
+	}
+}
+
+// spentGitHub points the releases request at a GitHub whose hourly limit is
+// used up.
+func spentGitHub(t *testing.T) {
+	t.Helper()
+	now := time.Date(2026, 12, 26, 14, 20, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-RateLimit-Limit", "60")
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(now.Add(23*time.Minute).Unix(), 10))
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+	updateClient = update.Client{API: srv.URL, Now: func() time.Time { return now }}
+}
+
+// ideCopy is an orch the desktop app installed, under a home of the test's.
+func ideCopy(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".orch", "bin", "abc123")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "orch")
+}
+
+func TestUpgradeSaysWhoUpdatesTheCopyWhenGitHubCannotBeAsked(t *testing.T) {
+	cases := []struct {
+		name   string
+		target func(t *testing.T) string
+		want   string
+	}{
+		{"desktop app", ideCopy, "was installed by the orch desktop app, and the app is what updates it. " +
+			"Update the app on your computer, then connect to this machine from it " +
+			"(on the computer that runs the app, updating the app is enough)"},
+		{"package manager", func(*testing.T) string { return "/opt/homebrew/Cellar/orch/1.0.0/bin/orch" },
+			"is managed by a package manager; upgrade it with: brew upgrade orch"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fakeGitHub(t, "v0.13.1", false, []byte("new"))
+			spentGitHub(t)
+			target := c.target(t)
+			upgradeTarget = func() (string, error) { return target, nil }
+
+			_, err := runRoot(t, "v0.13.0", "upgrade", "--yes")
+			if err == nil || err.Error() != target+" "+c.want {
+				t.Errorf("err  = %v\nwant = %s %s", err, target, c.want)
+			}
+			// --check only asks what is out: the failure is its answer, and no
+			// install command is offered for a copy something else owns.
+			_, err = runRoot(t, "v0.13.0", "upgrade", "--check")
+			if err == nil || !strings.Contains(err.Error(), "It renews at 14:43") || strings.Contains(err.Error(), "install.sh") {
+				t.Errorf("--check: err = %v", err)
+			}
+		})
+	}
+}
+
+func TestUpgradeOnAnAppCopyAlreadyLatestSucceeds(t *testing.T) {
+	fakeGitHub(t, "v0.13.1", false, []byte("new"))
+	target := ideCopy(t)
+	upgradeTarget = func() (string, error) { return target, nil }
+	out, err := runRoot(t, "v0.13.1", "upgrade")
+	if err != nil || !strings.Contains(out, "orch v0.13.1 is the latest release.") {
+		t.Errorf("upgrade on the latest: %v\n%s", err, out)
+	}
+}
+
+func TestUpgradeOffersTheInstallScriptWhenTheLimitIsSpent(t *testing.T) {
+	fakeGitHub(t, "v0.13.1", false, []byte("new"))
+	spentGitHub(t)
+	dir := filepath.Join(t.TempDir(), "it's here")
+	upgradeTarget = func() (string, error) { return filepath.Join(dir, "orch"), nil }
+
+	for _, args := range [][]string{{"upgrade", "--yes"}, {"upgrade", "--check"}} {
+		_, err := runRoot(t, "v0.13.0", args...)
+		var limit *update.RateLimitError
+		if !errors.As(err, &limit) {
+			t.Fatalf("%v: err = %v, want the spent limit, so a non-zero exit", args, err)
+		}
+		for _, want := range []string{
+			"It renews at 14:43 (in 23 minutes).",
+			"https://github.com/Guria-Studio/orch/releases",
+			"curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/install.sh | INSTALL_DIR='" +
+				strings.ReplaceAll(dir, "'", `'\''`) + "' sh -s -- vX.Y.Z",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%v is missing %q:\n%v", args, want, err)
+			}
+		}
 	}
 }
 

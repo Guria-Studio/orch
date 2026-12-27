@@ -172,6 +172,47 @@ func dashboardReleases() func(ctx context.Context) ([]update.Release, error) {
 	}
 }
 
+// updatedElsewhere is why `orch upgrade` leaves the binary at target alone,
+// nil when it is orch's to replace.
+func updatedElsewhere(target string) error {
+	if update.IDEInstalled(target) {
+		return fmt.Errorf("%s was installed by the orch desktop app, and the app is what updates it. "+
+			"Update the app on your computer, then connect to this machine from it "+
+			"(on the computer that runs the app, updating the app is enough)", target)
+	}
+	if manager := update.ManagedBy(target); manager != "" {
+		return fmt.Errorf("%s is managed by a package manager; upgrade it with: %s", target, manager)
+	}
+	return nil
+}
+
+// releasesFailed is what `orch upgrade` says when the releases cannot be
+// read. A copy something else updates would be refused whatever GitHub
+// answered, so that is the answer (but not to --check, which only asked what
+// is out). Any other copy, with the request limit spent, is told how to
+// install a version without GitHub's API: install.sh given a version only
+// downloads from github.com/releases/download.
+func releasesFailed(cause error, check bool) error {
+	target, err := upgradeTarget()
+	if err != nil {
+		return cause
+	}
+	if refusal := updatedElsewhere(target); refusal != nil {
+		if check {
+			return cause
+		}
+		return refusal
+	}
+	var limit *update.RateLimitError
+	if !errors.As(cause, &limit) {
+		return cause
+	}
+	dir := "'" + strings.ReplaceAll(filepath.Dir(target), "'", `'\''`) + "'"
+	return fmt.Errorf("%w\nTo install a release without waiting, take its version (vX.Y.Z) from "+
+		"https://github.com/%s/releases and run:\n  %s | INSTALL_DIR=%s sh -s -- vX.Y.Z",
+		cause, update.Repo, strings.TrimSuffix(installScript, " | sh"), dir)
+}
+
 func newUpgradeCmd(version string) *cobra.Command {
 	var check, yes bool
 	cmd := &cobra.Command{
@@ -194,7 +235,7 @@ func newUpgradeCmd(version string) *cobra.Command {
 
 			releases, err := updateClient.Releases(ctx)
 			if err != nil {
-				return err
+				return releasesFailed(err, check)
 			}
 			if len(releases) == 0 {
 				return fmt.Errorf("no orch release is published for %s/%s yet", runtime.GOOS, runtime.GOARCH)
@@ -231,11 +272,8 @@ func newUpgradeCmd(version string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if update.IDEInstalled(target) {
-				return fmt.Errorf("%s was installed by the orch desktop app, which installs and upgrades that copy; update it from the app", target)
-			}
-			if manager := update.ManagedBy(target); manager != "" {
-				return fmt.Errorf("%s is managed by a package manager; upgrade it with: %s", target, manager)
+			if err := updatedElsewhere(target); err != nil {
+				return err
 			}
 			if !yes {
 				if !isTerminal(cmd.InOrStdin()) {
