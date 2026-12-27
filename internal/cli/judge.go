@@ -134,8 +134,13 @@ func printJudge(c *cobra.Command, flags *projectFlags, asJSON bool) error {
 	}
 	yes := map[bool]string{true: "yes", false: "no"}
 	state := map[bool]string{true: "on", false: "off"}[s.On]
-	_, err = fmt.Fprintf(out, "judge: %s\ndestination: %s\nmodel: %s\naddress: %s\nkey set: %s\napproved: %s\n",
-		state, s.Destination, approvals.Printable(s.Model), approvals.Printable(s.URL), yes[s.KeySet], yes[s.Approved])
+	_, cfg, err := judgeProject(flags)
+	if err != nil {
+		return err
+	}
+	limits := now.Limits(judge.Limits{ContextTokens: cfg.ContextTokens, TimeoutS: cfg.TimeoutS, MaxRequests: cfg.MaxRequests})
+	_, err = fmt.Fprintf(out, "judge: %s\ndestination: %s\nmodel: %s\naddress: %s\nkey set: %s\napproved: %s\nlimits: %s\n",
+		state, s.Destination, approvals.Printable(s.Model), approvals.Printable(s.URL), yes[s.KeySet], yes[s.Approved], limits)
 	return err
 }
 

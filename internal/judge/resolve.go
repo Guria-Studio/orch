@@ -18,6 +18,8 @@ type Current struct {
 	Access Access
 	// Approved: the choice's destination, model and address are approved.
 	Approved bool
+	// own is the limits of the person's file.
+	own Limits
 }
 
 // Resolve reads the personal files for the project at root, whose config
@@ -49,6 +51,7 @@ func Resolve(ctx context.Context, root, destination, model string) (Current, err
 	_, c.Chosen = p.Choice(c.Folder)
 	c.Choice = p.Selected(c.Folder, destination, model)
 	c.Access = p.Access(c.Choice.Destination)
+	c.own = p.limits()
 	if c.Origin, err = approvals.Origin(ctx, c.Folder); err != nil {
 		return c, err
 	}

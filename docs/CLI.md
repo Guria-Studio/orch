@@ -143,7 +143,7 @@ start "<idea>"` to plan one there, `orch dashboard --demo` for a sample, or
 | `judge on`, `judge off` | `--project-root`, `--project-id`, `--config` | no | Turns your judge on or off for this project. Off keeps the choice, key and approval and stops sending at once. |
 | `judge key <openrouter\|typesafe\|own\|9router>` | `--remove` | no | Reads your key from the terminal without echo, or from stdin; never from an argument. Writes `~/.orch/judge.json` (0600). |
 | `judge test [destination]` | `--model`, `--project-root`, `--project-id`, `--config` | no | Asks a built-in example of the chosen (or named) destination and prints the answers, or why there are none. It sends nothing of the project; it can spend a little. |
-| `judge status` | `--json`, `--project-root`, `--project-id`, `--config` | yes with `--json` | `destination`, `model`, `url`, `on`, `approved`, `key_set`. Never the key. |
+| `judge status` | `--json`, `--project-root`, `--project-id`, `--config` | yes with `--json` | `destination`, `model`, `url`, `on`, `approved`, `key_set`. Never the key. Without `--json` it also says the limits in use (CONFIG.md, `verify.judge`). |
 
 ## Conventions every row above follows
 
