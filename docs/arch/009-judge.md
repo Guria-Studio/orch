@@ -121,11 +121,13 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 
 - The judge starts in its own goroutine before the review and is joined after it.
 - **Requests.** `max_requests` is the most one attempt sends, findings included, and no
-  request is retried. The finding question takes a place left by the change's requests;
+  request is retried. A verify repeated after orch restarts asks again (a known limit: the
+  count is per verify, not remembered). The finding question takes a place left by the change's requests;
   with none left, the findings are recorded as not seen.
 - **Wait bound.** With a review, at most `judgeGrace` (3 s) after it returns, the finding
   question included; without one, `verify.judge.timeout_s` (20 s). This is the only time
-  it can add to a task. Late means cancelled and "no answer".
+  it can add to a task. Late means cancelled and "no answer". Ranking a huge diff to
+  choose what to send stops with the same time.
 - One try, no retry, no redirect followed, response capped at 1 MiB.
 - Not asked: verify failed before the review, `SkipReview` (the re-verify keeps the first
   opinion), `verify.enabled` off.
@@ -171,8 +173,9 @@ checks pass ─┬─ review (as today) ───────────┬─ 
   `{on, destination, model}`: that is what runs. `orch judge use|on|off` and Settings write
   it. Off keeps the choice, the key and the approval, and sends nothing.
 - **Project** (`config.yaml`, committed) only **suggests** a destination and model,
-  preselected for who has not chosen, and tunes `context_tokens`, `timeout_s` and
-  `max_requests`. It turns nothing on and holds **no address**, so a cloned repository can
+  preselected for who has not chosen, and may only **lower** `context_tokens`, `timeout_s`
+  and `max_requests` from their defaults; only the person's own file raises them
+  (`limits`), within the maximums. It turns nothing on and holds **no address**, so a cloned repository can
   neither turn the judge on nor point code or a key anywhere.
 - **Person** (`~/.orch/judge.json`, 0600, atomic write): one key per destination, and the
   addresses of `own` and `9router`. Changing an address drops its key and every approval
@@ -185,7 +188,8 @@ checks pass ─┬─ review (as today) ───────────┬─ 
   or `orch judge key` (no echo). **No environment variable is read**, so nothing has to be
   filtered from agents or hooks. Both files join `privateHome` of the sandbox (with
   `.orch/credentials`, missing there today). As `docs/CONFIG.md` already says of approvals,
-  without a sandbox (macOS) a hostile agent running as the same user could read the file.
+  without a sandbox (macOS) a hostile agent running as the same user could read the file,
+  as it can any other file of the person: a known limit.
 - OpenRouter requests carry `provider: {"data_collection":"deny"}`, Jev's also
   `"zdr": true`. A refusal for that is shown, never retried without it.
 - **Server projects.** The run is on the server, so the key and the approval live in that

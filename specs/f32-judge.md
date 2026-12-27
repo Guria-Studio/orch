@@ -362,7 +362,7 @@ differs from *Words on screen*, from ARCH 009 or from the other tasks here, this
 - **Where to use it**: four cards: OpenRouter, TypeSafe, Your machine (`own`), 9router.
 - **Address**: only for Your machine and 9router, editable (9router's default is
   `http://localhost:20128`).
-- **Model**: always a free text field, with suggestions under it as buttons. Suggestions,
+- **Model name**: always a free text field, with suggestions under it as buttons. Suggestions,
   address, whether a key is needed and price tag come from the window's read, not from a
   list in the frontend. OpenRouter: `typesafe/jev-1.16` (default),
   `perplexity/pplx-decider-v1.3:free`. 9router: `openrouter/typesafe/jev-1.13`,

@@ -34,10 +34,10 @@ func judgeSetup(root string, cfg config.Judge, gate *budget.Gate, warnings io.Wr
 		if !c.Choice.On {
 			return nil
 		}
+		limits := c.Limits(judge.Limits{ContextTokens: cfg.ContextTokens, TimeoutS: cfg.TimeoutS, MaxRequests: cfg.MaxRequests})
 		s := &verify.JudgeSetup{
 			Destination: c.Choice.Destination, Model: c.Choice.Model, Access: c.Access, Approved: c.Approved,
-			Tokens:      judge.Room(c.Choice.Destination, c.Choice.Model, cfg.ContextTokens),
-			MaxRequests: cfg.MaxRequests, Timeout: time.Duration(cfg.TimeoutS) * time.Second,
+			Tokens: limits.ContextTokens, MaxRequests: limits.MaxRequests, Timeout: time.Duration(limits.TimeoutS) * time.Second,
 		}
 		if gate == nil {
 			return s

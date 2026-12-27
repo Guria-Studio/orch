@@ -259,6 +259,9 @@ type VerifyFinding struct {
 	// reviewer or when it gave none.
 	Level    string `json:"level,omitempty"`
 	Category string `json:"category,omitempty"`
+	// HoldsSecret: the words this finding was cut from hold a known secret
+	// format, so the judge is not asked about it. Never written down.
+	HoldsSecret bool `json:"-"`
 }
 
 // E2ESummary is an E2E run in counts, and where its full report is.

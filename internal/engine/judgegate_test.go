@@ -158,6 +158,25 @@ func TestJudgeSetupIsThePersonsChoice(t *testing.T) {
 	}
 }
 
+// A repository's config cannot raise what one attempt may send or wait.
+func TestAProjectCannotRaiseTheJudgesLimits(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(judge.TestDirEnv, filepath.Join(home, ".orch"))
+	root := t.TempDir()
+	if err := judge.Use(context.Background(), root, "openrouter", "typesafe/jev-1.16", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := judge.SetOn(context.Background(), root, true, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	raised := config.Judge{ContextTokens: 250_000, TimeoutS: 120, MaxRequests: 16}
+	got := judgeSetup(root, raised, nil, io.Discard)(context.Background())
+	if got == nil || got.Tokens != 30_000 || got.Timeout != 20*time.Second || got.MaxRequests != 4 {
+		t.Fatalf("%d tokens, %v, %d requests", got.Tokens, got.Timeout, got.MaxRequests)
+	}
+}
+
 type spentAll struct{}
 
 func (*spentAll) SpendSince(context.Context, string, time.Time) ([]state.Spend, error) {

@@ -23,6 +23,8 @@ func CheckJudge(ctx context.Context, root string, cfg config.Config) Check {
 	}
 	destination := now.Choice.Destination
 	detail := []string{fmt.Sprintf("%s through %s", approvals.Printable(now.Choice.Model), destination)}
+	asked := cfg.Verify.Judge
+	detail = append(detail, "limits: "+now.Limits(judge.Limits{ContextTokens: asked.ContextTokens, TimeoutS: asked.TimeoutS, MaxRequests: asked.MaxRequests}).String())
 	var fix []string
 	warn := false
 	lacks := func(what, how string) {

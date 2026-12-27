@@ -128,7 +128,9 @@ func TestJudgeFromTheCommandLine(t *testing.T) {
 		t.Errorf("test: %d requests, %s", len(sent), out)
 	}
 	orch("", "judge", "on")
-	orch("", "judge", "status")
+	if out := orch("", "judge", "status"); !strings.Contains(out, "limits: 4 requests an attempt, 20s, 7000 tokens each") {
+		t.Errorf("status: %s", out)
+	}
 	orch("", "approve", "judge", "--revoke")
 	if c := judgeState(t, root); c.Approved {
 		t.Errorf("still approved: %+v", c)

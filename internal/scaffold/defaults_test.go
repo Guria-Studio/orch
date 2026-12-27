@@ -72,6 +72,8 @@ var leftOutOfScaffold = map[string]string{ // #nosec G101 -- config key names an
 	"verify.timeout_s":                 "advanced",
 	"verify.ocr_provider":              "advanced: the default is the one a new project wants",
 	"verify.e2e_tests":                 "advanced: the default covers the usual Playwright layouts",
+	"verify.judge.max_requests":        "a project may only lower it: the judge is each person's choice and its limits theirs",
+	"verify.judge.timeout_s":           "a project may only lower it, as above; docs/CONFIG.md",
 	"verify.app.ready_timeout_s":       "advanced: the app block itself is commented out",
 	"update.check_clis":                "advanced",
 	"guard.secrets":                    "safe default (block); advanced",

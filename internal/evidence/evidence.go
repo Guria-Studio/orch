@@ -374,6 +374,11 @@ func Read(stateDir, taskID string) (*Manifest, error) {
 // reader never sees half a manifest.
 func writeJSON(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
+	// The judge's opinion decided nothing: it is dropped before the manifest is.
+	if m, ok := v.(Manifest); err != nil && ok && m.Judge != nil {
+		m.Judge = nil
+		b, err = json.MarshalIndent(m, "", "  ")
+	}
 	if err != nil {
 		return err
 	}

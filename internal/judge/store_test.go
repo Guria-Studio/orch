@@ -117,7 +117,7 @@ func TestAnAddressChangeDropsKeyAndApproval(t *testing.T) {
 		t.Errorf("own has no default: %q", got)
 	}
 	for _, destination := range []string{"own", "9router"} {
-		if err := SetAddress(store, approved, destination, "http://127.0.0.1:9999"); err != nil {
+		if err := SetAddress(store, destination, "http://127.0.0.1:9999"); err != nil {
 			t.Fatal(err)
 		}
 		if err := SetKey(store, destination, fakeKey); err != nil {
@@ -129,13 +129,13 @@ func TestAnAddressChangeDropsKeyAndApproval(t *testing.T) {
 		}
 	}
 	// The same address again changes nothing.
-	if err := SetAddress(store, approved, "own", "http://127.0.0.1:9999"); err != nil {
+	if err := SetAddress(store, "own", "http://127.0.0.1:9999"); err != nil {
 		t.Fatal(err)
 	}
 	if access(t, store, "own").Key != fakeKey {
 		t.Error("writing the same address dropped the key")
 	}
-	if err := SetAddress(store, approved, "own", "https://kev.example.com/v1"); err != nil {
+	if err := SetAddress(store, "own", "https://kev.example.com/v1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := access(t, store, "own"); got.Key != "" || got.URL != "https://kev.example.com/v1" {
@@ -151,7 +151,7 @@ func TestAnAddressChangeDropsKeyAndApproval(t *testing.T) {
 	if !f.JudgeApproved(root, "", "9router", "m", "http://127.0.0.1:9999") || access(t, store, "9router").Key != fakeKey {
 		t.Error("the other destination was touched")
 	}
-	if err := SetAddress(store, approved, "openrouter", "https://elsewhere.example"); err == nil {
+	if err := SetAddress(store, "openrouter", "https://elsewhere.example"); err == nil {
 		t.Error("a fixed destination took an address")
 	}
 }
@@ -196,5 +196,26 @@ func TestStoreRefusesARelativeHome(t *testing.T) {
 	t.Setenv("HOME", "somewhere")
 	if _, err := approvals.Dir(); err == nil {
 		t.Error("a relative HOME was taken")
+	}
+}
+
+// Changing an address drops approvals, and under go test without a folder
+// given it reaches none, whoever calls it.
+func TestSetAddressReachesNoApprovalOfThePersonUnderGoTest(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv(TestDirEnv, "")
+	root, approved := t.TempDir(), filepath.Join(dir, ".orch", "approvals.json")
+	e := approvals.Judge{Model: "m", URL: "http://127.0.0.1:1"}
+	if err := approvals.ApproveJudge(approved, root, "own", e, time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(t.TempDir(), "judge.json")
+	if err := SetAddress(store, "own", "http://127.0.0.1:2"); err == nil {
+		t.Error("an address was set with no folder given")
+	}
+	f, err := approvals.Load(approved)
+	if err != nil || !f.JudgeApproved(root, "", "own", "m", "http://127.0.0.1:1") {
+		t.Errorf("the approval was dropped: %v", err)
 	}
 }

@@ -1523,16 +1523,16 @@ which model are kept per project folder in your own `~/.orch/judge.json`
 (`orch judge use`, or Settings > Judge in the desktop app), never in the
 project. In `config.yaml`, `destination` and `model` are only the team's
 suggestion, preselected for someone who has not chosen; alone they turn nothing
-on. The other keys are the project's.
+on. The other keys are the project's, and it can only **lower** them (below).
 
 ```yaml
 verify:
   judge:
     destination: ""     # suggestion: openrouter | typesafe | own | 9router
     model: ""           # suggestion; "" = the destination's first
-    context_tokens: 0   # 0 = the model's default; 1000..250000 (typesafe: up to 32000)
-    timeout_s: 20       # 1..120; the wait when no review runs beside it
-    max_requests: 4     # 1..16; the most an attempt sends, findings included
+    context_tokens: 0   # 0 = the model's default; 1000..250000; a project can only lower it
+    timeout_s: 20       # 1..120; the wait when no review runs beside it; only lower than 20 counts
+    max_requests: 4     # 1..16; the most an attempt sends, findings included; only lower than 4 counts
     block: false        # not available yet: true is refused
 ```
 
@@ -1546,7 +1546,17 @@ verify:
 The model is open: orch checks only that it looks like a model id, and `orch
 judge test` checks that it answers. By default a request holds 30000 tokens for
 a Jev model, 200000 for pplx-decider and 7000 for any other (never more than
-32000 on `typesafe`); raise `context_tokens` if you know yours takes more.
+32000 on `typesafe`).
+
+**Limits.** A `config.yaml` travels with its repository, so it can only lower
+these: a number above the default counts for nothing. To raise them for
+yourself, add them to your own `~/.orch/judge.json`, within the maximums above:
+
+```json
+{"limits": {"context_tokens": 100000, "timeout_s": 60, "max_requests": 8}}
+```
+
+`orch judge status` and `orch doctor` say the limits in use.
 
 There is **no address or key here**: a project's file cannot say where code or
 a key goes. Your own addresses and every key are in `~/.orch/judge.json`, and
@@ -1567,6 +1577,11 @@ Prices, limits and data terms, **as read on 2026-12-26** from public pages:
 | `openrouter`, pplx-decider `:free` | free | 20 requests a minute, 50 a day (1,000 after buying 10 credits) | orch asks for no data collection; what the free endpoint keeps was not found |
 | `typesafe` | as Jev above; the answer carries no cost, so orch shows "cost not reported" | 32000 tokens per question | TypeSafe says it does not train on it without your consent (business accounts: their own agreement) and keeps nothing only if you asked them for zero retention |
 | `own`, `9router` | whatever serves it | theirs | stays or goes where you point; with 9router, to the provider you connected there |
+
+**Known limits.** A verify that runs again after orch was restarted asks the
+judge again, and sends the change again. Without the sandbox
+(`dispatch.sandbox`, Linux only), an agent running as you can read your files,
+`~/.orch/judge.json` and its keys included.
 
 **What is kept.** The opinion is the `judge` field of the attempt's
 `verify_passed` or `verify_failed` event and of its evidence manifest: who was

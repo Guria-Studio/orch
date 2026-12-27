@@ -115,15 +115,20 @@ func RemoveKey(path, destination string) error {
 
 // SetAddress writes the address of own or 9router. A different one drops the
 // key, which was for the old address, and every approval of the destination.
-func SetAddress(path, approvalsPath, destination, address string) error {
+// The approvals are found here, so that no caller reaches them unguarded.
+func SetAddress(path, destination, address string) error {
 	if info, _ := Info(destination); !info.Editable {
 		return fmt.Errorf("the address of %q is fixed", destination)
 	}
 	if err := CheckAddress(address); err != nil {
 		return err
 	}
+	approved, err := approvalsPath()
+	if err != nil {
+		return err
+	}
 	changed := false
-	err := editDestination(path, destination, func(e map[string]any) {
+	err = editDestination(path, destination, func(e map[string]any) {
 		old := Person{map[string]any{destination: e}}.Access(destination).URL
 		if changed = old != address; changed {
 			delete(e, "key")
@@ -133,7 +138,7 @@ func SetAddress(path, approvalsPath, destination, address string) error {
 	if err != nil || !changed {
 		return err
 	}
-	return approvals.DropJudge(approvalsPath, destination)
+	return approvals.DropJudge(approved, destination)
 }
 
 // CheckAddress refuses an address code or a key must not be sent to: it is

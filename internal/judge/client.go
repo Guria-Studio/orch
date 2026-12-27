@@ -217,6 +217,13 @@ func rejected(body io.Reader) Failure {
 	return Down
 }
 
+// No request costs or counts more than these; a reply that says so is not
+// believed.
+const (
+	MaxCostUSD = 10.0
+	MaxTokens  = 1_000_000
+)
+
 // modelName is a model id that can be shown as it is.
 var modelName = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
 
@@ -236,8 +243,8 @@ func read(data []byte, questions map[string]Question) (Reply, error) {
 	if json.Unmarshal(data, &got) != nil {
 		return Reply{}, Nonsense
 	}
-	spent := Reply{InputTokens: max(got.Usage.InputTokens, 0)}
-	if c := got.Usage.Cost; c != nil && *c >= 0 {
+	spent := Reply{InputTokens: min(max(got.Usage.InputTokens, 0), MaxTokens)}
+	if c := got.Usage.Cost; c != nil && *c >= 0 && *c <= MaxCostUSD {
 		spent.CostUSD, spent.CostReported = *c, true
 	}
 	if name, _ := got.Model.(string); modelName.MatchString(name) {

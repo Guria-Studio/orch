@@ -30,11 +30,7 @@ func Use(ctx context.Context, root, destination, model, address string) error {
 		return err
 	}
 	if address != "" {
-		approved, err := approvalsPath()
-		if err != nil {
-			return err
-		}
-		if err := SetAddress(store, approved, destination, address); err != nil {
+		if err := SetAddress(store, destination, address); err != nil {
 			return err
 		}
 	}
