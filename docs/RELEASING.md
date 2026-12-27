@@ -193,7 +193,9 @@ constants or the script's output change.
 
 **Repair.** When the build or an upload fails, the run is red and its last job
 opens the issue *The macOS app of \<tag> was not published* (or comments on the
-open one). The release then has no `desktop.json`. Use *Re-run failed jobs* on
+open one). The release then has no `desktop.json`. When only the update zip or
+its manifest failed, the DMG is published anyway; when the signature or the
+notarization failed, nothing is. Use *Re-run failed jobs* on
 the run (`gh run rerun <run-id> --failed`): every asset is uploaded again and
 the manifest last. When the run is too old to re-run, and this workflow is on
 `main`: `gh workflow run release-desktop.yml -f ref=<tag> -f publish=true`.

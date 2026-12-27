@@ -211,34 +211,6 @@ jobs:
           sh desktop/scripts/sign-macos.sh
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      # The in-app update's archive and manifest, from the app just signed and
-      # stapled. An unsigned release gets neither; a dry run gets both in its
-      # artifact (entry checks only, a v0.0.0 manifest) and publishes nothing.
-      - name: Zip the app and write the update manifest
-        if: steps.sign.outputs.signed == 'true' || steps.v.outputs.publish != 'true'
-        env:
-          VERSION: ${{ steps.v.outputs.version }}
-          IS_TAG: ${{ steps.v.outputs.is_tag }}
-          SIGNED: ${{ steps.sign.outputs.signed }}
-        run: |
-          set -eu
-          if [ ! -f desktop/scripts/update-archive.sh ]; then
-            echo "::notice::$VERSION predates the in-app update: no zip, no manifest"
-            exit 0
-          fi
-          zip="dist/orch-desktop_${VERSION}_macos_universal.zip"
-          verify=""
-          if [ "$SIGNED" = true ]; then verify=--verify; fi
-          sh desktop/scripts/update-archive.sh desktop/bin/orch.app "$zip" $verify
-          tag=v0.0.0
-          if [ "$IS_TAG" = true ]; then tag=$VERSION; fi
-          if printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            sh desktop/scripts/update-manifest.sh "$tag" "$zip" > dist/desktop.json
-            cat dist/desktop.json
-          else
-            echo "::notice::$tag has a suffix: no update manifest"
-          fi
-
       - name: Make the DMG
         id: dmg
         env:
@@ -267,7 +239,40 @@ jobs:
           (cd ../dist && shasum -a 256 "$name" > "$name.sha256" && cat "$name.sha256")
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
+      # The in-app update's archive and manifest, from the app just signed and
+      # stapled. After the DMG, so that a failure here leaves the run red and
+      # the DMG still published. An unsigned release gets neither; a dry run gets both in its
+      # artifact (entry checks only, a v0.0.0 manifest) and publishes nothing.
+      - name: Zip the app and write the update manifest
+        if: steps.sign.outputs.signed == 'true' || steps.v.outputs.publish != 'true'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          IS_TAG: ${{ steps.v.outputs.is_tag }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          set -eu
+          if [ ! -f desktop/scripts/update-archive.sh ]; then
+            echo "::notice::$VERSION predates the in-app update: no zip, no manifest"
+            exit 0
+          fi
+          zip="dist/orch-desktop_${VERSION}_macos_universal.zip"
+          verify=""
+          if [ "$SIGNED" = true ]; then verify=--verify; fi
+          sh desktop/scripts/update-archive.sh desktop/bin/orch.app "$zip" $verify
+          tag=v0.0.0
+          if [ "$IS_TAG" = true ]; then tag=$VERSION; fi
+          if printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            # Not straight into dist/: a failure would leave an empty manifest.
+            sh desktop/scripts/update-manifest.sh "$tag" "$zip" > "$RUNNER_TEMP/desktop.json"
+            mv "$RUNNER_TEMP/desktop.json" dist/desktop.json
+            cat dist/desktop.json
+          else
+            echo "::notice::$tag has a suffix: no update manifest"
+          fi
+
+      # Also when the zip failed: the DMG does not depend on it.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.dmg.outputs.name != '' }}
         with:
           name: orch-desktop-dmg
           path: dist/
@@ -277,7 +282,9 @@ jobs:
 
   publish:
     needs: package
-    if: needs.package.outputs.publish == 'true'
+    # Also after a failed zip step, which leaves `package` red with its DMG
+    # made. A failed signature or notarization makes no DMG: nothing goes up.
+    if: ${{ !cancelled() && needs.package.outputs.publish == 'true' && needs.package.outputs.dmg != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

@@ -430,3 +430,30 @@ func TestDesktopReleaseOneRunPerTag(t *testing.T) {
 		t.Errorf("concurrency group %q, want %q", got, want)
 	}
 }
+
+// A zip that fails leaves the run red and the DMG published; a signature that
+// fails publishes nothing.
+func TestDesktopReleaseDMGDoesNotDependOnTheZip(t *testing.T) {
+	wf := readReleaseWorkflow(t)
+	sign, _ := wf.step(t, "Sign and notarize orch.app")
+	dmg, dmgStep := wf.step(t, "Make the DMG")
+	zip, _ := wf.step(t, "Zip the app and write the update manifest")
+	_, upload := wf.step(t, "actions/upload-artifact@")
+	if sign >= dmg || dmg >= zip {
+		t.Errorf("want sign (%d), then DMG (%d), then zip (%d)", sign, dmg, zip)
+	}
+	// Without a condition of its own, a step is skipped once one has failed.
+	if dmgStep.If != "" {
+		t.Errorf("the DMG step runs after a failed signature: if %q", dmgStep.If)
+	}
+	for _, want := range []string{"!cancelled()", "steps.dmg.outputs.name != ''"} {
+		if !strings.Contains(upload.If, want) {
+			t.Errorf("the artifact upload's if %q lacks %q", upload.If, want)
+		}
+	}
+	for _, want := range []string{"!cancelled()", "needs.package.outputs.publish == 'true'", "needs.package.outputs.dmg != ''"} {
+		if !strings.Contains(wf.Jobs["publish"].If, want) {
+			t.Errorf("publish's if %q lacks %q", wf.Jobs["publish"].If, want)
+		}
+	}
+}

@@ -9,7 +9,7 @@ export title
 echo "::error::$title"
 body="The desktop release run for $TAG did not finish: $RUN_URL
 
-Installed apps are not offered this version until it does. Repair it with *Re-run failed jobs* on that page, or \`gh run rerun $RUN_ID --failed\` (docs/RELEASING.md, Desktop app)."
+Its DMG may be attached, but installed apps are not offered this version until the run succeeds. Repair it with *Re-run failed jobs* on that page, or \`gh run rerun $RUN_ID --failed\` (docs/RELEASING.md, Desktop app)."
 n=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
 	--jq 'map(select(.title == env.title)) | .[0].number // empty')
 if [ -n "$n" ]; then
