@@ -27,9 +27,8 @@ var (
 		"out_of_memory", "deadlock", "unexpected_signal", "js_error", "js_type_error", "js_reference_error",
 		"js_range_error", "js_syntax_error", "js_unhandled_rejection", "js_render_error", "start_failed",
 		"update_check", "update_download", "update_verify", "update_install", "update_replace"}
-	codeNames = []string{other, "config", "tasks", "missing_agent", "no_session", "git", "database", "sandbox",
-		"network", "disk", "checksum", "cancelled", "team", "signature", "gatekeeper", "gatekeeper_off",
-		"version", "system"}
+	codeNames = []string{other, "config", "tasks", "missing_agent", "git", "database", "sandbox",
+		"disk", "checksum", "team", "signature", "gatekeeper", "version", "self_check"}
 	osNames   = []string{"darwin", "linux", "windows", other}
 	archNames = []string{"amd64", "arm64", other}
 )

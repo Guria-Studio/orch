@@ -130,3 +130,46 @@ func TestProbeEnvWithoutTheLoginLocaleDropsLCALL(t *testing.T) {
 		}
 	}
 }
+
+// The app takes the PATH of the login shell and its DO_NOT_TRACK, nothing
+// else, and never a weaker one than it has.
+func TestAdoptLoginShell(t *testing.T) {
+	printing := func(env string) string {
+		return fakeShell(t, "printf '"+PathMarker+"/login/bin\\n"+EnvMarker+"\\nOTHER=x\\n"+env+"'\n")
+	}
+	for name, tc := range map[string]struct {
+		shell string
+		had   string // "-": not set
+		want  string
+	}{
+		"exported":        {shell: printing("DO_NOT_TRACK=1\\n"), had: "-", want: "1"},
+		"set to nothing":  {shell: printing("DO_NOT_TRACK=\\n"), had: "-", want: ""},
+		"over an opt in":  {shell: printing("DO_NOT_TRACK=1\\n"), had: "0", want: "1"},
+		"an opt in":       {shell: printing("DO_NOT_TRACK=0\\n"), had: "-", want: "-"},
+		"never weakened":  {shell: printing("DO_NOT_TRACK=0\\n"), had: "1", want: "1"},
+		"not exported":    {shell: printing(""), had: "-", want: "-"},
+		"a failing shell": {shell: filepath.Join(t.TempDir(), "missing"), had: "-", want: "-"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("PATH", "/usr/bin")
+			t.Setenv("OTHER", "")
+			t.Setenv("DO_NOT_TRACK", tc.had)
+			if tc.had == "-" {
+				if err := os.Unsetenv("DO_NOT_TRACK"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			AdoptLoginShell(tc.shell, ProbeTimeout)
+			got, set := os.LookupEnv("DO_NOT_TRACK")
+			if !set {
+				got = "-"
+			}
+			if got != tc.want || os.Getenv("OTHER") != "" {
+				t.Errorf("DO_NOT_TRACK %q, want %q; OTHER %q", got, tc.want, os.Getenv("OTHER"))
+			}
+			if name != "a failing shell" && os.Getenv("PATH") != "/login/bin:/usr/bin" {
+				t.Errorf("PATH %q", os.Getenv("PATH"))
+			}
+		})
+	}
+}

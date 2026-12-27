@@ -97,13 +97,7 @@ func workspaceDaemonOptions(home, socket, version, exe string, logf func(string,
 			return telemetryConditions(update.IsRelease(version), false, nil)
 		},
 		// The daemon's crash is written down only while a report may leave.
-		TelemetryChanged: func(c telemetry.Conditions) {
-			if may, _ := telemetry.MaySend(c); may {
-				capture.Arm()
-			} else {
-				capture.Disarm()
-			}
-		},
+		TelemetryChanged: func(telemetry.Conditions) { capture.Arm() },
 	}
 }
 

@@ -174,7 +174,7 @@ func judgeKey(c *cobra.Command, destination string, remove bool) error {
 		return judge.RemoveKey(path, destination)
 	}
 	var key string
-	if f, ok := c.InOrStdin().(*os.File); ok && term.IsTerminal(int(f.Fd())) { // #nosec G115 -- a file descriptor fits in an int
+	if f, ok := c.InOrStdin().(*os.File); ok && isTerminal(f) {
 		_, _ = fmt.Fprint(c.ErrOrStderr(), "Key (not shown): ")
 		b, err := term.ReadPassword(int(f.Fd())) // #nosec G115 -- as above
 		_, _ = fmt.Fprintln(c.ErrOrStderr())

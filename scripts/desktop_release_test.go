@@ -501,7 +501,12 @@ func TestDesktopReleaseDMGDoesNotDependOnTheZip(t *testing.T) {
 	sign, _ := wf.step(t, "Sign and notarize orch.app")
 	dmg, dmgStep := wf.step(t, "Make the DMG")
 	zip, _ := wf.step(t, "Zip the app and write the update manifest")
-	_, upload := wf.step(t, "actions/upload-artifact@")
+	uploaded, upload := wf.step(t, "actions/upload-artifact@")
+	// The sourcemaps are kept last: failing to keep them stops nothing.
+	maps, mapsStep := wf.step(t, "Keep the window's sourcemaps")
+	if maps <= uploaded || !strings.Contains(mapsStep.If, "!cancelled()") {
+		t.Errorf("want the sourcemaps (%d) after the DMG's upload (%d), with a condition of their own: if %q", maps, uploaded, mapsStep.If)
+	}
 	if sign >= dmg || dmg >= zip {
 		t.Errorf("want sign (%d), then DMG (%d), then zip (%d)", sign, dmg, zip)
 	}

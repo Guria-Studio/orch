@@ -55,7 +55,7 @@ func endpoint(dsn string) (target, key string, ok bool) {
 // before it goes; one it refuses stays queued.
 func (r Reporter) Flush(ctx context.Context, may func(projects []string) Permission, dsn string) int {
 	target, key, ok := endpoint(dsn)
-	if may == nil || !ok || r.Dir == "" || !reID.MatchString(r.InstallID) {
+	if may == nil || !ok || r.Dir == "" || !Usable(r.Dir) || !reID.MatchString(r.InstallID) {
 		return 0
 	}
 	if _, err := os.Stat(r.path(telemetry.QueueDir)); err != nil {

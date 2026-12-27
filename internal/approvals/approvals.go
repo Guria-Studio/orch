@@ -397,17 +397,27 @@ func ApproveHooks(path, root string, hashes []string, at time.Time) error {
 // project's. The hooks are no project's, so with no project at or above root
 // there is nothing to be inside of, the home folder included.
 func OutsideEnclosing(path, root string) error {
+	dir, err := Enclosing(root)
+	if err != nil || dir == "" {
+		return err
+	}
+	return Outside(path, dir)
+}
+
+// Enclosing is the folder of the project that holds root, "" when there is
+// none.
+func Enclosing(root string) (string, error) {
 	dir, err := ProjectKey(root)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for !isProject(dir) {
 		if dir == filepath.Dir(dir) {
-			return nil
+			return "", nil
 		}
 		dir = filepath.Dir(dir)
 	}
-	return Outside(path, dir)
+	return dir, nil
 }
 
 // isProject reports whether root holds an orch project. The home folder, where

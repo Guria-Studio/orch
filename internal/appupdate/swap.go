@@ -181,16 +181,16 @@ func (s *Swapper) install(ctx context.Context) error {
 	// kept tells the person and keeps the update; failed also counts it.
 	kept := func(reason string, err error) error {
 		s.tell(ready, reason, false)
-		return fmt.Errorf("not installed (%s): %w", reason, err)
+		return &InstallFailure{Reason: reason, Err: err}
 	}
 	failed := func(reason string, err error) error {
 		s.tell(ready, reason, true)
-		return fmt.Errorf("not installed (%s): %w", reason, err)
+		return &InstallFailure{Reason: reason, Err: err, Counted: true}
 	}
 	// unanswered is a failure that says nothing sure about the new version.
 	unanswered := func(reason string, err error) error {
 		s.noAnswer(ready, reason)
-		return fmt.Errorf("not installed (%s, no answer): %w", reason, err)
+		return &InstallFailure{Reason: reason, Err: err, noAnswer: true}
 	}
 	if why := s.Eligible(s.Target); why != "" {
 		return kept(why, errors.New("this app cannot replace itself"))
@@ -292,7 +292,7 @@ func (s *Swapper) install(ctx context.Context) error {
 		return kept(CheckVersion, err)
 	}
 	if err := s.Exchange(next, s.Target); err != nil {
-		return failed(ReasonInstall, fmt.Errorf("exchanging the apps: %w", err))
+		return failed(ReasonInstall, fmt.Errorf("%w: %w", ErrExchange, err))
 	}
 	exchanged = true
 	if s.stop(StepExchanged) {
@@ -321,6 +321,28 @@ func (s *Swapper) install(ctx context.Context) error {
 	s.stop(StepForgotten)
 	return nil
 }
+
+// InstallFailure is why a version was not installed.
+type InstallFailure struct {
+	Reason string
+	Err    error
+	// Counted is a failure that counts against the build. The others are this
+	// computer's situation, or said nothing sure.
+	Counted  bool
+	noAnswer bool
+}
+
+func (f *InstallFailure) Error() string {
+	if f.noAnswer {
+		return "not installed (" + f.Reason + ", no answer): " + f.Err.Error()
+	}
+	return "not installed (" + f.Reason + "): " + f.Err.Error()
+}
+
+func (f *InstallFailure) Unwrap() error { return f.Err }
+
+// ErrExchange is the two apps not changing places.
+var ErrExchange = errors.New("exchanging the apps")
 
 // ours checks that the app at Target is still the one this helper is.
 func (s *Swapper) ours(ctx context.Context) error {

@@ -295,7 +295,7 @@ func TestLongAndMalformedTraces(t *testing.T) {
 }
 
 func TestWindowStack(t *testing.T) {
-	assets := fstest.MapFS{"assets/index-Ab12Cd34.js": {}, "assets/style.css": {}, "secret.js": {}}
+	assets := fstest.MapFS{"assets/index-Ab12Cd34.js": {Data: []byte("a\n" + strings.Repeat("b", 40))}, "assets/style.css": {}, "secret.js": {}}
 	s := WindowStack(assets, []Position{
 		{"assets/index-Ab12Cd34.js", 2, 30},
 		{"assets/hunter2.js", 1, 1},
@@ -313,10 +313,11 @@ func TestWindowStack(t *testing.T) {
 	}
 }
 
-// A field that is added to a report fails here until it is added to the list,
-// on purpose: it must be one the person was told about.
-func TestOnlyAllowedKeys(t *testing.T) {
-	assets := fstest.MapFS{"assets/a.js": {}}
+// envelopeKeys is every key of an envelope that is sent: of a report from the
+// window and of one from orch's own Go code.
+func envelopeKeys(t *testing.T) []string {
+	t.Helper()
+	assets := fstest.MapFS{"assets/a.js": {Data: []byte("abc")}}
 	f := Failure{Component: Window, Kind: JSTypeError, Stack: WindowStack(assets, []Position{{"assets/a.js", 1, 2}})}
 	lines := bytes.Split(send(t, f), []byte("\n"))
 	g := send(t, failureOf("F"))
@@ -343,6 +344,12 @@ func TestOnlyAllowedKeys(t *testing.T) {
 		walk([]string{"header.", "item.", ""}[i%3], v)
 	}
 	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// A field that is added to a report fails here until it is added to the list,
+// on purpose: it must be one the person was told about.
+func TestOnlyAllowedKeys(t *testing.T) {
 	want := []string{
 		"environment", "event_id", "exception", "exception.values", "exception.values.stacktrace",
 		"exception.values.stacktrace.frames", "exception.values.stacktrace.frames.colno",
@@ -351,7 +358,7 @@ func TestOnlyAllowedKeys(t *testing.T) {
 		"header.event_id", "item.length", "item.type", "level", "platform", "release", "tags", "tags.arch",
 		"tags.code", "tags.component", "tags.os", "timestamp", "user", "user.id",
 	}
-	if got := slices.Compact(keys); !slices.Equal(got, want) {
+	if got := envelopeKeys(t); !slices.Equal(got, want) {
 		t.Errorf("keys:\n got %q\nwant %q", got, want)
 	}
 }

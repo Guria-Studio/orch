@@ -13,11 +13,14 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wevents "github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+
+	"github.com/Guria-Studio/orch/internal/telemetry/capture/appcapture"
 )
 
 // The window's page, built by Vite into frontend/dist/app (dist/README.md
@@ -28,6 +31,16 @@ var dist embed.FS
 
 // version is set at build time (-ldflags "-X main.version=…").
 var version = "dev"
+
+// panicked reports a panic Wails recovered, logs it as Wails would and ends
+// the app where Wails would have.
+func panicked(d *application.PanicDetails) {
+	fatal := appcapture.Recovered(d.Error, d.FullStackTrace)
+	log.Printf("orch-desktop: panic: %v\n%s", d.Error, d.StackTrace)
+	if fatal {
+		os.Exit(1)
+	}
+}
 
 func main() {
 	// Asked by an installed older app whether this one loads: it says its
@@ -46,7 +59,9 @@ func main() {
 	if holdUpdateLock(version) {
 		return
 	}
-	useLoginShellPath()
+	// The app's own crashes, when a report could leave (appcapture), once the
+	// shell's DO_NOT_TRACK is known.
+	appcapture.Start(version, useLoginShellPath)
 
 	settings, loadErr := loadSettings(settingsPath())
 	if loadErr != nil {
@@ -90,6 +105,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// What the window's errors are checked against.
+	tel.window = &appcapture.Window{Assets: page, Now: time.Now}
 	// Given to application.New, which comes before the window it shows.
 	var reveal lateReveal
 	app := application.New(application.Options{
@@ -126,6 +143,7 @@ func main() {
 		// A second launch ends here, after asking the first to show its window.
 		SingleInstance: singleInstance(devBuild, reveal.call),
 		ShouldQuit:     quitting.shouldQuit,
+		PanicHandler:   panicked,
 	})
 	// After application.New (settingsfile.go says why).
 	projects.asideSettings(loadErr, time.Now())
@@ -238,6 +256,8 @@ func main() {
 	// download stops and a ready update is installed (updateservice.go).
 	updatesCtx, stopUpdates := context.WithCancel(context.Background())
 	app.OnShutdown(stopUpdates)
+	// It waits for no send: nothing of the reports may hold a quit.
+	app.OnShutdown(appcapture.Stop)
 	app.OnShutdown(func() { updates.shutdown(quitting.sessionWasEnding()) })
 	desktopUpdates.after = updates.manager.Checked
 	projects.prefsSaved = func() { go updates.manager.Reconsider(updatesCtx) }
@@ -252,6 +272,11 @@ func main() {
 			projects.watchLocalRuns()
 		}
 	}()
+
+	// Off the main thread, for as long as the app runs.
+	reportTicker := time.NewTicker(appcapture.Every)
+	defer reportTicker.Stop()
+	go appcapture.Run(updatesCtx, time.After(appcapture.First), reportTicker.C)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

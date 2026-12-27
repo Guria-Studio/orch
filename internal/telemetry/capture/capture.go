@@ -10,7 +10,10 @@ package capture
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -51,6 +54,9 @@ type Options struct {
 	// Connected, when set, adds to this computer's answer what the computers
 	// connected to it said, waiting at most wait. One decision calls it once.
 	Connected func(c telemetry.Conditions, wait time.Duration) telemetry.Conditions
+	// NoProject is a process that is no project's, such as the desktop app:
+	// only the computer's answer counts.
+	NoProject bool
 }
 
 // project is one whose telemetry.enabled: false holds for a report.
@@ -63,7 +69,7 @@ var (
 	mu      sync.Mutex
 	started *process // nil: nothing is reported
 	sending sync.WaitGroup
-	arming  sync.Mutex // one Arm or Disarm at a time
+	arming  sync.Mutex // one Arm at a time
 )
 
 type process struct {
@@ -90,7 +96,9 @@ func Start(o Options) {
 	if paths, err := config.ResolvePaths(o.Root, "", o.Config); err == nil {
 		root = paths.Root
 	}
-	p.projects = []project{{Root: root, Config: o.Config}}
+	if !o.NoProject {
+		p.projects = []project{{Root: root, Config: o.Config}}
+	}
 	mu.Lock()
 	p.atStart = sync.OnceValue(func() telemetry.Conditions { return p.computers(startWait) })
 	started = p
@@ -102,8 +110,8 @@ func Start(o Options) {
 }
 
 // Use takes f as the answer to whether a report may leave, in place of this
-// computer's. It is asked every time, so what it says may change; call Arm or
-// Disarm when it does. What a project turns off stays off.
+// computer's. It is asked every time, so what it says may change; call Arm
+// when it does. What a project turns off stays off.
 func Use(f func() telemetry.Conditions) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -112,8 +120,9 @@ func Use(f func() telemetry.Conditions) {
 	}
 }
 
-// Arm reads the crashes that are waiting and, when a report may leave, has
-// this process's crash written down. Arming twice changes nothing.
+// Arm reads the crashes that are waiting and has this process's crash written
+// down when a report may leave; when it may not, the file goes. It may be
+// called at any time, any number of times.
 func Arm() {
 	arming.Lock()
 	defer arming.Unlock()
@@ -125,32 +134,20 @@ func Arm() {
 	mu.Lock()
 	armed, projects := p.crash != nil, p.projects
 	mu.Unlock()
-	if armed {
+	if _, reason := p.conditions(projects); reason != "" {
+		mu.Lock()
+		defer mu.Unlock()
+		p.crash.close()
+		p.crash = nil
 		return
 	}
-	if _, reason := p.conditions(projects); reason != "" {
+	if armed {
 		return
 	}
 	// Under the lock Serves takes, so that no project is left out of the file.
 	mu.Lock()
 	defer mu.Unlock()
 	p.crash = openCrash(p.dir, header{Component: p.options.Component, Version: p.options.Version, Projects: p.projects})
-}
-
-// Disarm stops writing this process's crash down and deletes its file, then
-// reads what is waiting: an answer of "no" deletes it.
-func Disarm() {
-	arming.Lock()
-	defer arming.Unlock()
-	p := get()
-	if p == nil {
-		return
-	}
-	mu.Lock()
-	p.crash.close()
-	p.crash = nil
-	mu.Unlock()
-	p.collect()
 }
 
 // conditions says whether this binary may now send a report about these
@@ -244,15 +241,46 @@ func (p *process) queue(version string, projects []project, f report.Failure) bo
 	for _, pr := range projects {
 		roots = append(roots, pr.Root, pr.Config)
 	}
-	return report.Reporter{Dir: p.dir, Version: version, Projects: roots}.Queue(true, f)
+	return report.Reporter{Dir: p.dir, Version: version, Projects: roots, Still: p.notRefused}.Queue(true, f)
+}
+
+// notRefused is the last look, with the queue held: whether a no came since the
+// permission was asked. It reads this computer's files and asks the daemon
+// again, briefly (or asks Use's source). A no the daemon hears later waits for
+// the queue before it deletes what is in it.
+func (p *process) notRefused() report.Permission {
+	mu.Lock()
+	source := p.source
+	mu.Unlock()
+	var c telemetry.Conditions
+	if source != nil {
+		c = source()
+	} else {
+		c = p.computers(startWait)
+	}
+	return report.Permission(c.Answer() != telemetry.AnswerNo && !c.ConnectedOff && !c.ConnectedSilent)
 }
 
 func (p *process) here(f report.Failure) bool {
 	mu.Lock()
 	projects := p.projects
 	mu.Unlock()
-	f.Component = p.options.Component
+	if f.Component == 0 {
+		f.Component = p.options.Component
+	}
 	return p.queue(p.options.Version, projects, f)
+}
+
+// Offline says err is the network's: a request that got no answer or lost it,
+// which is the person's situation and not a failure of orch's.
+func Offline(err error) bool {
+	// Not net.Error: a disk's syscall.Errno is one too.
+	var (
+		request *url.Error
+		network *net.OpError
+	)
+	return errors.As(err, &request) || errors.As(err, &network) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // Fail queues a failure that orch itself explains to the person, with nothing
@@ -260,6 +288,14 @@ func (p *process) here(f report.Failure) bool {
 func Fail(kind report.Kind, code report.Code) {
 	if p := get(); p != nil {
 		p.here(report.Failure{Kind: kind, Code: code})
+	}
+}
+
+// Report queues a failure this process knows of, its own component unless f
+// names another.
+func Report(f report.Failure) {
+	if p := get(); p != nil {
+		p.here(f)
 	}
 }
 
@@ -272,7 +308,7 @@ func Panic(v any) {
 		return
 	}
 	if p.here(report.Failure{Kind: report.PanicKind(v), Stack: report.Callers()}) {
-		sending.Go(p.flush)
+		Send()
 	}
 }
 
@@ -311,12 +347,17 @@ func (p *process) flush() {
 	if err != nil || len(queued) == 0 {
 		return
 	}
-	c, reason := p.conditions(nil)
+	// This process's own projects count too: one that turns reports off sends
+	// nothing, whosever reports are waiting.
+	mu.Lock()
+	own := p.projects
+	mu.Unlock()
+	c, reason := p.conditions(own)
 	if reason != "" {
 		return
 	}
-	id, err := telemetry.InstallID()
-	if err != nil {
+	id, ok := report.InstallID(p.dir, p.notRefused)
+	if !ok {
 		return
 	}
 	r := report.Reporter{Dir: p.dir, InstallID: id, Version: p.options.Version, Every: every, Transport: Transport}
@@ -325,26 +366,28 @@ func (p *process) flush() {
 		for i := 0; i+1 < len(roots); i += 2 {
 			projects = append(projects, project{Root: roots[i], Config: roots[i+1]})
 		}
-		_, reason := p.conditions(projects)
+		_, reason := p.conditions(slices.Concat(own, projects))
 		return reason == ""
 	}, c.Endpoint())
 }
 
-// End closes what Start opened; send is whether this is a moment to send what
-// waits. It must not be deferred: a deferred call runs while a panic unwinds,
-// and would close the crash file before the runtime writes to it.
+// End closes what Start opened. send is whether this is a moment to send what
+// waits; without it nothing is waited for, a send still going behind neither.
+// No Send starts once End has begun. It must not be deferred: a deferred call
+// runs while a panic unwinds, and would close the crash file before the runtime
+// writes to it.
 func End(send bool) {
 	p := get()
 	if p == nil {
 		return
 	}
+	mu.Lock()
+	p.ending = true
+	mu.Unlock()
 	if send {
 		p.flush()
+		sending.Wait()
 	}
-	mu.Lock()
-	p.ending = true // no Send starts while the last ones are waited for
-	mu.Unlock()
-	sending.Wait()
 	arming.Lock()
 	defer arming.Unlock()
 	mu.Lock()

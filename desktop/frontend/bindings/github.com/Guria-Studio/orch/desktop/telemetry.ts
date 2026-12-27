@@ -15,6 +15,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as appcapture$0 from "../internal/telemetry/capture/appcapture/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as choice$0 from "../internal/telemetry/choice/models.js";
 
 /**
@@ -43,4 +46,12 @@ export function SetOn(on: boolean): $CancellablePromise<choice$0.Setting> {
  */
 export function Setting(): $CancellablePromise<choice$0.Setting> {
     return $Call.ByID(3153096379);
+}
+
+/**
+ * WindowError is how the window tells of an error of its own: it is trusted
+ * with nothing (appcapture.Window).
+ */
+export function WindowError(kind: string, at: appcapture$0.Position[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1233569817, kind, at);
 }

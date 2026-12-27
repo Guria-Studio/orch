@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/telemetry"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
@@ -16,13 +17,18 @@ import (
 // The frozen v1 control set and daemon.shutdown (arch 002, C3 *Handshake*,
 // C4 *Upgrade*, FR-14). A client of another build may only list the
 // daemon's sessions and shut it down, so the desktop can replace a daemon of
-// any version; everything else it is refused with remote.version_mismatch.
+// any version, and say and ask what was chosen about error reports, so that a
+// person's "no" reaches a daemon whatever its build. Everything else it is
+// refused with remote.version_mismatch.
 
 // frozenControl is what a connection whose client HELLO carries another
 // build may call. Its names and shapes never change.
 var frozenControl = map[string]bool{
 	wire.MethodSessionsList:   true,
 	wire.MethodDaemonShutdown: true,
+	// Since 0.43.0 (consent.go).
+	wire.MethodTelemetryConsent: true,
+	wire.MethodTelemetryAnswer:  true,
 }
 
 // shutdownGrace bounds how long the daemon, once shut down, keeps the
@@ -45,7 +51,21 @@ func (c *conn) mismatched(table map[string]wire.Handler, clientBuild string) map
 			out[method] = refuse
 		}
 	}
+	// Only a "no" of another build's is taken: its yes would end with a
+	// connection that is about to close, and take what was waiting with it.
+	out[wire.MethodTelemetryConsent] = onlyNo(table[wire.MethodTelemetryConsent])
 	return out
+}
+
+// onlyNo is h for a "no"; any other consent is heard and left.
+func onlyNo(h wire.Handler) wire.Handler {
+	return func(ctx context.Context, params json.RawMessage) (any, error) {
+		var p wire.Consent
+		if err := decode(params, &p); err != nil || telemetry.Answer(p.Answer) != telemetry.AnswerNo {
+			return nil, err
+		}
+		return h(ctx, params)
+	}
 }
 
 // versionMismatch is the refusal a client of build to gets.

@@ -189,3 +189,40 @@ func envValue(env []string, key string) string {
 	}
 	return v
 }
+
+// AdoptLoginShell gives this process what an app opened from the Finder lacks
+// and a terminal has: the login shell's PATH, and its DO_NOT_TRACK when that
+// opts out. Nothing else of the shell's environment is taken, and a shell that
+// fails or is too slow leaves everything as it was.
+func AdoptLoginShell(shell string, timeout time.Duration) {
+	out, ok := loginShell(shell, nil, timeout)
+	if !ok {
+		return
+	}
+	if p := ParseShellPath(out); p != "" {
+		_ = os.Setenv("PATH", MergePath(p, os.Getenv("PATH")))
+	}
+	// "0" opts in (telemetry.DoNotTrack): it never replaces what is set here.
+	if v, ok := parseShellVar(out, "DO_NOT_TRACK"); ok && v != "0" {
+		_ = os.Setenv("DO_NOT_TRACK", v)
+	}
+}
+
+// parseShellVar is key in the environment a probed shell printed after the
+// markers.
+func parseShellVar(out, key string) (string, bool) {
+	i := strings.LastIndex(out, PathMarker)
+	if i < 0 {
+		return "", false
+	}
+	_, dump, ok := strings.Cut(out[i:], EnvMarker+"\n")
+	if !ok {
+		return "", false
+	}
+	for line := range strings.SplitSeq(dump, "\n") {
+		if v, found := strings.CutPrefix(line, key+"="); found {
+			return v, true
+		}
+	}
+	return "", false
+}

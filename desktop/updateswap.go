@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/appupdate"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture/appcapture"
 	"github.com/Guria-Studio/orch/internal/update"
 )
 
@@ -82,6 +83,7 @@ func runUpdateHelper() {
 	log.Printf("orch-desktop: update helper %s waits for %d (relaunch %v)", version, pid, relaunch)
 	if err := s.Swap(context.Background(), relaunch); err != nil {
 		log.Printf("orch-desktop: update helper: %v", err)
+		appcapture.InstallFailed(version, err)
 		return
 	}
 	log.Print("orch-desktop: update helper done")

@@ -40,6 +40,9 @@ type crashFile struct{ f *os.File }
 // when the disk does not let it. The runtime keeps a duplicate that programs
 // started from here do not inherit, and still writes the crash to stderr.
 func openCrash(dir string, h header) *crashFile {
+	if !report.Usable(dir) {
+		return nil
+	}
 	dir = filepath.Join(dir, telemetry.DataDir, telemetry.CrashDir)
 	if os.MkdirAll(dir, 0o700) != nil {
 		return nil
@@ -89,6 +92,9 @@ func flock(f *os.File) error {
 // collect reads what processes that are gone left, queues the crashes that may
 // be reported, and deletes every file it read, whatever came of it.
 func (p *process) collect() {
+	if !report.Usable(p.dir) {
+		return
+	}
 	dir := filepath.Join(p.dir, telemetry.DataDir, telemetry.CrashDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -151,7 +157,7 @@ func (p *process) collectFile(name string) {
 	if about.Component == report.Server && time.Since(info.ModTime()) >= unanswered {
 		return
 	}
-	if _, reason := p.conditions(about.Projects); reason == telemetry.ReasonNoNotice {
+	if _, reason := p.conditions(about.Projects); reason == telemetry.ReasonNoNotice || reason == telemetry.ReasonConnectedSilent {
 		// Whoever reads it: another command of a server must not delete what
 		// its daemon is waiting to hear about.
 		keep = about.Component == report.Server

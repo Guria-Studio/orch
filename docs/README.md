@@ -19,7 +19,7 @@ The docs in this folder describe orch as it works today. Planning history
 | [`MCP.md`](MCP.md) | `orch mcp`, the MCP server agents use to read and report state. |
 | [`BENCH.md`](BENCH.md) | `orch bench`: the same project run with each provider, compared. |
 | [`DOGFOODING.md`](DOGFOODING.md) | How agents report problems with orch, and the review queue before anything is sent. |
-| [`TELEMETRY.md`](TELEMETRY.md) | Every network call orch makes, how to turn each off, and the opt-in telemetry. |
+| [`TELEMETRY.md`](TELEMETRY.md) | Every network call orch makes, how to turn each off: error reports, the usage ping and the rest. |
 
 ## The dashboard and the client page
 

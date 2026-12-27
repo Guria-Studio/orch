@@ -18,6 +18,7 @@ export enum Reason {
     ReasonUnreadableChoice = "unreadable-choice",
     ReasonOff = "off",
     ReasonConnectedOff = "connected-off",
+    ReasonConnectedSilent = "connected-silent",
     ReasonProjectOff = "project-off",
     ReasonUnreadableProject = "unreadable-project",
     ReasonDevBuild = "dev-build",

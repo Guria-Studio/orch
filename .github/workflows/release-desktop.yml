@@ -302,6 +302,20 @@ jobs:
           overwrite: true # "re-run all jobs" repairs a release
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
 
+      # The window's sourcemaps, which the build moves out of the app: what
+      # reads the position in an error report of this version
+      # (docs/RELEASING.md). Last, so that failing to keep them stops nothing:
+      # publish goes by this job's outputs.
+      - name: Keep the window's sourcemaps
+        if: ${{ !cancelled() && steps.dmg.outputs.name != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orch-desktop-sourcemaps-${{ steps.v.outputs.version }}
+          path: desktop/frontend/sourcemaps/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 90 }}
+
   publish:
     needs: package
     # Also after a failed zip step, which leaves `package` red with its DMG

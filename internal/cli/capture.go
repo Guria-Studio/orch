@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"net"
 	"os"
 	"slices"
 	"strings"
@@ -26,7 +25,7 @@ import (
 // internal/telemetry/capture), a run that cannot start and an upgrade that
 // fails. A person's own mistake that orch explains is not one: a bad flag, no
 // project, no tasks yet, another run holding the project, GitHub's request
-// limit, a binary they may not write.
+// limit, no network for an upgrade, a binary they may not write.
 
 // uncaptured are the commands this package stays out of: sandbox-exec becomes
 // the agent's CLI, telemetry changes what it would act on, and the rest only
@@ -39,6 +38,19 @@ var uncaptured = map[string]bool{
 // startCapture is called before a command runs, and what it returns after. It
 // must not be deferred (capture.End).
 func startCapture(root *cobra.Command, version string, args []string) func(matched *cobra.Command) {
+	o, ok := captureOptions(root, version, args)
+	if !ok {
+		return func(*cobra.Command) {}
+	}
+	capture.Start(o)
+	return func(matched *cobra.Command) {
+		capture.End(sendNow(matched, isTerminal(os.Stderr)))
+	}
+}
+
+// captureOptions says what this process is, ok false for a command capture
+// stays out of.
+func captureOptions(root *cobra.Command, version string, args []string) (o capture.Options, ok bool) {
 	name := ""
 	if len(args) > 0 {
 		name = args[0]
@@ -48,9 +60,9 @@ func startCapture(root *cobra.Command, version string, args []string) func(match
 	}
 	top, _, _ := strings.Cut(name, " ")
 	if uncaptured[top] {
-		return func(*cobra.Command) {}
+		return o, false
 	}
-	o := capture.Options{Version: version, Component: report.CLI}
+	o = capture.Options{Version: version, Component: report.CLI}
 	switch {
 	case top == "dashboard":
 		o.Component = report.Dashboard
@@ -70,10 +82,7 @@ func startCapture(root *cobra.Command, version string, args []string) func(match
 	if o.Component != report.Server {
 		o.Connected = withConnected
 	}
-	capture.Start(o)
-	return func(matched *cobra.Command) {
-		capture.End(sendNow(matched, isTerminal(os.Stderr)))
-	}
+	return o, true
 }
 
 // sendNow is whether this is a moment to send what waits: a command a person
@@ -121,17 +130,14 @@ func reportProblems(problems []preflight.Problem) {
 	}
 }
 
-// upgradeFailed reports the step of `orch upgrade` that failed. A request
-// limit, a cancelled command and a binary this user may not write are not
-// orch's failures.
+// upgradeFailed reports the step of `orch upgrade` that failed. No network, a
+// request limit, a cancelled command and a binary this user may not write are
+// not orch's failures.
 func upgradeFailed(step report.Kind, err error) {
-	var (
-		limit   *update.RateLimitError
-		network net.Error
-	)
+	var limit *update.RateLimitError
 	code := report.OtherCode
 	switch {
-	case errors.As(err, &limit), errors.Is(err, context.Canceled):
+	case errors.As(err, &limit), errors.Is(err, context.Canceled), capture.Offline(err):
 		return
 	case step == report.UpdateReplace:
 		if errors.Is(err, fs.ErrPermission) {
@@ -140,8 +146,6 @@ func upgradeFailed(step report.Kind, err error) {
 		code = report.Disk
 	case errors.Is(err, update.ErrVerify):
 		step, code = report.UpdateVerify, report.Checksum
-	case errors.As(err, &network):
-		code = report.Network
 	}
 	capture.Fail(step, code)
 }

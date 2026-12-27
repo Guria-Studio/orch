@@ -14,6 +14,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
@@ -292,6 +293,7 @@ func (c *conn) foldersSync(_ context.Context, params json.RawMessage) (any, erro
 	// The portfolio follows the registry: a project folder added here shows
 	// in /api/portfolio, one removed is released (a no-op when the union did
 	// not change).
+	capture.Serves(c.d.folders.union()...) // each may turn error reports off
 	c.d.portfolio.reopen(c.d.folders.union())
 	return foldersSyncResult{Admitted: admitted, Refused: refused}, nil
 }

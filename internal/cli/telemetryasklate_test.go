@@ -43,8 +43,9 @@ func TestADaemonThatHangsIsNoPermission(t *testing.T) {
 	if took := time.Since(start); took > 400*time.Millisecond {
 		t.Errorf("took %v", took)
 	}
-	if may, why := telemetry.MaySend(got); may {
-		t.Errorf("may send: %q", why)
+	// Its own reason: the notice was seen, and is not asked for again.
+	if _, why := telemetry.MaySend(got); why != telemetry.ReasonConnectedSilent || got.Text(why) == "" {
+		t.Errorf("reason %q", why)
 	}
 }
 

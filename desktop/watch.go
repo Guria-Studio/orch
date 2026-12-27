@@ -224,15 +224,14 @@ func trayIcon() ([]byte, error) {
 
 // useLoginShellPath gives the app the PATH a terminal has. An app opened
 // from the Finder gets launchd's bare PATH, where npx, uvx and the agents'
-// CLIs are not; a conversation would fail to find them.
+// CLIs are not; a conversation would fail to find them. A DO_NOT_TRACK the
+// shell exports comes with it.
 func useLoginShellPath() {
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/zsh"
 	}
-	if p := loginShellPath(shell); p != "" {
-		_ = os.Setenv("PATH", mergePath(p, os.Getenv("PATH")))
-	}
+	local.AdoptLoginShell(shell, local.ProbeTimeout)
 }
 
 // The probe itself lives in internal/workspace/local, where the server's
