@@ -1,7 +1,7 @@
 ---
 type: arch
 project_id: orch
-version: 0.2
+version: 0.3
 depends_on:
   - docs/prd/008-desktop-auto-update.md
 generated_by: orch-arch
@@ -82,20 +82,30 @@ Read in the module source (`pkg/updater/`).
 
 ## Decisions
 
-- **D1 Source: a manifest on a fixed release.**
-  `https://github.com/Guria-Studio/orch/releases/download/desktop-update/desktop.json`,
-  an asset of a release tagged `desktop-update`, marked *prerelease* and never
-  *latest*. Downloads from `github.com` do not count against the API limit.
-  - Rejected: `releases/latest/download/desktop.json`. goreleaser makes each
-    new release *latest* before its desktop assets exist, so every release
-    opens a window of tens of minutes with a 404, and it never closes if the
-    desktop build fails. It also depends on how *latest* is set by hand
-    (`gh release edit --latest`).
+- **D1 Source: an asset of each version's own release.**
+  `https://github.com/Guria-Studio/orch/releases/latest/download/desktop.json`,
+  uploaded **last** by `release-desktop.yml`, after the notarized archives.
+  Downloads from `github.com` do not count against the API limit.
+  - The price is a window: goreleaser makes each release *latest* before its
+    desktop assets exist. In the last five releases they appeared 4 to 17
+    minutes after publication. A 404 there only means "no app for the newest
+    version yet", and the app treats it as that (D11).
+  - A failed desktop build leaves apps where they are until the job is re-run
+    or the next release. The workflow says so loudly (C2).
+  - The manifest names its own version's archive by tag URL
+    (`releases/download/vX/...`), never through `latest`, so a release published
+    between reading it and downloading cannot mix the two.
+  - **Withdrawing a bad release:** delete it, or mark another as *latest*
+    (`gh release edit <tag> --latest`). At its next check the app reads the
+    older manifest, stops offering the bad version and discards it if it was
+    waiting (D11). Limits: the release now *latest* must carry `desktop.json`
+    (else the app sees a 404, which changes nothing); it takes until the next
+    check, and an app quit before that installs what it holds; installed apps
+    never downgrade.
+  - Rejected: a fixed pre-release holding only the manifest. No window, but a
+    second publication step, an ordering rule of its own and a release that is
+    not a version, to save minutes per release.
   - Rejected: the releases API (today's), for the limit.
-  - The `desktop-update` tag is no version: the CLI, its notice and
-    `install.sh` skip it (pre-release, no `orch_v*` asset), and no workflow is
-    triggered by it (`v[0-9]*`). If the repository turns immutable releases
-    on, this asset could not be replaced: do not.
   - The notice uses the manifest too. One source; the app stops calling the
     API. The CLI is unchanged.
 - **D2 The manifest is not trusted, only convenient.** It is unsigned and can
@@ -178,12 +188,18 @@ Read in the module source (`pkg/updater/`).
   line of `main()`, before askpass, the login-shell PATH, `loadSettings` and
   every constructor. It never reads or writes `desktop.json`, and it clears its
   variables before `open`.
-- **D9 Quit tells the truth.** `shouldQuit` cannot wait, so it uses what is in
-  memory: with a ready update and remembered server tabs
-  (`Projects.remoteTabs`), it asks (the existing quit question with an update
-  section and a third answer, *Quit without installing*). Otherwise quitting
-  asks only what it asks today. 0.1's D10 said server sessions reattach after
-  the restart; they do not (table above).
+- **D9 Quit asks only about live server sessions.** `shouldQuit` cannot wait,
+  so it uses what is in memory. The app knows of a live session on a server when
+  it holds a remembered server tab (`Projects.remoteTabs`): a tab is forgotten
+  when its session is closed or the app sees it end. With a ready update and at
+  least one, it asks (the existing quit question with an update section and a
+  third answer, *Quit without installing*). In every other case the update is
+  installed with no question about it; the questions quitting asks today are
+  unchanged. A session that ended while the app was not connected still counts,
+  so the worst case is one question too many. *Restart now* lists servers from
+  the same facts. 0.1's D10 said server sessions reattach after the restart;
+  they do not (table above). **A default taken for the owner, open to their
+  veto.**
 - **D10 Restart goes through the quit path.** *Restart now* approves the quit
   (`quitter.approve`) after its own dialog, which lists unsaved files too,
   marks *relaunch*, and calls `app.Quit`. The helper is spawned from the same
@@ -193,6 +209,12 @@ Read in the module source (`pkg/updater/`).
   `state.json`. A disk too full is not an attempt. Cancelling stops automatic
   retries of that build; the button stays. A newer build is downloaded while
   the old one stays ready, and replaces it only once verified.
+  - A 404, or a manifest not newer than the running app, is quiet and is not
+    the day's check: the next is in an hour, at most four requests in the 24 h
+    that start with the first of them, then the next round.
+  - A 404 changes nothing kept. A manifest that was read replaces what was kept:
+    a ready or downloading version greater than it is cancelled and discarded
+    (FR-14).
 - **D12 Rehearsal without publishing.** A `workflow_dispatch` input builds two
   signed, notarized apps, `v0.0.1` and `v0.0.2`, and leaves as an artifact the
   first's DMG, the second's zip and a manifest. A release build reads
@@ -210,19 +232,19 @@ Read in the module source (`pkg/updater/`).
   `ditto -c -k --norsrc --keepParent` from the stapled app: Wails restores no
   xattrs and rejects a second top-level entry) and its `.sha256`. CI unzips it
   and runs `spctl` and `stapler validate` before uploading.
-- **C2 Manifest publisher** (`desktop/scripts/update-manifest.sh`, a
-  `manifest` job after `publish`). Creates the `desktop-update` release if
-  missing, refuses to replace a newer manifest with an older one, uploads with
-  `--clobber`. Its own concurrency group, separate from `publish`, so a queued
-  run can never cancel an upload. Unsigned builds publish a manifest without
-  `archive`. Pulling a bad release is uploading the previous manifest by hand
-  (documented); installed apps never downgrade.
+- **C2 Manifest publisher** (`desktop/scripts/update-manifest.sh` and the
+  `publish` job). `desktop.json` is uploaded to the tag's own release after the
+  DMG and the zip, as the last step, with `--clobber`. A re-run first deletes
+  the old `desktop.json`, so that during it apps see a 404, not a digest that
+  disagrees, and then repairs every asset. Unsigned builds upload a manifest
+  without `archive`. When a tag's desktop build or upload fails, a last job
+  opens an issue naming the release and the run; the run stays red.
 - **C3 `internal/update/manifest.go`.** Parse and validate the manifest, read
   it over HTTP. Replaces `DesktopReleases`, `CheckDesktop` and
   `DesktopCachePath` in `desktop.go`; `IsDesktopAsset` goes with them.
 - **C4 `desktop/updates.go`.** The checker: the daily schedule in Go by wall
   clock (it wakes every 15 min, so sleep and App Nap only delay it), retry in
-  an hour after a failure, the last error and time, and later the bound
+  an hour after a failure and the quiet rounds of D11, the last error and time, and later the bound
   `Updates` service.
 - **C5 Stager** (`desktop/updatestage.go`). `pkg/updater` with orch's provider,
   the recorded staging folder, the move into `updates/<version>/orch.app`, and
@@ -261,7 +283,7 @@ announce only.
 `updates/state.json`:
 
 ```json
-{"checkedAt":"…","checkError":"…",
+{"checkedAt":"…","checkError":"…","round":{"start":"…","tries":2},
  "staging":"/Applications/wails-update-123",
  "ready":{"version":"v0.42.0","sha256":"…"},
  "builds":{"<sha256>":{"networkFailures":1,"refused":"team","cancelled":false,"installFailures":0}}}
@@ -276,7 +298,7 @@ An unreadable `state.json` is an empty one (the files are verified anyway).
 ```go
 type Manifest struct{ Version, URL string; Archive *Archive }
 type Archive struct{ URL string; Size int64; SHA256 string }
-const ManifestURL = "https://github.com/Guria-Studio/orch/releases/download/desktop-update/desktop.json"
+const ManifestURL = "https://github.com/Guria-Studio/orch/releases/latest/download/desktop.json"
 func ParseManifest(b []byte) (Manifest, error)
 func (c Client) Manifest(ctx context.Context, url string) (Manifest, error)
 ```
@@ -342,26 +364,36 @@ Helper environment: `ORCH_DESKTOP_SWAP=1`, `ORCH_DESKTOP_SWAP_PID=<pid>`,
 **Stays untested:** a real logout or power-off during the swap (only `SIGKILL`);
 App Management prompts on each macOS version; another macOS user running the
 same `/Applications/orch.app` during a swap (their process survives, the lock
-is per user); Gatekeeper on an offline Mac; the first real download from the
-channel release, which only happens with the release after the first one that
-has the feature; the window in WKWebView.
+is per user); Gatekeeper on an offline Mac; the first real download from a
+release, which only happens with the release after the first one that has the
+feature; the window in WKWebView.
 
 ## Risks
 
 - **Every release now ends server sessions** for people who accept at the next
-  connect, and releases are frequent. *Mitigation:* the truth in FR-6 and
-  FR-7, *Quit without installing*. Making daemons of another build usable is
-  outside this feature.
+  connect, and releases are frequent. **Accepted for now:** it is what happens
+  today and what the owner was told. *Mitigation:* the truth in FR-6 and FR-7,
+  *Quit without installing*.
 - **`pkg/updater` is new.** *Mitigation:* pinned; the stager's tests drive the
   real package, so an upgrade that changes it fails them.
 - **A second account or `/Applications` owned by another admin.**
   *Mitigation:* `not-writable`.
 - **`spctl` assessments disabled by the person** pass everything; the team
   requirement still holds.
-- **The manifest job fails** and apps learn of nothing new. *Mitigation:* the
-  job is red on the release; it can be re-run.
+- **The desktop build fails** and apps learn of nothing new. *Mitigation:* a
+  red run and an issue; a re-run repairs it.
+- **A release without the app becomes *latest*** by some other road, and every
+  app sees a quiet 404 until the next one. The known road: a new `v*-py` tag on
+  `python-legacy`, whose `release.yml` creates a release with GitHub's default
+  of *latest*. That line is closed. *Mitigation:* mark the right release again.
 - **Older apps** (≤ v0.41.0) keep reading the API and the DMG's name: the DMG
   asset name does not change.
+
+## Follow-ups (not tasks)
+
+- **Daemon compatibility between nearby builds**, so that an app update does not
+  end a server's sessions: a newer app talking to the orch of a recent build
+  instead of requiring its own. Its own design.
 
 ## Requirement coverage
 
@@ -373,9 +405,10 @@ has the feature; the window in WKWebView.
 | FR-6, FR-7 | C4, C9, C10, D9, D10 |
 | FR-8 | C9 (relaunch), `localorch.go` unchanged |
 | FR-9 | C7 |
-| FR-10 | C3, C4 |
+| FR-10 | C3, C4, D11 |
 | FR-11, FR-12 | C8, C7 |
 | FR-13 | C5, C9, D6, D7 |
+| FR-14 | C4, D1, D11 |
 | NFR-1 to 4 | D3, D2, C10 |
 | NFR-5 to 7 | F22, F24; D12 |
 
@@ -386,7 +419,8 @@ has the feature; the window in WKWebView.
 - **F23** (M2) Download, verify, keep, and the rules for when. Not yet wired to
   run by itself, so releasable.
 - **F24** (M3) The swap and helper, the CI that really swaps, the service that
-  turns it all on, the window, and the rehearsal.
+  turns it all on, the window, and the rehearsal. **No release between F24.2
+  (the service) and F24.3 (the window).**
 
 The specs are `specs/f22-desktop-update-releases.md`,
 `specs/f23-desktop-update-download.md` and

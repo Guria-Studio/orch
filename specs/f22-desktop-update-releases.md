@@ -2,7 +2,7 @@
 type: spec
 project_id: orch
 phase: 22
-version: 0.1
+version: 0.2
 depends_on:
   - docs/prd/008-desktop-auto-update.md
   - docs/arch/008-desktop-auto-update.md
@@ -17,7 +17,8 @@ title: Desktop update — releases and the check
 
 Milestone M1 of docs/prd/008-desktop-auto-update.md: every release carries an
 installable app and a manifest, and the app's notice reads the manifest, once a
-day, without `api.github.com`. Read docs/arch/008-desktop-auto-update.md
+day, without `api.github.com`. The manifest is `desktop.json`, an asset of each
+version's own release, read through `releases/latest/download/`. Read docs/arch/008-desktop-auto-update.md
 (D1, D2, C1 to C4) first. Never open or replace an installed orch app.
 
 ## F22.1 — Package: release
@@ -39,7 +40,7 @@ In `.github/workflows/release-desktop.yml`, job `package`:
   it has no `archive`. POSIX sh, no `jq`. Run it for a `vN.N.N` version only; a
   dry run passes `v0.0.0`, and a tag with a suffix writes no manifest.
 - The `publish` job uploads the zip and its `.sha256` next to the DMG when they
-  exist.
+  exist. `desktop.json` stays in the artifact; F22.1.T2 uploads it.
 
 Change the last `ditto` of `desktop/scripts/sign-macos.sh` to add `--norsrc`.
 Document the new assets in `docs/RELEASING.md`, *Desktop app*.
@@ -65,35 +66,37 @@ no more tests.
   - `desktop/updatemanifest_script_test.go`
   - `docs/RELEASING.md`
 
-### F22.1.T2 — Publish the manifest on the desktop-update release
+### F22.1.T2 — Upload the manifest last, and fail loudly without it
 
-Add a job `manifest` to `release-desktop.yml`, after `publish`, on
-`ubuntu-latest` (check out the repository and download the package artifact;
-skip when there is no `desktop.json`), `permissions: contents: write`, with its own
-`concurrency: {group: desktop-manifest, cancel-in-progress: false}` (never the
-publish job's: a queued run must not cancel an upload). It:
+In `release-desktop.yml`:
 
-1. Creates the release `desktop-update` if `gh release view desktop-update`
-   fails: `--prerelease --latest=false --target main`, a title and notes saying
-   it holds the app's update manifest and is not a version.
-2. Downloads the current `desktop.json` if there is one, and stops without error
-   when its version is newer than this run's (`sort -V`); an equal version is
-   replaced (a re-signed build).
-3. `gh release upload desktop-update dist/desktop.json --clobber`.
+- Job `publish`: when `desktop.json` is in the artifact, upload it to the tag's
+  own release in a step after every other upload (DMG, zip, their `.sha256`):
+  `gh release upload "$TAG" dist/desktop.json --clobber`. Before the first
+  upload of the job, delete the release's old `desktop.json` if there is one
+  (`gh release delete-asset "$TAG" desktop.json --yes`), so that a re-run shows
+  apps a 404 meanwhile, not a manifest that disagrees with the new archives.
+- A last job `missing`, `needs: [package, publish]`, `permissions: {issues:
+  write}`: it runs (`if: always() && ...`) when a release was to be published
+  (a tag push that is not `-py`, or a dispatch with `publish` on) and `package`
+  or `publish` did not succeed, cancellation and timeout included. It writes
+  `::error::` and opens an issue *The macOS app of <tag> was not published*,
+  with the run's URL and how to re-run; if an open issue has that title, it
+  comments there instead.
+- `docs/RELEASING.md`, *Desktop app*: apps read
+  `releases/latest/download/desktop.json`; re-running the failed jobs repairs a
+  release; to withdraw a bad release, delete it or mark another as latest
+  (`gh release edit <tag> --latest`), which works only if that one carries
+  `desktop.json`, and installed apps never downgrade; do not enable immutable
+  releases (assets are added after publication).
 
-Put the "newer than" rule in `desktop/scripts/update-manifest.sh --newer <a> <b>`
-(exit 0 when a is older than b) so it can be tested. In `docs/RELEASING.md`
-say what `desktop-update` is, that it must stay a pre-release and not
-*latest*, that the repository must not enable immutable releases, how to re-run
-the job, and how to stop offering a bad release (upload the previous manifest
-by hand; installed apps never downgrade).
+Done when: these tests pass in `desktop/updatemanifest_script_test.go` (they
+read the workflow file as text) — the step that uploads `desktop.json` comes
+after every other `gh release upload`, and the old manifest is deleted before
+them.
 
-Done when: these tests pass in `desktop/updatemanifest_script_test.go` —
-`--newer` orders v0.9.0 before v0.10.0; equal versions are not newer; a bad
-argument exits 2.
-
-Verify: `cd desktop && CGO_ENABLED=0 go test -tags purego -run UpdateManifestScript .`.
-When it passes, finish; add no more tests.
+Verify: `cd desktop && CGO_ENABLED=0 go test -tags purego -run UpdateManifest .`
+and the PR's dry run. When they pass, finish; add no more tests.
 
 - **Model**: claude/sonnet
 - **Estimate**: 2h
@@ -101,7 +104,6 @@ When it passes, finish; add no more tests.
 - **Dependencies**: F22.1.T1
 - **Files**:
   - `.github/workflows/release-desktop.yml`
-  - `desktop/scripts/update-manifest.sh`
   - `desktop/updatemanifest_script_test.go`
   - `docs/RELEASING.md`
 
@@ -112,8 +114,9 @@ When it passes, finish; add no more tests.
 New `internal/update/manifest.go`, as the *Interfaces* and *Data model* of
 docs/arch/008-desktop-auto-update.md state: `Manifest`, `Archive`,
 `ManifestURL`, `ParseManifest` and `Client.Manifest(ctx, url)` (GET, 64 KiB
-limit, 404 is its own sentinel error `ErrNoManifest`, `Client.HTTP` as for the
-releases). `ParseManifest` refuses: unknown `schema`; `version` that
+limit, redirects followed, 404 is its own sentinel error `ErrNoManifest`,
+`Client.HTTP` as for the releases). `ManifestURL` is under `releases/latest/`;
+the URLs inside a manifest never are. `ParseManifest` refuses: unknown `schema`; `version` that
 `parseVersion` does not read; a `url` or `archive.url` not starting with
 `https://github.com/Guria-Studio/orch/releases/`; `archive.url` not under
 `download/<version>/`; a size of zero or less or above 1 GiB; a sha256 that is
@@ -148,11 +151,19 @@ error ignored, scheduled by the page):
   `os.UserConfigDir()/orch/updates/state.json` (use `userConfigDir` from
   `paths.go` and `writeFileAtomic`; the shape is the arch's *Data model*; keep
   unknown fields out, later tasks add them).
-- A goroutine started from `main.go` wakes every 15 minutes and checks when 24 h
-  of wall clock passed since the last success, or 1 h since the last failure;
-  the first check is 30 s after start. It runs with the window closed. Use an
-  injected clock and ticker. It stops with the app.
-- `ErrNoManifest` is not an error to show: it means nothing to announce.
+- A goroutine started from `main.go` wakes every 15 minutes and decides by wall
+  clock; the first check is 30 s after start. It runs with the window closed.
+  Use an injected clock and ticker. It stops with the app.
+- A check that reads a manifest newer than the running version counts: the next
+  is in 24 h. A **quiet** result, `ErrNoManifest` or a manifest older than or
+  equal to the running version, is no error and is not today's check: the next
+  is in 1 h, at most 4 requests in the 24 h that start with the first of them,
+  then a new round. Keep the round (`start`, `tries`) in `state.json`, so that
+  reopening the app does not reset it (a start inside a spent round asks
+  nothing). Any other failure sets `checkError` and retries in 1 h.
+- `ErrNoManifest` changes nothing kept and sets no `checkedAt`. A manifest that
+  was read replaces the kept one, so a release withdrawn by the maintainer is no
+  longer offered.
 - A dev build and `ORCH_NO_UPDATE_CHECK` do nothing, not even create the
   folder. *Update check* off stops the schedule's requests; `CheckForUpdateNow`
   still asks.
@@ -165,16 +176,20 @@ error ignored, scheduled by the page):
   adjust the comment at `update.go` that names them.
 - Settings (`SettingsGeneral.tsx`, `UpdatesGroup`): show the last check's time
   and, when it failed, that it failed. Rewrite `settings.updates.check_hint`
-  (en, es, pt): the app reads one file from github.com once a day.
-- `desktop/README.md`, *Network calls*: the manifest URL instead of the API.
+  (en, es, pt): the app reads one file from github.com about once a day.
+- `desktop/README.md`, *Network calls*: the manifest URL instead of the API,
+  and how often (up to 4 requests a day when there is nothing newer).
 - Regenerate the bindings (`wails3 generate bindings` with the flags of
   `.github/workflows/desktop.yml`).
 
 Done when: these tests pass in `desktop/updates_test.go` — a newer manifest is
 announced; with the clock advanced 25 h a second request is made without any
-call from the page; after a failure the next is in 1 h, not before; a failed
-check is reported and keeps the last known release; a dev build, the variable
-and the switch make no request; `CheckForUpdateNow` asks with the switch off.
+call from the page; a 404 and an equal version show no failure, are asked again
+after 1 h and not before, and at most 4 times in 24 h, also across a restart of
+the checker; a 404 keeps the known release and an older manifest withdraws it;
+after a transport failure the next is in 1 h; a failed check is reported and
+keeps the last known release; a dev build, the variable and the switch make no
+request; `CheckForUpdateNow` asks with the switch off.
 And in `desktop/frontend/src/shell/Settings.general.test.tsx` — a failed check
 is shown.
 

@@ -1,13 +1,21 @@
 ---
 type: prd
 project_id: orch
-version: 0.2
+version: 0.3
 generated_by: orch-prd
 generated_at: 2026-12-26
 title: Desktop in-app update
 ---
 
 # Desktop in-app update
+
+## Changes in 0.3 (2026-12-26)
+
+- The manifest is an asset of each version's own release, read through
+  `releases/latest`; there is no separate release for it (FR-1, FR-10, FR-14).
+- Quitting with a waiting update asks only when the app knows of live sessions
+  on a server (FR-7). **A default taken for the owner, open to their veto.**
+- Server sessions ending on an app update is accepted for now, as today.
 
 ## Changes in 0.2 (2026-12-26)
 
@@ -80,10 +88,14 @@ that is spent, the app silently learns of no release.
 
 - **FR-1 Releases carry an installable app and a manifest.** Every signed `v*`
   release carries, besides the DMG, a zip of the same signed, notarized and
-  stapled app with its `.sha256`, and the update manifest names it.
+  stapled app with its `.sha256`, and the update manifest, itself an asset of
+  that release and the last one uploaded, names it. A release whose desktop
+  build fails has no manifest, the workflow fails loudly, and apps stay where
+  they are until the job is re-run or the next release.
   *Acceptance:* after a tag's workflow finishes, `shasum -a 256` of the zip
   equals the manifest's value; the app in it passes
-  `spctl --assess --type execute`.
+  `spctl --assess --type execute`. A failed build leaves a red run and an
+  issue saying so.
 - **FR-2 Unsigned releases are only announced.** A release whose app is not
   signed is announced with its link and never downloaded.
   *Acceptance:* with a manifest without an archive, the status bar shows the
@@ -121,12 +133,14 @@ that is spent, the app silently learns of no release.
   server terminal, the dialog names each in the right group; **Later** leaves
   everything open.
 - **FR-7 Install at quit.** A ready update is installed when the app quits, by
-  any way of quitting, without relaunching. The next launch is vX. When the
-  app remembers sessions on a server, quitting first says the sentence of FR-6
-  about servers and offers **Quit and install**, **Quit without installing**
-  and **Cancel**.
-  *Acceptance:* ready, ⌘Q, open again: vX. With a remembered server session,
-  ⌘Q asks; *Quit without installing* reopens the old version.
+  any way of quitting, without relaunching. The next launch is vX. Only when
+  the app knows of live sessions on a server does quitting first say the
+  sentence of FR-6 about servers and offer **Quit and install**, **Quit without
+  installing** and **Cancel**. In every other case it installs with no question
+  about the update. *Restart now* goes by the same facts for its servers. (A
+  default taken for the owner, open to their veto.)
+  *Acceptance:* ready, ⌘Q, open again: vX. With a live server session, ⌘Q asks;
+  *Quit without installing* reopens the old version.
 - **FR-8 After an update** the app runs as vX and uses the orch bundled with it.
   *Acceptance:* *Settings › About* shows vX and an orch under
   `~/.orch/bin/<vX>-<sha12>/`.
@@ -137,11 +151,16 @@ that is spent, the app silently learns of no release.
   *Acceptance:* the app opened from the mounted DMG shows the reason and no
   download happens.
 - **FR-10 The check.** Once a day, whether the app was just opened or has been
-  open for weeks, with its window shown or hidden, it reads one small file
-  published by the project on `github.com`, not the rate-limited API. A failed
-  check says so in *Settings* with its time, and tries again in an hour.
+  open for weeks, with its window shown or hidden, it reads one small file of
+  the newest release on `github.com`, not the rate-limited API. When the newest
+  release has no manifest yet, or its manifest is not newer than the running
+  app, the app says nothing, does not count it as today's check, and asks again
+  about an hour later, at most four times in 24 hours. Any other failure says so
+  in *Settings* with its time, and tries again in an hour.
   *Acceptance:* with `api.github.com` refusing, a newer release is still found;
-  with the clock advanced a day, a second check happens without reopening.
+  with the clock advanced a day, a second check happens without reopening; a
+  404 shows no error and is asked again in an hour, no more than four times in a
+  day.
 - **FR-11 Off switches.** `ORCH_NO_UPDATE_CHECK` or *Update check* off: no
   check, no download, no offer, nothing installed at quit, and anything already
   downloaded is deleted. A dev build does none of it and touches no update
@@ -160,6 +179,13 @@ that is spent, the app silently learns of no release.
   app complete. Quitting and reopening at once never gives two apps or a broken
   one.
 
+- **FR-14 Withdrawing a release.** When the maintainer deletes a bad release,
+  or marks another as *latest*, the app stops offering the bad version at its
+  next check and discards it if it was waiting. This needs the release that is
+  now *latest* to carry a manifest. Installed apps never downgrade.
+  *Acceptance:* ready vB, then the newest release's manifest says vA < vB:
+  quitting does not install vB.
+
 ## Non-functional requirements
 
 - **NFR-1** *(constraint, operator)* No new third-party dependency.
@@ -169,8 +195,8 @@ that is spent, the app silently learns of no release.
 - **NFR-2 Security.** Downloads only from
   `https://github.com/Guria-Studio/orch/releases/download/`. No new signing
   secret.
-- **NFR-3 Privacy.** The new requests are the daily manifest and, when
-  downloading, the archive. Nothing about the person, the Mac or the projects
+- **NFR-3 Privacy.** The new requests are the manifest (daily, up to four
+  times when there is nothing newer) and, when downloading, the archive. Nothing about the person, the Mac or the projects
   is sent.
 - **NFR-4 UI.** The app's own components, in en, es and pt. No separate window.
 - **NFR-5 Docs.** `desktop/README.md` (*Network calls*, which today promises
@@ -199,5 +225,6 @@ that is spent, the app silently learns of no release.
 - **M3** It is installed, at quit or with Restart now: FR-6 to FR-8, FR-13,
   NFR-7.
 
-The automatic download is switched on only with M3, so every merge to
-`develop` is releasable.
+The automatic download is switched on only with M3. Every merge to `develop`
+is releasable except between the service (F24.2) and its window (F24.3): **no
+release between them**.

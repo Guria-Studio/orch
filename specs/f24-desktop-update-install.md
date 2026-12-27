@@ -2,7 +2,7 @@
 type: spec
 project_id: orch
 phase: 24
-version: 0.1
+version: 0.2
 depends_on:
   - docs/prd/008-desktop-auto-update.md
   - docs/arch/008-desktop-auto-update.md
@@ -20,6 +20,10 @@ title: Desktop update — install at quit and Restart now
 Milestone M3. Read docs/arch/008-desktop-auto-update.md (the table *What closes
 on an update*, D6 to D10, D12) first. Tests use throwaway bundles in temporary
 folders: never `/Applications`, never an installed orch, never the real home.
+
+**Order rule: no release between F24.2 and F24.3.** F24.2 turns the download and
+the install at quit on; F24.3 is what tells the person. Do not tag while the
+first is on `develop` without the second.
 
 ## F24.1 — Package: swap
 
@@ -116,6 +120,8 @@ pull request's `desktop-macos` job. When it passes, finish; add no more tests.
 
 ### F24.2.T1 — Wire it: automatic download, Restart now, install at quit
 
+**No release may be cut from the merge of this task until F24.3.T1 is merged.**
+
 Turn the pieces on. `desktop/updates.go` gets the bound `Updates` service of the
 arch's *Interfaces* (`Status`, `CheckNow`, `Download`, `Cancel`, `Impact`,
 `RestartNow`, event `update`), replacing `Projects.CheckForUpdate` and
@@ -126,20 +132,29 @@ arch's *Interfaces* (`Status`, `CheckNow`, `Download`, `Cancel`, `Impact`,
   before it is reported as ready. Turning a switch off cancels; *Update check*
   off and the variable discard what is kept. `ServiceShutdown` cancels and
   waits, so pkg/updater removes its folder.
+- After a check that read a manifest, a ready or downloading version greater
+  than the manifest's is cancelled and discarded (`stager.Discard`): the
+  maintainer withdrew it. A 404 discards nothing.
 - Eligibility (F23.3.T1, with `teamID` for `unsigned`) and room are asked
   before each download and reported in `Status`.
 - `app.OnShutdown`: with a ready app, updates on, and not "without installing",
   `spawnUpdateHelper(relaunch)`.
 - `RestartNow`: only when ready; `quitting.approve()`, mark relaunch,
   `app.Quit()`.
+- One fact decides what is said about servers, for quit and for *Restart now*:
+  the app knows of a live session when it holds a remembered server tab
+  (`Projects.remoteTabs`; a tab is forgotten when its session is closed or seen
+  to end). No request to a server is made.
 - `Impact()`: local terminals (`Terminals`), local conversations and how many
   are in a turn (`ChatService`), public links (`Tunnels.List`), unsaved files
-  (`Drafts.unsaved`), and per server its sessions: `Servers.Sessions` with a 3 s
-  timeout when connected, else the remembered tabs.
-- `quit.go`: with a ready app and remembered server tabs, `shouldQuit` asks even
-  with nothing else pending; `QuitAsk` gets `update` (version and servers with
-  counts) and `Quit.Answer` a third argument, without installing. It uses only
-  memory (`Projects.remoteTabs`): it runs on the main thread.
+  (`Drafts.unsaved`), and per server its remembered tabs, counted.
+- `quit.go`: with a ready app, `shouldQuit` asks about the update **only** when
+  there is a remembered server tab, even with nothing else pending; then
+  `QuitAsk` gets `update` (version and servers with counts) and `Quit.Answer` a
+  third argument, without installing. In every other case the update is
+  installed with no question about it (questions quit already asks stay as they
+  are, without the third answer). It uses only memory: it runs on the main
+  thread. This is a default taken for the owner, open to their veto.
 - Regenerate the bindings.
 
 Keep the window compiling with the smallest change: `UpdateNotice` and
@@ -150,7 +165,8 @@ downloaded with no call from the page, and not with the switch off; a kept app
 failing verification at start is not ready; quitting with a ready app spawns the
 helper once, without relaunch, and not after "without installing" nor with
 *Update check* off; `RestartNow` spawns with relaunch and does not ask; `Impact`
-counts each group. In `desktop/quit_test.go` — ready plus a remembered server
+counts each group; a manifest older than the ready version discards it and a 404
+does not. In `desktop/quit_test.go` — ready plus a remembered server
 tab asks; ready without one does not; a server tab without an update does not.
 
 Verify: `cd desktop && CGO_ENABLED=0 go test -tags purego . && cd frontend && pnpm typecheck && pnpm test`.
@@ -231,7 +247,7 @@ finish; add no more tests.
   `.github/workflows/release-desktop.yml`: builds, signs and notarizes the app
   twice from the ref, stamped `v0.0.1` and `v0.0.2`, and uploads as one artifact
   the first's DMG, the second's zip and a `desktop.json`. It never uploads to a
-  release and never runs the `publish` or `manifest` jobs. It needs the signing
+  release and never runs the `publish` or `missing` jobs. It needs the signing
   secrets; without them it fails.
 - `desktop/updates.go`: a release build with `ORCH_DESKTOP_UPDATE_DIR` set reads
   `desktop.json` and the archive from that folder (the archive's file name is
