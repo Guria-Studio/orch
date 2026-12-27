@@ -346,6 +346,7 @@ export const en = {
   "task.ev.model_mismatch": "ran something other than its route asked for",
   "task.ev.agent_waiting": "says the agent is silent but working",
   "task.ev.agent_resumed": "says the agent is moving again",
+  "task.ev.operator_sent_back": "sent the work back",
   "task.ev.operator_stop": "stopped the attempt",
   "task.ev.escalate": "moved the task to another model",
   "task.ev.escalate_verify": "handed the task over: its checks kept failing",

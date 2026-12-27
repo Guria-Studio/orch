@@ -46,8 +46,8 @@ func newApproveCmd(flags *projectFlags) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	sub := func(use, short string, run func(*cobra.Command) error) {
-		cmd.AddCommand(&cobra.Command{
+	sub := func(use, short string, run func(*cobra.Command) error) *cobra.Command {
+		one := &cobra.Command{
 			Use: use, Short: short, Args: cobra.NoArgs,
 			RunE: func(c *cobra.Command, _ []string) error {
 				if _, inTask := os.LookupEnv("ORCH_TASK_ID"); inTask {
@@ -58,8 +58,15 @@ func newApproveCmd(flags *projectFlags) *cobra.Command {
 				}
 				return run(c)
 			},
-		})
+		}
+		cmd.AddCommand(one)
+		return one
 	}
+	var revoke bool
+	judgeCmd := sub("judge", "Let the judge send parts of this project's changes to your destination", func(c *cobra.Command) error {
+		return approveJudge(c, flags, revoke)
+	})
+	judgeCmd.Flags().BoolVar(&revoke, "revoke", false, "remove this project's approval")
 	sub("ocr", "Let Open Code Review send this project's code to its provider", func(c *cobra.Command) error {
 		return approveOCR(c, flags)
 	})

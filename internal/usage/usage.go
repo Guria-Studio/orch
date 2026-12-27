@@ -100,8 +100,8 @@ func Build(rows []state.Spend) Usage {
 			models[key] = &Model{Backend: s.Backend, Model: s.Model}
 		}
 		models[key].add(s)
-		// A review is its task's, at the attempt it reviewed.
-		if task, attempt, ok := state.ReviewedTask(s.TaskID); ok {
+		// A review or a judge's opinion is its task's, at that attempt.
+		if task, attempt, ok := state.PartOf(s.TaskID); ok {
 			s.TaskID, s.Attempt = task, attempt
 		}
 		if tasks[s.TaskID] == nil {

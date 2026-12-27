@@ -120,6 +120,9 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 ```
 
 - The judge starts in its own goroutine before the review and is joined after it.
+- **Requests.** `max_requests` is the most one attempt sends, findings included, and no
+  request is retried. The finding question takes a place left by the change's requests;
+  with none left, the findings are recorded as not seen.
 - **Wait bound.** With a review, at most `judgeGrace` (3 s) after it returns, the finding
   question included; without one, `verify.judge.timeout_s` (20 s). This is the only time
   it can add to a task. Late means cancelled and "no answer".
@@ -196,6 +199,11 @@ checks pass ─┬─ review (as today) ───────────┬─ 
   task is the same verify. The call is read from it: `concern` = a criterion "no" or a test
   weakened "yes"; `clean` = every criterion yes and no test weakened; anything else is no
   call.
+- `GET /api/judge` (operator only) answers `{configured: {destination, model, url, on,
+  approved, key_set}, agreement: {compared, agreed, problems, warned, warnings, min,
+  block_offer}, tasks: {id: {concern, attempt, reasons}}}`. A task's mark is its latest
+  opinion with a call; `reasons` are the questions behind a concern (orch's words, or the
+  criterion's text as plain data), at most 4 of at most 200 bytes each.
 - A person's send-back is not an event today: `Steer.SendBack` and the line-comment
   batch add `operator_sent_back`.
 - **Comparison** (`internal/project/judge.go`), for the current destination and model,
@@ -220,14 +228,15 @@ verify:
     model: ""           # suggestion
     context_tokens: 0   # 0 = the model's default; 1000..250000 (typesafe: ..32000)
     timeout_s: 20       # 1..120
-    max_requests: 4     # 1..16
+    max_requests: 4     # 1..16; the most an attempt sends, findings included
     block: false        # F33
 ```
 
 ## IDE and web
 
 A Settings section **Judge** (`SettingsJudge.tsx`), reusing `settingsRows`, the OCR
-section's choose-then-save (`PATCH /api/config`) and the approval pattern of
+section's choose-then-save (the choice is the person's, written to their `~/.orch` on the
+machine that runs the project, never to `config.yaml`) and the approval pattern of
 `desktop/personal.go`. The task page's evidence block gains the answers; a card shows one
 small mark only for a concern. The web dashboard and the stakeholder snapshot show
 nothing of it (a test holds the snapshot to that).

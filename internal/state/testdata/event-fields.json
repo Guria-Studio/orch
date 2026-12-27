@@ -287,6 +287,12 @@
     ],
     "written": true
   },
+  "operator_sent_back": {
+    "fields": [
+      "requested_by"
+    ],
+    "written": true
+  },
   "operator_stop": {
     "fields": [
       "attempt",
@@ -530,6 +536,7 @@
       "evidence",
       "findings",
       "head_sha",
+      "judge",
       "needs_person",
       "not_read",
       "reason",
@@ -553,6 +560,7 @@
       "e2e_ran",
       "evidence",
       "findings",
+      "judge",
       "not_read",
       "review_duration_s",
       "review_fallback",

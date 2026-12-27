@@ -375,3 +375,29 @@ func TestEarliestResetIsZeroWhenNothingIsCapped(t *testing.T) {
 		t.Errorf("EarliestReset = %s, want the zero time", reset.Format(time.RFC3339))
 	}
 }
+
+// The judge's cap stops the judge: it dispatches no task, so it neither keeps
+// the run awake nor puts it to sleep.
+func TestAllCappedIgnoresTheJudge(t *testing.T) {
+	f := &fakeSpend{rows: map[string][]state.Spend{
+		"codex": {spend("2026-09-02T11:00:00Z", 90_000, 0)},
+		"judge": {spend("2026-09-02T11:00:00Z", 90_000, 0)},
+	}}
+	capped := ProviderBudget{WindowHours: 5, TokenBudget: 1000, ThresholdPct: 60}
+	for name, tc := range map[string]struct {
+		providers map[string]ProviderBudget
+		want      bool
+	}{
+		"only the judge": {map[string]ProviderBudget{"judge": capped}, false},
+		"a free judge":   {map[string]ProviderBudget{"codex": capped, "judge": {WindowHours: 5, TokenBudget: 1_000_000, ThresholdPct: 60}}, true},
+	} {
+		g := gateAt(t, f, &Config{Providers: tc.providers}, "2026-09-02T12:00:00Z")
+		got, err := g.AllCapped(context.Background())
+		if err != nil || got != tc.want {
+			t.Errorf("%s: AllCapped = %v %v", name, got, err)
+		}
+		if reset, err := g.EarliestReset(context.Background()); err != nil || !tc.want && !reset.IsZero() {
+			t.Errorf("%s: the run waits for the judge: %v %v", name, reset, err)
+		}
+	}
+}
