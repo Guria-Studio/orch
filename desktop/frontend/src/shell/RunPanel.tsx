@@ -196,26 +196,28 @@ export function RunPanel({
   const [reviewing, setReviewing] = useState("");
   const on = { start: () => (project ? setReviewing(root) : void start()), stop, stopNow };
   const label = { start: "remote.run.start", stop: "remote.run.stop", stopNow: "remote.run.stop_now" } as const;
-  const btn = "rounded border border-line-strong px-2 py-0.5 hover:bg-white/8";
+  const btn = "shrink-0 whitespace-nowrap rounded border border-line-strong px-2 py-0.5 hover:bg-white/8";
   return (
-    <section aria-label={t("remote.run.title")} className="shrink-0 border-b border-line px-5 py-2 text-xs">
+    <section aria-label={t("remote.run.title")} className="@container shrink-0 border-b border-line px-5 py-2 text-xs @max-[380px]:[&>*]:-mx-3">
+      {/* One line at any width: where it runs and the title shorten, the buttons never do. */}
       <div className="flex items-center gap-2">
-        <h3 className="font-medium" title={tip || undefined}>
+        <h3 className="min-w-0 truncate font-medium" title={tip || title}>
           {title}
         </h3>
-        <span className="text-muted-fg">{whereIs(root)}</span>
-        <span className={end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg")}>
+        <span title={whereIs(root)} className="min-w-0 shrink-[3] truncate text-muted-fg @max-[380px]:hidden">{whereIs(root)}</span>
+        <span className={"shrink-0 whitespace-nowrap @max-[340px]:sr-only " + (end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg"))}>
           {t(end?.key ?? (!live ? "remote.run.state.stopped" : panel.stopping ? "remote.run.stopping" : "remote.run.state.running"))}
         </span>
-        <span className="ml-auto flex gap-1">
+        <span className="ml-auto flex shrink-0 gap-1">
           <button
             type="button"
+            title={t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}
             aria-expanded={showLog}
             onClick={() => setShowLog((v) => !v)}
-            className="flex items-center gap-1 rounded px-2 py-0.5 text-muted-fg hover:bg-white/8 hover:text-fg"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-muted-fg hover:bg-white/8 hover:text-fg"
           >
             <ScrollText className="size-3.5" strokeWidth={1.75} aria-hidden />
-            {t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}
+            <span className="@max-[560px]:sr-only">{t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}</span>
           </button>
           {buttons(panel).map((b) => (
             <button key={b} type="button" className={btn} onClick={() => void on[b]()}>
@@ -270,7 +272,7 @@ export function RunPanel({
       {data.now && <Summary s={summary} />}
       <RunFeed rows={rows} onOpenTask={onOpenTask} logShown={showLog} onHideLog={() => setShowLog(false)} />
       {showLog && (
-        <pre role="log" className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap rounded border border-line bg-sidebar p-1.5 font-mono text-2xs">
+        <pre role="log" className="mt-1.5 max-h-[min(12rem,15vh)] overflow-auto whitespace-pre-wrap rounded border border-line bg-sidebar p-1.5 font-mono text-2xs">
           {text || t("remote.run.output.empty")}
         </pre>
       )}
@@ -324,7 +326,7 @@ function Summary({ s }: { s: RunSummary }) {
     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs tabular-nums text-muted-fg">
       {s.total > 0 && (
         <span className="flex items-center gap-1.5">
-          <span role="progressbar" aria-label={progress} aria-valuemin={0} aria-valuemax={s.total} aria-valuenow={s.done} className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
+          <span role="progressbar" aria-label={progress} aria-valuemin={0} aria-valuemax={s.total} aria-valuenow={s.done} className="h-1.5 w-24 overflow-hidden rounded-full bg-muted @max-[380px]:hidden">
             <span className="block h-full bg-emerald-500" style={{ width: `${(s.done / s.total) * 100}%` }} />
           </span>
           <span>{progress}</span>

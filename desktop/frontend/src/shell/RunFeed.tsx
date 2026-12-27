@@ -121,14 +121,14 @@ export function RunFeed({ rows, onOpenTask, logShown = false, onHideLog }: { row
         )}
         <span className={`min-w-0 truncate ${WORDS[latest.severity]}`}>{rowText(latest)}</span>
         {(failed > 0 || denied > 0) && (
-          <span className="ml-auto flex shrink-0 gap-2 text-2xs">
-            {failed > 0 && <span className="text-red-300">{t("runfeed.failed_tasks", { count: failed })}</span>}
-            {denied > 0 && <span className="text-amber-300">{t("runfeed.denied_tasks", { count: denied })}</span>}
+          <span className="ml-auto flex min-w-0 gap-2 whitespace-nowrap text-2xs">
+            {failed > 0 && <span className="truncate text-red-300" title={t("runfeed.failed_tasks", { count: failed })}>{t("runfeed.failed_tasks", { count: failed })}</span>}
+            {denied > 0 && <span className="truncate text-amber-300" title={t("runfeed.denied_tasks", { count: denied })}>{t("runfeed.denied_tasks", { count: denied })}</span>}
           </span>
         )}
       </button>
       {open && (
-        <ol aria-label={t("runfeed.feed")} className="mt-1 max-h-[min(12rem,24vh)] space-y-px overflow-y-auto">
+        <ol aria-label={t("runfeed.feed")} className="mt-1 max-h-[min(12rem,15vh)] space-y-px overflow-y-auto">
           {shown.map((r, i) => {
             const tone = TONE[r.severity];
             const Icon = KIND_ICON[r.kind] ?? tone.icon;

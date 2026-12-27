@@ -11,7 +11,9 @@ import { awaitingCI, blockedLine, delivery, denials, type Delivery } from "../ta
 import { adviceLines, isSmall } from "../taskSize";
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { refuseOffline, toast, toastError } from "../toasts";
-import { columnFolded, useFold } from "../viewFold";
+import { fitColumns } from "../kanbanFit";
+import { useWidth } from "../useWidth";
+import { useFolds, type Fold } from "../viewFold";
 import { decide, useDecision } from "../decision";
 import { ModelName, StatusDot } from "./bits";
 import { DecisionLine } from "./DecisionLine";
@@ -115,6 +117,13 @@ export function Tasks({
   const done = p.tasks.filter((x) => x.status === "done").length;
   const host = parseRoot(workspace.root).host;
   const root = workspace.root;
+  const summary = [
+    t("tasks.summary.done", { done, total: p.tasks.length }),
+    p.in_progress ? t("tasks.summary.running", { count: p.in_progress }) : "",
+    p.blocked ? t("tasks.summary.blocked", { count: p.blocked }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   // An action on a server's folder waits for its server (FR-33), as the task page's do.
   const guard = () => {
     const can = canAct(root, { servers: [...servers] });
@@ -148,35 +157,37 @@ export function Tasks({
     ).then(() => onChanged?.());
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-2.5">
-        <h2 className="text-sm font-semibold tracking-tight">{workspace.name}</h2>
-        <span className="text-2xs text-muted-fg tabular-nums">
-          {t("tasks.summary.done", { done, total: p.tasks.length })}
-          {p.in_progress ? ` · ${t("tasks.summary.running", { count: p.in_progress })}` : ""}
-          {p.blocked ? ` · ${t("tasks.summary.blocked", { count: p.blocked })}` : ""}
+      {/* One line at any width: the counters give way first, then the name; the buttons never do. */}
+      <div className="@container shrink-0 border-b border-line">
+      <div className="flex items-center gap-3 px-5 py-2.5 @max-[420px]:gap-1.5 @max-[420px]:px-2">
+        <h2 title={workspace.name} className="min-w-0 truncate text-sm font-semibold tracking-tight">{workspace.name}</h2>
+        <span title={summary} className="min-w-0 flex-1 truncate text-2xs text-muted-fg tabular-nums">
+          {summary}
         </span>
         {onPlan && (
           <button
             type="button"
             onClick={() => onPlan(root)}
             title={t("tasks.plan.hint")}
-            className="flex items-center gap-1.5 rounded-md border border-line-strong px-2.5 py-1 text-xs text-muted-fg hover:bg-white/5 hover:text-fg"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong px-2.5 py-1 text-xs text-muted-fg hover:bg-white/5 hover:text-fg @max-[420px]:px-1.5"
           >
-            <PlanIcon className="size-3.5" strokeWidth={1.75} /> {t("tasks.plan")}
+            <PlanIcon className="size-3.5" strokeWidth={1.75} /> <span className="@max-[420px]:sr-only">{t("tasks.plan")}</span>
           </button>
         )}
-        <div className="ml-auto flex rounded-md border border-line-strong bg-card p-0.5 text-xs">
+        <div className="flex shrink-0 rounded-md border border-line-strong bg-card p-0.5 text-xs">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 ${tab === id ? "bg-muted text-fg" : "text-muted-fg hover:text-fg"}`}
+              title={t(label)}
+              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 @max-[640px]:px-1.5 ${tab === id ? "bg-muted text-fg" : "text-muted-fg hover:text-fg"}`}
             >
-              <Icon className="size-3.5" strokeWidth={1.75} /> {t(label)}
+              <Icon className="size-3.5" strokeWidth={1.75} /> <span className="@max-[640px]:sr-only">{t(label)}</span>
             </button>
           ))}
         </div>
+      </div>
       </div>
       {/* A project's own: this view is kept when the project beside it changes, the panel (its output, state and questions) is not. */}
       <RunArea key={root} root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} tasks={p.tasks} onBoardStale={onChanged} />
@@ -269,7 +280,7 @@ const DELIVERY: Record<Delivery, { label: MessageKey; icon: typeof Hourglass; cl
   merged_locally: { label: "tasks.card.merged_locally", icon: GitMerge, className: "border-emerald-500/30 text-emerald-300/90" },
 };
 
-const chip = "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-3xs whitespace-nowrap";
+const chip = "inline-flex max-w-full shrink-0 overflow-hidden items-center gap-1 rounded-full border px-1.5 py-px text-3xs whitespace-nowrap";
 
 // The task's state beyond its column, as chips: its PR's CI (or its merge
 // here), the calls its CLI refused, its size and its advice, with what was
@@ -362,6 +373,14 @@ function TaskCard({ task, project, selected, onSelect, actions }: { task: Task; 
   );
 }
 
+// The list's columns that give their room to the title when it is narrow.
+const SECONDARY: Record<string, string> = {
+  "tasks.col.phase": "@max-[760px]:hidden",
+  "tasks.col.model": "@max-[760px]:hidden",
+  "tasks.col.depends": "@max-[760px]:hidden",
+  "tasks.col.updated": "@max-[420px]:hidden",
+};
+
 // The main view: every task as a row, searchable, done ones on request.
 function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project: ProjectTasks }) {
   const t = useT();
@@ -370,9 +389,10 @@ function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project
   const rows = filterTasks(tasks, query, showDone);
   const doneCount = tasks.filter((x) => x.status === "done").length;
   return (
-    <div className="flex h-full flex-col">
+    // Narrow, the columns that only describe give way, so the title keeps the room.
+    <div className="@container flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 px-5 py-2.5">
-        <label className="flex w-72 items-center gap-2 rounded-md border border-line-strong bg-card px-2 py-1 text-muted-fg focus-within:border-accent/60">
+        <label className="flex w-72 min-w-0 items-center gap-2 rounded-md border border-line-strong bg-card px-2 py-1 text-muted-fg focus-within:border-accent/60">
           <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
           <input
             value={query}
@@ -382,12 +402,12 @@ function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project
             className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-muted-fg/60"
           />
         </label>
-        <label className="flex items-center gap-1.5 text-xs text-muted-fg">
+        <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-muted-fg">
           <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} className="accent-accent" />
           {t("tasks.show_done", { count: doneCount })}
         </label>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 @max-[420px]:px-2">
         {rows.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-fg">{t("tasks.no_match")}</p>
         ) : (
@@ -395,7 +415,7 @@ function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project
             <thead className="sticky top-0 bg-bg text-left text-2xs text-muted-fg">
               <tr>
                 {(["", "tasks.col.task", "tasks.col.title", "tasks.col.phase", "tasks.col.model", "tasks.col.depends", "tasks.col.updated"] as const).map((h) => (
-                  <th key={h} className="border-b border-line px-2 py-1.5 font-medium">
+                  <th key={h} className={`whitespace-nowrap border-b border-line px-2 py-1.5 font-medium ${SECONDARY[h] ?? ""}`}>
                     {h && t(h)}
                   </th>
                 ))}
@@ -407,18 +427,18 @@ function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project
                   <td className="w-6 border-b border-line px-2 py-1.5"><StatusDot status={x.status} /></td>
                   <td className="w-24 border-b border-line px-2 py-1.5 font-mono text-2xs text-muted-fg">{x.id}</td>
                   <td className="max-w-0 border-b border-line px-2 py-1.5">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="truncate">{x.title}</span>
+                    <span title={x.title} className="block truncate">{x.title}</span>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-hidden empty:hidden">
                       <StateChips task={x} />
                       <BlockedHint task={x} project={project} />
                     </div>
                   </td>
-                  <td className="w-14 border-b border-line px-2 py-1.5 text-2xs tabular-nums text-muted-fg">{x.phase}</td>
-                  <td className="w-36 border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">
+                  <td className="w-14 border-b border-line px-2 py-1.5 text-2xs tabular-nums text-muted-fg @max-[760px]:hidden">{x.phase}</td>
+                  <td className="w-36 border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg @max-[760px]:hidden">
                     {x.model && <ModelName task={x} className="max-w-32" />}
                   </td>
-                  <td className="w-32 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{x.dependencies.join(", ")}</td>
-                  <td className="w-16 border-b border-line px-2 py-1.5 text-right text-2xs tabular-nums text-muted-fg/70">{ago(x.last_updated)}</td>
+                  <td className="w-32 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg @max-[760px]:hidden">{x.dependencies.join(", ")}</td>
+                  <td className="w-16 whitespace-nowrap border-b border-line px-2 py-1.5 text-right text-2xs tabular-nums text-muted-fg/70 @max-[420px]:hidden">{ago(x.last_updated)}</td>
                 </tr>
               ))}
             </tbody>
@@ -442,14 +462,26 @@ function BlockedHint({ task, project }: { task: Task; project: ProjectTasks }) {
   ) : null;
 }
 
-// All five columns, always, sharing the width: a folded one is a narrow
-// strip, and the board scrolls sideways only when the open ones do not fit.
+// All five columns, always in view and never scrolled sideways: the open ones
+// share the width, and those that do not fit fold by themselves (fitColumns).
 function Kanban({ project, tasks, selected, onSelect, actions }: ViewProps & { project: ProjectTasks; actions: CardActions }) {
   const cols = kanban(tasks);
+  const [choices, choose] = useFolds(COLUMNS.map((c) => `column:${c.status}`));
+  const [measure, width] = useWidth();
+  const [last, setLast] = useState<TaskStatus>(); // the column asked for last
+  const folded = fitColumns(
+    width,
+    COLUMNS.map(({ status }) => ({ status, count: cols[status].length, choice: choices[`column:${status}`] })),
+    last,
+  );
+  const fold = (status: TaskStatus, to: Fold) => {
+    if (to === "open") setLast(status);
+    choose(`column:${status}`, to);
+  };
   return (
-    <div className="flex h-full gap-2 overflow-x-auto p-3">
+    <div ref={measure} className="flex h-full gap-1.5 overflow-hidden p-2">
       {COLUMNS.map(({ status }) => (
-        <Column key={status} status={status} count={cols[status].length}>
+        <Column key={status} status={status} count={cols[status].length} folded={folded.has(status)} choose={(to) => fold(status, to)}>
           {cols[status].map((x) => (
             <TaskCard key={x.id} task={x} project={project} selected={selected === x.id} onSelect={onSelect} actions={actions} />
           ))}
@@ -459,15 +491,12 @@ function Kanban({ project, tasks, selected, onSelect, actions }: ViewProps & { p
   );
 }
 
-// One column, its header the button that folds and unfolds it. Untouched it
-// is folded while empty; the person's choice wins and is remembered.
-function Column({ status, count, children }: { status: TaskStatus; count: number; children: ReactNode }) {
+// One column, its header the button that folds and unfolds it.
+function Column({ status, count, folded, choose, children }: { status: TaskStatus; count: number; folded: boolean; choose: (fold: Fold) => void; children: ReactNode }) {
   const t = useT();
-  const [choice, choose] = useFold(`column:${status}`);
-  const folded = columnFolded(choice, count);
   const name = statusLabel(status);
   return (
-    <section data-column={status} className={`flex flex-col rounded-lg bg-card/60 ${folded ? "w-[38px] shrink-0" : "min-w-52 flex-1 basis-0"}`}>
+    <section data-column={status} className={`flex flex-col rounded-lg bg-card/60 ${folded ? "w-8 shrink-0" : "min-w-0 flex-1 basis-0"}`}>
       <h3 className={folded ? "flex min-h-0 flex-1" : "shrink-0"}>
         <button
           type="button"
