@@ -257,8 +257,8 @@ more tests.
   one test per behaviour, edge cases included — and the test file they go in,
   and list that file under **Files**. With `dispatch.tdd` on, the agent writes
   them first (the `orch-tdd` skill) and the local verify sends back a change
-  that touches no test file. A task with nothing to test (docs, config) says
-  so instead.
+  that touches no test file, unless it is documentation alone. A task with
+  nothing to test (docs, config) says so instead.
 - **Dependencies are real, and only real.** A task depends on another only if
   it needs that task's output to start. Missing ones make orch run tasks in
   the wrong order; spurious ones serialise work that could run in parallel.

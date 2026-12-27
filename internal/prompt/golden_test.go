@@ -497,6 +497,9 @@ func TestTDDLineReachesThePrompt(t *testing.T) {
 		RunID: cases.RunID, ProjectRoot: cases.ProjectRoot, SpecRoot: c.SpecRoot,
 		TDD: true, ComposeProject: "orch-demo-c-1",
 	})
+	if !strings.Contains(got, "A change to documentation alone needs no test") {
+		t.Error("the test-first constraint does not excuse a documentation-only change")
+	}
 	path := filepath.Join("testdata", "go", "tdd.txt")
 	if *updateGoGoldens {
 		if err := os.WriteFile(path, []byte(got), 0o600); err != nil {
