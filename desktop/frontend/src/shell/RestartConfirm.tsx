@@ -27,10 +27,10 @@ const unkept = (): string[] =>
 export function RestartConfirm() {
   const { status, confirm } = useUpdates();
   if (!confirm) return null;
-  return <Question version={status?.version ?? ""} working={status?.phase === "restarting"} />;
+  return <Question version={status?.version ?? ""} atQuit={!!status?.atQuit} working={status?.phase === "restarting"} />;
 }
 
-function Question({ version, working }: { version: string; working: boolean }) {
+function Question({ version, atQuit, working }: { version: string; atQuit: boolean; working: boolean }) {
   const t = useT();
   const [impact, setImpact] = useState<RestartImpact | null>(null);
   const [lost, setLost] = useState<string[]>([]);
@@ -54,7 +54,9 @@ function Question({ version, working }: { version: string; working: boolean }) {
   const restart = async () => {
     setWaiting(true);
     await Promise.race([draftStore.flush(), new Promise((done) => setTimeout(done, FLUSH_LIMIT_MS))]);
-    const now = unkept();
+    // The Go side's record of the drafts, and the page's.
+    const fresh = await Updates.Impact().catch(() => null);
+    const now = [...new Set([...unkept(), ...(fresh?.lost ?? []).map((f) => f.path)])];
     // Once said, the person's second press goes.
     if (now.some((p) => !lost.includes(p))) setLost(now);
     else await updateStore.restart();
@@ -133,7 +135,7 @@ function Question({ version, working }: { version: string; working: boolean }) {
           )}
         </div>
         <div className="mt-4 flex items-center justify-end gap-2">
-          <span className="mr-auto text-[11px] text-muted-fg">{t("shell.restart.later_hint")}</span>
+          <span className="mr-auto text-[11px] text-muted-fg">{t(atQuit ? "shell.restart.later_hint" : "shell.restart.later_manual_hint")}</span>
           <button ref={later} type="button" onClick={updateStore.later} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("shell.restart.later")}
           </button>

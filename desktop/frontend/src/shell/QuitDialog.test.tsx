@@ -174,3 +174,38 @@ describe("the quit question over the window", () => {
     expect(lost()).toBeNull();
   });
 });
+
+describe("the quit question with an update to install", () => {
+  const update = { version: "v0.32.0", servers: [{ name: "buildbox", sessions: 2 }] };
+  const click = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+
+  it("names the update and the sessions it would end, even with nothing else pending", () => {
+    open({ update }).show();
+    const group = screen.getByRole("group", { name: "orch v0.32.0 is ready to install" });
+    expect(group.textContent).toContain("Quitting installs it. Open orch again to use it.");
+    expect(within(group).getByText("buildbox: 2 sessions")).toBeTruthy();
+    expect(group.textContent).toMatch(/keep running until you next connect.*ends them.*asks you first/);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  it("offers to quit and install, to quit without installing, or to cancel", async () => {
+    for (const [name, answer] of [
+      ["Quit and install", [1, true, false]],
+      ["Quit without installing", [1, true, true]],
+      ["Cancel", [1, false, false]],
+    ] as const) {
+      const h = open({ update });
+      h.show();
+      expect(screen.queryByRole("button", { name: "Quit" })).toBeNull();
+      await click(name);
+      expect(h.api.Answer.mock.calls).toEqual([answer]);
+      cleanup();
+    }
+  });
+
+  it("names it with no server session too", () => {
+    open({ update: { version: "v0.32.0", servers: [] }, chats: [chat] }).show();
+    expect(screen.getByRole("group", { name: "orch v0.32.0 is ready to install" }).textContent).not.toContain("until you next connect");
+    expect(screen.getByRole("button", { name: "Quit without installing" })).toBeTruthy();
+  });
+});

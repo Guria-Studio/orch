@@ -67,7 +67,7 @@ describe("UpdateNotice", () => {
 });
 
 describe("UpdateReady", () => {
-  const ready = { current: "v0.30.0", latest: "v0.31.0", url, phase: "ready", version: "v0.31.0" };
+  const ready = { current: "v0.30.0", latest: "v0.31.0", url, phase: "ready", version: "v0.31.0", atQuit: true };
 
   it("says a ready version installs when you quit, and asks before restarting, with no dismiss", async () => {
     h.check.mockResolvedValue(ready);
@@ -98,5 +98,14 @@ describe("UpdateReady", () => {
     await screen.findByRole("button", { name: /Restart now/ });
     expect(screen.queryByRole("button", { name: /is available/ })).toBeNull();
     expect(h.check).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("UpdateReady with the download switch off", () => {
+  it("does not promise an install at quit that will not happen", async () => {
+    h.check.mockResolvedValue({ current: "v0.30.0", phase: "ready", version: "v0.31.0", atQuit: false });
+    render(<UpdateReady />);
+    const button = await screen.findByRole("button", { name: /Restart now/ });
+    expect(button.getAttribute("title")).toBe("Restart to install it. Quitting orch alone does not.");
   });
 });

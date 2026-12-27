@@ -30,7 +30,7 @@ export type QuitStore = {
    * Answers the question on screen and closes it. A yes that finds that a copy
    * shown as kept has failed shows the question again instead, once per round.
    */
-  answer: (quit: boolean) => void;
+  answer: (quit: boolean, withoutInstalling?: boolean) => void;
   /** Whether a file's text is on disk: what its last Keep said, else what the event said. */
   isKept: (f: UnsavedFile) => boolean;
   /** Hears when what isKept says may have changed; returns how to stop. */
@@ -55,7 +55,7 @@ export function createQuitStore({ api, drafts, scheduler, fail }: { api: QuitApi
   };
   const isKept = (f: UnsavedFile) => drafts.kept(f.root, f.path) ?? f.kept;
   // Not awaited: Answer(true) does not return while the app quits.
-  const send = (quit: boolean) => void Promise.resolve(api.Answer(newest!.round, quit, false)).catch(fail);
+  const send = (quit: boolean, withoutInstalling = false) => void Promise.resolve(api.Answer(newest!.round, quit, withoutInstalling)).catch(fail);
 
   return {
     subscribe: (listener) => {
@@ -70,7 +70,7 @@ export function createQuitStore({ api, drafts, scheduler, fail }: { api: QuitApi
     },
     // One that fails is left to the Go side's timer.
     ack: (r) => void Promise.resolve(api.Ack(r)).catch((err) => console.warn("orch: the quit question was not acked", err)),
-    answer: (quit) => {
+    answer: (quit, withoutInstalling = false) => {
       if (!question) return;
       const shownKept = unsavedFiles(question).filter(isKept);
       set(null);
@@ -85,7 +85,7 @@ export function createQuitStore({ api, drafts, scheduler, fail }: { api: QuitApi
         if (again !== q.round && unsavedFiles(q).some((f) => !isKept(f) && shownKept.some((s) => s.root === f.root && s.path === f.path))) {
           again = q.round;
           set(q);
-        } else send(true);
+        } else send(true, withoutInstalling);
       });
     },
     isKept,

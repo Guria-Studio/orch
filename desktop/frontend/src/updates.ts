@@ -34,6 +34,7 @@ export type UpdatesApi = {
   Download: () => PromiseLike<void>;
   Cancel: () => PromiseLike<void>;
   RestartNow: () => PromiseLike<void>;
+  InstallAtQuit: (on: boolean) => PromiseLike<void>;
 };
 
 export type UpdateState = {
@@ -51,6 +52,8 @@ export type UpdateStore = {
   /** Downloads the release the person pressed for, and asks to restart when it is ready. */
   install: () => Promise<void>;
   cancel: () => void;
+  /** With the download switch off: whether quitting installs the ready version. */
+  installAtQuit: (on: boolean) => Promise<void>;
   ask: () => void;
   later: () => void;
   /** The person said yes: orch quits, installs and opens again. */
@@ -138,6 +141,14 @@ export function createUpdateStore({ api, listen, fail }: { api: UpdatesApi; list
       wanted = false;
       void Promise.resolve(api.Cancel()).catch(fail);
     },
+    installAtQuit: async (on) => {
+      try {
+        await api.InstallAtQuit(on);
+      } catch (err) {
+        fail(err);
+      }
+      await refresh();
+    },
     ask: () => put({ ...state, confirm: true }),
     later: () => put({ ...state, confirm: false }),
     restart: async () => {
@@ -158,6 +169,7 @@ export const updateStore = createUpdateStore({
     Download: () => Updates.Download(),
     Cancel: () => Updates.Cancel(),
     RestartNow: () => Updates.RestartNow(),
+    InstallAtQuit: (on) => Updates.InstallAtQuit(on),
   },
   listen: (fn) => Events.On("update", (e) => fn(e.data)),
   fail: toastError,

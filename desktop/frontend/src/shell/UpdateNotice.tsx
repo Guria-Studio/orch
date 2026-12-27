@@ -53,7 +53,7 @@ export function UpdateReady() {
   if (status?.phase === "restarting") return <span className="shrink-0 whitespace-nowrap">{t("shell.update.restarting")}</span>;
   if (status?.phase !== "ready") return null;
   return (
-    <button type="button" title={t("shell.update.ready_title")} className="shrink-0 whitespace-nowrap font-medium text-accent hover:underline" onClick={updateStore.ask}>
+    <button type="button" title={t(status.atQuit ? "shell.update.ready_title" : "shell.update.ready_manual_title")} className="shrink-0 whitespace-nowrap font-medium text-accent hover:underline" onClick={updateStore.ask}>
       {t("shell.update.ready", { version: status.version ?? "" })}
     </button>
   );

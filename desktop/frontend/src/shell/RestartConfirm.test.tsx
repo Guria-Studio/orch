@@ -19,10 +19,10 @@ function unsaved(path: string) {
   seedDraft(key, { root: "/w", path, text: "x", base: "v1" });
 }
 
-const impact = { terminals: 2, conversations: 1, busy: 1, links: 1, unsaved: 1, servers: [{ name: "buildbox", sessions: 1 }] };
+const impact = { terminals: 2, conversations: 1, busy: 1, links: 1, unsaved: 1, servers: [{ name: "buildbox", sessions: 1 }], lost: [] as { root: string; path: string; kept: boolean }[] };
 
-async function open(over: Partial<typeof impact> = {}) {
-  h.status.mockResolvedValue({ current: "v0.30.0", phase: "ready", version: "v0.31.0" });
+async function open(over: Partial<typeof impact> = {}, status: { atQuit?: boolean } = {}) {
+  h.status.mockResolvedValue({ current: "v0.30.0", phase: "ready", version: "v0.31.0", ...status });
   h.impact.mockResolvedValue({ ...impact, ...over });
   h.restart.mockResolvedValue(undefined);
   h.flush.mockResolvedValue(undefined);
@@ -88,5 +88,25 @@ describe("the restart question", () => {
     expect(screen.getByRole("alert").textContent).toContain("secret.env.txt");
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Restart and lose them" })));
     expect(h.restart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the restart question, further", () => {
+  it("names what the app's own record of drafts says would be lost", async () => {
+    await open();
+    h.impact.mockResolvedValue({ ...impact, lost: [{ root: "/w", path: "gone.txt", kept: false }] });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Restart now" })));
+    expect(h.restart).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("gone.txt");
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Restart and lose them" })));
+    expect(h.restart).toHaveBeenCalledTimes(1);
+  });
+
+  it("says Later installs at quit only when it does", async () => {
+    await open();
+    expect(screen.getByText("Later keeps it for another time. Quitting orch alone does not install it.")).toBeTruthy();
+    cleanup();
+    await open({}, { atQuit: true });
+    expect(screen.getByText("Later installs it when you quit.")).toBeTruthy();
   });
 });

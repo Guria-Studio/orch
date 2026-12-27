@@ -37,6 +37,7 @@ function fake(first: Partial<UpdateStatus> = {}) {
     Download: vi.fn(async () => {}),
     Cancel: vi.fn(async () => {}),
     RestartNow: vi.fn(async () => {}),
+    InstallAtQuit: vi.fn(async (_: boolean) => {}),
   };
   const fail = vi.fn();
   const store = createUpdateStore({ api, listen, fail });
