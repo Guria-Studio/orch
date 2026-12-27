@@ -40,7 +40,7 @@ export function OptionsCard({ shown, done }: BodyProps) {
   const off = ended || sending;
   return (
     <div className={ended ? "opacity-80" : ""}>
-      <p className="mb-2 whitespace-pre-wrap">{data.question}</p>
+      <p className="mb-2 break-words whitespace-pre-wrap">{data.question}</p>
       <div className="flex flex-wrap gap-2">
         {data.choices.map((c) => {
           const mine = chosen?.id === c.id;

@@ -265,7 +265,7 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
             </div>
           )}
           {!!item.imagesLeftOut && <div className="text-xs text-muted-fg">{t("chat.thread.images_left_out", { count: item.imagesLeftOut })}</div>}
-          {item.text && <div className="rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-sm whitespace-pre-wrap">{item.text}</div>}
+          {item.text && <div className="max-w-full rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-sm break-words whitespace-pre-wrap">{item.text}</div>}
           <Actions text={item.text} at={item.at} />
         </div>
       );
@@ -283,7 +283,7 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
             <Brain className="size-3.5" /> {t("chat.thread.thinking")}
             <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
           </summary>
-          <div className="mt-1.5 border-l border-line pl-3 whitespace-pre-wrap">{item.text}</div>
+          <div className="mt-1.5 border-l border-line pl-3 break-words whitespace-pre-wrap">{item.text}</div>
         </details>
       );
     case "tool":
@@ -295,9 +295,9 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
     case "plan":
       return <PlanList entries={item.entries} />;
     case "note":
-      return <div className="text-xs text-muted-fg">{item.text}</div>;
+      return <div className="text-xs break-words text-muted-fg">{item.text}</div>;
     case "error":
-      return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{item.text}</div>;
+      return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs break-words text-red-300">{item.text}</div>;
   }
 }
 
@@ -343,11 +343,11 @@ function Changes({ changes, root, onOpenFile }: { changes: FileChange[]; root: s
                 type="button"
                 title={t("chat.thread.open_file", { path: f.path })}
                 onClick={(e) => (e.preventDefault(), onOpenFile(f.path))}
-                className="shrink-0 font-medium hover:underline"
+                className="min-w-0 truncate font-medium hover:underline"
               >
                 {name}
               </button>
-              <span className="ml-auto min-w-0 truncate font-mono text-2xs text-muted-fg" dir="rtl">
+              <span className="ml-auto min-w-0 shrink-[999] truncate font-mono text-2xs text-muted-fg" dir="rtl">
                 <bdi>{dir}</bdi>
               </span>
               <span className="shrink-0 font-mono text-2xs text-emerald-500">+{f.added}</span>
@@ -374,7 +374,7 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
     kind.startsWith("allow") ? "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10" : "border-red-500/40 text-red-300 hover:bg-red-500/10";
   return (
     <div className={`rounded-lg border p-3 ${item.done ? "border-line opacity-60" : "border-accent/50 bg-accent/5"}`}>
-      <div className="mb-2 text-[13px] font-medium">{item.title}</div>
+      <div className="mb-2 text-[13px] font-medium break-words">{item.title}</div>
       {replayedOn && <div className="mb-2 text-2xs text-muted-fg">{t("remote.chat.permission_replayed", { server: replayedOn })}</div>}
       <div className="flex flex-wrap gap-2">
         {item.options.map((o) => (
@@ -384,7 +384,7 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
             disabled={item.done}
             title={o.kind === "allow_always" ? t("chat.permission.always_hint") : undefined}
             onClick={() => ChatService.Answer(conversation.id, item.id, o.optionId).catch((e) => toastError(e))}
-            className={`rounded-md border px-3 py-1 text-xs font-medium disabled:cursor-default ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
+            className={`max-w-full rounded-md border px-3 py-1 text-xs font-medium break-words disabled:cursor-default ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
           >
             {o.name}
           </button>

@@ -49,7 +49,7 @@ export function Code({ code, lang, numbered }: { code: string; lang: string | nu
 export function Markdown({ text, file = "", onOpenFile, codeBlock }: { text: string; file?: string; onOpenFile?: (path: string) => void; codeBlock?: (code: string, lang: string | null) => ReactNode }) {
   const t = useT();
   return (
-    <div className="prose prose-sm prose-invert max-w-none prose-pre:bg-transparent prose-pre:p-0 prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-soft">
+    <div className="prose prose-sm prose-invert max-w-none break-words prose-a:wrap-anywhere prose-code:wrap-anywhere prose-pre:bg-transparent prose-pre:p-0 prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-soft">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

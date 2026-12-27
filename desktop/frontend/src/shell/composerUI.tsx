@@ -201,7 +201,7 @@ export function QueuePanel({ queue, onAction }: { queue: QueueState; onAction: (
             ) : (
               <div className="flex items-start gap-2">
                 <span className="mt-px shrink-0 text-2xs text-muted-fg tabular-nums">{i + 1}</span>
-                <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap text-fg/90">{q.text || " "}</span>
+                <span className="line-clamp-2 min-w-0 flex-1 break-words whitespace-pre-wrap text-fg/90">{q.text || " "}</span>
                 {q.images.length > 0 && <span className="shrink-0 text-2xs text-muted-fg">{t("chat.queue.images", { count: q.images.length })}</span>}
                 <span className="flex shrink-0 items-center gap-0.5 text-muted-fg">
                   <IconAction label={t("chat.queue.up")} disabled={i === 0} onClick={() => onAction({ type: "move", id: q.id, to: i - 1 })}>
