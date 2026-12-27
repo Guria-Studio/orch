@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/pyfmt"
@@ -113,6 +114,12 @@ func (g *Gate) CanDispatch(ctx context.Context, provider string) (Decision, erro
 	return g.decide(ctx, provider, pb, g.now())
 }
 
+// dispatchers are the configured providers a task can run on: the judge has a
+// budget and dispatches nothing.
+func (g *Gate) dispatchers() []string {
+	return slices.DeleteFunc(g.cfg.Names(), func(n string) bool { return n == "judge" })
+}
+
 // AllCapped reports whether every configured provider is over threshold —
 // the condition under which the run loop sleeps instead of spinning.
 //
@@ -123,8 +130,12 @@ func (g *Gate) AllCapped(ctx context.Context) (bool, error) {
 	if g.Disabled() {
 		return false, nil
 	}
+	names := g.dispatchers()
+	if len(names) == 0 {
+		return false, nil
+	}
 	now := g.now()
-	for _, provider := range g.cfg.Names() {
+	for _, provider := range names {
 		d, err := g.decide(ctx, provider, g.cfg.Providers[provider], now)
 		if err != nil {
 			return false, err
@@ -151,7 +162,7 @@ func (g *Gate) EarliestReset(ctx context.Context) (time.Time, error) {
 		return soonest, nil
 	}
 	now := g.now()
-	for _, provider := range g.cfg.Names() {
+	for _, provider := range g.dispatchers() {
 		d, err := g.decide(ctx, provider, g.cfg.Providers[provider], now)
 		if err != nil {
 			return time.Time{}, err

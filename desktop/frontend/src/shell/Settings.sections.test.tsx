@@ -65,6 +65,12 @@ describe("Settings sections in groups and rows", () => {
     expect(screen.getByRole("switch", { name: "Live Claude usage" })).toBeTruthy();
   });
 
+  it("has the judge's section, which needs a project", () => {
+    mount("judge");
+    expect(screen.getByRole("button", { name: "Judge" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByText(/No project to show/)).toBeTruthy();
+  });
+
   it("marks the section shown in the nav", () => {
     mount("shortcuts");
     expect(screen.getByRole("button", { name: "Shortcuts" }).getAttribute("aria-current")).toBe("page");

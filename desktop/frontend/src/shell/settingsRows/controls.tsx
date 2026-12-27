@@ -5,16 +5,17 @@ import { rowLabelling, useRowIds } from "./layout";
 // The controls a SettingsRow holds on its right. Each is named by the row's
 // title unless given a label of its own.
 
-export function Switch({ on, label, onChange }: { on: boolean; label?: string; onChange: (on: boolean) => void }) {
+export function Switch({ on, label, disabled, onChange }: { on: boolean; label?: string; disabled?: boolean; onChange: (on: boolean) => void }) {
   const ids = useRowIds();
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
+      disabled={disabled}
       {...rowLabelling(ids, label)}
       onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${on ? "bg-accent" : "bg-muted"}`}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-40 ${on ? "bg-accent" : "bg-muted"}`}
     >
       <span className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white transition-transform ${on ? "translate-x-4" : ""}`} />
     </button>

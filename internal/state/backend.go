@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -682,6 +685,9 @@ func (b *SQLite) ClearDispatch(ctx context.Context, runID, taskID string) error 
 
 // ---- spend -----------------------------------------------------------------
 
+// maxSpendNumber is more dollars, or seconds, than one row can have.
+const maxSpendNumber = 1e9
+
 // RecordSpend appends a cost row, ignoring an exact duplicate.
 //
 // The dedup hash is the compatibility-critical part — see dedup.go. Replaying
@@ -691,6 +697,14 @@ func (b *SQLite) RecordSpend(ctx context.Context, s Spend) error {
 	projectID := s.ProjectID
 	if projectID == "" {
 		projectID = b.projectID
+	}
+	// A number no run can have is not written, whoever reports it: a sum with
+	// it cannot be serialised. The row and its tokens stay, as an estimate.
+	for _, v := range []*float64{&s.CostUSD, &s.DurationS} {
+		if !(math.Abs(*v) <= maxSpendNumber) {
+			slog.Warn("state: a spend number out of bounds is not recorded", "task", s.TaskID, "backend", s.Backend, "value", *v)
+			*v, s.Estimated = 0, true
+		}
 	}
 	estimated := 0
 	if s.Estimated {
@@ -724,6 +738,13 @@ func (b *SQLite) AppendEvent(ctx context.Context, runID string, e Event) error {
 		extra = map[string]any{}
 	}
 	extraJSON, err := json.Marshal(extra)
+	// The judge's opinion decided nothing: it is dropped before the event is.
+	if _, judged := extra["judge"]; err != nil && judged {
+		slog.Warn("state: the judge's opinion cannot be serialised; the event is kept without it", "task", e.TaskID, "err", err)
+		extra = maps.Clone(extra)
+		delete(extra, "judge")
+		extraJSON, err = json.Marshal(extra)
+	}
 	if err != nil {
 		return fmt.Errorf("encode event extra for %q: %w", e.TaskID, err)
 	}

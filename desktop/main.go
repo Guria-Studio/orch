@@ -111,6 +111,7 @@ func main() {
 			application.NewService(updates),
 			application.NewService(notifier),
 			application.NewService(&Personal{projects: projects}),
+			application.NewService(&Judge{projects: projects}),
 		},
 		// guard.go: only the window's own page reaches the bindings and the
 		// API, and the page carries its Content-Security-Policy.

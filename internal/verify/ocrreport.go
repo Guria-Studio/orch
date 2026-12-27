@@ -12,6 +12,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // Why a run is no review, as what follows "ocr" in a review gap: orch's own
@@ -74,6 +75,8 @@ func readOCRReport(stdout []byte, exit int) ocrReport {
 			Line:     max(c.StartLine, 0), // 0: OCR could not place it
 			Detail:   plain(c.Content, maxOCRDetail, "\n\t"),
 			Category: plain(c.Category, maxOCRTitle, ""),
+			// Asked of the words as written: the cut ones can hide it.
+			HoldsSecret: !guard.MaySend(c.Path, c.Content),
 		}
 		switch level := strings.ToLower(c.Severity); level {
 		case "critical", "high":

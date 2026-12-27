@@ -104,6 +104,7 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		}
 	}
 	res := s.Verifier.Verify(ctx, req)
+	s.recordOpinionSpend(ctx, d, attempt, res.Opinion)
 	out.VerifyFailure, out.E2E, out.Verify = res.Failure, res.E2E, &res
 	out.VerifyBaseMoved = out.VerifyBaseMoved || baseMoved
 }
@@ -209,6 +210,7 @@ func (s *Scheduler) reverifyBeforeLand(ctx context.Context, c completion, entry 
 				reviewed.Reviewer, reviewed.ReviewModel, reviewed.ReviewUnavailable, reviewed.Findings, reviewed.ReviewDurationS
 			v.ReviewFallback, v.NotRead, v.SecondReviewer = reviewed.ReviewFallback, reviewed.NotRead, reviewed.SecondReviewer
 			v.BriefLeftOut = reviewed.BriefLeftOut
+			v.Opinion = reviewed.Opinion
 		}
 		s.done <- completion{pid: c.pid, outcome: out}
 	}()
@@ -238,6 +240,9 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 	e2eExtra(extra, *res)
 	if res.ScopeUnchecked != "" {
 		extra["scope_unchecked"] = res.ScopeUnchecked
+	}
+	if res.Opinion != nil {
+		extra["judge"] = res.Opinion
 	}
 	if res.ReviewFallback != "" {
 		extra["review_fallback"] = res.ReviewFallback

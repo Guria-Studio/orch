@@ -34,6 +34,7 @@ type recordedEvent struct {
 }
 
 type fakeBackend struct {
+	spend []state.Spend
 	// appendErr fails the writing of an escalate event.
 	appendErr   error
 	mu          sync.Mutex
@@ -1787,4 +1788,11 @@ func TestARetryOfAFinishedTaskIsDropped(t *testing.T) {
 	if got, _ := f.s.Queue.Status("C-1"); got != model.StatusDone {
 		t.Errorf("status = %q, want done", got)
 	}
+}
+
+func (b *fakeBackend) RecordSpend(_ context.Context, s state.Spend) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.spend = append(b.spend, s)
+	return nil
 }

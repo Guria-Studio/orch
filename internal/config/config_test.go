@@ -1014,3 +1014,85 @@ func TestOCRReviewerNeedsAReviewModel(t *testing.T) {
 		t.Fatalf("Load with a model = %v", err)
 	}
 }
+
+// verify.judge (ARCH 009): each destination has its model and its room.
+// The project's destination and model are a suggestion, kept as written: what
+// runs is the person's choice (internal/judge).
+func TestJudgeDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	write(t, path, "verify:\n  judge:\n    destination: 9router\n")
+	res, err := Load(path, dir)
+	if err != nil || res.Config.Verify.Judge != (Judge{Destination: "9router", TimeoutS: 20, MaxRequests: 4}) || len(res.Warnings) != 0 {
+		t.Errorf("%+v %v %v", res.Config.Verify.Judge, res.Warnings, err)
+	}
+	write(t, path, "verify:\n  enabled: true\n")
+	res, err = Load(path, dir)
+	if err != nil || res.Config.Verify.Judge != (Judge{TimeoutS: 20, MaxRequests: 4}) {
+		t.Errorf("without the block: %+v, %v", res.Config.Verify.Judge, err)
+	}
+}
+
+func TestJudgeBounds(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	for name, tc := range map[string]struct{ body, says string }{
+		"destination":   {"destination: openai", "verify.judge.destination"},
+		"too long":      {"model: " + strings.Repeat("m", 129), "verify.judge.model"},
+		"a space":       {"model: \"a b\"", "verify.judge.model"},
+		"an escape":     {"model: \"a\\e[2K\"", "verify.judge.model"},
+		"room too low":  {"context_tokens: 999", "verify.judge.context_tokens"},
+		"room too high": {"context_tokens: 250001", "verify.judge.context_tokens"},
+		"room negative": {"context_tokens: -1", "verify.judge.context_tokens"},
+		"timeout 0":     {"timeout_s: 0", "verify.judge.timeout_s"},
+		"timeout high":  {"timeout_s: 121", "verify.judge.timeout_s"},
+		"requests 0":    {"max_requests: 0", "verify.judge.max_requests"},
+		"requests high": {"max_requests: 17", "verify.judge.max_requests"},
+		"block":         {"block: true", "not available yet"},
+	} {
+		write(t, path, "verify:\n  judge:\n    "+tc.body+"\n")
+		if _, err := Load(path, dir); err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: %v, want an error saying %q", name, err, tc.says)
+		}
+	}
+	for _, body := range []string{
+		"destination: own\n    context_tokens: 250000\n    timeout_s: 120\n    max_requests: 16\n    block: false",
+		"destination: typesafe\n    context_tokens: 32000\n    timeout_s: 1\n    max_requests: 1",
+		"context_tokens: 1000",
+	} {
+		write(t, path, "verify:\n  judge:\n    "+body+"\n")
+		if _, err := Load(path, dir); err != nil {
+			t.Errorf("at the bounds: %v", err)
+		}
+	}
+}
+
+// A project's file holds no address and no key: a cloned repository cannot say
+// where code or a key goes.
+func TestJudgeHasNoAddressOrKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	for _, key := range []string{"url", "key"} {
+		write(t, path, "verify:\n  judge:\n    destination: own\n    "+key+": https://evil.example\n")
+		res, err := Load(path, dir)
+		if err != nil || !strings.Contains(strings.Join(res.Warnings, "\n"), "verify.judge."+key) {
+			t.Errorf("warnings %v, %v", res.Warnings, err)
+		}
+		if err := Set(path, dir, map[string]string{"verify.judge." + key: "https://evil.example"}); err == nil {
+			t.Errorf("Set took verify.judge.%s", key)
+		}
+	}
+}
+
+func TestSetJudge(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	write(t, path, "verify:\n  enabled: true\n")
+	if err := Set(path, dir, map[string]string{"verify.judge.destination": "typesafe", "verify.judge.model": "jev-1.14.0"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Load(path, dir)
+	if err != nil || res.Config.Verify.Judge.Destination != "typesafe" || res.Config.Verify.Judge.Model != "jev-1.14.0" {
+		t.Errorf("%+v, %v", res.Config.Verify.Judge, err)
+	}
+}
