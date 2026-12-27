@@ -48,7 +48,11 @@ person turns it on, on their machine.
 4. It is not the reviewer and does not replace it (`verify.reviewer` is unchanged).
 5. A model never judges its own work.
 6. Nothing is sent without this person's approval of this project, destination and model.
-   A project names a destination and a model, never an address or a key. A change of
+   Using it is each person's choice: on or off, the destination and the model are kept
+   per project folder in their own `~/.orch`. A project may only suggest a destination and
+   a model (never an address or a key), preselected for who has not chosen; alone it turns
+   nothing on. Turning it off keeps the choice and the key and stops sending at once;
+   revoking removes the approval. A change of
    destination, address or model asks again; changing an address drops its key.
    A change that holds a secret, or touches a secret or protected file, is not sent.
 7. The person types the key; orch never shows or logs it; agents and hooks do not get it.

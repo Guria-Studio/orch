@@ -123,7 +123,7 @@ func TestToAsksForTheDataTerms(t *testing.T) {
 func TestTheBuiltInExample(t *testing.T) {
 	s := serve(t, 200, `{"model":"m","answers":{"met":{"type":"noul","noul":0.97},"tests":{"type":"noul","noul":0.03}}}`)
 	got := Test(context.Background(), Own, "m", Access{URL: s.URL})
-	if got.Failure != "" || len(got.Answers) != 2 || got.Answers[0].Answer != Yes || got.Answers[1].Answer != No || got.Answers[0].Text == "" {
+	if got.Failure != "" || len(got.Answers) != 2 || got.Answers[0].Answer != Yes || got.Answers[0].P != 0.97 || got.Answers[1].P != 0.03 || got.Answers[1].Answer != No || got.Answers[0].Text == "" {
 		t.Errorf("%+v", got)
 	}
 	for name, tc := range map[string]struct {

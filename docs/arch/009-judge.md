@@ -50,8 +50,8 @@ Sources: [TypeSafe API](https://docs.typesafe.ai/api-reference/systemone),
 [llama.cpp `/v1/systemone`, merged 2026-10-02](https://github.com/ggml-org/llama.cpp/pull/29818),
 [code-review bench](https://pydantic.dev/models/benchmarks/code_review/).
 
-**Destinations.** What a project names; each has its own key and its own approval. One
-protocol serves all four.
+**Destinations.** Each has its own key and its own approval. One protocol serves all
+four. The table lives in one place (`judge.Destinations()`), read by the CLI and the window.
 
 | `destination` | Address | Suggested models (first is the default) | Key | Sent besides the questions |
 |---|---|---|---|---|
@@ -161,8 +161,13 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 
 ## Privacy, approval and keys
 
-- **Project** (`config.yaml`, committed) only says which destination and model. It holds **no
-  address**, so a cloned repository cannot point code or a key anywhere.
+- **The choice is the person's.** `~/.orch/judge.json` keeps, per project folder,
+  `{on, destination, model}`: that is what runs. `orch judge use|on|off` and Settings write
+  it. Off keeps the choice, the key and the approval, and sends nothing.
+- **Project** (`config.yaml`, committed) only **suggests** a destination and model,
+  preselected for who has not chosen, and tunes `context_tokens`, `timeout_s` and
+  `max_requests`. It turns nothing on and holds **no address**, so a cloned repository can
+  neither turn the judge on nor point code or a key anywhere.
 - **Person** (`~/.orch/judge.json`, 0600, atomic write): one key per destination, and the
   addresses of `own` and `9router`. Changing an address drops its key and every approval
   of that destination. `https`, or `http` only to a loopback or private-network address.
@@ -211,9 +216,9 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 ```yaml
 verify:
   judge:
-    destination: ""     # "" off | openrouter | typesafe | own | 9router
-    model: ""           # "" = the destination's default; any model id
-    context_tokens: 0   # 0 = the default; 1000..250000 (typesafe: ..32000)
+    destination: ""     # suggestion: openrouter | typesafe | own | 9router
+    model: ""           # suggestion
+    context_tokens: 0   # 0 = the model's default; 1000..250000 (typesafe: ..32000)
     timeout_s: 20       # 1..120
     max_requests: 4     # 1..16
     block: false        # F33

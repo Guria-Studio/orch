@@ -26,6 +26,8 @@ const testTimeout = 20 * time.Second
 type TestAnswer struct {
 	Text   string `json:"text"`
 	Answer string `json:"answer"`
+	// P is the probability of yes, as in the opinion's answers.
+	P float64 `json:"p"`
 }
 
 // TestResult is `orch judge test`'s and the window's. Failure is "" when it
@@ -71,7 +73,7 @@ func Test(ctx context.Context, destination, model string, a Access) TestResult {
 	}
 	out := TestResult{}
 	for _, one := range questions {
-		out.Answers = append(out.Answers, TestAnswer{Text: one.q.Instructions, Answer: Verdict(reply.Answers[one.id])})
+		out.Answers = append(out.Answers, TestAnswer{Text: one.q.Instructions, Answer: Verdict(reply.Answers[one.id]), P: reply.Answers[one.id]})
 	}
 	return out
 }
