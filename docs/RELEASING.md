@@ -156,9 +156,12 @@ it starts with the first tag cut after `desktop/` reaches `main` (it lives on
 | `desktop.json` | The update manifest: version, release page, and the zip's URL, size and SHA-256 | signed builds of a `vN.N.N` tag, in `Guria-Studio/orch`, on a release not marked pre-release |
 
 The zip is made from the app after notarization and stapling
-(`desktop/scripts/update-archive.sh`): it holds `orch.app` alone, and the copy
-extracted from it passes `codesign`, `spctl` and `stapler` before it is
-published. Apps read
+(`desktop/scripts/update-archive.sh`). It passes the check the app applies
+before unpacking (`internal/appupdate`, `Inspect`, run by
+`internal/appupdate/checkarchive`): `orch.app` alone, no links or AppleDouble
+files, nothing others may write, and a main program its owner can run. The copy
+extracted from it also passes `codesign`, `spctl` and `stapler`. A zip that
+fails any of these is not published, and the DMG still is. Apps read
 `https://github.com/Guria-Studio/orch/releases/latest/download/desktop.json`;
 the URL inside it names that version's own zip, never `latest`.
 

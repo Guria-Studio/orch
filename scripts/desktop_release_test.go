@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,9 +136,38 @@ func TestDesktopReleaseManifest(t *testing.T) {
 	}
 }
 
+// zipped is one entry of the archive the fake ditto makes.
+type zipped struct {
+	name string
+	mode os.FileMode
+	body string
+}
+
+// appPlist is an Info.plist that names orch as the program.
+const appPlist = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>orch</string></dict></plist>`
+
+// asBuilt gives each name the mode and content the built app has there.
+func asBuilt(names ...string) []zipped {
+	var out []zipped
+	for _, name := range names {
+		z := zipped{name: name, mode: 0o644, body: "x"}
+		switch {
+		case strings.HasSuffix(name, "/"):
+			z = zipped{name: name, mode: os.ModeDir | 0o755}
+		case name == "orch.app/Contents/Info.plist":
+			z.body = appPlist
+		case name == "orch.app/Contents/MacOS/orch":
+			z.mode = 0o755
+		}
+		out = append(out, z)
+	}
+	return out
+}
+
 // archiveEnv fakes ditto: making an archive copies a zip holding the given
-// entries, extracting one creates <dir>/orch.app.
-func archiveEnv(t *testing.T, entries ...string) *appEnv {
+// entries, extracting one creates <dir>/orch.app. `go` is the real one, so the
+// archive is checked by the app's own code.
+func archiveEnv(t *testing.T, entries ...zipped) *appEnv {
 	t.Helper()
 	e := newAppEnv(t)
 	fixture := filepath.Join(e.dir, "fixture.zip")
@@ -146,8 +176,14 @@ func archiveEnv(t *testing.T, entries ...string) *appEnv {
 		t.Fatal(err)
 	}
 	w := zip.NewWriter(f)
-	for _, name := range entries {
-		if _, err := w.Create(name); err != nil {
+	for _, entry := range entries {
+		h := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
+		h.SetMode(entry.mode)
+		body, err := w.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(body, entry.body); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -157,7 +193,7 @@ func archiveEnv(t *testing.T, entries ...string) *appEnv {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	e.write("orch.app/Contents/Info.plist", "x")
+	e.write("orch.app/Contents/Info.plist", appPlist)
 	e.fake("ditto", `case "$1" in
 -c) for last; do :; done; cp "`+fixture+`" "$last" ;;
 -x) mkdir "$4/orch.app" ;;
@@ -165,13 +201,25 @@ esac`)
 	e.fake("codesign", `exit ${CODESIGN_EXIT:-0}`)
 	e.fake("spctl", `exit ${SPCTL_EXIT:-0}`)
 	e.fake("xcrun", `exit ${XCRUN_EXIT:-0}`)
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The script's HOME is the test's folder: go keeps its own caches.
+	cache, err := exec.Command(goTool, "env", "GOCACHE", "GOMODCACHE", "GOPATH").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := strings.Split(strings.TrimSpace(string(cache)), "\n")
+	e.extraVars = []string{"GOCACHE=" + dirs[0], "GOMODCACHE=" + dirs[1], "GOPATH=" + dirs[2]}
+	e.fake("go", `exec "`+goTool+`" "$@"`)
 	return e
 }
 
 func TestDesktopReleaseArchive(t *testing.T) {
 	good := []string{"orch.app/", "orch.app/Contents/Info.plist", "orch.app/Contents/MacOS/orch"}
 
-	e := archiveEnv(t, good...)
+	e := archiveEnv(t, asBuilt(good...)...)
 	if _, errOut, err := e.run("update-archive.sh", "orch.app", "dist/"+appZip, "--verify"); err != nil {
 		t.Fatalf("%v: %s", err, errOut)
 	}
@@ -200,7 +248,7 @@ func TestDesktopReleaseArchive(t *testing.T) {
 	}
 
 	// A dry run checks the entries only.
-	e = archiveEnv(t, good...)
+	e = archiveEnv(t, asBuilt(good...)...)
 	if _, errOut, err := e.run("update-archive.sh", "orch.app", "dist/"+appZip); err != nil {
 		t.Fatalf("%v: %s", err, errOut)
 	}
@@ -220,12 +268,26 @@ func TestDesktopReleaseArchive(t *testing.T) {
 		}
 	}
 	for _, extra := range []string{"__MACOSX/x", "orch.app/Contents/._Info.plist", "README", "other.app/Contents/Info.plist"} {
-		refused(extra, archiveEnv(t, append([]string{extra}, good...)...))
+		refused(extra, archiveEnv(t, asBuilt(append([]string{extra}, good...)...)...))
 	}
-	refused("no app inside", archiveEnv(t, "orch.app/"))
+	refused("no app inside", archiveEnv(t, asBuilt("orch.app/")...))
+
+	// What the app's own check would refuse on a person's Mac is not published.
+	for name, change := range map[string]func([]zipped) []zipped{
+		"a program nobody can run": func(z []zipped) []zipped { z[2].mode = 0o644; return z },
+		"a group may write":        func(z []zipped) []zipped { z[2].mode = 0o775; return z },
+		"anyone may write":         func(z []zipped) []zipped { z[1].mode = 0o646; return z },
+		"a link": func(z []zipped) []zipped {
+			return append(z, zipped{name: "orch.app/Contents/link", mode: os.ModeSymlink | 0o755, body: "MacOS/orch"})
+		},
+		"no program": func(z []zipped) []zipped { return z[:2] },
+	} {
+		refused(name, archiveEnv(t, change(asBuilt(good...))...))
+	}
+
 	for _, v := range []string{"CODESIGN_EXIT=1", "SPCTL_EXIT=1", "XCRUN_EXIT=1"} {
-		e := archiveEnv(t, good...)
-		e.extraVars = []string{v}
+		e := archiveEnv(t, asBuilt(good...)...)
+		e.extraVars = append(e.extraVars, v)
 		refused(v, e)
 	}
 }

@@ -170,6 +170,17 @@ func zipOf(t *testing.T, entries ...entry) string {
 	return path
 }
 
+// The signature does not cover an AppleDouble file, so the app would fail its
+// own check after unpacking: such an archive is refused at once.
+func TestInspectRefusesAppleDoubleFiles(t *testing.T) {
+	for _, name := range []string{"orch.app/Contents/._Info.plist", "orch.app/._Contents", "orch.app/__MACOSX/x"} {
+		archive := zipOf(t, plistNaming("orch"), entry{name: "orch.app/Contents/MacOS/orch", mode: 0o755}, entry{name: name, mode: 0o644})
+		if err := Inspect(archive, 10_000); Reason(err) != ReasonChecksum {
+			t.Errorf("%s: Inspect = %v, want it refused", name, err)
+		}
+	}
+}
+
 func TestInspect(t *testing.T) {
 	plist := plistNaming("orch")
 	program := entry{name: "orch.app/Contents/MacOS/orch", mode: 0o755}
