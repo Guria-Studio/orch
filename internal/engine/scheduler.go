@@ -906,7 +906,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		}
 	}
 
-	if s.Worktree != nil && s.Opts.WorktreeMode && s.worktreeHolds(task.ID, route, workdir, retried) {
+	if s.Worktree != nil && s.Opts.WorktreeMode && s.worktreeHolds(ctx, task.ID, route, workdir, retried) {
 		release()
 		if retried {
 			s.retryWorktree[task.ID] = workdir

@@ -1,7 +1,11 @@
 package acpgate
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/model"
@@ -26,5 +30,22 @@ func TestUsesOfTheTasks(t *testing.T) {
 	want := []Use{{"1", "a"}, {"", "up"}, {"", "hand"}, {"", "fo"}, {"", "hand"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("Uses = %v, want %v", got, want)
+	}
+}
+
+// An agent no task is routed to says how a run comes to it.
+func TestAnAgentOnlyFallenBackToSaysSo(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".orchestrator"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := "acp:\n  agents:\n    mine: [mine-agent]\n    spare: [spare-agent]\n"
+	if err := os.WriteFile(filepath.Join(root, ".orchestrator", "config.yaml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := Agents(context.Background(), root, "", []Use{{Task: "A-1", Agent: "mine"}, {Agent: "mine"}, {Agent: "spare"}})
+	if len(got) != 2 || strings.Contains(got[0].Sentence, "handover_to") || !strings.Contains(got[1].Sentence, "escalation, failover or handover_to") {
+		t.Errorf("agents = %+v", got)
 	}
 }

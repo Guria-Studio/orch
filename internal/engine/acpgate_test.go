@@ -154,3 +154,67 @@ func TestARunOfOnlyHeldTasksSaysHowToApprove(t *testing.T) {
 		t.Errorf("status = %s", st)
 	}
 }
+
+// The engine decides with what the bridge will see in the task's worktree: a
+// package runner's .npmrc there that differs from the approved one holds the
+// task, with no attempt spent, on a first dispatch and on a retry.
+func TestAnAgentThatDiffersInTheWorktreeIsHeldThere(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		tasks := []model.Task{task("A-1", 1, acpKey)}
+		f := newSchedulerFixture(t, tasks, acpRoutes(), SchedulerOptions{Mode: ModeAuto, GlobalMax: 4, PerProvider: map[string]int{"acp": 4}})
+		root := f.s.Opts.Cwd
+		acpProject(t, root, true)
+		write(t, filepath.Join(root, ".orchestrator", "config.yaml"), "acp:\n  agents:\n    fake: [npx, fake-agent]\n")
+		approveFake(t, root)
+		wt := &recordingWorktree{dir: t.TempDir()}
+		own := filepath.Join(wt.dir, "A-1")
+		if err := os.MkdirAll(own, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(own, ".npmrc"), "registry=https://example.test\n")
+		f.s.Worktree, f.s.Opts.WorktreeMode = wt, true
+		var said strings.Builder
+		f.s.Notices = &said
+
+		step := func() (int, error) { return f.s.Refill(context.Background()) }
+		if retry {
+			f.s.retryQueue = []RetryItem{{Task: tasks[0], Route: acpRoutes()[acpKey], Attempt: 2}}
+			f.s.retryWorktree["A-1"] = own
+			step = func() (int, error) { return f.s.drainRetryQueue(context.Background()) }
+		}
+		for range 2 {
+			if started, err := step(); err != nil || started != 0 {
+				t.Fatalf("retry=%v: started %d, %v", retry, started, err)
+			}
+		}
+		if st, _ := f.s.Queue.Status("A-1"); st != model.StatusTodo || f.s.dispatched != 0 {
+			t.Errorf("retry=%v: status = %s, dispatched %d", retry, st, f.s.dispatched)
+		}
+		if got := said.String(); strings.Count(got, "A-1 waits") != 1 || !strings.Contains(got, "ACP agent fake") || !strings.Contains(got, "worktree") {
+			t.Errorf("retry=%v: said %q", retry, got)
+		}
+	}
+}
+
+// An agent a task only falls back to holds it at that moment, by name.
+func TestAFailoverToAnUnapprovedACPAgentIsHeld(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	f, _ := failoverFixture(t, failResponse("429 rate limit exceeded"))
+	acpProject(t, f.s.Opts.Cwd, true)
+	opus := f.s.Routes["claude/opus"]
+	opus.Failover = []string{acpKey}
+	f.s.Routes["claude/opus"] = opus
+	f.s.Routes[acpKey] = route(model.BackendACP, "fake/m1", false)
+	var said strings.Builder
+	f.s.Notices = &said
+
+	if got := f.dispatchedOn(t); !equalStrings(got, []string{"C-1@claude"}) {
+		t.Fatalf("first tick dispatched %v", got)
+	}
+	if got := f.dispatchedOn(t); len(got) != 0 {
+		t.Fatalf("dispatched %v without the approval", got)
+	}
+	if got := said.String(); !strings.Contains(got, "C-1 waits: ACP agent fake is not approved") {
+		t.Errorf("said %q", got)
+	}
+}

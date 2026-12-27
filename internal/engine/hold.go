@@ -13,26 +13,44 @@ import (
 // A held task waits for something only the person can do: it is not failed, it
 // spends no attempt, the others go on, and it goes once that is done. Two
 // things hold one: an ACP agent nobody approved (acpgate.go), and a claude
-// settings file orch cannot read.
+// settings file orch cannot read. Both are looked for in the project's folder
+// and in the worktree the task works in.
 
 // holdReason is why task is held on route, "" when it is not.
 func (s *Scheduler) holdReason(ctx context.Context, task model.Task, route model.RouteEntry) string {
-	if a, ok := s.acpAgent(ctx, route); ok && a.Held() {
+	if why := s.holdIn(ctx, route, s.Opts.Cwd); why != "" {
+		return why
+	}
+	if dir, ok := s.retryWorktree[task.ID]; ok && s.Opts.WorktreeMode {
+		if why := s.holdIn(ctx, route, dir); why != "" {
+			return why + " (in the task's worktree)"
+		}
+	}
+	return s.worktreeHeld[task.ID]
+}
+
+// holdIn is what would hold a task whose agent works in dir: what that agent,
+// or the ACP bridge that starts it, would find there.
+func (s *Scheduler) holdIn(ctx context.Context, route model.RouteEntry, dir string) string {
+	if a, ok := s.acpAgent(ctx, route, dir); ok && a.Held() {
 		return a.Why()
 	}
-	if route.Backend != model.BackendClaude {
-		return ""
-	}
-	dirs := []string{s.Opts.Cwd}
-	if dir, ok := s.retryWorktree[task.ID]; ok && s.Opts.WorktreeMode {
-		dirs = append(dirs, dir)
-	}
-	for _, dir := range dirs {
+	if route.Backend == model.BackendClaude {
 		if why := unreadableSettings(dir); why != "" && acpgate.Required(s.Opts.Cwd) {
 			return why
 		}
 	}
-	return s.worktreeHeld[task.ID]
+	return ""
+}
+
+// warnUnheld warns once of what, in dir, would hold a task where something is.
+func (s *Scheduler) warnUnheld(ctx context.Context, route model.RouteEntry, dir string) {
+	s.warnUnheldACP(ctx, route, dir)
+	if route.Backend == model.BackendClaude {
+		if why := unreadableSettings(dir); why != "" {
+			s.warnOnce(why, "warning: "+why)
+		}
+	}
 }
 
 // unreadableSettings says which settings file of dir orch cannot read, and why.
@@ -51,12 +69,7 @@ func (s *Scheduler) holds(ctx context.Context, task model.Task, route model.Rout
 	why := s.holdReason(ctx, task, route)
 	if why == "" {
 		delete(s.waiting, task.ID)
-		s.warnUnheldACP(ctx, route)
-		if route.Backend == model.BackendClaude {
-			if why := unreadableSettings(s.Opts.Cwd); why != "" {
-				s.warnOnce(why, "warning: "+why)
-			}
-		}
+		s.warnUnheld(ctx, route, s.Opts.Cwd)
 		return false
 	}
 	s.hold(task.ID, why)
@@ -74,23 +87,17 @@ func (s *Scheduler) hold(id, why string) {
 	s.say(id + " waits: " + why)
 }
 
-// worktreeHolds is holds for a worktree just made, whose own settings could not
-// be looked at before it was there. A worktree that is not kept is remembered
-// for the rest of the run.
-func (s *Scheduler) worktreeHolds(id string, route model.RouteEntry, workdir string, kept bool) bool {
-	if route.Backend != model.BackendClaude {
-		return false
-	}
-	why := unreadableSettings(workdir)
+// worktreeHolds is holds for a worktree just made, which could not be looked
+// at before it was there. A worktree that is not kept is remembered for the
+// rest of the run.
+func (s *Scheduler) worktreeHolds(ctx context.Context, id string, route model.RouteEntry, workdir string, kept bool) bool {
+	why := s.holdIn(ctx, route, workdir)
 	if why == "" {
-		return false
-	}
-	if !acpgate.Required(s.Opts.Cwd) {
-		s.warnOnce(why, "warning: "+why)
+		s.warnUnheld(ctx, route, workdir)
 		return false
 	}
 	if !kept {
-		why += " in the branch its worktree starts from, then run again"
+		why += " (in the task's worktree, made from its base branch: fix it there, then run again)"
 		if s.worktreeHeld == nil {
 			s.worktreeHeld = map[string]string{}
 		}

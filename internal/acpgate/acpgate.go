@@ -222,6 +222,9 @@ func Agents(ctx context.Context, root, configPath string, uses []Use) []Agent {
 		if a.Held() {
 			a.BlockedTasks = append(a.BlockedTasks, tasks[n]...)
 		}
+		if len(tasks[n]) == 0 && a.Sentence != "" {
+			a.Sentence += " No task is routed to it: a run can reach it by escalation, failover or handover_to."
+		}
 		out = append(out, a)
 	}
 	return out
