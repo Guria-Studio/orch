@@ -13,8 +13,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
+	"github.com/Guria-Studio/orch/internal/grants"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/scaffold"
 )
@@ -22,7 +24,8 @@ import (
 // newClaudePermissionsCmd is `orch claude-permissions`: a person allows
 // claude agents what the project is missing (#361), after seeing it.
 func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
-	var dryRun, yes, recommended bool
+	var dryRun, yes, recommended, approved bool
+	var revoke []string
 	cmd := &cobra.Command{
 		Use:   "claude-permissions",
 		Short: "Allow claude agents orch's tools and the project's toolchain in .claude/settings.json",
@@ -36,14 +39,19 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			"and reaching outside the project, with what past attempts were refused.\n" +
 			"--recommended adds only the recommended groups, without asking; --yes adds only\n" +
 			"the first list. What is granted reaches the next attempt of every task, committed\n" +
-			"or not. Allow rules already in the settings that you never approved are listed\n" +
-			"first, to approve or remove; agents do not get them until then.\n" +
+			"or not. Allow rules and other settings already in the project that you never\n" +
+			"approved are listed first, to approve or remove; agents do not get them until\n" +
+			"then. --approved lists what you approved, --revoke takes it back.\n" +
 			"Only a person grants: inside what orch started, nothing is written.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, cfg, err := loadProjectConfig(flags)
 			if err != nil {
 				return err
+			}
+			if approved {
+				printApproved(cmd.OutOrStdout(), doctor.Approved(paths.Root, cfg))
+				return nil
 			}
 			if !dryRun && startedByOrch() {
 				return errors.New("only a person grants permissions, and this is running inside something orch started (ORCH_TASK_ID, ORCH_HOOK_EVENT or ORCH_IN_RUN is set); run it from your own terminal, or add --dry-run to look")
@@ -55,13 +63,25 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			if yes || recommended {
 				ask = nil
 			}
+			if len(revoke) > 0 {
+				if dryRun {
+					say("Nothing revoked: --dry-run.")
+					return nil
+				}
+				removed, err := scaffold.RemoveClaudeRules(paths.Root, revoke, "cli")
+				if err != nil {
+					return err
+				}
+				say("Revoked %s. Taken out of the project's files: %d.", printable(revoke), len(removed))
+				return nil
+			}
 			denied, err := pastClaudeDenials(cmd.Context(), paths, cfg)
 			if err != nil {
 				say("What past attempts were refused could not be read (%v).", err)
 			}
 			gaps := doctor.ToolchainGaps(paths.Root, cfg)
 			if len(gaps.Refused) > 0 {
-				say("Refused by a deny or ask rule, which an allow rule does not undo: %s.", strings.Join(gaps.Refused, ", "))
+				say("Refused by a deny or ask rule, which an allow rule does not undo: %s.", printable(gaps.Refused))
 			}
 			wrote := false
 			write := func(root string, rules []string) ([]string, error) {
@@ -83,11 +103,12 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			unapproved := doctor.Unapproved(paths.Root, cfg)
 			var pending []string
 			for _, r := range unapproved {
-				pending = append(pending, r.Rule)
+				pending = append(pending, r.ID)
 			}
 			if err := offerUnapproved(in, out, unapproved, dryRun || yes || recommended,
-				func(rule string) error { _, err := write(paths.Root, []string{rule}); return err },
-				func(rule string) error { return remove([]string{rule}) }); err != nil {
+				func(ids []string) error { _, err := write(paths.Root, ids); return err },
+				remove,
+				func(ids []string) error { return scaffold.LeaveClaudeRules(paths.Root, ids, "cli") }); err != nil {
 				return err
 			}
 			groups := doctor.Proposal(paths.Root, cfg, denied)
@@ -105,7 +126,11 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 					continue
 				}
 				if doctor.IsBlanketRule(rule) {
-					say("%s is not added: it would allow more than one program.", rule)
+					say("%s is not added: it would allow more than one program.", approvals.Printable(rule))
+					continue
+				}
+				// What is not recommended is asked about in its group.
+				if doctor.RuleRisk(paths.Root, cfg, rule) != doctor.RiskRecommended {
 					continue
 				}
 				toolchain = append(toolchain, rule)
@@ -122,54 +147,130 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show the rules that would be added; write nothing")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Add orch's and the project's checks' rules without asking")
 	cmd.Flags().BoolVar(&recommended, "recommended", false, "Add the recommended groups without asking, and nothing else")
-	cmd.MarkFlagsMutuallyExclusive("yes", "recommended")
+	cmd.Flags().BoolVar(&approved, "approved", false, "List what you approved in this project; write nothing")
+	cmd.Flags().StringArrayVar(&revoke, "revoke", nil, "Revoke an approved rule or setting (repeatable; the id --approved lists), in your record and in the project's files")
+	cmd.MarkFlagsMutuallyExclusive("yes", "recommended", "approved", "revoke")
 	return cmd
 }
 
-// offerUnapproved lists the allow rules nobody here approved and, unless
-// showOnly, asks about each: approve it, else remove it, else leave it unused.
-// Enter does neither.
-func offerUnapproved(in *bufio.Reader, out io.Writer, rules []doctor.UnapprovedRule, showOnly bool,
-	approve, remove func(rule string) error) error {
-	if len(rules) == 0 {
+// printable is repository text as it may be shown in a terminal.
+func printable(texts []string) string {
+	out := make([]string, len(texts))
+	for i, t := range texts {
+		out[i] = approvals.Printable(t)
+	}
+	return strings.Join(out, ", ")
+}
+
+// itemText is one item of the project's settings in a line.
+func itemText(it doctor.ClaudeItem) string {
+	what := it.Rule
+	if it.Kind == grants.KindSetting {
+		what = it.Key + " = " + it.Value
+	}
+	return approvals.Printable(what) + "  " + approvals.Printable(it.Action)
+}
+
+var reasonText = map[string]string{
+	grants.ReasonClaudeReads: "claude reads it from the project's own file, and orch cannot stop it.",
+	grants.ReasonSkips:       "It skips permission prompts, so it cannot be approved.",
+	grants.ReasonNoProgram:   "It names no single program, so it cannot be approved.",
+	grants.ReasonHidden:      "It holds characters that do not show, so it cannot be approved.",
+}
+
+func printApproved(out io.Writer, items []doctor.ApprovedItem) {
+	say := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format+"\n", a...) }
+	if len(items) == 0 {
+		say("Nothing is approved in this project.")
+		return
+	}
+	for _, it := range items {
+		say("  %s  (%s, %s)", itemText(it.ClaudeItem), it.At, it.Via)
+		if it.Kind == grants.KindSetting {
+			say("    id %s", it.ID)
+		}
+	}
+	say("`orch claude-permissions --revoke <rule or id>` revokes one.")
+}
+
+// offerUnapproved lists what of the project's settings nobody here approved
+// and, unless showOnly, asks: all that is not risky at once, then each of the
+// rest, to approve it, else remove it, else leave it. Enter approves and
+// removes nothing. What was asked and left is recorded with leave.
+func offerUnapproved(in *bufio.Reader, out io.Writer, items []doctor.UnapprovedRule, showOnly bool,
+	approve func(ids []string) error, remove func(ids []string) error, leave func(ids []string) error) error {
+	if len(items) == 0 {
 		return nil
 	}
 	say := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format+"\n", a...) }
-	say("These allow rules are in the project's settings and nobody here approved them; agents do not get them:")
-	for _, r := range rules {
-		say("  %s  %s", r.Rule, r.Action)
+	say("These are in the project's settings and nobody here approved them; agents do not get them:")
+	var safe []string
+	for _, r := range items {
+		say("  %s", itemText(r.ClaudeItem))
+		if r.Approvable && r.Risk != doctor.RiskRisky {
+			safe = append(safe, r.ID)
+		}
 	}
 	if showOnly {
 		say("`%s` asks about them.", doctor.ClaudePermissionsCommand)
 		return nil
 	}
-	for _, r := range rules {
-		say("\n%s  %s", r.Rule, r.Action)
+	done := map[string]bool{}
+	if len(safe) > 0 {
+		ok, err := askYesNo(in, out, fmt.Sprintf("Approve the %d that are not risky?", len(safe)), false)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if err := approve(safe); err != nil {
+				return err
+			}
+			for _, id := range safe {
+				done[id] = true
+			}
+		}
+	}
+	var left []string
+	for _, r := range items {
+		if done[r.ID] {
+			continue
+		}
+		say("\n%s", itemText(r.ClaudeItem))
 		if r.Approvable {
 			ok, err := askYesNo(in, out, "Approve it?", false)
 			if err != nil {
 				return err
 			}
 			if ok {
-				if err := approve(r.Rule); err != nil {
+				if err := approve([]string{r.ID}); err != nil {
 					return err
 				}
 				continue
 			}
 		} else {
-			say("It names no single program, so it cannot be approved.")
+			say("%s", reasonText[r.Reason])
+		}
+		if r.Unblockable {
+			say("Denying it would shut something you approved, so claude may apply it from the project's own file.")
 		}
 		ok, err := askYesNo(in, out, "Remove it from the settings?", false)
 		if err != nil {
 			return err
 		}
 		if ok {
-			if err := remove(r.Rule); err != nil {
+			if err := remove([]string{r.ID}); err != nil {
 				return err
 			}
+			continue
+		}
+		if r.Reason != grants.ReasonClaudeReads {
+			left = append(left, r.ID)
 		}
 	}
-	return nil
+	if len(left) == 0 {
+		return nil
+	}
+	return leave(left)
 }
 
 // startedByOrch reports whether what typed the command was started by orch:
@@ -208,7 +309,10 @@ func printGroup(out io.Writer, g doctor.PermissionGroup, rules []doctor.Permissi
 		say("  Warning: %s", g.Warning)
 	}
 	for _, r := range rules {
-		line := "  " + r.Rule + "  " + r.Action
+		line := "  " + approvals.Printable(r.Rule) + "  " + approvals.Printable(r.Action)
+		if r.Note != "" {
+			line += " (" + r.Note + ")"
+		}
 		switch {
 		case r.Asked == 1:
 			line += ", asked 1 time"
@@ -251,7 +355,7 @@ func offerGroups(in *bufio.Reader, out io.Writer, root string, groups []doctor.P
 		if _, err := write(root, names); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "Added %s.\n", strings.Join(names, ", "))
+		_, _ = fmt.Fprintf(out, "Added %s.\n", printable(names))
 	}
 	return nil
 }
@@ -275,7 +379,7 @@ func grantRecommended(out io.Writer, root string, groups []doctor.PermissionGrou
 		if _, err := write(root, names); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "\nAdded the recommended rules: %s. The other groups were left out.\n", strings.Join(names, ", "))
+		_, _ = fmt.Fprintf(out, "\nAdded the recommended rules: %s. The other groups were left out.\n", printable(names))
 	}
 	return nil
 }
@@ -302,7 +406,7 @@ func offerClaudePermissions(ask func(question string) (bool, error), out io.Writ
 	missing := slices.Concat(orch, toolchain)
 	say("These rules would be added to permissions.allow in %s:", path)
 	for _, rule := range missing {
-		say("  %s", rule)
+		say("  %s", approvals.Printable(rule))
 	}
 	if dryRun {
 		return false, nil
@@ -321,6 +425,6 @@ func offerClaudePermissions(ask func(question string) (bool, error), out io.Writ
 	if err != nil {
 		return false, err
 	}
-	say("Added %s to %s.", strings.Join(added, ", "), path)
+	say("Added %s to %s.", printable(added), path)
 	return false, nil
 }

@@ -403,3 +403,21 @@ func TestApprovalsAtOnceLoseNothing(t *testing.T) {
 		t.Errorf("approved = %q, pending %q", got.Approved, ids(got.Pending))
 	}
 }
+
+// The server `orch init` writes is no item; one that only takes its name is.
+func TestOrchsOwnServerIsNotAsked(t *testing.T) {
+	path, root := project(t)
+	mcp := func(body string) State {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, ".mcp.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return mustCheck(t, path, root, false)
+	}
+	if s := mcp(`{"mcpServers":{"orch":{"command":"orch","args":["mcp"]}}}`); len(s.Pending) != 0 {
+		t.Errorf("pending = %q", ids(s.Pending))
+	}
+	if s := mcp(`{"mcpServers":{"orch":{"command":"orch","args":["mcp"],"env":{"PATH":"."}}}}`); len(s.Pending) != 1 {
+		t.Errorf("pending = %q", ids(s.Pending))
+	}
+}

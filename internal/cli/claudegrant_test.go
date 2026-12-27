@@ -34,7 +34,7 @@ func approvedRules(t *testing.T, dir string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := grants.Check(record, dir)
+	st, err := grants.Check(record, dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}

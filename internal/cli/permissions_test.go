@@ -116,7 +116,7 @@ func TestWarnMissingToolchain(t *testing.T) {
 		t.Errorf("no claude route: out = %q, want nothing", out.String())
 	}
 	warnMissingToolchain(&out, root, cfg, []string{"claude"})
-	if !strings.Contains(out.String(), "Bash(pnpm:*)") || !strings.Contains(out.String(), doctor.ClaudePermissionsCommand) {
+	if !strings.Contains(out.String(), "Bash(pnpm build)") || !strings.Contains(out.String(), doctor.ClaudePermissionsCommand) {
 		t.Errorf("out = %q, want the rule and the command named", out.String())
 	}
 	if _, err := scaffold.AllowClaudeRules(root, []string{"Bash(pnpm:*)"}); err != nil {

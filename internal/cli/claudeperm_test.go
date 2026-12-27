@@ -119,9 +119,22 @@ func TestClaudePermissionsOffersTheToolchain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x_test.go"), []byte("package x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// orch runs the checks itself: their commands are recommended, as written.
+	cfg := filepath.Join(dir, ".orchestrator", "config.yaml")
+	b, err := os.ReadFile(cfg) // #nosec G304 -- under t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := strings.Replace(string(b), "dispatch:", "verify:\n  enabled: true\ndispatch:\n  worktree_mode: true", 1)
+	if on == string(b) {
+		on += "\nverify:\n  enabled: true\ndispatch:\n  worktree_mode: true\n"
+	}
+	if err := os.WriteFile(cfg, []byte(on), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cmd := []string{"claude-permissions", "--project-root", dir}
 	out, err := runOrch(t, "", append(cmd, "--dry-run")...)
-	if err != nil || !strings.Contains(out, "Bash(go:*)") || !strings.Contains(out, "mcp__orch") {
+	if err != nil || !strings.Contains(out, "Bash(go test ./...)") || !strings.Contains(out, "mcp__orch") {
 		t.Fatalf("--dry-run: err=%v\n%s", err, out)
 	}
 	if out, err = runOrch(t, "", append(cmd, "--yes")...); err != nil {

@@ -87,6 +87,7 @@ const (
 	keyDirectories = "permissions.additionalDirectories"
 	keyMode        = "permissions.defaultMode"
 	mcpPrefix      = ".mcp.json."
+	orchServer     = `{"args":["mcp"],"command":"orch"}`
 )
 
 // Item is one thing of the project's claude settings that needs a yes: an
@@ -181,6 +182,11 @@ func scan(root string) (items []*found, ok bool) {
 		if s.name == ".mcp.json" {
 			servers, _ := doc["mcpServers"].(map[string]any)
 			for _, n := range slices.Sorted(maps.Keys(servers)) {
+				// orch's own server, as `orch init` writes it, asks for
+				// nothing the person did not get orch for.
+				if b, err := json.Marshal(servers[n]); err == nil && n == "orch" && string(b) == orchServer {
+					continue
+				}
 				setting(mcpPrefix+n, servers[n])
 			}
 			continue

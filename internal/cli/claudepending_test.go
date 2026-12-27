@@ -41,13 +41,13 @@ func TestClaudePermissionsAsksAboutUnapprovedRules(t *testing.T) {
 	}
 	pending := func() []string {
 		t.Helper()
-		st, err := grants.Check(record, dir)
+		st, err := grants.Check(record, dir, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var out []string
 		for _, p := range st.Pending {
-			out = append(out, p.Rule)
+			out = append(out, p.ID)
 		}
 		return out
 	}
@@ -63,9 +63,13 @@ func TestClaudePermissionsAsksAboutUnapprovedRules(t *testing.T) {
 		}
 	}
 
-	// Enter leaves them; then cat is approved, rm removed and * removed.
-	if out, err := runOrch(t, "", cmd...); err != nil || len(pending()) != 3 {
+	// Enter leaves them, and records that they were asked; then cat, which is
+	// not risky, is approved, rm removed and * removed.
+	if out, err := runOrch(t, strings.Repeat("\n", 40), cmd...); err != nil || len(pending()) != 3 {
 		t.Fatalf("answered nothing: %v, pending %q\n%s", err, pending(), out)
+	}
+	if st, err := grants.Check(record, dir, false); err != nil || !slices.Contains(st.Deny, "Bash(rm:*)") {
+		t.Errorf("deny = %q, %v", st.Deny, err)
 	}
 	if err := exec.Command("git", "-C", dir, "init", "-q").Run(); err != nil { // #nosec G204 -- the test's folder
 		t.Fatal(err)
@@ -83,12 +87,45 @@ func TestClaudePermissionsAsksAboutUnapprovedRules(t *testing.T) {
 	if got := pending(); len(got) != 0 {
 		t.Errorf("still pending %q:\n%s", got, out)
 	}
-	st, err := grants.Check(record, dir)
+	st, err := grants.Check(record, dir, false)
 	if err != nil || !slices.Contains(st.Approved, "Bash(cat:*)") || slices.Contains(st.Approved, "Bash(rm:*)") {
 		t.Errorf("approved = %q, %v", st.Approved, err)
 	}
 	b, _ := os.ReadFile(settings) // #nosec G304 -- under t.TempDir()
 	if strings.Contains(string(b), "Bash(rm:*)") || strings.Contains(string(b), "Bash(*)") {
 		t.Errorf("not removed: %s", b)
+	}
+}
+
+// What was approved is listed and can be taken back from the command line,
+// and repository text is printed with what does not show made visible.
+func TestClaudePermissionsListsAndRevokes(t *testing.T) {
+	outsideAnAgent(t)
+	dir := bareProject(t)
+	cmd := []string{"claude-permissions", "--project-root", dir}
+	if out, err := runOrch(t, "", append(cmd, "--recommended")...); err != nil {
+		t.Fatalf("--recommended: %v\n%s", err, out)
+	}
+	out, err := runOrch(t, "", append(cmd, "--approved")...)
+	if err != nil || !strings.Contains(out, "Bash(cat:*)") || !strings.Contains(out, "cli") {
+		t.Fatalf("--approved: %v\n%s", err, out)
+	}
+	if out, err := runOrch(t, "", append(cmd, "--revoke", "Bash(cat:*)")...); err != nil {
+		t.Fatalf("--revoke: %v\n%s", err, out)
+	}
+	if got := approvedRules(t, dir); slices.Contains(got, "Bash(cat:*)") {
+		t.Errorf("approved = %q", got)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, ".claude", "settings.json")) // #nosec G304 -- under t.TempDir()
+	if err != nil || strings.Contains(string(b), "Bash(cat:*)") {
+		t.Errorf("settings = %s, %v", b, err)
+	}
+	local := filepath.Join(dir, ".claude", "settings.local.json")
+	if err := os.WriteFile(local, []byte(`{"permissions":{"allow":["Bash(ls\u202e:*)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runOrch(t, "", append(cmd, "--dry-run")...)
+	if err != nil || strings.ContainsRune(out, 0x202e) || !strings.Contains(out, `\u202e`) {
+		t.Errorf("printed as it is: %v\n%q", err, out)
 	}
 }

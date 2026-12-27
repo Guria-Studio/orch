@@ -197,7 +197,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 			if term != nil {
 				ask = term.Confirm
 			}
-			if err := grantPermissions(ask, cmd.OutOrStdout(), res.Root, projectBackends(res.Root), noPerms); err != nil {
+			if err := grantPermissions(ask, false, cmd.OutOrStdout(), res.Root, projectBackends(res.Root), noPerms); err != nil {
 				return fmt.Errorf("the project is initialized, but %w", err)
 			}
 			if recipe.Executor(rcp.Recipe) != "" {

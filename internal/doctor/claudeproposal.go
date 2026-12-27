@@ -406,6 +406,12 @@ func claudeItem(it grants.Item, checks map[string]checkRule) ClaudeItem {
 	return out
 }
 
+// RuleRisk is what a proposal says rule risks in the project.
+func RuleRisk(root string, cfg config.Config, rule string) Risk {
+	_, checks := checkRules(root, cfg)
+	return ruleInfo(rule, checks).Risk
+}
+
 // Unapproved are the items of the project's settings that wait for the person.
 func Unapproved(root string, cfg config.Config) []UnapprovedRule {
 	st, err := claudeState(root)
