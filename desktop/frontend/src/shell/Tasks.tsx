@@ -16,6 +16,7 @@ import { decide, useDecision } from "../decision";
 import { ModelName, StatusDot } from "./bits";
 import { DecisionLine } from "./DecisionLine";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { JudgeMark } from "./JudgeMark";
 
 // The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
 const TaskGraph = lazy(() => import("./graph/TaskGraph").then((m) => ({ default: m.TaskGraph })));
@@ -342,6 +343,7 @@ function TaskCard({ task, project, selected, onSelect, actions }: { task: Task; 
         )}
         {decision && <DecisionLine task={task} decision={decision} project={project} layout="card" />}
       </button>
+      <JudgeMark taskId={task.id} project={project} onOpen={onSelect} />
       {(chips || task.status === "blocked") && (
         // A click beside the buttons opens the task, as the card above does.
         <div className="flex flex-wrap items-center gap-1 px-2 pb-1.5" onClick={(e) => (e.target as Element).closest("button") || onSelect(task.id)}>

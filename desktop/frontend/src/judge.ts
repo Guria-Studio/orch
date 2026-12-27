@@ -85,6 +85,8 @@ export const judgeWindow = {
 /** GET /api/judge, as far as Settings reads it. */
 export type JudgeStatus = {
   configured: { destination: string; model: string; url: string; on: boolean; approved: boolean; key_set: boolean };
+  /** By task id, the latest opinion's call; an engine that does not compare yet sends none. */
+  tasks?: Record<string, { concern: boolean; attempt: number; reasons?: string[] }>;
   agreement: { compared: number; agreed: number; problems: number; warned: number; min: number };
 };
 

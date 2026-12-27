@@ -290,7 +290,7 @@ Verify: `go test ./internal/doctor ./internal/cli`
 ARCH 009 *Data*: `internal/project/judge.go` computes the comparison; `Steer.SendBack`
 and the line-comment batch record `operator_sent_back`; `GET /api/judge` (operator only)
 answers `{configured:{destination, model, url, approved, key_set},
-tasks:{id:{concern, attempt}}, agreement:{compared, agreed, problems, warned, warnings,
+tasks:{id:{concern, attempt, reasons}}, agreement:{compared, agreed, problems, warned, warnings,
 min:20, block_offer}}`. `block_offer` follows ARCH 009 *Allow it to block*. The
 stakeholder snapshot and portal carry nothing of the judge.
 
@@ -438,7 +438,8 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
 ### F32.2.T4 — One mark on the card
 
 A task card shows a small chip "Judge: look" only when `/api/judge` says `concern`, with
-the reason on hover. Nothing for clean, unsure, no answer, off, or an older server.
+the reason on hover and focus (`tasks.<id>.reasons`, the questions behind it; without them,
+"open the task"). It is added beside what the card says, never in its place. Nothing for clean, unsure, no answer, off, or an older server.
 
 Done when: these tests pass and were seen failing first, in
 `desktop/frontend/src/shell/Tasks.judge.test.tsx` — concern shows it; every other case

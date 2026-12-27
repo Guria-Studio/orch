@@ -96,6 +96,9 @@ export const en = {
   "judge.sure": "{percent} sure",
   "judge.partial_row": "on part of the change",
   "judge.state_suggested": "Suggested by this project · off",
+  "judge.mark": "Judge: look",
+  "judge.mark_why": "Only an opinion, it does not block. Look at: {reasons}",
+  "judge.mark_open": "Only an opinion, it does not block. Open the task to read it.",
 };
 
 export const es: Shape<typeof en> = {
@@ -193,6 +196,9 @@ export const es: Shape<typeof en> = {
   "judge.sure": "{percent} de certeza",
   "judge.partial_row": "sobre una parte del cambio",
   "judge.state_suggested": "Lo sugiere este proyecto · apagado",
+  "judge.mark": "Juez: revisar",
+  "judge.mark_why": "Solo es una opinión, no bloquea. Revisa: {reasons}",
+  "judge.mark_open": "Solo es una opinión, no bloquea. Abre la tarea para leerla.",
 };
 
 export const pt: Shape<typeof en> = {
@@ -290,4 +296,7 @@ export const pt: Shape<typeof en> = {
   "judge.sure": "{percent} de certeza",
   "judge.partial_row": "sobre uma parte da mudança",
   "judge.state_suggested": "Sugerido por este projeto · desligado",
+  "judge.mark": "Juiz: revisar",
+  "judge.mark_why": "É só uma opinião, não bloqueia. Revise: {reasons}",
+  "judge.mark_open": "É só uma opinião, não bloqueia. Abra a tarefa para ler.",
 };
