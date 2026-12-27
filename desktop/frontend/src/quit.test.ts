@@ -108,13 +108,19 @@ describe("rounds", () => {
     h.store.onQuitAsked(ask(3));
     expect(h.store.snapshot()).toBeNull();
   });
+});
 
-  it("one that arrives while a yes waits for the drafts gets that yes, unasked", async () => {
+describe("a yes and a round that came after it", () => {
+  it("is not the answer to the newer round, which is shown instead", async () => {
     const h = setup();
     h.store.onQuitAsked(ask(1));
     h.store.answer(true);
     h.store.onQuitAsked(ask(2));
-    expect(h.store.snapshot()).toBeNull();
+    expect(h.store.snapshot()?.round).toBe(2);
+    h.resolveFlush();
+    await settle();
+    expect(h.api.Answer).not.toHaveBeenCalled();
+    h.store.answer(true);
     h.resolveFlush();
     await settle();
     expect(h.api.Answer.mock.calls).toEqual([[2, true, false]]);

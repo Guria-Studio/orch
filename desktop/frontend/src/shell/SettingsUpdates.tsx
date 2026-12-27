@@ -64,10 +64,10 @@ export function UpdatesGroup({ about, prefs, save }: { about: About | null; pref
 const BUTTON = "rounded-md border border-line-strong px-2.5 py-1 text-xs hover:bg-white/5 disabled:opacity-60";
 
 // The reason codes of the Go side that have words of their own.
-const WHY = ["network", "disk", "checksum", "team", "signature", "gatekeeper", "gatekeeper-off", "version", "self-check", "install"];
+const WHY = ["network", "disk", "checksum", "team", "signature", "gatekeeper", "gatekeeper-off", "version", "self-check", "no-answer", "install"];
 const CANNOT = ["not-bundle", "dmg", "translocated", "not-writable", "volume", "unsigned"];
 // Failures that pressing again can get past.
-const AGAIN = ["network", "disk", "gatekeeper-off", "install"];
+const AGAIN = ["network", "disk", "gatekeeper-off", "install", "no-answer"];
 // Failures of the download itself, not of what it brought.
 const DOWNLOAD = ["network", "disk"];
 

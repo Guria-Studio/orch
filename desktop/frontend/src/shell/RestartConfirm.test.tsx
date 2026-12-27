@@ -21,9 +21,9 @@ function unsaved(path: string) {
 
 const impact = { terminals: 2, conversations: 1, busy: 1, links: 1, unsaved: 1, servers: [{ name: "buildbox", sessions: 1 }], lost: [] as { root: string; path: string; kept: boolean }[] };
 
-async function open(over: Partial<typeof impact> = {}, status: { atQuit?: boolean } = {}) {
+async function open(over: Partial<typeof impact> = {}, status: { atQuit?: boolean } = {}, ask?: () => Promise<typeof impact>) {
   h.status.mockResolvedValue({ current: "v0.30.0", phase: "ready", version: "v0.31.0", ...status });
-  h.impact.mockResolvedValue({ ...impact, ...over });
+  h.impact.mockImplementation(ask ?? (async () => ({ ...impact, ...over })));
   h.restart.mockResolvedValue(undefined);
   h.flush.mockResolvedValue(undefined);
   const view = render(<RestartConfirm />);
@@ -83,9 +83,9 @@ describe("the restart question", () => {
     unsaved("secret.env.txt");
     h.kept.mockReturnValue(false);
     await open();
-    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Restart now" })));
+    // Said from the start: nothing is lost by a press that did not say so.
+    expect((await screen.findByRole("alert")).textContent).toContain("secret.env.txt");
     expect(h.restart).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain("secret.env.txt");
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Restart and lose them" })));
     expect(h.restart).toHaveBeenCalledTimes(1);
   });
@@ -128,8 +128,34 @@ describe("the restart question's count of kept files", () => {
     unsaved("secret.env.txt");
     h.kept.mockReturnValue(false);
     await open({ unsaved: 1, lost: [gone("secret.env.txt")] });
-    await restart();
     expect(screen.getByRole("alert").textContent).toContain("secret.env.txt");
     expect(screen.queryByText(/kept for next time/)).toBeNull();
+  });
+});
+
+describe("the restart question before it knows what closes", () => {
+  const button = () => screen.getByRole("button", { name: "Restart now" }) as HTMLButtonElement;
+
+  it("cannot restart until it does", async () => {
+    let answer: (i: typeof impact) => void = () => {};
+    await open({}, {}, () => new Promise((done) => (answer = done)));
+    expect(button().disabled).toBe(true);
+    await vi.waitFor(() => expect(h.impact).toHaveBeenCalled());
+    await act(async () => answer(impact));
+    expect(button().disabled).toBe(false);
+  });
+
+  it("says it could not check, and leaves the person to decide", async () => {
+    await open({}, {}, () => Promise.reject(new Error("no")));
+    expect(await screen.findByText("What will close could not be checked.")).toBeTruthy();
+    expect(button().disabled).toBe(false);
+    await act(async () => void fireEvent.click(button()));
+    expect(h.restart).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call kept what is lost from the start", async () => {
+    await open({ unsaved: 2, lost: [{ root: "/w", path: "big.bin", kept: false }] });
+    expect(await screen.findByText("1 file with unsaved changes, kept for next time")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("big.bin");
   });
 });

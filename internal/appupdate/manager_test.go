@@ -590,3 +590,25 @@ func TestManagerSaysThisSystem(t *testing.T) {
 		t.Errorf("asked %d times", asked)
 	}
 }
+
+// The person asking starts the count of failed installs again, so that what
+// they press does something.
+func TestManagerPressingAfterTwoFailedInstalls(t *testing.T) {
+	r := newManagerRig(t)
+	if err := r.m.Store.Update(func(st *State) {
+		st.Builds = map[string]Build{shaOf("v0.31.0"): {InstallFailures: 2}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Start(context.Background())
+	r.offer("v0.31.0")
+	if len(r.fetched) != 0 {
+		t.Fatalf("fetched %q by itself", r.fetched)
+	}
+	r.m.Download(context.Background())
+	r.m.wait()
+	r.ready("v0.31.0")
+	if got := r.m.Store.Read().Builds[shaOf("v0.31.0")].InstallFailures; got != 0 {
+		t.Errorf("failures = %d", got)
+	}
+}

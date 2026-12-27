@@ -24,6 +24,10 @@ const (
 // ReasonInstall is a build given up on because installing it failed.
 const ReasonInstall = "install"
 
+// ReasonNoAnswer is a new version that was tried and never answered, given up
+// after maxUnanswered days.
+const ReasonNoAnswer = "no-answer"
+
 const (
 	maxNetworkFailures = 3
 	// maxUnanswered ends the automatic tries of a build whose checks give no
@@ -83,8 +87,13 @@ func (p *Policy) Decide(m update.Manifest, st State) Decision {
 		return Decision{Action: ActionNone, Reason: CheckSystem, Needs: b.NeedsSystem}
 	case b.Refused != "":
 		return none(b.Refused)
-	case b.InstallFailures >= maxInstallFailures,
-		b.InstallUnanswered >= maxUnanswered && !p.Asked:
+	// The person asking starts both counts again (Manager.begin).
+	case b.InstallFailures >= maxInstallFailures && !p.Asked:
+		return none(ReasonInstall)
+	case b.InstallUnanswered >= maxUnanswered && !p.Asked:
+		if b.SelfCheckSilent {
+			return none(ReasonNoAnswer)
+		}
 		return none(ReasonInstall)
 	}
 	if !p.Asked {

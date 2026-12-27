@@ -5,7 +5,6 @@ import { draftStore } from "../draftStore";
 import { dirtyKeys, draftOf } from "../editor";
 import { useT } from "../i18n";
 import type { RestartImpact } from "../models";
-import { toastError } from "../toasts";
 import { updateStore, useUpdates } from "../updates";
 
 // The question before Restart now (updates.ts): what closes at once, what the
@@ -28,6 +27,16 @@ const unkept = (): File[] =>
     return d && draftStore.kept(d.root, d.path) === false ? [{ root: d.root, path: d.path }] : [];
   });
 
+/** Both records of the files with no copy: the page's and the Go side's. */
+const lostNow = (i: RestartImpact | null): File[] => {
+  const all = unkept();
+  for (const f of i?.lost ?? []) if (!all.some((a) => sameFile(a, f))) all.push({ root: f.root, path: f.path });
+  return all;
+};
+
+/** The drafts written, or as long as a yes waits for them. */
+const flushed = () => Promise.race([draftStore.flush(), new Promise((done) => setTimeout(done, FLUSH_LIMIT_MS))]);
+
 export function RestartConfirm() {
   const { status, confirm } = useUpdates();
   if (!confirm) return null;
@@ -38,6 +47,7 @@ function Question({ version, atQuit, working }: { version: string; atQuit: boole
   const t = useT();
   const [impact, setImpact] = useState<RestartImpact | null>(null);
   const [lost, setLost] = useState<File[]>([]);
+  const [unchecked, setUnchecked] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const later = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -45,10 +55,22 @@ function Question({ version, atQuit, working }: { version: string; atQuit: boole
     const before = document.activeElement as HTMLElement | null;
     later.current?.focus();
     let live = true;
-    Updates.Impact().then(
-      (i) => live && setImpact(i),
-      (e) => toastError(e),
-    );
+    // The drafts first, so that what is said to be lost is not only unwritten.
+    void flushed()
+      .then(() => Updates.Impact())
+      .then(
+        (i) => {
+          if (!live) return;
+          setImpact(i);
+          setLost(lostNow(i));
+        },
+        (e) => {
+          console.warn("orch: what a restart closes could not be read", e);
+          if (!live) return;
+          setUnchecked(true);
+          setLost(unkept());
+        },
+      );
     return () => {
       live = false;
       before?.focus?.();
@@ -57,12 +79,10 @@ function Question({ version, atQuit, working }: { version: string; atQuit: boole
 
   const restart = async () => {
     setWaiting(true);
-    await Promise.race([draftStore.flush(), new Promise((done) => setTimeout(done, FLUSH_LIMIT_MS))]);
-    // The Go side's record of the drafts, and the page's.
+    await flushed();
     const fresh = await Updates.Impact().catch(() => null);
     if (fresh) setImpact(fresh);
-    const now = unkept();
-    for (const f of fresh?.lost ?? []) if (!now.some((n) => sameFile(n, f))) now.push(f);
+    const now = lostNow(fresh);
     // Once said, the person's second press goes.
     if (now.some((f) => !lost.some((l) => sameFile(l, f)))) setLost(now);
     else await updateStore.restart();
@@ -114,6 +134,7 @@ function Question({ version, atQuit, working }: { version: string; atQuit: boole
               )}
             </Group>
           )}
+          {unchecked && !impact && <p>{t("shell.restart.unchecked")}</p>}
           {servers.length > 0 && (
             <Group id="restart-servers" label={t("shell.restart.servers")}>
               <ul className="mt-1 space-y-0.5">
@@ -147,7 +168,7 @@ function Question({ version, atQuit, working }: { version: string; atQuit: boole
           <button ref={later} type="button" onClick={updateStore.later} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("shell.restart.later")}
           </button>
-          <button type="button" disabled={waiting || working} onClick={() => void restart()} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-60">
+          <button type="button" disabled={waiting || working || (!impact && !unchecked)} onClick={() => void restart()} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-60">
             {t(lost.length ? "shell.restart.confirm_lose" : "shell.restart.confirm")}
           </button>
         </div>

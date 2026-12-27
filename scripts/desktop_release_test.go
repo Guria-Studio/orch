@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -577,7 +578,11 @@ func TestDesktopReleaseSelfCheck(t *testing.T) {
 		"the tag inside a line": {program: "echo orch v1.2.3"},
 		"a failure":             {program: "echo v1.2.3; exit 1"},
 		"no answer":             {program: "exec sleep 30"},
-		"the flag ignored":      {program: `[ "$1" = --self-check ] || echo v1.2.3`},
+		// Signals a program can ignore, as a Go one ignores SIGALRM; the
+		// sleep is a child that holds the output.
+		"signals ignored":          {program: "trap '' ALRM TERM HUP INT; sleep 30; echo v1.2.3"},
+		"a child left on the pipe": {program: "sleep 30 & echo v1.2.3", ok: true},
+		"the flag ignored":         {program: `[ "$1" = --self-check ] || echo v1.2.3`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newAppEnv(t)
@@ -585,7 +590,11 @@ func TestDesktopReleaseSelfCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.extraVars = []string{"SELF_CHECK_SECONDS=2"}
+			began := time.Now()
 			out, errs, err := e.run("self-check.sh", "orch.app", appTag)
+			if took := time.Since(began); took > 15*time.Second {
+				t.Errorf("took %s with a limit of 2 s", took)
+			}
 			if (err == nil) != c.ok {
 				t.Errorf("self-check.sh: %v\n%s%s", err, out, errs)
 			}
@@ -599,5 +608,35 @@ func TestDesktopReleaseSelfChecksBeforeTheManifest(t *testing.T) {
 	check := strings.Index(zip.Run, "sh desktop/scripts/self-check.sh desktop/bin/orch.app \"$VERSION\"")
 	if check < 0 || check > strings.Index(zip.Run, "update-manifest.sh") {
 		t.Errorf("the app is not self-checked before the manifest is written:\n%s", zip.Run)
+	}
+}
+
+// A step that hangs must not take the job, and the DMG, with it.
+func TestDesktopReleaseZipStepIsBounded(t *testing.T) {
+	data, err := os.ReadFile("../.github/workflows/release-desktop.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name, Uses, If string
+				Timeout        int `yaml:"timeout-minutes"`
+			}
+		}
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	bounded, uploaded := false, false
+	for _, s := range w.Jobs["package"].Steps {
+		if s.Name == "Zip the app and write the update manifest" {
+			bounded = s.Timeout > 0 && s.Timeout <= 15
+		} else if bounded && strings.HasPrefix(s.Uses, "actions/upload-artifact@") {
+			uploaded = strings.Contains(s.If, "!cancelled()")
+		}
+	}
+	if !bounded || !uploaded {
+		t.Errorf("zip step bounded %v, DMG uploaded after it fails %v", bounded, uploaded)
 	}
 }

@@ -45,9 +45,8 @@ type Drafts = Pick<DraftStore, "flush" | "kept" | "subscribe">;
 export function createQuitStore({ api, drafts, scheduler, fail }: { api: QuitApi; drafts: Drafts; scheduler: Scheduler; fail: (err: unknown) => void }): QuitStore {
   const listeners = new Set<() => void>();
   let question: QuitAsk | null = null;
-  let newest: QuitAsk | null = null; // the last one received
+  let newest = 0; // the last round received
   let again = 0; // the last round that was shown a second time
-  let quitting = false; // a yes is waiting for the drafts
 
   const set = (q: QuitAsk | null) => {
     question = q;
@@ -55,7 +54,7 @@ export function createQuitStore({ api, drafts, scheduler, fail }: { api: QuitApi
   };
   const isKept = (f: UnsavedFile) => drafts.kept(f.root, f.path) ?? f.kept;
   // Not awaited: Answer(true) does not return while the app quits.
-  const send = (quit: boolean, withoutInstalling = false) => void Promise.resolve(api.Answer(newest!.round, quit, withoutInstalling)).catch(fail);
+  const send = (round: number, quit: boolean, withoutInstalling = false) => void Promise.resolve(api.Answer(round, quit, withoutInstalling)).catch(fail);
 
   return {
     subscribe: (listener) => {
@@ -64,28 +63,28 @@ export function createQuitStore({ api, drafts, scheduler, fail }: { api: QuitApi
     },
     snapshot: () => question,
     onQuitAsked: (ev) => {
-      if (ev.round <= (newest?.round ?? 0)) return;
-      newest = ev;
-      if (!quitting) set(ev); // else the yes that waits is for this round
+      if (ev.round <= newest) return;
+      newest = ev.round;
+      set(ev); // a yes that still waits was to an older one, and is dropped
     },
     // One that fails is left to the Go side's timer.
     ack: (r) => void Promise.resolve(api.Ack(r)).catch((err) => console.warn("orch: the quit question was not acked", err)),
     answer: (quit, withoutInstalling = false) => {
-      if (!question) return;
-      const shownKept = unsavedFiles(question).filter(isKept);
+      const shown = question;
+      if (!shown) return;
+      const shownKept = unsavedFiles(shown).filter(isKept);
       set(null);
-      if (!quit) return send(false);
-      quitting = true;
+      if (!quit) return send(shown.round, false);
       const limit = new Promise<void>((done) => void scheduler.after(FLUSH_LIMIT_MS, done));
       void Promise.race([drafts.flush(), limit]).finally(() => {
-        quitting = false;
-        const q = newest!;
+        // A newer round is on screen: this yes was not about it.
+        if (newest !== shown.round) return;
         // The round is still open and acked on the Go side. Once only: a disk
         // that stays full must not make the app impossible to quit.
-        if (again !== q.round && unsavedFiles(q).some((f) => !isKept(f) && shownKept.some((s) => s.root === f.root && s.path === f.path))) {
-          again = q.round;
-          set(q);
-        } else send(true, withoutInstalling);
+        if (again !== shown.round && unsavedFiles(shown).some((f) => !isKept(f) && shownKept.some((k) => k.root === f.root && k.path === f.path))) {
+          again = shown.round;
+          set(shown);
+        } else send(shown.round, true, withoutInstalling);
       });
     },
     isKept,

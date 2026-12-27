@@ -413,12 +413,16 @@ func (s *Swapper) noAnswer(ready ReadyUpdate, reason string) {
 			b.InstallUnanswered++
 			b.InstallUnansweredAt = at
 		}
+		b.SelfCheckSilent = reason == ReasonSelfCheck
 		if st.Builds == nil {
 			st.Builds = map[string]Build{}
 		}
 		st.Builds[ready.SHA256] = b
 		if given = b.InstallUnanswered >= maxUnanswered; given {
 			st.Ready = nil
+			if b.SelfCheckSilent {
+				reason = ReasonNoAnswer
+			}
 		}
 		st.InstallError = &InstallError{Version: ready.Version, Reason: reason, At: now().UTC()}
 	})

@@ -257,6 +257,9 @@ jobs:
       # the DMG still published. An unsigned release gets neither; a dry run gets both in its
       # artifact (entry checks only, a v0.0.0 manifest) and publishes nothing.
       - name: Zip the app and write the update manifest
+        # Its own limit: a hang here must not reach the job's, which would
+        # skip the DMG's upload.
+        timeout-minutes: 10
         if: steps.sign.outputs.signed == 'true' || steps.v.outputs.publish != 'true'
         env:
           VERSION: ${{ steps.v.outputs.version }}

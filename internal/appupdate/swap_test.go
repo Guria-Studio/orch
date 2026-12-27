@@ -322,7 +322,11 @@ func TestSwapNoAnswerBansNothing(t *testing.T) {
 	if st.Ready != nil || exists(filepath.Join(r.root, "updates", "v0.31.0")) {
 		t.Error("still kept after three days without an answer")
 	}
-	if got := decide(nil, release("v0.31.0", sha), st, now); got.Action != ActionNone || got.Reason != ReasonInstall {
+	// Given up: it is said that it did not answer, not that replacing failed.
+	if st.InstallError == nil || st.InstallError.Reason != "no-answer" {
+		t.Errorf("told %+v", st.InstallError)
+	}
+	if got := decide(nil, release("v0.31.0", sha), st, now); got.Action != ActionNone || got.Reason != "no-answer" {
 		t.Errorf("by itself: %+v", got)
 	}
 	if got := decide(func(p *Policy) { p.Asked = true }, release("v0.31.0", sha), st, now); got.Action != ActionDownload {

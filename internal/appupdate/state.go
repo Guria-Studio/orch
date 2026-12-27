@@ -86,6 +86,8 @@ type Build struct {
 	// counted at InstallUnansweredAt. No ban: the person asking starts again.
 	InstallUnanswered   int       `json:"installUnanswered,omitempty"`
 	InstallUnansweredAt time.Time `json:"installUnansweredAt,omitzero"`
+	// SelfCheckSilent says the last of them was the new version not answering.
+	SelfCheckSilent bool `json:"selfCheckSilent,omitempty"`
 }
 
 // Store is the one way to state.json: every writer changes it through Update,

@@ -273,7 +273,8 @@ func (m *Manager) begin(manifest update.Manifest, asked bool) {
 		m.save(func(s *State) {
 			b := s.Builds[sha]
 			b.Unanswered, b.UnansweredTries, b.RetryAfter = "", 0, time.Time{}
-			b.InstallUnanswered, b.InstallUnansweredAt = 0, time.Time{}
+			b.InstallUnanswered, b.InstallUnansweredAt, b.SelfCheckSilent = 0, time.Time{}, false
+			b.InstallFailures = 0
 			if b == (Build{}) {
 				delete(s.Builds, sha)
 				return
