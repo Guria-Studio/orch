@@ -71,7 +71,7 @@ export function useGroupText() {
   return (g: Group, part: "title" | "detail" | "warning") => {
     const sent = g[part] ?? "";
     const key = `perms.group.${g.id}.${part}`;
-    const known = hasKey(key) && (en as Record<string, string>)[key] === sent;
+    const known = hasKey(key) && (en as Record<string, unknown>)[key] === sent;
     if (known || (!sent && part === "title" && hasKey(key))) return t(key as MessageKey);
     return visible(sent);
   };

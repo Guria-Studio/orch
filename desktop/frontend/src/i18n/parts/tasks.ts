@@ -71,6 +71,7 @@ export const en = {
   "code.claude.settings_link": "{file} leads outside the project; nothing was written.",
   "code.claude.grants_invalid": "{file} is not a grants file orch can read; nothing was granted.",
   "code.claude.grants_not_recorded": "The rules are in .claude/settings.json but could not be recorded in {file} ({reason}); try again.",
+  "code.claude.server_unsupported": "The part of orch on this server is too old to record permissions, so nothing was written. Update orch on the server: reconnect it from the servers list and confirm the update.",
 
   "tasks.page.position": "{index} of {total}",
   "tasks.page.prev": "Previous task",
@@ -327,6 +328,7 @@ export const es = {
   "code.claude.settings_link": "{file} apunta fuera del proyecto; no se escribió nada.",
   "code.claude.grants_invalid": "{file} no es un archivo de permisos que orch pueda leer; no se concedió nada.",
   "code.claude.grants_not_recorded": "Las reglas están en .claude/settings.json pero no se pudieron registrar en {file} ({reason}); probá de nuevo.",
+  "code.claude.server_unsupported": "La parte de orch en este servidor es muy vieja para registrar permisos, así que no se escribió nada. Actualizá orch en el servidor: volvé a conectarlo desde la lista de servidores y confirmá la actualización.",
 
   "tasks.page.position": "{index} de {total}",
   "tasks.page.prev": "Tarea anterior",
@@ -583,6 +585,7 @@ export const pt = {
   "code.claude.settings_link": "{file} aponta para fora do projeto; nada foi escrito.",
   "code.claude.grants_invalid": "{file} não é um arquivo de permissões que o orch consiga ler; nada foi concedido.",
   "code.claude.grants_not_recorded": "As regras estão em .claude/settings.json, mas não puderam ser registradas em {file} ({reason}); tente de novo.",
+  "code.claude.server_unsupported": "A parte do orch neste servidor é antiga demais para registrar permissões, então nada foi escrito. Atualize o orch no servidor: reconecte-o pela lista de servidores e confirme a atualização.",
 
   "tasks.page.position": "{index} de {total}",
   "tasks.page.prev": "Tarefa anterior",

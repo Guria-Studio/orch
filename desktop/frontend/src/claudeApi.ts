@@ -14,18 +14,19 @@ export type Notice = { task_id: string; title: string; status: string; backend: 
 /** An allow rule found in the project's settings that nobody here approved; not used until approved. */
 export type Unapproved = { rule: string; action: string; risk: Risk; group: string; source: "project" | "record"; approvable: boolean };
 export type Problem = { code: string; reason: string };
-export type Perms = { uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[] };
+export type Perms = { uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; settings_tracked: boolean };
 
 const list = <T,>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
 
 export function parsePermissions(raw: unknown): Perms | null {
-  const d = raw as { version?: unknown; uses_claude?: unknown; problem?: Problem; groups?: unknown; tasks?: unknown; unapproved?: unknown } | null;
+  const d = raw as { version?: unknown; uses_claude?: unknown; problem?: Problem; groups?: unknown; tasks?: unknown; unapproved?: unknown; settings_tracked?: unknown } | null;
   if (!d || d.version !== 1) return null;
   return {
     uses_claude: d.uses_claude === true,
     ...(d.problem?.code ? { problem: d.problem } : {}),
     groups: list<Group>(d.groups).map((g) => ({ ...g, rules: list<Rule>(g.rules) })).filter((g) => g.rules.length),
     unapproved: list<Unapproved>(d.unapproved),
+    settings_tracked: d.settings_tracked === true,
     tasks: list<Notice>(d.tasks).map((n) => ({ ...n, rules: list<Rule>(n.rules), calls: list<string>(n.calls), unfixable: list<string>(n.unfixable) })),
   };
 }

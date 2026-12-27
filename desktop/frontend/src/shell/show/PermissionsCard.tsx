@@ -98,6 +98,7 @@ export function PermissionsCard({ shown }: BodyProps) {
         }
       />
       {problem && <ProblemLine problem={problem} />}
+      {perms.settings_tracked && <p className="text-muted-fg">{t("perms.tracked")}</p>}
       {stale && <p role="status">{t("perms.changed")}</p>}
       {error && (
         <p role="alert" className="break-words text-red-300">

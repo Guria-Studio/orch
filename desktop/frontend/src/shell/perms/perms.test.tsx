@@ -25,7 +25,6 @@ import { Tasks } from "../Tasks";
 import { ShowItem } from "../show/ShowItem";
 import { ShowActionsContext } from "../show/actions";
 import { toasts } from "../../toasts";
-import { RunPanel } from "../RunPanel";
 import { clearPermissions } from "../../claudePerms";
 
 const root = "/Users/me/app";
@@ -437,9 +436,11 @@ describe("rules found in the project that nobody approved", () => {
   const make = found("Bash(make:*)");
   const just = found("Bash(just:*)");
 
+  // The card before a run is where they are first shown.
   async function panel() {
-    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
   }
   const list = () => screen.getByRole("region", { name: "Found in this project, not approved by you" });
   const button = (name: string) => within(list()).getByRole("button", { name });
@@ -498,22 +499,147 @@ describe("rules found in the project that nobody approved", () => {
     expect(within(list()).getByText("use make")).toBeTruthy();
   });
 
-  it("never stops a run, and sits in the card before one when something is missing", async () => {
+  it("is shown before a run, which starts without them", async () => {
     server.perms = view({ unapproved: [make] });
-    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
-    await settle();
-    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(h.projects.StartRun).toHaveBeenCalled();
-    cleanup();
-    clearPermissions();
-    server.perms = view({ groups: groupsOf([rule("WebSearch", "web", "decide")]), unapproved: [make] });
-    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
-    await settle();
-    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    await panel();
     const dialog = screen.getByRole("dialog", { name: "Before the agents start" });
     expect(screen.getAllByRole("region", { name: "Found in this project, not approved by you" })).toHaveLength(1);
     expect(dialog.contains(list())).toBe(true);
+    expect(within(dialog).queryByRole("button", { name: "Allow and start" })).toBeNull();
+    await click(within(dialog).getByRole("button", { name: "Start without allowing" }));
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+    expect(h.files.AllowClaude).not.toHaveBeenCalled();
+  });
+});
+
+describe("the card before a run, once answered", () => {
+  const cat = rule("Bash(cat:*)", "read");
+  const web = rule("WebSearch", "web", "decide");
+  const card = () => screen.queryByRole("dialog", { name: "Before the agents start" });
+  const names = () => (within(card()!).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => b.name);
+
+  async function start() {
+    cleanup();
+    clearPermissions();
+    h.projects.StartRun.mockClear();
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+  }
+  const skipFirst = async (perms: object) => {
+    server.perms = view(perms);
+    await start();
+    await click(within(card()!).getByRole("button", { name: "Start without allowing" }));
+  };
+  const started = () => {
+    expect(card()).toBeNull();
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  };
+
+  it("does not come back for what was skipped", async () => {
+    await skipFirst({ groups: groupsOf([cat, web]) });
+    await start();
+    started();
+  });
+
+  it("shows only a new group", async () => {
+    await skipFirst({ groups: groupsOf([cat]) });
+    server.perms = view({ groups: groupsOf([cat, web]) });
+    await start();
+    expect(names()).toEqual(["web"]);
+  });
+
+  it("shows a changed rule, and only that", async () => {
+    await skipFirst({ groups: groupsOf([cat, web]) });
+    server.perms = view({ groups: groupsOf([rule("Bash(cat -n:*)", "read"), web]) });
+    await start();
+    expect(names()).toEqual(["read"]);
+    expect(within(card()!).queryByText("WebSearch")).toBeNull();
+    expect(within(card()!).getByText("Bash(cat -n:*)")).toBeTruthy();
+  });
+
+  it("shows a found rule that was not shown before, and only that", async () => {
+    const found = (r: string) => ({ rule: r, action: "x", risk: "decide", group: "other", source: "project", approvable: true });
+    await skipFirst({ unapproved: [found("Bash(make:*)")] });
+    await start();
+    started();
+    server.perms = view({ unapproved: [found("Bash(make:*)"), found("Bash(just:*)")] });
+    await start();
+    expect(within(card()!).getByRole("button", { name: "Approve: use just" })).toBeTruthy();
+    expect(within(card()!).queryByRole("button", { name: "Approve: use make" })).toBeNull();
+  });
+
+  it("comes back after Cancel, which answers nothing", async () => {
+    server.perms = view({ groups: groupsOf([cat]) });
+    await start();
+    await click(within(card()!).getByRole("button", { name: "Cancel" }));
+    await start();
+    expect(card()).toBeTruthy();
+  });
+
+  it("remembers it for that folder only", async () => {
+    await skipFirst({ groups: groupsOf([cat]) });
+    expect(localStorage.length).toBeGreaterThan(0);
+    expect(Object.keys(localStorage).filter((k) => k.includes(root))).toHaveLength(1);
+  });
+
+  it("leaves one quiet line that opens the same card, without starting anything", async () => {
+    await skipFirst({ groups: groupsOf([cat, web]) });
+    await start();
+    await click(screen.getByRole("button", { name: "2 optional permissions not allowed" }));
+    const dialog = screen.getByRole("dialog", { name: "Optional permissions" });
+    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(2);
+    h.projects.StartRun.mockClear();
+    await click(within(dialog).getByRole("button", { name: "Allow" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)"]);
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+  });
+
+  it.each(["getItem", "setItem"] as const)("starts the run when the preference fails on %s", async (broken) => {
+    const real = Storage.prototype[broken];
+    const spy = vi.spyOn(Storage.prototype, broken).mockImplementation(function (this: Storage, ...args: string[]) {
+      if (args[0].includes("orch.perms")) throw new Error("blocked");
+      return (real as (...a: string[]) => never).apply(this, args);
+    });
+    try {
+      server.perms = view({ groups: groupsOf([cat]) });
+      await start();
+      started();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("a server whose part of the app is old", () => {
+  it.each([
+    ["en", "Update orch on the server", /^Allow and try again/],
+    ["es", "Actualizá orch en el servidor", /^Permitir y/],
+    ["pt", "Atualize o orch no servidor", /^Permitir e/],
+  ] as const)("says in %s to update it, and leaves the notice to click again", async (lang, words, button) => {
+    setLanguage(lang);
+    h.files.AllowClaude.mockRejectedValueOnce(Object.assign(new Error("old"), { cause: { code: "claude.server_unsupported" } }));
+    render(<Tasks workspace={{ root, name: "app", project: project([task()]) }} selected="" onSelect={() => {}} onInit={() => {}} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
+    await settle();
+    const card = screen.getByText("Title of T1").closest("[data-task-card]") as HTMLElement;
+    await click(within(card).getByRole("button", { name: button }));
+    expect(within(card).getByRole("alert").textContent).toContain(words);
+    expect(server.posts).toHaveLength(0);
+    await click(within(card).getByRole("button", { name: button }));
+    expect(server.posts).toHaveLength(1);
+  });
+});
+
+describe("a settings file under git", () => {
+  const line = "The settings file is in git: what you allow here goes to whoever clones the project.";
+  it.each([[true, 1], [false, 0], [undefined, 0]])("settings_tracked %s shows %s line in the card", async (tracked, n) => {
+    server.perms = view({ groups: groupsOf([rule("Bash(cat:*)", "read")]), settings_tracked: tracked });
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    expect(screen.queryAllByText(line)).toHaveLength(n);
   });
 });
 
