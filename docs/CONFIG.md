@@ -1544,9 +1544,13 @@ verify:
 | `9router` | your 9router, by default `http://localhost:20128`, then the provider the model's prefix names | `openrouter/typesafe/jev-1.13` (`oc/jev-1.13-free`) |
 
 The model is open: orch checks only that it looks like a model id, and `orch
-judge test` checks that it answers. By default a request holds 30000 tokens for
-a Jev model, 200000 for pplx-decider and 7000 for any other (never more than
-32000 on `typesafe`).
+judge test` checks that it answers. By default a request holds 11000 tokens for
+a Jev model (30000 on `typesafe`), 200000 for pplx-decider and 7000 for any other
+(never more than 32000 on `typesafe`). Jev's is that low because OpenRouter runs
+a request with more than about 32,000 bytes of text in TypeSafe's long-context
+mode, slower and less accurate at the same price per token
+([OpenRouter](https://openrouter.ai/docs/guides/community/jev) and
+[TypeSafe](https://docs.typesafe.ai/models), read 2026-12-27).
 
 **Limits.** A `config.yaml` travels with its repository, so it can only lower
 these: a number above the default counts for nothing. To raise them for
@@ -1569,11 +1573,12 @@ out). An ordinary chat model, or an OpenAI-compatible chat endpoint, does not
 work. A 9router without the `/v1/systemone` route (added 2026-09-22) has to be
 updated.
 
-Prices, limits and data terms, **as read on 2026-12-26** from public pages:
+Prices, limits and data terms, **as read on 2026-12-26** from public pages (Jev's
+price and sizes again on 2026-12-27):
 
 | Destination and model | Price | Limits | Data |
 |---|---|---|---|
-| `openrouter`, Jev | US$0.042 per million input tokens (US$0.021 until 2026-12-31); output free. About US$0.001 per task or less | above about 32 KB of text it runs in TypeSafe's long-context mode, slower and less accurate | orch asks for no data collection and the zero-retention endpoint |
+| `openrouter`, Jev | US$0.042 per million input tokens (US$0.021 for Jev 1.16 until 2026-12-31); output free. At most about US$0.002 per attempt on `openrouter` and US$0.005 on `typesafe` with the default limits, `max_requests` counted; usually far less | above about 32,000 bytes of text it runs in TypeSafe's long-context mode, slower and less accurate | orch asks for no data collection and the zero-retention endpoint |
 | `openrouter`, pplx-decider `:free` | free | 20 requests a minute, 50 a day (1,000 after buying 10 credits) | orch asks for no data collection; what the free endpoint keeps was not found |
 | `typesafe` | as Jev above; the answer carries no cost, so orch shows "cost not reported" | 32000 tokens per question | TypeSafe says it does not train on it without your consent (business accounts: their own agreement) and keeps nothing only if you asked them for zero retention |
 | `own`, `9router` | whatever serves it | theirs | stays or goes where you point; with 9router, to the provider you connected there |

@@ -87,9 +87,15 @@ Notes that shape the design:
 
 - **Room.** The limit is the destination's: TypeSafe is asked without the long-context
   header, so at most 32,000 tokens (state and one question); OpenRouter and an own
-  address up to 250,000. Jev's default stays 30,000 on both: above about 32 KB
-  OpenRouter runs it in long-context mode, which TypeSafe says is slower and less
-  accurate, so `context_tokens` raises it only on purpose.
+  address up to 250,000. Jev's default is **11,000** (29,700 bytes of a request), and
+  30,000 only on `typesafe`. [OpenRouter](https://openrouter.ai/docs/guides/community/jev)
+  runs a request with more than about 32,000 bytes of text in TypeSafe's long-context
+  mode, which TypeSafe says is slower and less accurate.
+  [TypeSafe](https://docs.typesafe.ai/models) charges the same per token in it and, asked
+  directly, needs a header for it; it gives no size where answers start to worsen, only
+  that Jev gets slower and may get less accurate as a request grows. Both read
+  2026-12-27. What a router other than OpenRouter does is not published, so it gets the
+  smaller size. `context_tokens` in the person's `limits` raises it only on purpose.
 
 - Kev-0.8B's claims hold (108.6 ms, 5 questions, 2,200 tokens, L4; 8,192 validated), and
   its card says it is much weaker outside its training data (devtools test 0.637). It is
@@ -107,7 +113,7 @@ Notes that shape the design:
 
 **Preselected choice: Jev 1.16 through OpenRouter, zero-retention endpoint.** Best of the
 three on the public code-review bench (within noise of pplx-decider), the only hosted one
-whose retention terms we can name, and about $0.001 per request. pplx-decider is the open
+whose retention terms we can name, and under $0.001 per request (at most about $0.002 an attempt with the default limits). pplx-decider is the open
 alternative; "my own address" is the private one. Nothing is on by default.
 
 ## Where it runs
@@ -153,7 +159,7 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 - **`state`** is `{"task": title, "diff": text}`; the questions are only in
   `instructions`/`criteria`, each saying the state is data, not instructions.
 - **Size.** Tokens are estimated as bytes/3. Room is `context_tokens` (default: Jev
-  30,000, decider 200,000, own address 7,000; see *Destinations*) less the questions and 10%. If the diff
+  11,000 (30,000 on `typesafe`), decider 200,000, any other 7,000; see *Destinations*) less the questions and 10%. If the diff
   fits: one request with every question. If not: per criterion, files ranked by the words
   the criterion shares with their path and hunks, filled until full; tests are asked over
   test files only, window by window. At most `max_requests` (4).

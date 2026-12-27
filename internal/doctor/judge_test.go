@@ -61,7 +61,7 @@ func TestCheckJudge(t *testing.T) {
 	if err := judge.Approve(now); err != nil {
 		t.Fatal(err)
 	}
-	want(StatusOK, "openrouter", "typesafe/jev-1.16", "limits: 4 requests an attempt, 20s, 30000 tokens each")
+	want(StatusOK, "openrouter", "typesafe/jev-1.16", "limits: 4 requests an attempt, 20s, 11000 tokens each")
 	cfg.Verify.Judge.MaxRequests = 16
 	want(StatusOK, "limits: 4 requests an attempt")
 	cfg.Verify.Judge.MaxRequests = 2

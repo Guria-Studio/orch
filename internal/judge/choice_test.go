@@ -37,9 +37,12 @@ func TestRoom(t *testing.T) {
 		destination, model string
 		configured, want   int
 	}{
-		{OpenRouter, "typesafe/jev-1.16", 0, 30_000},
+		// Above about 32,000 bytes OpenRouter runs Jev in long-context mode.
+		{OpenRouter, "typesafe/jev-1.16", 0, 11_000},
+		{TypeSafe, "jev-1.16.0", 0, 30_000},
 		{OpenRouter, "perplexity/pplx-decider-v1.3:free", 0, 200_000},
-		{NineRouter, "oc/jev-1.13-free", 0, 30_000},
+		{NineRouter, "oc/jev-1.13-free", 0, 11_000},
+		{Own, "jev-1.16", 0, 11_000},
 		{Own, "kev-latest", 0, 7_000},
 		{TypeSafe, "something-else", 0, 7_000},
 		{Own, "kev-latest", 90_000, 90_000},
@@ -143,5 +146,13 @@ func TestTheBuiltInExample(t *testing.T) {
 		if strings.Contains(string(b), fakeKey) {
 			t.Errorf("%s: the result holds the key", name)
 		}
+	}
+}
+
+// A request at Jev's default stays under OpenRouter's long-context mode: the
+// room is in bytes three per token, less a tenth.
+func TestJevsDefaultStaysOutOfLongContext(t *testing.T) {
+	if bytes := Room(OpenRouter, "typesafe/jev-1.16", 0) * 3 * 9 / 10; bytes > 32_000 {
+		t.Errorf("%d bytes", bytes)
 	}
 }
