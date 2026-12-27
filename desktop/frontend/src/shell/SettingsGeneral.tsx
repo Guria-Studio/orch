@@ -167,10 +167,12 @@ function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Pref
   const t = useT();
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<DesktopUpdate | null>(null);
-  // What the daily check left, shown until Check now is pressed.
+  // What the daily check left, shown until Check now is pressed. Switching the
+  // check reads it again.
   const [kept, setKept] = useState<DesktopUpdate | null>(null);
   useEffect(() => {
     let live = true;
+    setResult(null);
     void (async () => {
       try {
         const u = await Projects.CheckForUpdate();
@@ -182,7 +184,7 @@ function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Pref
     return () => {
       live = false;
     };
-  }, []);
+  }, [prefs.updateCheckOff]);
   const update = result ?? kept;
   const checkNow = async () => {
     setChecking(true);

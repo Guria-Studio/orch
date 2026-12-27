@@ -87,6 +87,20 @@ describe("Settings > General", () => {
     expect(screen.queryByText("Up to date")).toBeNull();
   });
 
+  it("reads the check again when Update check is switched", async () => {
+    const url = "https://github.com/Guria-Studio/orch/releases/tag/v0.32.0";
+    h.checkNow.mockResolvedValue({ current: "v0.31.0", latest: "v0.32.0", url });
+    const view = mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    expect(await screen.findByRole("button", { name: "v0.32.0 is out" })).toBeTruthy();
+    h.check.mockResolvedValue({ current: "v0.31.0", off: "setting" });
+    view.setPrefs({ updateCheckOff: true });
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "v0.32.0 is out" })).toBeNull());
+    h.check.mockResolvedValue({ current: "v0.31.0", latest: "v0.32.0", url });
+    view.setPrefs({ updateCheckOff: false });
+    expect(await screen.findByRole("button", { name: "v0.32.0 is out" })).toBeTruthy();
+  });
+
   it("lists General first in the nav", () => {
     mount();
     const nav = screen.getByRole("navigation");
