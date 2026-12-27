@@ -657,13 +657,92 @@ describe("what the person leaves out", () => {
     expect(h.files.LeaveClaudeRules).not.toHaveBeenCalled();
   });
 
-  it("starts the run and says so when it cannot be recorded, and asks again", async () => {
-    h.files.LeaveClaudeRules.mockRejectedValue(new Error("read-only"));
-    await start(all);
+  const lost = "Your answer could not be saved, so the run did not start: read-only";
+  const answered = (at = root) => localStorage.getItem(`orch.perms.answered:${at}`) ?? "";
+  const ticks = () => (within(card()).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => [b.name, b.checked]);
+  const remote = "remote://ab12cd34/srv/demo";
+  const lab = { id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" };
+  async function startAt(at: string, perms: object) {
+    server.perms = view(perms);
+    h.servers.List.mockResolvedValue([lab]);
+    render(<Tasks workspace={{ root: at, name: "app", project: { ...project([task({ status: "todo", permission_denials: undefined })]), root: at } }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun servers={[lab]} />);
+    await settle();
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
+  }
+
+  it.each([
+    ["this Mac", root],
+    ["a server", remote],
+  ])("starts nothing when what was left out cannot be saved on %s, and tries again", async (_where, at) => {
+    h.files.LeaveClaudeRules.mockRejectedValueOnce(new Error("read-only"));
+    await startAt(at, all);
+    fireEvent.click(within(card()).getByRole("checkbox", { name: "use cat" }));
+    const before = ticks();
     await press("Start without allowing any");
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(within(card()).getByRole("alert").textContent).toContain(lost);
+    expect(ticks()).toEqual(before);
+    expect(answered(at)).not.toContain("u1");
+    await press("Try again");
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledTimes(2);
+    expect(toasts.snapshot().visible.map((x) => x.text)).toEqual([]);
     expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
-    expect(toasts.snapshot().visible.map((x) => x.text).join()).toContain("The run started. What was left out could not be recorded, so orch will ask again next time: read-only");
-    expect(localStorage.getItem(`orch.perms.answered:${root}`) ?? "").not.toContain("u1");
+  });
+
+  it.each([
+    ["this Mac", root],
+    ["a server", remote],
+  ])("says what was saved when saving stops halfway on %s", async (_where, at) => {
+    h.files.AllowClaude.mockImplementationOnce(async (_root: string, ids: string[]) => {
+      server.perms = view({ groups: groupsOf([web]), unapproved: [all.unapproved[1]], approved: [{ ...item("u1"), at, via: "desktop" }, { id: "g1", kind: "rule", rule: cat.rule, action: "x", risk: "recommended", group: "read", at, via: "desktop" }] });
+      return ids;
+    });
+    h.files.LeaveClaudeRules.mockRejectedValueOnce(new Error("read-only"));
+    await startAt(at, all);
+    await press("Allow the 2 ticked and start");
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(within(card()).getByRole("alert").textContent).toContain(lost);
+    expect(within(card()).getByText("Saved: use u1 and use cat.")).toBeTruthy();
+    await press("Try again");
+    expect(h.files.LeaveClaudeRules).toHaveBeenLastCalledWith(at, ["g2"]);
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts nothing when the approval itself fails", async () => {
+    h.files.AllowClaude.mockRejectedValueOnce(new Error("read-only"));
+    await startAt(root, all);
+    const before = ticks();
+    await press("Allow the 2 ticked and start");
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(within(card()).getByRole("alert").textContent).toContain(lost);
+    expect(within(card()).queryByText(/^Saved:/)).toBeNull();
+    expect(ticks()).toEqual(before);
+    await press("Try again");
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  const old = Object.assign(new Error("old"), { cause: { code: "claude.server_unsupported" } });
+  const plain = "Nothing can be saved on this server: what you leave unticked is not denied there.";
+
+  it("lets the person start on a server too old to save, saying nothing is denied there", async () => {
+    h.files.LeaveClaudeRules.mockRejectedValue(old);
+    await startAt(remote, all);
+    await press("Start without allowing any");
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(card().textContent).toContain("Update orch on the server");
+    expect(within(card()).getByText(plain)).toBeTruthy();
+    expect(card().textContent).not.toContain("stays forbidden");
+    await press("Start");
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("says it at once when the server already said it is too old", async () => {
+    await startAt(remote, { ...all, problem: { code: "claude.server_unsupported", reason: "" } });
+    expect(within(card()).getByText(plain)).toBeTruthy();
+    await press("Start");
+    expect(h.files.LeaveClaudeRules).not.toHaveBeenCalled();
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
   });
 
   it.each([

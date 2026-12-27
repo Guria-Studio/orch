@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
+import { visible } from "../../agentTrust";
 import { approveAcp, grant, leave, lostOwn, readPermissions, reloadPermissions, type Item, type Perms, type Rule } from "../../claudePerms";
 import { causeOf, errorText } from "../../coded";
 import { parseRoot } from "../../hosts";
-import { t as tr, useT, type MessageKey } from "../../i18n";
-import { toastError } from "../../toasts";
+import { useT, type MessageKey } from "../../i18n";
 import { ident, informs, recordAnswered, textOf, unanswered, unknownKey, type Answered } from "./answered";
 import { AcpRow } from "./Acp";
 import { Approved, OwnNotice } from "./Approved";
@@ -14,7 +14,8 @@ import { rowsOf, type Row } from "./rows";
 
 // The card before a run, also opened from the run panel's quiet line: one list
 // of checkboxes and one button that says what it does. What is not ticked when
-// a run starts is recorded as left out, which forbids it.
+// a run starts is recorded as left out, which forbids it; a run whose answer
+// cannot be saved does not start.
 
 export const WAIT_MS = 1500;
 
@@ -44,6 +45,9 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   const [error, setError] = useState("");
   const [old, setOld] = useState(false); // the server's part cannot record
   const [stale, setStale] = useState(false);
+  // What was pressed when the answer could not be saved, and what of it was.
+  const [unsaved, setUnsaved] = useState<"allow" | "start" | null>(null);
+  const [saved, setSaved] = useState<string[]>([]);
   const running = useRef(false);
 
   const { problem } = perms;
@@ -90,34 +94,34 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
     });
 
   // An answer is remembered; Cancel is none. Before a run what was not ticked
-  // is recorded first: when that fails the run still starts, and the person is
-  // told and asked again.
+  // is recorded first, and the run waits for it: unrecorded, it is not denied.
+  // A server too old to record anything is said, and the person may still start.
   const done = async (approved: readonly Row[]) => {
     if (run) {
-      try {
-        // Never an empty id, nor one that names what was approved.
-        const kept = new Set(["", ...approved.map((r) => r.id), ...open.perms.approved.map((r) => r.id)]);
-        await leave(root, [...new Set(rows.map((r) => r.id).filter((id) => !kept.has(id)))]);
-      } catch (err) {
-        toastError(err, (error) => tr("perms.leave_failed", { error }));
-        return onAnswer(true);
-      }
+      if (behind) return onAnswer(true);
+      // Never an empty id, nor one that names what was approved.
+      const kept = new Set(["", ...approved.map((r) => r.id), ...open.perms.approved.map((r) => r.id)]);
+      await leave(root, [...new Set(rows.map((r) => r.id).filter((id) => !kept.has(id)))]);
     }
     recordAnswered(root, perms);
     onAnswer(true);
   };
   // One answer at a time.
-  const answering = async (work: () => Promise<void>) => {
+  const answering = async (work: () => Promise<void>, pressed: "allow" | "start" | null = null) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setError("");
     setStale(false);
+    setUnsaved(null);
     try {
       await work();
     } catch (err) {
-      if (causeOf(err)?.code === "claude.server_unsupported") setOld(true);
-      setError(t("perms.failed", { error: errorText(err) }));
+      const tooOld = causeOf(err)?.code === "claude.server_unsupported";
+      if (tooOld) setOld(true);
+      else if (run && pressed) setUnsaved(pressed);
+      // A server too old to record a start has its own explanation, said below.
+      if (!tooOld || pressed !== "start") setError(t(run && pressed && !tooOld ? "perms.run.not_saved" : "perms.failed", { error: errorText(err) }));
     } finally {
       running.current = false;
       setBusy(false);
@@ -134,23 +138,42 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
         setStale(true);
         return;
       }
-      await grant(
-        root,
-        chosen.map((r) => ({ id: r.id })),
-      );
-      for (const a of approving) {
-        if (await approveAcp(root, a)) continue;
-        // Not what was shown: say so, and start nothing.
+      // What got saved, to say it when the rest does not.
+      const kept: string[] = [];
+      try {
+        await grant(
+          root,
+          chosen.map((r) => ({ id: r.id })),
+        );
+        kept.push(...chosen.map((r) => words(r.item)));
+        for (const a of approving) {
+          if (await approveAcp(root, a)) {
+            kept.push(t("perms.acp.name", { agent: visible(a.agent) }));
+            continue;
+          }
+          // Not what was shown: say so, and start nothing.
+          const after = await readPermissions(base, WAIT_MS);
+          if (after) onChange(after);
+          setSaved((s) => [...new Set([...s, ...kept])]);
+          setAgreed(new Set());
+          setStale(true);
+          return;
+        }
+        void reloadPermissions(base);
+        await done(chosen);
+      } catch (err) {
+        // A grant can stop part way: what is approved now is read, not guessed.
         const after = await readPermissions(base, WAIT_MS);
-        if (after) onChange(after);
-        setAgreed(new Set());
-        setStale(true);
-        return;
+        const approved = new Set(after?.approved.map((r) => r.id));
+        kept.push(...chosen.filter((r) => approved.has(r.id)).map((r) => words(r.item)));
+        if (kept.length) {
+          if (after) onChange(after);
+          setSaved((s) => [...new Set([...s, ...kept])]);
+        }
+        throw err;
       }
-      void reloadPermissions(base);
-      await done(chosen);
-    });
-  const start = () => answering(() => done([]));
+    }, "allow");
+  const start = () => answering(() => done([]), "start");
   // Opened from the quiet line, there is no run to cancel: closing is enough.
   const close = () => (run ? onAnswer(false) : void done([]));
   // Focus starts on Cancel: Enter allows nothing.
@@ -230,14 +253,20 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
           {!run && <Approved root={root} base={base} perms={open.perms} onRead={onChange} named={words} />}
         </div>
         <footer className="shrink-0 space-y-2">
-          {rows.length > 0 && <p className="text-muted-fg">{t(rows.some((r) => r.unblockable) ? "perms.run.left_except" : "perms.run.left")}</p>}
+          {rows.length > 0 && <p className="text-muted-fg">{t(run && behind ? "perms.run.not_denied" : rows.some((r) => r.unblockable) ? "perms.run.left_except" : "perms.run.left")}</p>}
           {perms.settings_tracked && <p className="text-muted-fg">{t("perms.tracked")}</p>}
-          {problem && <ProblemLine problem={problem} />}
+          {problem ? <ProblemLine problem={problem} /> : behind && !error && <ProblemLine problem={{ code: "claude.server_unsupported", reason: "" }} />}
           {stale && <p role="status">{t("perms.changed")}</p>}
+          {saved.length > 0 && <p>{t("perms.run.saved", { what: list(saved) })}</p>}
           {error && (
             <p role="alert" className="break-words text-red-300">
               {error}
             </p>
+          )}
+          {unsaved && (
+            <button type="button" disabled={busy} onClick={() => void (unsaved === "allow" ? allow() : start())} className={button}>
+              {t("perms.run.retry")}
+            </button>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button ref={first} type="button" disabled={busy} onClick={close} className="mr-auto rounded px-1.5 py-1 text-muted-fg hover:text-fg disabled:opacity-50">
