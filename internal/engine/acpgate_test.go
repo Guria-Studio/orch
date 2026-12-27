@@ -1,0 +1,156 @@
+package engine
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/acpgate"
+	"github.com/Guria-Studio/orch/internal/grants"
+	"github.com/Guria-Studio/orch/internal/model"
+)
+
+const acpKey = "acp/fake/m1"
+
+func acpRoutes() map[string]model.RouteEntry {
+	return map[string]model.RouteEntry{
+		acpKey:        route(model.BackendACP, "fake/m1", false),
+		"claude/opus": route(model.BackendClaude, "opus", false),
+	}
+}
+
+// acpProject makes root name the agent "fake", with a HOME of its own.
+func acpProject(t *testing.T, root string, answered bool) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(root, ".orchestrator"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, ".orchestrator", "config.yaml"), "acp:\n  agents:\n    fake: [fake-agent, acp]\n")
+	if !answered {
+		return
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, ".claude", "settings.json"), `{"permissions":{"allow":["Bash(pnpm test)"]}}`)
+	record, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Refuse(record, root, []string{grants.RuleID("Bash(pnpm test)")}, "cli", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func approveFake(t *testing.T, root string) {
+	t.Helper()
+	ctx := context.Background()
+	a, err := acpgate.Inspect(ctx, root, root, "", "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acpgate.Approve(ctx, root, "fake", a.Pin); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// In a folder whose claude permissions were answered, a task of an agent
+// nobody approved waits: no attempt, no failure, the others go on, and it
+// starts once the agent is approved.
+func TestAnUnapprovedACPAgentIsNotStarted(t *testing.T) {
+	tasks := []model.Task{task("A-1", 1, acpKey), task("C-1", 1, "claude/opus")}
+	f := newSchedulerFixture(t, tasks, acpRoutes(), SchedulerOptions{
+		Mode: ModeAuto, GlobalMax: 4, PerProvider: map[string]int{"claude": 4, "acp": 4},
+	})
+	acpProject(t, f.s.Opts.Cwd, true)
+	var said strings.Builder
+	f.s.Notices = &said
+
+	for i := range 3 {
+		started, err := f.s.Refill(context.Background())
+		want := 0
+		if i == 0 {
+			want = 1 // the claude task
+		}
+		if err != nil || started != want {
+			t.Fatalf("Refill %d: started %d, %v; want %d", i, started, err, want)
+		}
+	}
+	if st, _ := f.s.Queue.Status("A-1"); st != model.StatusTodo {
+		t.Errorf("status = %s", st)
+	}
+	if n := strings.Count(said.String(), "orch approve acp fake"); n != 1 {
+		t.Errorf("said %d times: %s", n, said.String())
+	}
+	if why := dispatchBlocker(context.Background(), tasks[0], f.s); !strings.Contains(why, "orch approve acp fake") {
+		t.Errorf("blocker = %q", why)
+	}
+
+	approveFake(t, f.s.Opts.Cwd)
+	if started, err := f.s.Refill(context.Background()); err != nil || started != 1 {
+		t.Errorf("after approving: started %d, %v", started, err)
+	}
+}
+
+// A retry, a hand-over and an escalation all come through the retry queue:
+// held there too, and a run with nothing else is not left waiting for it.
+func TestAnUnapprovedACPRetryWaits(t *testing.T) {
+	tasks := []model.Task{task("A-1", 1, "claude/opus")}
+	f := newSchedulerFixture(t, tasks, acpRoutes(), SchedulerOptions{
+		Mode: ModeAuto, GlobalMax: 4, PerProvider: map[string]int{"claude": 4, "acp": 4},
+	})
+	acpProject(t, f.s.Opts.Cwd, true)
+	f.s.retryQueue = []RetryItem{{Task: tasks[0], Route: acpRoutes()[acpKey], Attempt: 2}}
+
+	started, err := f.s.drainRetryQueue(context.Background())
+	if err != nil || started != 0 || len(f.s.retryQueue) != 1 {
+		t.Fatalf("started %d, %v, queued %d", started, err, len(f.s.retryQueue))
+	}
+	if n := f.s.startableRetries(); n != 0 {
+		t.Errorf("startableRetries = %d for a held retry", n)
+	}
+
+	approveFake(t, f.s.Opts.Cwd)
+	if started, err = f.s.drainRetryQueue(context.Background()); err != nil || started != 1 {
+		t.Errorf("after approving: started %d, %v", started, err)
+	}
+}
+
+// A folder never answered runs as before, and is warned once per agent.
+func TestAnACPAgentIsOnlyWarnedAboutWhereNothingWasAnswered(t *testing.T) {
+	tasks := []model.Task{task("A-1", 1, acpKey), task("A-2", 1, acpKey)}
+	f := newSchedulerFixture(t, tasks, acpRoutes(), SchedulerOptions{
+		Mode: ModeAuto, GlobalMax: 4, PerProvider: map[string]int{"acp": 4},
+	})
+	acpProject(t, f.s.Opts.Cwd, false)
+	var said strings.Builder
+	f.s.Notices = &said
+	if started, err := f.s.Refill(context.Background()); err != nil || started != 2 {
+		t.Fatalf("started %d, %v", started, err)
+	}
+	if n := strings.Count(said.String(), "orch approve acp fake"); n != 1 {
+		t.Errorf("said %d times: %s", n, said.String())
+	}
+}
+
+// A run with only held tasks ends saying why, and fails none of them.
+func TestARunOfOnlyHeldTasksSaysHowToApprove(t *testing.T) {
+	f := newRunnerFixture(t, []model.Task{task("A-1", 1, acpKey)}, nil, SchedulerOptions{
+		PerProvider: map[string]int{"acp": 1}, GlobalMax: 1,
+	})
+	f.s.Routes = acpRoutes()
+	acpProject(t, f.s.Opts.Cwd, true)
+	code, err := f.run(t, nil)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "A-1 (ACP agent fake is not approved") ||
+		!strings.Contains(err.Error(), "orch approve acp fake") || strings.Contains(err.Error(), "model_router") {
+		t.Fatalf("Run = %d, %v", code, err)
+	}
+	if st, _ := f.s.Queue.Status("A-1"); st != model.StatusTodo {
+		t.Errorf("status = %s", st)
+	}
+}

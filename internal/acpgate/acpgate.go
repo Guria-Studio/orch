@@ -1,0 +1,349 @@
+// Package acpgate is what a person approved of the agents orch runs over the
+// Agent Client Protocol. The bridge allows everything such an agent asks for,
+// and a project's files choose both which tasks go to one and the command
+// that runs it (acp.agents), so in a folder where the person has answered the
+// claude permissions (internal/grants) no unattended run starts an agent they
+// did not approve, with that command.
+//
+// The record is ~/.orch/approvals.json (internal/approvals), written only by
+// `orch approve acp` and the desktop app's window.
+//
+// What is pinned is the command as resolved, the project's origin, the content
+// of the files outside the project that the command names, and for a JavaScript
+// package runner the .npmrc where it runs. What it downloads or finds on PATH
+// is not: docs/CONFIG.md says what that leaves.
+package acpgate
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/acp"
+	"github.com/Guria-Studio/orch/internal/approvals"
+	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/grants"
+)
+
+// Agent is one ACP agent in one project.
+type Agent struct {
+	Agent string `json:"agent"`
+	// Command is what runs it, as shown to the person.
+	Command  string `json:"command"`
+	Approved bool   `json:"approved"`
+	// Required says an unapproved agent is held here, not only warned about.
+	Required     bool     `json:"required"`
+	BlockedTasks []string `json:"blocked_tasks"`
+	Sentence     string   `json:"sentence"`
+	// Pin is what an approval of what is shown is of.
+	Pin            string `json:"pin"`
+	ApproveCommand string `json:"approve_command"`
+	// Problem is why it cannot be approved, "" when it can.
+	Problem string `json:"problem,omitempty"`
+
+	key, origin string
+}
+
+// Held reports whether an unattended run must not start this agent.
+func (a Agent) Held() bool { return a.Required && !a.Approved }
+
+// Why is what is said of a held agent: what is wrong and the way out.
+func (a Agent) Why() string {
+	if a.Problem != "" {
+		return fmt.Sprintf("ACP agent %s cannot be approved: %s", approvals.Printable(a.Agent), a.Problem)
+	}
+	return fmt.Sprintf("ACP agent %s is not approved, and orch would allow everything it asks for: run `%s`",
+		approvals.Printable(a.Agent), a.ApproveCommand)
+}
+
+// Configured is the acp.agents of the project at root, from the config at
+// configPath ("" for the default one). No file is none; one that does not load
+// is an error, never the registry's command instead.
+func Configured(root, configPath string) (map[string][]string, error) {
+	paths, err := config.ResolvePaths(root, "", configPath)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(paths.ConfigYAML) // #nosec G304 -- the project's own config path
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("reading acp.agents: %w", err)
+	}
+	_ = f.Close()
+	res, err := config.Load(paths.ConfigYAML, paths.Root)
+	if err != nil {
+		return nil, fmt.Errorf("reading acp.agents from %s: %w", paths.ConfigYAML, err)
+	}
+	return res.Config.ACP.Agents, nil
+}
+
+// Required reports whether the person has answered the claude permissions for
+// the folder. A record that cannot be read counts as answered.
+func Required(root string) bool {
+	path, err := grants.Path()
+	if err != nil {
+		return true
+	}
+	st, err := grants.Check(path, root, false)
+	return err != nil || st.Answered
+}
+
+// Inspect is the agent of the project at root, as it would run in dir.
+func Inspect(ctx context.Context, root, dir, configPath, agent string) (Agent, error) {
+	configured, err := Configured(root, configPath)
+	if err != nil {
+		return Agent{}, err
+	}
+	reg, _ := acp.EmbeddedRegistry()
+	argv, err := acp.Command(agent, configured, reg, acp.LookPath)
+	if err != nil {
+		a := base(root, agent)
+		a.Problem = err.Error()
+		return a, nil
+	}
+	return Check(ctx, root, dir, agent, argv), nil
+}
+
+func base(root, agent string) Agent {
+	return Agent{Agent: agent, BlockedTasks: []string{}, Required: Required(root),
+		ApproveCommand: "orch approve acp " + agent}
+}
+
+// Check is Inspect for a command already resolved: the one about to run.
+func Check(ctx context.Context, root, dir, agent string, argv []string) Agent {
+	a := base(root, agent)
+	a.Command = shown(argv)
+	if err := approvals.ValidACP(agent); err != nil {
+		a.Problem = err.Error()
+		return a
+	}
+	key, err := approvals.ProjectKey(root)
+	if err == nil {
+		a.key = key
+		a.origin, err = approvals.Origin(ctx, key)
+	}
+	if err == nil {
+		a.Pin, err = pin(key, dir, a.origin, argv)
+	}
+	if err != nil {
+		a.Problem, a.Pin = err.Error(), ""
+		return a
+	}
+	a.Sentence = approvals.ACPSentence(agent, a.Command)
+	path, err := approvals.Path()
+	if err == nil {
+		err = approvals.Outside(path, key)
+	}
+	var f approvals.File
+	if err == nil {
+		f, err = approvals.Load(path)
+	}
+	// A record that cannot be used approves nothing; approving says why.
+	a.Approved = err == nil && f.ACPApproved(key, a.origin, agent, a.Pin)
+	return a
+}
+
+// Approve records the person's yes to what was shown to them with this pin.
+// Only a person's command or screen may call it.
+func Approve(ctx context.Context, root, agent, shownPin string) error {
+	return ApproveIn(ctx, root, "", agent, shownPin)
+}
+
+// ApproveIn is Approve with the run's config file.
+func ApproveIn(ctx context.Context, root, configPath, agent, shownPin string) error {
+	a, err := Inspect(ctx, root, root, configPath, agent)
+	if err != nil {
+		return err
+	}
+	if a.Problem != "" {
+		return errors.New(a.Problem)
+	}
+	if a.Pin != shownPin {
+		return errors.New("what would be approved changed since it was shown: look again")
+	}
+	path, err := approvals.Path()
+	if err != nil {
+		return err
+	}
+	return approvals.ApproveACP(path, a.key, agent, approvals.ACP{Origin: a.origin, Command: a.Command, Pin: a.Pin}, time.Now())
+}
+
+// Revoke takes the agent's approval back.
+func Revoke(root, agent string) error {
+	key, err := approvals.ProjectKey(root)
+	if err != nil {
+		return err
+	}
+	path, err := approvals.Path()
+	if err != nil {
+		return err
+	}
+	return approvals.RevokeACP(path, key, agent)
+}
+
+// Use is a task routed to an agent; Task is "" for an agent that a route only
+// falls back to.
+type Use struct{ Task, Agent string }
+
+// Agents are the agents of uses, sorted, with the tasks each one holds.
+func Agents(ctx context.Context, root, configPath string, uses []Use) []Agent {
+	tasks := map[string][]string{}
+	for _, u := range uses {
+		if _, ok := tasks[u.Agent]; !ok {
+			tasks[u.Agent] = []string{}
+		}
+		if u.Task != "" {
+			tasks[u.Agent] = append(tasks[u.Agent], u.Task)
+		}
+	}
+	names := make([]string, 0, len(tasks))
+	for n := range tasks {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	out := []Agent{}
+	for _, n := range names {
+		a, err := Inspect(ctx, root, root, configPath, n)
+		if err != nil {
+			a = base(root, n)
+			a.Problem = err.Error()
+		}
+		if a.Held() {
+			a.BlockedTasks = append(a.BlockedTasks, tasks[n]...)
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// packageRunners read the .npmrc of the folder they run in, which can send
+// them to another registry for the same package and version.
+var packageRunners = []string{"npx", "npm", "pnpm", "yarn", "bun", "bunx"}
+
+// pin is the digest of an approval of argv run in dir. It refuses a command
+// that runs a file of the project: that file can change after the approval,
+// and each task runs its own checkout's copy.
+func pin(root, dir, origin string, argv []string) (string, error) {
+	m := struct {
+		Origin string            `json:"origin"`
+		Argv   []string          `json:"argv"`
+		Files  map[string]string `json:"files"`
+		Npmrc  string            `json:"npmrc"`
+	}{Origin: origin, Argv: argv, Files: map[string]string{}}
+	for i, arg := range argv {
+		values := []string{arg}
+		if _, v, ok := strings.Cut(arg, "="); ok && i > 0 {
+			values = append(values, v)
+		}
+		for _, v := range values {
+			// The program without a slash is looked up on PATH.
+			if v == "" || v == "." || v == ".." || strings.HasPrefix(v, "-") ||
+				i == 0 && !strings.ContainsRune(v, '/') {
+				continue
+			}
+			if ofProject(root, dir, v, i == 0) {
+				return "", fmt.Errorf("the command runs %s, a file of the project, which can change after an approval: "+
+					"name a program on PATH, or a file outside the project", approvals.Printable(v))
+			}
+			if !filepath.IsAbs(v) {
+				continue
+			}
+			sum, err := fileSum(v)
+			if err != nil {
+				return "", err
+			}
+			if sum != "" {
+				m.Files[v] = sum
+			}
+		}
+	}
+	if len(argv) > 0 && slices.Contains(packageRunners, filepath.Base(argv[0])) {
+		sum, err := fileSum(filepath.Join(dir, ".npmrc"))
+		if err != nil {
+			return "", err
+		}
+		m.Npmrc = sum
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func ofProject(root, dir, v string, program bool) bool {
+	if !filepath.IsAbs(v) {
+		if program || strings.HasPrefix(v, "./") || strings.HasPrefix(v, "../") {
+			return true
+		}
+		for _, in := range []string{root, dir} {
+			if _, err := os.Stat(filepath.Join(in, v)); err == nil {
+				return true
+			}
+		}
+		return false
+	}
+	real := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	for _, in := range []string{root, dir} {
+		for _, p := range []string{filepath.Clean(v), real(v)} {
+			rel, err := filepath.Rel(real(in), p)
+			if err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// fileSum is the digest of the regular file at path, "" when there is none.
+func fileSum(path string) (string, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path) // #nosec G304 -- a file the approved command names
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// shown is argv as a person reads it: each word apart, quoted for a shell when
+// it is not plain, with nothing that does not print left raw.
+func shown(argv []string) string {
+	words := make([]string, len(argv))
+	for i, a := range argv {
+		switch {
+		case plainWord.MatchString(a):
+			words[i] = a
+		case approvals.Printable(a) == a:
+			words[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		default:
+			words[i] = approvals.Printable(a)
+		}
+	}
+	return strings.Join(words, " ")
+}

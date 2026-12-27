@@ -118,3 +118,22 @@ func TestEmbeddedRegistryDropsAgoragentic(t *testing.T) {
 		t.Errorf("agoragentic-acp with an acp.agents entry = %q, %v; want %q", argv, err, own["agoragentic-acp"])
 	}
 }
+
+// A binary agent's command is this machine's entry, the same every time: an
+// approval is of the command.
+func TestCommandPicksThisPlatformsBinary(t *testing.T) {
+	var reg Registry
+	raw := `{"agents":[{"id":"bin","distribution":{"binary":{
+		"` + platformKey() + `":{"cmd":"./mine","args":["acp"]},
+		"aaaa-other":{"cmd":"./other"},"zzzz-other":{"cmd":"./another"}}}}]}`
+	if err := json.Unmarshal([]byte(raw), &reg); err != nil {
+		t.Fatal(err)
+	}
+	found := func(string) (string, error) { return "/x", nil }
+	for range 40 {
+		argv, err := Command("bin", nil, &reg, found)
+		if err != nil || !slices.Equal(argv, []string{"mine", "acp"}) {
+			t.Fatalf("%v %v", argv, err)
+		}
+	}
+}
