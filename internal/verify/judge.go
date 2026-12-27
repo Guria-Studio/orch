@@ -173,10 +173,15 @@ func (v Verifier) finish(ctx context.Context, j *judging, reviewed bool, finding
 		}
 	// Turned off or revoked while the review ran: nothing more is sent.
 	case v.mayStillAsk(ctx, j):
+		// Ranking for them counts in the same wait as asking.
+		got.in.ctx = after
 		p := planFindings(got.in, blocking)
 		replies, t := askAll(after, j.setup, j.req, p.Requests)
 		got.add(t)
 		answers = append(answers, p.findingAnswers(blocking, replies)...)
+		if after.Err() != nil && len(p.Requests) == 0 && len(answers) > 0 {
+			answers = append(answers, unaskedFindings(blocking)...)
+		}
 	}
 	switch {
 	// An answer of the writer's own model counts for nothing.
@@ -219,6 +224,7 @@ func (v Verifier) askJudge(ctx context.Context, setup JudgeSetup, req contract.V
 	if why != "" || err != nil {
 		return nothing(why, err)
 	}
+	in.ctx = ctx
 	p := planJudge(in)
 	if len(p.Requests) == 0 {
 		return nothing(judge.NothingToAsk, nil)

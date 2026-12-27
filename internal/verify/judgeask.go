@@ -5,6 +5,7 @@ package verify
 // orch's questions, with the criteria and the findings, go in the instructions.
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -38,6 +39,8 @@ type judgeInput struct {
 	Criteria []string
 	// Tokens is the room of one request.
 	Tokens, MaxRequests int
+	// ctx is the judge's own time, which ranking stops at; nil is no limit.
+	ctx context.Context
 }
 
 // budget is the room in bytes: bytes/3 estimates the tokens, and a tenth is
@@ -257,7 +260,7 @@ func (in judgeInput) request(order []int, qs map[string]judge.Question) (judgeRe
 // of test files.
 func planJudge(in judgeInput) judgePlan {
 	p := judgePlan{in: in}
-	if len(in.Files) == 0 || in.MaxRequests < 1 {
+	if len(in.Files) == 0 || in.MaxRequests < 1 || in.late() {
 		return p
 	}
 	ids := make([]int, len(in.Criteria))
@@ -283,6 +286,9 @@ func planJudge(in judgeInput) judgePlan {
 		return out
 	}
 	add := func(order []int, qs map[string]judge.Question) {
+		if in.late() {
+			return
+		}
 		if r, ok := in.request(order, qs); ok {
 			p.Requests = append(p.Requests, r)
 		}
@@ -298,7 +304,7 @@ func planJudge(in judgeInput) judgePlan {
 	}
 
 	if all := questions(ids, true); total <= in.room(all) || in.MaxRequests == 1 {
-		add(rankFiles(in.Files, strings.Join(in.Criteria, " ")), all)
+		add(rankFiles(in, strings.Join(in.Criteria, " ")), all)
 		return p
 	}
 
@@ -308,7 +314,10 @@ func planJudge(in judgeInput) judgePlan {
 	}
 	var groups []group
 	for _, i := range ids {
-		order := rankFiles(in.Files, in.Criteria[i])
+		order := rankFiles(in, in.Criteria[i])
+		if in.late() {
+			return p
+		}
 		_, whole := in.fill(order, in.room(questions([]int{i}, false)))
 		key := fmt.Sprint(whole)
 		if len(whole) == 0 {
@@ -373,15 +382,21 @@ func planFindings(in judgeInput, findings []string) judgePlan {
 	if len(qs) == 0 || len(in.Files) == 0 {
 		return p
 	}
-	if r, ok := in.request(rankFiles(in.Files, strings.Join(findings, " ")), qs); ok {
+	order := rankFiles(in, strings.Join(findings, " "))
+	if r, ok := in.request(order, qs); ok && !in.late() {
 		p.Requests = append(p.Requests, r)
 	}
 	return p
 }
 
+// late reports whether the judge's time is up.
+func (in judgeInput) late() bool { return in.ctx != nil && in.ctx.Err() != nil }
+
 // rankFiles orders the files by how many words of text their name and hunks
-// hold, keeping their order among equals.
-func rankFiles(files []judgeFile, text string) []int {
+// hold, keeping their order among equals. A huge diff takes long, so it stops
+// with the judge's time, and the order is then not used.
+func rankFiles(in judgeInput, text string) []int {
+	files := in.Files
 	words := map[string]bool{}
 	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if utf8.RuneCountInString(w) >= 4 {
@@ -392,8 +407,14 @@ func rankFiles(files []judgeFile, text string) []int {
 	order := make([]int, len(files))
 	for i, f := range files {
 		order[i] = i
+		if in.late() {
+			continue
+		}
 		has := strings.ToLower(f.Name + "\n" + f.Diff)
 		for w := range words {
+			if in.late() {
+				break
+			}
 			if strings.Contains(has, w) {
 				score[i]++
 			}

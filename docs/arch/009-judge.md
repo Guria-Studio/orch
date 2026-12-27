@@ -126,7 +126,8 @@ checks pass ─┬─ review (as today) ───────────┬─ 
   with none left, the findings are recorded as not seen.
 - **Wait bound.** With a review, at most `judgeGrace` (3 s) after it returns, the finding
   question included; without one, `verify.judge.timeout_s` (20 s). This is the only time
-  it can add to a task. Late means cancelled and "no answer".
+  it can add to a task. Late means cancelled and "no answer". Ranking a huge diff to
+  choose what to send stops with the same time.
 - One try, no retry, no redirect followed, response capped at 1 MiB.
 - Not asked: verify failed before the review, `SkipReview` (the re-verify keeps the first
   opinion), `verify.enabled` off.
