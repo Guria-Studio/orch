@@ -2,6 +2,7 @@ package capture
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -452,8 +453,7 @@ func TestNothingQueuedMakesNoInstallNumber(t *testing.T) {
 // A server's daemon learns the answer after it has started, and it changes.
 func TestArmsAndDisarmsAtAnyTime(t *testing.T) {
 	r := newRig(t)
-	Arm()
-	Disarm() // nothing started: nothing happens
+	Arm() // nothing started: nothing happens
 	allowed := false
 	Start(Options{Version: r.version, Component: report.Server, Root: r.root})
 	Use(func() telemetry.Conditions {
@@ -463,7 +463,6 @@ func TestArmsAndDisarmsAtAnyTime(t *testing.T) {
 		}
 		return c
 	})
-	Disarm()
 	Arm()
 	if got := r.files("crash"); len(got) != 0 {
 		t.Fatalf("armed without permission: %q", got)
@@ -479,11 +478,13 @@ func TestArmsAndDisarmsAtAnyTime(t *testing.T) {
 	if got := r.files("crash"); len(first) != 1 || !slices.Equal(got, first) {
 		t.Fatalf("armed twice: %q then %q", first, got)
 	}
-	Disarm()
-	Disarm()
+	allowed = false
+	Arm()
+	Arm()
 	if got := r.files("crash"); len(got) != 0 {
 		t.Fatalf("disarmed: %q", got)
 	}
+	allowed = true
 	Arm()
 	if got := r.files("crash"); len(got) != 1 {
 		t.Fatalf("armed again: %q", got)
@@ -532,11 +533,7 @@ func TestAServersCrashWaitsForTheFirstAnswer(t *testing.T) {
 				t.Fatalf("before the answer: %q, want %q", got, files)
 			}
 			r.write(choiceFile, tc.answer)
-			if tc.sent > 0 {
-				Arm()
-			} else {
-				Disarm()
-			}
+			Arm()
 			if got := r.files("crash"); len(got) != tc.sent { // ours, when armed
 				t.Errorf("after the answer: %q", got)
 			}
@@ -547,3 +544,118 @@ func TestAServersCrashWaitsForTheFirstAnswer(t *testing.T) {
 		})
 	}
 }
+
+// A server's crash file is a day's: past it, not even a yes sends it.
+func TestAServersOldCrashIsNeverSent(t *testing.T) {
+	r := newRig(t)
+	cmd := r.command("goroutine")
+	cmd.Env = append(cmd.Env, "CAPTURE_TEST_SERVER=1")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("did not crash")
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(r.files("crash")[0], old, old); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	End(true)
+	if got := r.sent(); len(got) != 0 || len(r.files("crash")) != 0 || len(r.files("queue")) != 0 {
+		t.Errorf("sent %q, left %q %q", got, r.files("crash"), r.files("queue"))
+	}
+}
+
+// A process that goes on for weeks has no command's end: it asks to send.
+func TestSendSendsWhatWaits(t *testing.T) {
+	r := newRig(t)
+	r.start()
+	Fail(report.StartFailed, report.Database)
+	Send()
+	sending.Wait()
+	if got := r.sent(); len(got) != 1 {
+		t.Errorf("sent %q", got)
+	}
+}
+
+// One decision asks the daemon once, whatever the projects; a command's start
+// asks once in all, and briefly.
+func TestAsksTheDaemonOnce(t *testing.T) {
+	r := newRig(t)
+	for range 2 { // two dead processes' files to decide about
+		r.crash("goroutine")
+	}
+	var waits []time.Duration
+	Start(Options{Version: r.version, Component: report.CLI, Root: r.root,
+		Connected: func(c telemetry.Conditions, wait time.Duration) telemetry.Conditions {
+			waits = append(waits, wait)
+			return c
+		}})
+	if !slices.Equal(waits, []time.Duration{startWait}) {
+		t.Fatalf("at the start: %v, want one of %v", waits, startWait)
+	}
+	Serves(t.TempDir(), t.TempDir())
+	waits = nil
+	Fail(report.StartFailed, report.Database)
+	if !slices.Equal(waits, []time.Duration{askWait}) {
+		t.Errorf("after a failure: %v, want one of %v", waits, askWait)
+	}
+}
+
+// With nothing waiting, a command's end asks nothing.
+func TestNothingWaitingAsksNothingAtTheEnd(t *testing.T) {
+	r := newRig(t)
+	asked := 0
+	Start(Options{Version: r.version, Component: report.CLI, Root: r.root,
+		Connected: func(c telemetry.Conditions, _ time.Duration) telemetry.Conditions {
+			asked++
+			return c
+		}})
+	End(true)
+	if asked != 1 {
+		t.Errorf("asked %d times, want the start's once", asked)
+	}
+}
+
+// No Send starts once End has begun.
+func TestNoSendStartsOnceEndHasBegun(t *testing.T) {
+	r := newRig(t)
+	asked, inSend := 0, 0
+	r.start()
+	Use(func() telemetry.Conditions { asked++; return Current(true, false, nil) })
+	Transport = roundTrip(func(q *http.Request) (*http.Response, error) {
+		before := asked
+		Send()
+		time.Sleep(50 * time.Millisecond)
+		inSend = asked - before
+		return nil, errors.New("down")
+	})
+	Fail(report.StartFailed, report.Database)
+	End(true)
+	sending.Wait()
+	if inSend != 0 {
+		t.Errorf("a send started while End ran: asked %d times", inSend)
+	}
+}
+
+// A process that is no project's is not silenced by the project it was started
+// in; a server's daemon, which does not set it, still is.
+func TestNoProject(t *testing.T) {
+	for name, o := range map[string]Options{
+		"app":    {Component: report.App, NoProject: true},
+		"server": {Component: report.Server},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.write(filepath.Join(r.root, ".orchestrator", "config.yaml"), "telemetry:\n  enabled: false\n")
+			o.Version, o.Root = r.version, r.root
+			Start(o)
+			Fail(report.StartFailed, report.Database)
+			if got := len(r.files("queue")); got != map[bool]int{true: 1, false: 0}[o.NoProject] {
+				t.Errorf("queued %d", got)
+			}
+		})
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(q *http.Request) (*http.Response, error) { return f(q) }

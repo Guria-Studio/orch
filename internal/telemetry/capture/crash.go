@@ -23,8 +23,8 @@ const (
 	crashExt = ".crash"
 	newExt   = ".new" // not locked yet, or left by a process that died first
 	maxCrash = 1 << 20
-	// unanswered is how long a server's crash waits for the person's answer,
-	// which its daemon learns only after it starts.
+	// unanswered is how long a server's crash is good for: it waits that long
+	// for the person's answer, which its daemon learns only after it starts.
 	unanswered = 24 * time.Hour
 )
 
@@ -147,10 +147,14 @@ func (p *process) collectFile(name string) {
 	if !bytes.Contains(data, []byte("\npanic: ")) && !bytes.Contains(data, []byte("\nfatal error: ")) {
 		return
 	}
+	// A server's crash is a day's, whatever the answer.
+	if about.Component == report.Server && time.Since(info.ModTime()) >= unanswered {
+		return
+	}
 	if _, reason := p.conditions(about.Projects); reason == telemetry.ReasonNoNotice {
 		// Whoever reads it: another command of a server must not delete what
 		// its daemon is waiting to hear about.
-		keep = about.Component == report.Server && time.Since(info.ModTime()) < unanswered
+		keep = about.Component == report.Server
 		return
 	}
 	kind, stack := report.ParseCrash(data)

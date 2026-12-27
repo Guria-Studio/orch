@@ -10,7 +10,10 @@ package capture
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -34,6 +37,13 @@ var (
 // every is the least time between two sends from one computer.
 const every = time.Hour
 
+// How long Options.Connected may take: a command's start, which agents and
+// hooks must not feel, and any later decision.
+const (
+	startWait = 100 * time.Millisecond
+	askWait   = 500 * time.Millisecond
+)
+
 // Options say what this process is.
 type Options struct {
 	Version   string
@@ -41,6 +51,9 @@ type Options struct {
 	// Root and Config are the project it runs in, as --project-root and
 	// --config say; both may be empty.
 	Root, Config string
+	// Connected, when set, adds to this computer's answer what the computers
+	// connected to it said, waiting at most wait. One decision calls it once.
+	Connected func(c telemetry.Conditions, wait time.Duration) telemetry.Conditions
 	// NoProject is a process that is no project's, such as the desktop app:
 	// only the computer's answer counts.
 	NoProject bool
@@ -56,7 +69,7 @@ var (
 	mu      sync.Mutex
 	started *process // nil: nothing is reported
 	sending sync.WaitGroup
-	arming  sync.Mutex // one Arm or Disarm at a time
+	arming  sync.Mutex // one Arm at a time
 )
 
 type process struct {
@@ -64,7 +77,10 @@ type process struct {
 	options  Options
 	projects []project
 	source   func() telemetry.Conditions // nil: this computer's answer
-	crash    *crashFile                  // nil while not armed
+	// atStart, while Start runs, is the one answer it asks for.
+	atStart func() telemetry.Conditions
+	crash   *crashFile // nil while not armed
+	ending  bool
 }
 
 // Start begins for this process: what earlier ones left of a crash becomes a
@@ -84,14 +100,18 @@ func Start(o Options) {
 		p.projects = []project{{Root: root, Config: o.Config}}
 	}
 	mu.Lock()
+	p.atStart = sync.OnceValue(func() telemetry.Conditions { return p.computers(startWait) })
 	started = p
 	mu.Unlock()
 	Arm()
+	mu.Lock()
+	p.atStart = nil
+	mu.Unlock()
 }
 
 // Use takes f as the answer to whether a report may leave, in place of this
-// computer's. It is asked every time, so what it says may change; call Arm or
-// Disarm when it does. What a project turns off stays off.
+// computer's. It is asked every time, so what it says may change; call Arm
+// when it does. What a project turns off stays off.
 func Use(f func() telemetry.Conditions) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -101,8 +121,8 @@ func Use(f func() telemetry.Conditions) {
 }
 
 // Arm reads the crashes that are waiting and has this process's crash written
-// down when a report may leave, and not when it may not. Arming twice changes
-// nothing.
+// down when a report may leave; when it may not, the file goes. It may be
+// called at any time, any number of times.
 func Arm() {
 	arming.Lock()
 	defer arming.Unlock()
@@ -130,56 +150,52 @@ func Arm() {
 	p.crash = openCrash(p.dir, header{Component: p.options.Component, Version: p.options.Version, Projects: p.projects})
 }
 
-// Disarm stops writing this process's crash down and deletes its file, then
-// reads what is waiting: an answer of "no" deletes it.
-func Disarm() {
-	arming.Lock()
-	defer arming.Unlock()
-	p := get()
-	if p == nil {
-		return
-	}
-	mu.Lock()
-	p.crash.close()
-	p.crash = nil
-	mu.Unlock()
-	p.collect()
-}
-
 // conditions says whether this binary may now send a report about these
 // projects: the reason is "" when it may.
 func (p *process) conditions(projects []project) (telemetry.Conditions, telemetry.Reason) {
 	// The computer's own answer first: it is cheaper than reading configs,
 	// and no project can turn a no into a yes.
-	c := p.ask(nil)
+	base := p.ask()
+	c := base
 	_, reason := telemetry.MaySend(c)
 	for i := 0; reason == "" && i < len(projects); i++ {
-		c = p.ask(&projects[i])
+		c = with(base, projects[i])
 		_, reason = telemetry.MaySend(c)
 	}
 	return c, reason
 }
 
-// ask is the one place the permission comes from: the source Use gave or
-// Current, with what pr's config turns off.
-func (p *process) ask(pr *project) telemetry.Conditions {
-	var (
-		off bool
-		err error
-	)
-	if pr != nil {
-		var paths config.Paths
-		if paths, err = config.ResolvePaths(pr.Root, "", pr.Config); err == nil {
-			off, err = config.TelemetryOff(paths)
-		}
-	}
+// ask is the one place the permission comes from: the source Use gave, or this
+// computer's answer.
+func (p *process) ask() telemetry.Conditions {
 	mu.Lock()
-	source := p.source
+	source, atStart := p.source, p.atStart
 	mu.Unlock()
-	if source == nil {
-		return Current(update.IsRelease(p.options.Version), off, err)
+	switch {
+	case source != nil:
+		return source()
+	case atStart != nil:
+		return atStart()
 	}
-	c := source()
+	return p.computers(askWait)
+}
+
+// computers is Current's answer with what Options.Connected adds to it.
+func (p *process) computers(wait time.Duration) telemetry.Conditions {
+	c := Current(update.IsRelease(p.options.Version), false, nil)
+	if p.options.Connected != nil {
+		c = p.options.Connected(c, wait)
+	}
+	return c
+}
+
+// with is c with what pr's config turns off.
+func with(c telemetry.Conditions, pr project) telemetry.Conditions {
+	paths, err := config.ResolvePaths(pr.Root, "", pr.Config)
+	var off bool
+	if err == nil {
+		off, err = config.TelemetryOff(paths)
+	}
 	c.ProjectOff, c.ProjectErr = c.ProjectOff || off, errors.Join(c.ProjectErr, err)
 	return c
 }
@@ -238,6 +254,18 @@ func (p *process) here(f report.Failure) bool {
 	return p.queue(p.options.Version, projects, f)
 }
 
+// Offline says err is the network's: a request that got no answer or lost it,
+// which is the person's situation and not a failure of orch's.
+func Offline(err error) bool {
+	// Not net.Error: a disk's syscall.Errno is one too.
+	var (
+		request *url.Error
+		network *net.OpError
+	)
+	return errors.As(err, &request) || errors.As(err, &network) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // Fail queues a failure that orch itself explains to the person, with nothing
 // but its kind and code.
 func Fail(kind report.Kind, code report.Code) {
@@ -251,14 +279,6 @@ func Fail(kind report.Kind, code report.Code) {
 func Report(f report.Failure) {
 	if p := get(); p != nil {
 		p.here(f)
-	}
-}
-
-// Send sends what waits, behind, under the same limits as at a command's end:
-// a process that goes on for days has no such moment. It returns at once.
-func Send() {
-	if p := get(); p != nil {
-		sending.Go(p.flush)
 	}
 }
 
@@ -291,11 +311,27 @@ func HTTP(h http.Handler) http.Handler {
 	})
 }
 
+// Send sends what waits, in the background: at most once an hour and for at
+// most 2s, and only what may leave. It is for a process that goes on for weeks
+// and has no command's end to send at, such as a server's daemon or the app;
+// End waits for it.
+func Send() {
+	mu.Lock()
+	defer mu.Unlock()
+	if started != nil && !started.ending {
+		sending.Go(started.flush)
+	}
+}
+
 // flush sends what is queued, at most once an hour and for at most 2s.
 func (p *process) flush() {
-	c, reason := p.conditions(nil)
+	// Nothing waiting asks nobody anything.
 	queued, err := filepath.Glob(filepath.Join(p.dir, telemetry.DataDir, telemetry.QueueDir, "*.json"))
-	if reason != "" || err != nil || len(queued) == 0 {
+	if err != nil || len(queued) == 0 {
+		return
+	}
+	c, reason := p.conditions(nil)
+	if reason != "" {
 		return
 	}
 	id, err := telemetry.InstallID()
@@ -313,14 +349,19 @@ func (p *process) flush() {
 	}, c.Endpoint())
 }
 
-// End closes what Start opened; send is whether this is a moment to send what
-// waits, and without it nothing is waited for. It must not be deferred: a deferred call runs while a panic unwinds,
-// and would close the crash file before the runtime writes to it.
+// End closes what Start opened. send is whether this is a moment to send what
+// waits; without it nothing is waited for, a send still going behind neither.
+// No Send starts once End has begun. It must not be deferred: a deferred call
+// runs while a panic unwinds, and would close the crash file before the runtime
+// writes to it.
 func End(send bool) {
 	p := get()
 	if p == nil {
 		return
 	}
+	mu.Lock()
+	p.ending = true
+	mu.Unlock()
 	if send {
 		p.flush()
 		sending.Wait()

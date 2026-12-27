@@ -108,8 +108,9 @@ func TestUpgradeThatFailsSaysWhere(t *testing.T) {
 		args []string
 		want []string
 	}{
-		"GitHub unreachable": {set: func(*testing.T) { updateClient = update.Client{API: "http://127.0.0.1:1"} },
-			want: []string{"cli update_check network"}},
+		// The person's network, not a failure of orch's.
+		"GitHub unreachable":   {set: func(*testing.T) { updateClient = update.Client{API: "http://127.0.0.1:1"} }},
+		"download unreachable": {set: func(*testing.T) { updateDownloader = update.Downloader{Base: "http://127.0.0.1:1"} }},
 		"GitHub failing": {set: func(t *testing.T) { updateClient = update.Client{API: answers(t, 500, "")} },
 			want: []string{"cli update_check other"}},
 		"rate limited": {set: func(t *testing.T) { updateClient = update.Client{API: answers(t, 429, "60")} }},
@@ -189,4 +190,23 @@ func TestMissingAgentIsReported(t *testing.T) {
 	wantFailures(t, home)
 	reportProblems([]preflight.Problem{{Code: preflight.CodeProgramMissing}})
 	wantFailures(t, home, "cli start_failed missing_agent")
+}
+
+// A server's daemon holds its computers' answers itself and is asked like any
+// project's process; every other command asks it.
+func TestWhatEachProcessIs(t *testing.T) {
+	root, _ := newRootCmd("v1.2.3")
+	for args, want := range map[string]struct {
+		component report.Component
+		connected bool
+	}{
+		"workspace serve": {component: report.Server},
+		"dashboard":       {component: report.Dashboard, connected: true},
+		"run":             {component: report.CLI, connected: true},
+	} {
+		o, ok := captureOptions(root, "v1.2.3", strings.Fields(args))
+		if !ok || o.Component != want.component || (o.Connected != nil) != want.connected || o.NoProject {
+			t.Errorf("%s: %+v (%v)", args, o, ok)
+		}
+	}
 }

@@ -5,14 +5,24 @@ import (
 	"github.com/Guria-Studio/orch/internal/telemetry/capture/appcapture"
 	"github.com/Guria-Studio/orch/internal/telemetry/choice"
 	"github.com/Guria-Studio/orch/internal/update"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
 // Telemetry is bound: the notice about error reports and their setting. It
 // reads and writes the files `orch telemetry` does, so both always agree. It
-// is the person's choice on this computer; a server's orch keeps its own.
+// is the person's choice on this computer, which the servers the app connects
+// to are told (Servers.shareChoice).
 type Telemetry struct {
 	conditions func() telemetry.Conditions
 	window     *appcapture.Window
+	// changed, when set, tells the connected servers at once.
+	changed func()
+}
+
+// consentNow is what this computer tells a server.
+func consentNow() wire.Consent {
+	c := choice.Current(update.IsRelease(version), false, nil)
+	return wire.Consent{Answer: string(c.Answer()), NoticeVersion: c.Choice.NoticeVersion}
 }
 
 // newTelemetry is the app's: no project is asked, since the choice and the
@@ -44,8 +54,14 @@ func (t *Telemetry) CloseNotice(off bool) (choice.Setting, error) {
 	return t.Setting(), err
 }
 
-// tell passes a changed choice on: the app's own crash file follows it at once.
-func (t *Telemetry) tell() { appcapture.ChoiceChanged() }
+// tell passes a changed choice on: the app's own crash file follows it at once,
+// and the connected servers hear of it.
+func (t *Telemetry) tell() {
+	appcapture.ChoiceChanged()
+	if t.changed != nil {
+		t.changed()
+	}
+}
 
 // Reset changes the install number and drops the queued reports.
 func (t *Telemetry) Reset() (choice.Setting, error) {

@@ -7,10 +7,7 @@ package appcapture
 import (
 	"context"
 	"errors"
-	"io"
 	"io/fs"
-	"net"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -25,8 +22,11 @@ import (
 
 // Start begins for the app. The choice and the notice are about the app
 // itself, so no project is asked.
-func Start(version string) {
-	capture.Start(capture.Options{Version: version, Component: report.App, NoProject: true})
+func Start(version string) { capture.Start(options(version)) }
+
+// options name no Connected: what a server is told is not asked back.
+func options(version string) capture.Options {
+	return capture.Options{Version: version, Component: report.App, NoProject: true}
 }
 
 // Stop ends as the app quits: nothing is sent and nothing waited for.
@@ -128,14 +128,8 @@ func (w *Window) room() bool {
 // theirs says err is this computer's situation and not a fault of orch's: no
 // permission, no room, a disk that cannot be written, no network.
 func theirs(err error) bool {
-	// Not net.Error: a disk's syscall.Errno is one too.
-	var (
-		request *url.Error
-		network *net.OpError
-	)
 	return errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EROFS) ||
-		errors.Is(err, syscall.EDQUOT) || errors.As(err, &request) || errors.As(err, &network) ||
-		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF)
+		errors.Is(err, syscall.EDQUOT) || errors.Is(err, context.Canceled) || capture.Offline(err)
 }
 
 // CheckFailed reports a check for a newer app that failed for a reason of

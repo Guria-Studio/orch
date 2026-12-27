@@ -24,6 +24,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/telemetry/capture/capturetest"
 	"github.com/Guria-Studio/orch/internal/telemetry/choice"
+	"github.com/Guria-Studio/orch/internal/telemetry/report"
 	"github.com/Guria-Studio/orch/internal/update"
 )
 
@@ -370,4 +371,12 @@ func TestStopWaitsForNothing(t *testing.T) {
 	}
 	// The send behind ends on its own limit.
 	time.Sleep(2200 * time.Millisecond)
+}
+
+// The app is no project's, and asks no daemon what connected computers said.
+func TestTheAppAsksNoDaemon(t *testing.T) {
+	o := options("v1.2.3")
+	if o.Component != report.App || !o.NoProject || o.Connected != nil {
+		t.Errorf("%+v", o)
+	}
 }

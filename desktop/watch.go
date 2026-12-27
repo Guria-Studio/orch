@@ -127,6 +127,9 @@ type watcher struct {
 	// findings, when set, gets each tick's readings: the agents' queued
 	// reports about orch are read from them (findings.go).
 	findings func([]findingSource)
+	// share, when set, is called at each reading: the choice about error
+	// reports may have changed in a terminal (Servers.shareChoice).
+	share func()
 	// last is what the next reading of each source is compared with
 	// (remember, notices.go): "" for this machine, else a server id.
 	last map[string][]portfolioRow
@@ -134,6 +137,9 @@ type watcher struct {
 
 // poll takes one reading of every source.
 func (w *watcher) poll() {
+	if w.share != nil {
+		w.share()
+	}
 	if w.last == nil {
 		w.last = map[string][]portfolioRow{}
 	}
