@@ -18,8 +18,9 @@ export function Ack(round: number): $CancellablePromise<void> {
 }
 
 /**
- * Answer is bound: the person's answer to the question of round.
+ * Answer is bound: the person's answer to the question of round;
+ * withoutInstalling is Quit without installing the ready update.
  */
-export function Answer(round: number, quit: boolean): $CancellablePromise<void> {
-    return $Call.ByID(2420359951, round, quit);
+export function Answer(round: number, quit: boolean, withoutInstalling: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2420359951, round, quit, withoutInstalling);
 }

@@ -134,6 +134,9 @@ type Projects struct {
 	// awake keeps the Mac awake while a run goes (keepawake.go); nil holds
 	// nothing.
 	awake *keepAwake
+	// prefsSaved runs after SetPrefs changes an update switch, when set
+	// (main()).
+	prefsSaved func()
 }
 
 func newProjects(s Settings) *Projects {

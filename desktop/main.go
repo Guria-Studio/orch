@@ -77,6 +77,12 @@ func main() {
 	drafts := newDrafts(draftsPath(devBuild), time.Now)
 	// Quitting asks first when it would interrupt something (quit.go).
 	quitting := newQuitter(drafts.unsaved, chat.runningTurns)
+	// The in-app update: downloaded by itself, installed at quit
+	// (updateservice.go).
+	updates := newUpdates(desktopUpdates, version, projects, terminals, chat, shares, drafts)
+	quitting.update = updates.atQuit
+	quitting.skip = updates.manager.Skip
+	quitting.sessionEnding = sessionEnding
 
 	page, err := fs.Sub(dist, "frontend/dist/app")
 	if err != nil {
@@ -102,6 +108,7 @@ func main() {
 			application.NewService(findings),
 			application.NewService(drafts),
 			application.NewService(&Quit{quitter: quitting}),
+			application.NewService(updates),
 			application.NewService(notifier),
 			application.NewService(&Personal{projects: projects}),
 		},
@@ -129,6 +136,11 @@ func main() {
 	findings.emit = chat.emit
 	quitting.emit = chat.emit
 	quitting.quit = app.Quit
+	updates.emit = chat.emit
+	updates.restart = func() {
+		quitting.approve()
+		app.Quit()
+	}
 	// Every shared port's tunnel ends with the app (Quit, ⌘Q): none outlives it.
 	app.OnShutdown(shares.shutdown)
 	app.Menu.Set(applicationMenu(devBuild))
@@ -217,13 +229,16 @@ func main() {
 		label: func(label string) { tray.SetLabel(label) }, findings: findings.check,
 	}
 	go watching.run(ticker.C)
-	// The daily look for a newer app (updates.go), until the app ends.
+	// The daily look for a newer app (updates.go), until the app ends. Then a
+	// download stops and a ready update is installed (updateservice.go).
 	updatesCtx, stopUpdates := context.WithCancel(context.Background())
 	app.OnShutdown(stopUpdates)
+	app.OnShutdown(func() { updates.shutdown(quitting.sessionWasEnding()) })
+	desktopUpdates.after = updates.manager.Checked
+	projects.prefsSaved = func() { go updates.manager.Reconsider(updatesCtx) }
 	updateTicker := time.NewTicker(updateWake)
 	defer updateTicker.Stop()
-	go desktopUpdates.run(updatesCtx, time.After(updateFirstCheck), updateTicker.C, version,
-		func() bool { return projects.Prefs().UpdateCheckOff })
+	go updates.run(updatesCtx, time.After(updateFirstCheck), updateTicker.C)
 	// Keep awake: a run started outside the app is held at the next tick.
 	awakeTicker := time.NewTicker(watchInterval)
 	defer awakeTicker.Stop()

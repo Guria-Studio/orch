@@ -16,6 +16,7 @@ import * as Sidebar from "./sidebar.js";
 import * as Skills from "./skills.js";
 import * as Terminals from "./terminals.js";
 import * as Tunnels from "./tunnels.js";
+import * as Updates from "./updates.js";
 export {
     Browser,
     ChatService,
@@ -31,7 +32,8 @@ export {
     Sidebar,
     Skills,
     Terminals,
-    Tunnels
+    Tunnels,
+    Updates
 };
 
 export type {
@@ -45,7 +47,6 @@ export type {
     ChatEvent,
     Checkout,
     CopyResult,
-    DesktopUpdate,
     DirList,
     DiscardFacts,
     DraftList,
@@ -78,12 +79,15 @@ export type {
     PromptBlock,
     QuitAsk,
     QuitChat,
+    QuitUpdate,
     RemoteFolder,
     RemoteTab,
+    RestartImpact,
     RunOutputEvent,
     SavedConversation,
     SavedDraft,
     SearchEvent,
+    ServerImpact,
     ServerInfo,
     SettingsNotice,
     Share,
@@ -105,6 +109,8 @@ export type {
     TaskSource,
     TerminalEvent,
     UnsavedFile,
+    UpdateFailure,
+    UpdateStatus,
     UpgradeAsk,
     UsageWindow,
     WorktreeList,

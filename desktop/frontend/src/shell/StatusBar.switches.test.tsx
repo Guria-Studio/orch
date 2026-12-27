@@ -7,7 +7,8 @@ import type { UsageSnapshot, UsageStore } from "../usageStore";
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
   Browser: { Listening: () => Promise.resolve([]) },
   Tunnels: { List: () => Promise.resolve([]) },
-  Projects: { CheckForUpdate: () => Promise.resolve({ current: "dev", off: "dev" }), CLIUsage: () => Promise.resolve([]), UsageSpend: () => Promise.resolve([]) },
+  Updates: { Status: () => Promise.resolve({ current: "dev", off: "dev" }) },
+  Projects: { CLIUsage: () => Promise.resolve([]), UsageSpend: () => Promise.resolve([]) },
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} } }));
 vi.mock("./UpdateNotice", () => ({ UpdateNotice: () => <span>update notice</span> }));

@@ -33,6 +33,9 @@ type State struct {
 	Ready   *ReadyUpdate `json:"ready,omitempty"`
 	// InstallError is why the ready update was not installed, for Settings.
 	InstallError *InstallError `json:"installError,omitempty"`
+	// Ran is the version of the app that last started, to say once that it
+	// was updated.
+	Ran string `json:"ran,omitempty"`
 	// Builds is what came of each archive, by its sha256.
 	Builds map[string]Build `json:"builds,omitempty"`
 }

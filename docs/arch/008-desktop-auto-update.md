@@ -243,6 +243,14 @@ Read in the module source (`pkg/updater/`).
   the same facts. 0.1's D10 said server sessions reattach after the restart;
   they do not (table above). **A default taken for the owner, open to their
   veto.**
+  - How it is built (`internal/appupdate/manager.go`, `desktop/updateservice.go`):
+    - A logout, restart or shutdown is told apart by the reason in macOS's quit
+      event (`desktop/sessionend_darwin.go`). Then nothing is asked about the
+      update and nothing is installed: it waits for the next quit.
+    - A question the window never showed installs nothing.
+    - Quitting waits 2 s at most for a download to stop.
+    - "Updated to X" comes from the version of the last start (`ran` in
+      `state.json`), so a DMG installed by hand says it too.
 - **D10 Restart goes through the quit path.** *Restart now* approves the quit
   (`quitter.approve`) after its own dialog, which lists unsaved files too,
   marks *relaunch*, and calls `app.Quit`. The helper is spawned from the same
@@ -307,7 +315,7 @@ Read in the module source (`pkg/updater/`).
   `_other.go`). Reasons: `off-env`, `off-setting`, `dev`, `not-bundle`, `dmg`
   (`/Volumes/...` mounted read-only), `translocated`, `not-writable`, `volume`
   (no `RENAME_SWAP`), `unsigned`.
-- **C8 Policy** (`desktop/updatepolicy.go`), D11; `Prefs.UpdateDownloadOff`.
+- **C8 Policy** (`internal/appupdate/policy.go`), D11; `Prefs.UpdateDownloadOff`.
 - **C9 Swap and helper** (`desktop/updateswap.go`, `_darwin.go`, `_other.go`),
   D6 to D8. `go test -tags purego` on Linux runs the logic over a fake
   exchange; darwin files hold `flock`, `renamex_np`, clone.

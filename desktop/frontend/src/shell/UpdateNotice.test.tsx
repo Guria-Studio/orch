@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ check: vi.fn(), open: vi.fn() }));
-vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Projects: { CheckForUpdate: h.check } }));
+vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Updates: { Status: h.check } }));
 vi.mock("@wailsio/runtime", () => ({ Browser: { OpenURL: h.open } }));
 
 import { UpdateNotice } from "./UpdateNotice";
@@ -43,6 +43,18 @@ describe("UpdateNotice", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/is available/)).toBeNull();
     expect(localStorage.getItem("orch.desktopUpdate.dismissed")).toBe("v0.31.0");
+  });
+
+  it("says after an update which version orch is now, until dismissed", async () => {
+    h.check.mockResolvedValue({ current: "v0.31.0", updatedTo: "v0.31.0" });
+    render(<UpdateNotice />);
+    expect(await screen.findByText("orch was updated to v0.31.0")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/was updated/)).toBeNull();
+    cleanup();
+    const again = render(<UpdateNotice />);
+    await vi.waitFor(() => expect(h.check).toHaveBeenCalledTimes(2));
+    expect(again.container.textContent).toBe("");
   });
 
   it("shows nothing when the check is off or up to date", async () => {

@@ -14,7 +14,8 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} }, Browser: { OpenURL: vi.fn() } }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
-  Projects: { About: h.about, SetPrefs: h.setPrefs, CheckForUpdate: h.check, CheckForUpdateNow: h.checkNow },
+  Projects: { About: h.about, SetPrefs: h.setPrefs, },
+  Updates: { Status: h.check, CheckNow: h.checkNow },
   Servers: {},
   ChatService: { InstalledAgents: h.installed },
   Skills: { OrchSkills: h.orchSkills, InstallOrchSkills: h.installSkills },
@@ -85,6 +86,14 @@ describe("Settings > General", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     expect(await screen.findByText(notReady)).toBeTruthy();
     expect(screen.queryByText("Up to date")).toBeNull();
+  });
+
+  it("says why a version was not installed", async () => {
+    mount({}, { update: { current: "v0.31.0", failed: { version: "v0.32.0", reason: "self-check" } } });
+    expect(await screen.findByText("v0.32.0 was not installed (self-check)")).toBeTruthy();
+    cleanup();
+    mount({}, { update: { current: "v0.31.0", failed: { version: "v0.32.0", reason: "system", needs: "14.0" } } });
+    expect(await screen.findByText("v0.32.0 needs macOS 14.0")).toBeTruthy();
   });
 
   it("reads the check again when Update check is switched", async () => {

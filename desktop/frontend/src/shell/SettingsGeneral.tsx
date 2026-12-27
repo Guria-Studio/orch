@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { Browser } from "@wailsio/runtime";
-import { ChatService, Findings, Projects, Skills } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { About, AgentSkills, DesktopUpdate, InstalledAgent, Prefs } from "../models";
+import { ChatService, Findings, Skills, Updates } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import type { About, AgentSkills, UpdateStatus, InstalledAgent, Prefs } from "../models";
 import { fmt, useT } from "../i18n";
 import { toastError } from "../toasts";
 import { useAbout } from "./useAbout";
@@ -166,16 +166,16 @@ function FindingsGroup({ on, onSaved }: { on: boolean; onSaved: () => void }) {
 function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Prefs; save: Save }) {
   const t = useT();
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState<DesktopUpdate | null>(null);
+  const [result, setResult] = useState<UpdateStatus | null>(null);
   // What the daily check left, shown until Check now is pressed. Switching the
   // check reads it again.
-  const [kept, setKept] = useState<DesktopUpdate | null>(null);
+  const [kept, setKept] = useState<UpdateStatus | null>(null);
   useEffect(() => {
     let live = true;
     setResult(null);
     void (async () => {
       try {
-        const u = await Projects.CheckForUpdate();
+        const u = await Updates.Status();
         if (live) setKept(u);
       } catch (err) {
         toastError(err);
@@ -189,7 +189,7 @@ function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Pref
   const checkNow = async () => {
     setChecking(true);
     try {
-      setResult(await Projects.CheckForUpdateNow());
+      setResult(await Updates.CheckNow());
     } catch (err) {
       toastError(err);
     }
@@ -222,7 +222,7 @@ function UpdatesGroup({ about, prefs, save }: { about: About | null; prefs: Pref
 
 // The newer app or that there is none, then when a release was last read and
 // whether the latest check failed. asked: the person pressed Check now.
-function UpdateResult({ update, asked }: { update: DesktopUpdate; asked: boolean }) {
+function UpdateResult({ update, asked }: { update: UpdateStatus; asked: boolean }) {
   const t = useT();
   if (update.off === "env") return <StatusBadge tone="warn">{t("settings.updates.off_env")}</StatusBadge>;
   if (update.off === "dev") return <StatusBadge>{t("settings.updates.off_dev")}</StatusBadge>;
@@ -239,6 +239,13 @@ function UpdateResult({ update, asked }: { update: DesktopUpdate; asked: boolean
         current && <StatusBadge tone="ok">{t("settings.updates.up_to_date")}</StatusBadge>
       )}
       {update.pending && <StatusBadge>{t("settings.updates.pending")}</StatusBadge>}
+      {update.failed && (
+        <StatusBadge tone="warn">
+          {update.failed.needs
+            ? t("settings.updates.needs_macos", { version: update.failed.version, needs: update.failed.needs })
+            : t("settings.updates.not_installed", { version: update.failed.version, reason: update.failed.reason })}
+        </StatusBadge>
+      )}
       {update.checkFailed && <StatusBadge tone="warn">{t("settings.updates.check_failed")}</StatusBadge>}
       {update.checkedAt && <span className="text-xs text-muted-fg">{t("settings.updates.last_check", { when: fmt.dateTime(update.checkedAt) })}</span>}
     </>

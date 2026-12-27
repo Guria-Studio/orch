@@ -48,3 +48,8 @@ export const Server = "server";
  */
 export const Terminal = "terminal";
 
+/**
+ * Name of the custom event "update".
+ */
+export const Update = "update";
+

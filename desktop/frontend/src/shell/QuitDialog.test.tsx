@@ -23,7 +23,7 @@ function file(path: string, kept = true, root = "/w/a"): UnsavedFile {
 const chat = { agent: "claude", folder: "/w/b" };
 
 function open(q: Partial<QuitAsk> = {}) {
-  const api = { Ack: vi.fn(async (_: number) => {}), Answer: vi.fn(async (_: number, __: boolean) => {}) };
+  const api = { Ack: vi.fn(async (_: number) => {}), Answer: vi.fn(async (_: number, __: boolean, ___: boolean) => {}) };
   const outcomes: Record<string, boolean> = {};
   const heard = new Set<() => void>();
   const drafts = {
@@ -64,13 +64,13 @@ describe("the quit question", () => {
     h.show();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    expect(h.api.Answer.mock.calls).toEqual([[1, false]]);
+    expect(h.api.Answer.mock.calls).toEqual([[1, false, false]]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     h.ask({ round: 2 });
     fireEvent.mouseDown(screen.getByRole("alertdialog").parentElement!);
     expect(h.api.Answer.mock.calls).toEqual([
-      [1, false],
-      [2, false],
+      [1, false, false],
+      [2, false, false],
     ]);
   });
 
@@ -78,7 +78,7 @@ describe("the quit question", () => {
     const h = open();
     h.show();
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Quit" })));
-    expect(h.api.Answer.mock.calls).toEqual([[1, true]]);
+    expect(h.api.Answer.mock.calls).toEqual([[1, true, false]]);
   });
 
   it("shows five of seven files by name, with their folder, and how many more", () => {

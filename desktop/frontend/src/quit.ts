@@ -15,7 +15,7 @@ const FLUSH_LIMIT_MS = 2000;
 
 export type QuitApi = {
   Ack: (round: number) => PromiseLike<void>;
-  Answer: (round: number, quit: boolean) => PromiseLike<void>;
+  Answer: (round: number, quit: boolean, withoutInstalling: boolean) => PromiseLike<void>;
 };
 
 export type QuitStore = {
@@ -55,7 +55,7 @@ export function createQuitStore({ api, drafts, scheduler, fail }: { api: QuitApi
   };
   const isKept = (f: UnsavedFile) => drafts.kept(f.root, f.path) ?? f.kept;
   // Not awaited: Answer(true) does not return while the app quits.
-  const send = (quit: boolean) => void Promise.resolve(api.Answer(newest!.round, quit)).catch(fail);
+  const send = (quit: boolean) => void Promise.resolve(api.Answer(newest!.round, quit, false)).catch(fail);
 
   return {
     subscribe: (listener) => {
