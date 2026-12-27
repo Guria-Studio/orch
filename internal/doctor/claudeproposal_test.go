@@ -485,7 +485,7 @@ func TestToolchainAgreesWithTheDispatch(t *testing.T) {
 	if err := grants.Refuse(path, root, []string{"Bash(pnpm build)"}, "cli", testNow); err != nil {
 		t.Fatal(err)
 	}
-	if got := ToolchainGaps(root, cfg); !slices.Contains(got.Refused, "pnpm build") && !slices.Contains(got.Refused, "Bash(pnpm build)") {
+	if got := ToolchainGaps(root, cfg); len(got.Refused) != 1 || !strings.Contains(got.Refused[0], "deny Bash(pnpm build)") {
 		t.Errorf("gaps = %+v", got)
 	}
 }
