@@ -11,7 +11,7 @@ import { TaskEvidence } from "./TaskEvidence";
 const project: ProjectTasks = { project_id: "app", project_name: "app", root: "/app", available: true, in_progress: 0, blocked: 0, done: 1, tasks: [] };
 const answers = [
   { id: "c1", kind: "criterion", text: "Saves the <img src=x> name", p: 0.93, answer: "yes" },
-  { id: "c2", kind: "criterion", text: "Says why it failed", p: 0.05, answer: "no", confidence: 0.7 },
+  { id: "c2", kind: "criterion", text: "Says why it failed", p: 0.06, answer: "no" },
   { id: "c3", kind: "criterion", text: "Works offline", p: 0, answer: "not_seen" },
   { id: "tests", kind: "tests", text: "Was a test removed?", p: 0.5, answer: "unsure" },
   { id: "f1", kind: "finding", text: "Nil map write", p: 0.9, answer: "yes" },
@@ -38,11 +38,11 @@ describe("the judge's opinion", () => {
     const view = show({});
     const el = await block();
     expect(rows(el)).toEqual([
-      "Saves the <img src=x> nameyes",
-      "Says why it failedno · confidence 70%",
+      "Saves the <img src=x> nameyes · 93% sure",
+      "Says why it failedno · 94% sure",
       "Works offlinenot seen in the change",
       "Was a test deleted, skipped or weakened?not sure",
-      "Is the reviewer's point visible? Nil map writeyes",
+      "Is the reviewer's point visible? Nil map writeyes · 90% sure",
     ]);
     expect(view.container.querySelector("img")).toBeNull();
     const text = view.container.textContent ?? "";
@@ -50,6 +50,16 @@ describe("the judge's opinion", () => {
     expect(text.indexOf("Judge's opinion")).toBeLessThan(text.indexOf("1 file"));
     expect(screen.queryByText(/partial/)).toBeNull();
     expect(screen.queryByText(/addressed to a reviewer/)).toBeNull();
+  });
+
+  it("names the model the answer reports, when it is another", async () => {
+    show({ reported_model: "jev-1.16.2" });
+    expect(await screen.findByRole("group", { name: "Judge's opinion (jev-1.16.2) · does not block" })).toBeTruthy();
+  });
+
+  it("marks a yes that came from a part of the change", async () => {
+    show({ answers: [{ id: "c1", kind: "criterion", text: "Saves", p: 0.9, answer: "yes", partial: true }] });
+    expect(rows(await block())).toEqual(["Savesyes · 90% sure · on part of the change"]);
   });
 
   it("says it saw only a part", async () => {

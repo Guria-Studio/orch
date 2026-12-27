@@ -25,8 +25,9 @@ const FAILURES: Record<string, keyof typeof judge.en> = {
 
 export const noAnswer = (failure: string) => t("judge.no_answer", { reason: FAILURES[failure] ? t(FAILURES[failure]) : failure });
 
-/** "yes", "not sure", …, and the confidence when the engine reported one. */
-export function answerText(answer: JudgeAnswer, confidence?: number) {
+/** "yes", "not sure", …, and how sure it is of a yes or a no: p is the probability of yes. */
+export function answerText(answer: JudgeAnswer, p?: number) {
   const word = t(answer === "yes" || answer === "no" || answer === "not_seen" ? `judge.answer_${answer}` : "judge.answer_unsure");
-  return typeof confidence === "number" ? `${word} · ${t("judge.confidence", { percent: fmt.percent(confidence) })}` : word;
+  if (typeof p !== "number" || (answer !== "yes" && answer !== "no")) return word;
+  return `${word} · ${t("judge.sure", { percent: fmt.percent(answer === "yes" ? p : 1 - p) })}`;
 }

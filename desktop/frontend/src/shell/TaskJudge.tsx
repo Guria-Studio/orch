@@ -17,7 +17,7 @@ export default function TaskJudge({ judge }: { judge: JudgeOpinion }) {
   return (
     <div role="group" aria-labelledby={title} className="space-y-1 text-xs">
       <p id={title} className="font-medium">
-        {t("judge.opinion", { model: judge.model || judge.provider || "?" })}
+        {t("judge.opinion", { model: judge.reported_model || judge.model || judge.provider || "?" })}
       </p>
       {judge.unavailable ? (
         <p className="break-words text-muted-fg">{noAnswer(judge.unavailable)}</p>
@@ -29,7 +29,8 @@ export default function TaskJudge({ judge }: { judge: JudgeOpinion }) {
             {rows.map((a) => (
               <li key={a.id} className="flex gap-3">
                 <span className="min-w-0 flex-1 break-words">{a.kind === "tests" ? t("judge.q_tests") : a.kind === "finding" ? t("judge.q_finding", { text: a.text }) : a.text}</span>
-                <span className="shrink-0 text-muted-fg">{answerText(a.answer as JudgeAnswer, a.confidence)}</span>
+                <span className="shrink-0 text-muted-fg">{answerText(a.answer as JudgeAnswer, a.p)}
+                  {a.partial ? ` · ${t("judge.partial_row")}` : ""}</span>
               </li>
             ))}
           </ul>

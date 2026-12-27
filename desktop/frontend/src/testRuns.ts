@@ -143,6 +143,8 @@ export interface EvidenceReview {
 export interface JudgeOpinion {
   provider?: string;
   model?: string;
+  /** The model the answer names, when it names one. */
+  reported_model?: string;
   answers?:
     | {
         id: string;
@@ -153,7 +155,8 @@ export interface JudgeOpinion {
         p?: number;
         /** "yes", "no", "unsure" or "not_seen". */
         answer: string;
-        confidence?: number;
+        /** A yes on a part of the change. */
+        partial?: boolean;
       }[]
     | null;
   /** It saw only a part of the change. */

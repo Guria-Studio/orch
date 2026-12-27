@@ -1,8 +1,8 @@
 // The optional judge (ARCH 009): every call the app makes about it, to the
 // window (desktop/judge.go) and to a project's dashboard, and their types.
 
+import { Judge } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { projectBase, type ProjectRef } from "./api";
-import { postJSON } from "./taskApi";
 
 /** A model offered under the model field; `price` only where one is known. */
 export type Suggestion = { id: string; price?: "jev" | "free" };
@@ -23,16 +23,16 @@ export type DestinationInfo = {
 export type Shown = { folder: string; origin: string; destination: string; model: string; address: string };
 
 export type JudgeState = {
-  /** The folder is on a server, where `commands` set it up; nothing is set here. */
+  /** The folder is on a server, where commands set it up; nothing is written here. */
   server: boolean;
-  commands: string[];
   folder: string;
   origin: string;
-  /** The project's config: "" is off. */
+  /** The person's choice, else the project's suggestion (`suggested`), else "". */
   destination: string;
-  /** The model it asks, the destination's default filled in; "" when off. */
   model: string;
-  /** The configured destination, model and address are approved. */
+  on: boolean;
+  suggested: boolean;
+  /** This destination, model and address are approved. */
   approved: boolean;
   /** By destination: a key is saved. Never the key. */
   keys: Record<string, boolean>;
@@ -42,42 +42,49 @@ export type JudgeState = {
 export type JudgeAnswer = "yes" | "no" | "unsure" | "not_seen";
 
 export type TestResult = {
-  answers: { text: string; answer: JudgeAnswer; confidence?: number }[];
+  /** p is the probability of yes. */
+  answers: { text: string; answer: JudgeAnswer; p?: number }[];
   /** One of orch's fixed words for no answer; "" when it answered. */
   failure: string;
 };
 
-export interface JudgeWindow {
+// Go writes an empty list or map as null.
+type Bound = Omit<JudgeState, "keys" | "destinations"> & { keys: object | null; destinations: (Omit<DestinationInfo, "models"> & { models: object[] | null })[] | null };
+const stateOf = (s: unknown): JudgeState => {
+  const b = s as Bound;
+  return { ...b, keys: (b.keys ?? {}) as JudgeState["keys"], destinations: (b.destinations ?? []).map((d) => ({ ...d, models: (d.models ?? []) as Suggestion[] })) };
+};
+
+/** The window's side (desktop/judge.go). Every write is the person's own, on this Mac. */
+export const judgeWindow = {
   /** Writes and sends nothing. */
-  read(root: string): Promise<JudgeState>;
+  read: async (root: string) => stateOf(await Judge.Read(root)),
+  /** What to run on the server of a folder that is on one. */
+  commands: async (root: string, destination: string, model: string, address: string): Promise<string[]> => (await Judge.Commands(root, destination, model, address)) ?? [],
+  /** Another destination or model leaves it off. */
+  choose: async (root: string, destination: string, model: string) => stateOf(await Judge.Choose(root, destination, model)),
+  /** Off keeps the choice, the key and the approval. */
+  setOn: async (root: string, on: boolean) => stateOf(await Judge.SetOn(root, on)),
+  /** Approves and turns on; changed, and nothing written, when `shown` is no longer there. */
+  approve: async (root: string, shown: Shown) => {
+    const answer = await Judge.Approve(root, shown);
+    return { state: stateOf(answer.state), changed: answer.changed };
+  },
   /** The key goes in and never comes back. */
-  setKey(root: string, destination: string, key: string): Promise<JudgeState>;
-  removeKey(root: string, destination: string): Promise<JudgeState>;
-  /** Changing it drops that destination's key and approvals. */
-  setAddress(root: string, destination: string, address: string): Promise<JudgeState>;
-  /** Refused, with changed true, when `shown` is no longer what is configured. */
-  approve(root: string, shown: Shown): Promise<{ state: JudgeState; changed: boolean }>;
-  revoke(root: string): Promise<JudgeState>;
+  setKey: async (root: string, destination: string, key: string) => stateOf(await Judge.SetKey(root, destination, key)),
+  removeKey: async (root: string, destination: string) => stateOf(await Judge.RemoveKey(root, destination)),
+  /** A different address drops that destination's key and approvals. */
+  setAddress: async (root: string, destination: string, address: string) => stateOf(await Judge.SetAddress(root, destination, address)),
   /** Asks a built-in example; sends nothing of the project. */
-  test(root: string, destination: string, model: string): Promise<TestResult>;
-}
-
-const unbound = () => Promise.reject(new Error("this build cannot set up the judge yet"));
-
-/** The window's side. T1 puts the bindings here. */
-export const judgeWindow: JudgeWindow = {
-  read: unbound,
-  setKey: unbound,
-  removeKey: unbound,
-  setAddress: unbound,
-  approve: unbound,
-  revoke: unbound,
-  test: unbound,
+  test: async (root: string, destination: string, model: string): Promise<TestResult> => {
+    const result = await Judge.Test(root, destination, model);
+    return { answers: (result.answers ?? []) as TestResult["answers"], failure: result.failure };
+  },
 };
 
 /** GET /api/judge, as far as Settings reads it. */
 export type JudgeStatus = {
-  configured: { destination: string; model: string; url: string; approved: boolean; key_set: boolean };
+  configured: { destination: string; model: string; url: string; on: boolean; approved: boolean; key_set: boolean };
   agreement: { compared: number; agreed: number; problems: number; warned: number; min: number };
 };
 
@@ -100,9 +107,4 @@ export async function readVerifyOn(project: ProjectRef): Promise<boolean | null>
   } catch {
     return null;
   }
-}
-
-/** Saves the choice in the project's config (config.Set). It approves nothing. */
-export async function saveChoice(project: ProjectRef, destination: string, model: string): Promise<void> {
-  await postJSON(`${projectBase(project)}/api/config`, { set: { "verify.judge.destination": destination, "verify.judge.model": model } }, "PATCH");
 }

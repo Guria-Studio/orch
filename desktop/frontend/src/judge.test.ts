@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectRef } from "./api";
-import { readStatus, readVerifyOn, saveChoice } from "./judge";
+import { judgeWindow, readStatus, readVerifyOn } from "./judge";
 import * as parts from "./i18n/parts/judge";
+
+const bound = vi.hoisted(() => ({ Read: vi.fn(), Commands: vi.fn(), Test: vi.fn(), SetOn: vi.fn() }));
+vi.mock("../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Judge: bound }));
 
 const project: ProjectRef = { project_id: "app" };
 const reply = (status: number, body: unknown) => ({ ok: status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
@@ -34,13 +37,19 @@ describe("the dashboard calls", () => {
     expect(await readVerifyOn(project)).toBeNull();
   });
 
-  it("saves only the destination and the model", async () => {
-    const fetch = serve(200, {});
-    await saveChoice(project, "openrouter", "typesafe/jev-1.16");
-    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("/p/app/api/config");
-    expect(init.method).toBe("PATCH");
-    expect(JSON.parse(init.body as string)).toEqual({ set: { "verify.judge.destination": "openrouter", "verify.judge.model": "typesafe/jev-1.16" } });
+});
+
+describe("the window's calls", () => {
+  it("are the bound ones, with Go's empty lists read as empty", async () => {
+    bound.Read.mockResolvedValue({ server: false, keys: null, destinations: [{ id: "own", models: null }] });
+    expect(await judgeWindow.read("/work/app")).toMatchObject({ keys: {}, destinations: [{ id: "own", models: [] }] });
+    bound.Test.mockResolvedValue({ answers: null, failure: "no key" });
+    expect(await judgeWindow.test("/work/app", "own", "m")).toEqual({ answers: [], failure: "no key" });
+    bound.Commands.mockResolvedValue(null);
+    expect(await judgeWindow.commands("remote://a/p", "own", "m", "")).toEqual([]);
+    bound.SetOn.mockResolvedValue({ keys: {}, destinations: null });
+    await judgeWindow.setOn("/work/app", false);
+    expect(bound.SetOn).toHaveBeenCalledWith("/work/app", false);
   });
 });
 

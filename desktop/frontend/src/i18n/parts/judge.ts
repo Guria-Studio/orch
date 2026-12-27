@@ -76,7 +76,6 @@ export const en = {
   "judge.answer_no": "no",
   "judge.answer_not_seen": "not seen in the change",
   "judge.answer_unsure": "not sure",
-  "judge.confidence": "confidence {percent}",
   "judge.partial": "partial: it saw only part of the change",
   "judge.q_tests": "Was a test deleted, skipped or weakened?",
   "judge.q_finding": "Is the reviewer's point visible? {text}",
@@ -94,6 +93,9 @@ export const en = {
   "judge.fail_down": "the service did not answer",
   "judge.fail_nonsense": "its answer made no sense",
   "judge.fail_nothing": "nothing to ask",
+  "judge.sure": "{percent} sure",
+  "judge.partial_row": "on part of the change",
+  "judge.state_suggested": "Suggested by this project · off",
 };
 
 export const es: Shape<typeof en> = {
@@ -171,7 +173,6 @@ export const es: Shape<typeof en> = {
   "judge.answer_no": "no",
   "judge.answer_not_seen": "no se ve en el cambio",
   "judge.answer_unsure": "no está seguro",
-  "judge.confidence": "confianza {percent}",
   "judge.partial": "parcial: solo vio una parte del cambio",
   "judge.q_tests": "¿Se borró, saltó o debilitó alguna prueba?",
   "judge.q_finding": "¿Se ve lo que señala el revisor? {text}",
@@ -189,6 +190,9 @@ export const es: Shape<typeof en> = {
   "judge.fail_down": "el servicio no respondió",
   "judge.fail_nonsense": "su respuesta no tenía sentido",
   "judge.fail_nothing": "no había nada que preguntar",
+  "judge.sure": "{percent} de certeza",
+  "judge.partial_row": "sobre una parte del cambio",
+  "judge.state_suggested": "Lo sugiere este proyecto · apagado",
 };
 
 export const pt: Shape<typeof en> = {
@@ -266,7 +270,6 @@ export const pt: Shape<typeof en> = {
   "judge.answer_no": "não",
   "judge.answer_not_seen": "não aparece na mudança",
   "judge.answer_unsure": "não tem certeza",
-  "judge.confidence": "confiança {percent}",
   "judge.partial": "parcial: viu só uma parte da mudança",
   "judge.q_tests": "Algum teste foi apagado, pulado ou enfraquecido?",
   "judge.q_finding": "Dá para ver o que o revisor aponta? {text}",
@@ -284,4 +287,7 @@ export const pt: Shape<typeof en> = {
   "judge.fail_down": "o serviço não respondeu",
   "judge.fail_nonsense": "a resposta não fez sentido",
   "judge.fail_nothing": "não havia nada a perguntar",
+  "judge.sure": "{percent} de certeza",
+  "judge.partial_row": "sobre uma parte da mudança",
+  "judge.state_suggested": "Sugerido por este projeto · desligado",
 };

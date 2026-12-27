@@ -6,7 +6,7 @@ import { setLanguage } from "../i18n";
 import type { JudgeState } from "../judge";
 import { JudgeSettings } from "./SettingsJudge";
 
-const win = vi.hoisted(() => ({ read: vi.fn(), setKey: vi.fn(), removeKey: vi.fn(), setAddress: vi.fn(), approve: vi.fn(), revoke: vi.fn(), test: vi.fn() }));
+const win = vi.hoisted(() => ({ read: vi.fn(), commands: vi.fn(), choose: vi.fn(), setOn: vi.fn(), approve: vi.fn(), setKey: vi.fn(), removeKey: vi.fn(), setAddress: vi.fn(), test: vi.fn() }));
 vi.mock("../judge", async (real) => ({ ...(await real<typeof import("../judge")>()), judgeWindow: win }));
 const copied = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("../clipboard", () => ({ copyText: copied }));
@@ -20,38 +20,36 @@ const destinations = [
   { id: "own", keyRequired: false, editable: true, address: "", models: [{ id: "kev-latest" }] },
   { id: "9router", keyRequired: false, editable: true, address: "http://localhost:20128", models: [{ id: "openrouter/typesafe/jev-1.13" }, { id: "oc/jev-1.13-free" }] },
 ];
-const state = (over: Partial<JudgeState> = {}): JudgeState => ({ server: false, commands: [], folder: "/work/app", origin: "git@host:me/app", destination: "", model: "", approved: false, keys: {}, destinations, ...over });
+const state = (over: Partial<JudgeState> = {}): JudgeState => ({ server: false, folder: "/work/app", origin: "git@host:me/app", destination: "", model: "", on: false, suggested: false, approved: false, keys: {}, destinations, ...over });
 
-// The project's dashboard: verify, /api/judge and the config's PATCH.
+// The project's dashboard: verify and /api/judge. Nothing is written to it.
 let verify = "true";
 let status: unknown;
-let patches: Record<string, string>[];
-// What the window reads; a PATCH changes its destination and model, as the file would.
+// What the window reads.
 let now: JudgeState;
-const fetchFake = vi.fn((url: string, init?: RequestInit) => {
+const fetchFake = vi.fn((url: string, _init?: RequestInit) => {
   let code = 200;
   let body: unknown = {};
-  if (init?.method === "PATCH") {
-    const set = JSON.parse(init.body as string).set as Record<string, string>;
-    patches.push(set);
-    const destination = set["verify.judge.destination"];
-    const model = set["verify.judge.model"];
-    now = { ...now, destination, model: destination ? model : "", approved: now.approved && destination === now.destination && model === now.model };
-  } else if (url.endsWith("/api/config/effective")) body = { sections: [{ name: "verify", entries: [{ key: "verify.enabled", value: verify }] }] };
+  if (url.endsWith("/api/config/effective")) body = { sections: [{ name: "verify", entries: [{ key: "verify.enabled", value: verify }] }] };
   else if (url.endsWith("/api/judge")) [code, body] = status ? [200, status] : [404, {}];
   return Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 });
+const chosen = () => win.choose.mock.calls.map(([, destination, model]) => [destination, model]);
 
 beforeEach(() => {
   verify = "true";
-  patches = [];
   now = state();
   status = { configured: { destination: "", model: "", url: "", approved: false, key_set: false }, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 } };
   vi.stubGlobal("fetch", fetchFake);
   win.read.mockImplementation(() => Promise.resolve(now));
   win.setKey.mockImplementation((_: string, d: string) => Promise.resolve((now = { ...now, keys: { ...now.keys, [d]: true } })));
-  win.approve.mockImplementation(() => Promise.resolve({ state: (now = { ...now, approved: true }), changed: false }));
-  win.revoke.mockImplementation(() => Promise.resolve((now = { ...now, approved: false })));
+  win.approve.mockImplementation((_: string, shown: { destination: string; model: string }) => Promise.resolve({ state: (now = { ...now, destination: shown.destination, model: shown.model, suggested: false, approved: true, on: true }), changed: false }));
+  win.choose.mockImplementation((_: string, destination: string, model: string) => {
+    const same = destination === now.destination && model === now.model;
+    return Promise.resolve((now = { ...now, destination, model, suggested: false, approved: same && now.approved, on: same && now.on }));
+  });
+  win.setOn.mockImplementation((_: string, on: boolean) => Promise.resolve((now = { ...now, on })));
+  win.commands.mockImplementation((_: string, destination: string, model: string, address: string) => Promise.resolve([`orch judge use ${destination} --model '${model}'${address ? ` --address '${address}'` : ""}`, "orch approve judge --project-root '/srv/app'"]));
 });
 afterEach(() => {
   cleanup();
@@ -65,7 +63,7 @@ const loaded = () => screen.findByRole("radiogroup", { name: "Where to use it" }
 const card = (name: RegExp) => screen.getByRole("radio", { name });
 const toggle = () => screen.getByRole("switch", { name: "Judge" }) as HTMLButtonElement;
 const modelField = () => screen.getByRole("textbox", { name: "Model" }) as HTMLInputElement;
-const wrote = () => [win.setKey, win.removeKey, win.setAddress, win.approve, win.revoke, win.test].flatMap((f) => f.mock.calls);
+const wrote = () => [win.choose, win.setOn, win.setKey, win.removeKey, win.setAddress, win.approve, win.test].flatMap((f) => f.mock.calls);
 const open = async () => {
   const view = show();
   await loaded();
@@ -79,7 +77,6 @@ describe("opening the screen", () => {
     expect(screen.getByText("optional")).toBeTruthy();
     expect(screen.getByText(/answers yes or no questions about each finished task\. It only gives an opinion/)).toBeTruthy();
     expect(wrote()).toEqual([]);
-    expect(patches).toEqual([]);
     expect(fetchFake.mock.calls.every(([, init]) => !init?.method)).toBe(true);
   });
 
@@ -118,7 +115,7 @@ describe("choosing", () => {
     expect(radios.map((r) => r.textContent)).toEqual(["OpenRouterone key, several models", "TypeSafeJev, from the source", "Your machineopen weights", "9routerwhat you already connected"]);
     expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1, -1]);
     fireEvent.keyDown(radios[0], { key: "ArrowRight" });
-    await vi.waitFor(() => expect(patches).toEqual([{ "verify.judge.destination": "typesafe", "verify.judge.model": "jev-1.16.0" }]));
+    await vi.waitFor(() => expect(chosen()).toEqual([["typesafe", "jev-1.16.0"]]));
     expect(card(/TypeSafe/).getAttribute("aria-checked")).toBe("true");
     expect(document.activeElement).toBe(card(/TypeSafe/));
   });
@@ -131,10 +128,10 @@ describe("choosing", () => {
     const suggestions = screen.getByRole("group", { name: "Suggestions" });
     expect(within(suggestions).getAllByRole("button").map((b) => b.textContent)).toEqual(["openrouter/typesafe/jev-1.13", "oc/jev-1.13-free"]);
     fireEvent.click(within(suggestions).getByRole("button", { name: "oc/jev-1.13-free" }));
-    await vi.waitFor(() => expect(patches[patches.length - 1]).toEqual({ "verify.judge.destination": "9router", "verify.judge.model": "oc/jev-1.13-free" }));
+    await vi.waitFor(() => expect(chosen()[chosen().length - 1]).toEqual(["9router", "oc/jev-1.13-free"]));
     fireEvent.change(modelField(), { target: { value: " my/model " } });
     fireEvent.blur(modelField());
-    await vi.waitFor(() => expect(patches[patches.length - 1]).toEqual({ "verify.judge.destination": "9router", "verify.judge.model": "my/model" }));
+    await vi.waitFor(() => expect(chosen()[chosen().length - 1]).toEqual(["9router", "my/model"]));
   });
 
   it("asks for an address only on your machine and 9router", async () => {
@@ -207,7 +204,7 @@ describe("the key", () => {
     expect(screen.queryByLabelText("Key for OpenRouter")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Change key" }));
     expect((screen.getByLabelText("Key for OpenRouter") as HTMLInputElement).value).toBe("");
-    expect(JSON.stringify([log.mock.calls, error.mock.calls, patches])).not.toContain(KEY);
+    expect(JSON.stringify([log.mock.calls, error.mock.calls, fetchFake.mock.calls])).not.toContain(KEY);
   });
 
   it("is not in the error that says the save failed", async () => {
@@ -229,9 +226,9 @@ describe("test with an example", () => {
   };
 
   it("shows its answers as plain text", async () => {
-    await press({ answers: [{ text: "Was a <b>test</b> skipped?", answer: "yes", confidence: 0.9 }, { text: "Is it done?", answer: "not_seen" }] });
+    await press({ answers: [{ text: "Was a <b>test</b> skipped?", answer: "yes", p: 0.944 }, { text: "Does it build?", answer: "no", p: 0.1 }, { text: "Is it done?", answer: "unsure", p: 0.5 }] });
     const list = await screen.findByRole("list", { name: "Answers to the example" });
-    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Was a <b>test</b> skipped?yes · confidence 90%", "Is it done?not seen in the change"]);
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Was a <b>test</b> skipped?yes · 94% sure", "Does it build?no · 90% sure", "Is it done?not sure"]);
     expect(list.querySelector("b")).toBeNull();
     expect(win.test).toHaveBeenCalledWith("/work/app", "openrouter", "typesafe/jev-1.16");
   });
@@ -262,7 +259,7 @@ describe("turning it on and off", () => {
     fireEvent.blur(modelField());
     expect(toggle().disabled).toBe(true);
     expect(screen.getByText("Choose a model to turn it on.")).toBeTruthy();
-    expect(patches).toEqual([]);
+    expect(chosen()).toEqual([]);
   });
 
   it("cannot be turned on without an address", async () => {
@@ -272,19 +269,19 @@ describe("turning it on and off", () => {
     expect(toggle().disabled).toBe(true);
   });
 
-  it("asks for an approval that names destination, address and model, then saves and approves", async () => {
+  it("asks for an approval that names destination, address and model, then approves", async () => {
     now = state({ keys: { openrouter: true } });
     await open();
     fireEvent.click(toggle());
     expect(screen.getByText("The judge will send parts of this project's changes to OpenRouter at https://openrouter.ai/api/v1/decisions (model typesafe/jev-1.16).")).toBeTruthy();
     expect(toggle().getAttribute("aria-checked")).toBe("false");
-    expect(patches).toEqual([]);
+    expect(win.approve).not.toHaveBeenCalled();
     // Not the second click of the one that opened it.
     expect(approveButton().disabled).toBe(true);
     await ready();
     fireEvent.click(approveButton());
     await vi.waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
-    expect(patches).toEqual([{ "verify.judge.destination": "openrouter", "verify.judge.model": "typesafe/jev-1.16" }]);
+    expect(chosen()).toEqual([]);
     expect(win.approve).toHaveBeenCalledWith("/work/app", { folder: "/work/app", origin: "git@host:me/app", destination: "openrouter", model: "typesafe/jev-1.16", address: "https://openrouter.ai/api/v1/decisions" });
   });
 
@@ -299,17 +296,38 @@ describe("turning it on and off", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("false");
   });
 
-  const on = () => state({ destination: "openrouter", model: "typesafe/jev-1.16", approved: true, keys: { openrouter: true } });
+  const on = () => state({ destination: "openrouter", model: "typesafe/jev-1.16", on: true, approved: true, keys: { openrouter: true } });
 
-  it("turns off by saving no destination and revoking", async () => {
+  it("turns off keeping the choice, and on again without asking", async () => {
     now = on();
     await open();
     expect(toggle().getAttribute("aria-checked")).toBe("true");
     fireEvent.click(toggle());
     await vi.waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
-    expect(patches).toEqual([{ "verify.judge.destination": "", "verify.judge.model": "typesafe/jev-1.16" }]);
-    expect(win.revoke).toHaveBeenCalledWith("/work/app");
+    expect(win.setOn).toHaveBeenLastCalledWith("/work/app", false);
     expect(card(/OpenRouter/).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Off")).toBeTruthy();
+    await vi.waitFor(() => expect(toggle().disabled).toBe(false));
+    fireEvent.click(toggle());
+    await vi.waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
+    expect(win.setOn).toHaveBeenLastCalledWith("/work/app", true);
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  it("is off, waiting, when it is on in the file but no longer approved", async () => {
+    now = { ...on(), approved: false };
+    await open();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText("Waiting for your approval")).toBeTruthy();
+  });
+
+  it("shows a project's suggestion as that, off", async () => {
+    now = state({ destination: "typesafe", model: "jev-1.16.0", suggested: true });
+    await open();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(card(/TypeSafe/).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Suggested by this project · off")).toBeTruthy();
+    expect(wrote()).toEqual([]);
   });
 
   it("is off again after another model, until approved", async () => {
@@ -325,26 +343,34 @@ describe("turning it on and off", () => {
     await open();
     fireEvent.change(modelField(), { target: { value: "" } });
     fireEvent.blur(modelField());
-    await vi.waitFor(() => expect(patches).toEqual([{ "verify.judge.destination": "", "verify.judge.model": "" }]));
+    await vi.waitFor(() => expect(win.setOn).toHaveBeenCalledWith("/work/app", false));
+    expect(chosen()).toEqual([]);
   });
 });
 
 describe("a project on a server", () => {
-  const commands = ["orch judge key openrouter", "orch approve judge --project-root '/srv/app'"];
   beforeEach(() => {
-    now = state({ server: true, commands });
-    status = { configured: { destination: "openrouter", model: "typesafe/jev-1.16", url: "https://openrouter.ai/api/v1/decisions", approved: true, key_set: true }, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 } };
+    now = state({ server: true });
+    status = { configured: { destination: "openrouter", model: "typesafe/jev-1.16", url: "https://openrouter.ai/api/v1/decisions", on: true, approved: true, key_set: true }, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 } };
   });
 
-  it("has no key field, the commands to run there and its state", async () => {
+  it("has no key field, the commands to run there and its state, and writes nothing", async () => {
     await open();
     expect(screen.queryByRole("button", { name: /key$/ })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Address" })).toBeNull();
-    for (const c of commands) expect(screen.getByText(c)).toBeTruthy();
+    const first = "orch judge use openrouter --model 'typesafe/jev-1.16'";
+    expect(await screen.findByText(first)).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Copy command" })[0]);
-    expect(copied).toHaveBeenCalledWith(commands[0]);
+    expect(copied).toHaveBeenCalledWith(first);
     expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(toggle().disabled).toBe(true);
     expect(screen.getByText("On")).toBeTruthy();
+    fireEvent.click(card(/9router/));
+    const address = await screen.findByRole("textbox", { name: "Address" });
+    fireEvent.change(address, { target: { value: "http://10.0.0.2:20128" } });
+    fireEvent.blur(address);
+    expect(await screen.findByText("orch judge use 9router --model 'openrouter/typesafe/jev-1.13' --address 'http://10.0.0.2:20128'")).toBeTruthy();
+    expect(wrote()).toEqual([]);
   });
 
   it("says to update an older orch", async () => {
@@ -360,8 +386,8 @@ describe("what it agreed on", () => {
     [{ compared: 3, agreed: 2, problems: 1, warned: 1, min: 20 }, "Not enough tasks to compare yet (3 of 20)."],
     [{ compared: 24, agreed: 19, problems: 6, warned: 4, min: 20 }, "Agreed in 19 of 24 tasks. Of 6 with a problem, it had warned of 4."],
   ])("%o", async (agreement, line) => {
-    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", approved: true });
-    status = { configured: {}, agreement };
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", on: true, approved: true });
+    status = { configured: { destination: "openrouter", model: "typesafe/jev-1.16" }, agreement };
     await open();
     expect(await screen.findByText(line)).toBeTruthy();
   });

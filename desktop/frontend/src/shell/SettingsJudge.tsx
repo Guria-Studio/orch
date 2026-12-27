@@ -4,14 +4,14 @@ import { copyText } from "../clipboard";
 import { useT } from "../i18n";
 import "../i18n/judge";
 import { answerText, noAnswer } from "../i18n/judge";
-import { judgeWindow, readStatus, readVerifyOn, saveChoice, type DestinationInfo, type JudgeState, type JudgeStatus, type Shown, type TestResult } from "../judge";
+import { judgeWindow, readStatus, readVerifyOn, type DestinationInfo, type JudgeState, type JudgeStatus, type Shown, type TestResult } from "../judge";
 import { errorText } from "../taskApi";
 import { Press, button } from "./Press";
 import { Select, SettingsGroup, SettingsRow, StatusBadge, Switch, TextInput } from "./settingsRows";
 
 // Settings > Judge (F32.2.T2): the optional second opinion. Opening it only
-// reads; a choice is saved in the project's config, and nothing of the project
-// is sent until the person approves it on this Mac.
+// reads. On or off, where and with which model are the person's own, per
+// project folder; nothing of the project is sent until they approve it.
 
 // How long Approve takes no press after it appears (as SettingsPersonal).
 const SETTLE = 600;
@@ -79,7 +79,7 @@ function Header({ children }: { children?: React.ReactNode }) {
 
 type Loaded = { state: JudgeState; status: JudgeStatus | null; verify: boolean | null };
 
-// What the window says, with a server project's own state over it: its config,
+// What the window says, with a server project's own state over it: its choice,
 // key and approval are on the server.
 async function load(folder: string, project: ProjectTasks): Promise<Loaded> {
   const [own, status, verify] = await Promise.all([judgeWindow.read(folder), readStatus(project).catch(() => undefined), readVerifyOn(project)]);
@@ -89,6 +89,7 @@ async function load(folder: string, project: ProjectTasks): Promise<Loaded> {
     ...own,
     destination: c.destination,
     model: c.model,
+    on: c.on,
     approved: c.approved,
     keys: { [c.destination]: c.key_set },
     destinations: own.destinations.map((d) => (d.id === c.destination && c.url ? { ...d, address: c.url } : d)),
@@ -107,6 +108,8 @@ function Judge({ folder, project, children }: { folder: string; project: Project
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState(false);
   const [failed, setFailed] = useState("");
+  // A server's address is only written into its command.
+  const [serverAddress, setServerAddress] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let live = true;
@@ -164,48 +167,48 @@ function Judge({ folder, project, children }: { folder: string; project: Project
     );
   }
 
-  const info = state.destinations.find((d) => d.id === choice.destination);
-  const on = state.approved && state.destination === choice.destination && state.model === choice.model;
+  const found = state.destinations.find((d) => d.id === choice.destination);
+  const info = found && state.server ? { ...found, address: serverAddress[found.id] ?? found.address } : found;
+  const on = state.on && state.approved;
   const hasKey = !!state.keys[choice.destination];
   const blocker = !choice.model ? "judge.need_model" : info?.keyRequired && !hasKey ? "judge.need_key" : info?.editable && !info.address ? "judge.need_address" : null;
+  const suggested = !on && state.suggested;
+  const waiting = !on && !suggested && !!state.destination && !state.approved;
   const show = (next: JudgeState) => setData((d) => d && { ...d, state: next });
-  const reload = async () => setData(await load(folder, project));
 
   const choose = (next: Choice) => {
     setChoice(next);
     setAsking(false);
-    // No model: nothing to save but, when a destination is set, that it is off.
-    if (!next.model && !state.destination) return;
+    setChanged(false);
+    // A server's choice is made by its commands.
+    if (state.server) return;
+    // No model: nothing to save, but it must not go on with the one before.
+    if (!next.model && !state.on) return;
     void act(async () => {
-      await saveChoice(project, next.model ? next.destination : "", next.model);
-      await reload();
+      show(next.model ? await judgeWindow.choose(folder, next.destination, next.model) : await judgeWindow.setOn(folder, false));
     });
   };
   const toggle = (next: boolean) => {
-    if (next) return setAsking(true);
+    // What is chosen and approved already needs no question.
+    if (next && !(state.approved && state.destination === choice.destination && state.model === choice.model)) return setAsking(true);
     setAsking(false);
-    void act(async () => {
-      await saveChoice(project, "", choice.model);
-      if (!state.server) await judgeWindow.revoke(folder);
-      await reload();
-    });
+    void act(async () => show(await judgeWindow.setOn(folder, next)));
   };
   const approve = (shown: Shown) =>
     void act(async () => {
-      await saveChoice(project, shown.destination, shown.model);
-      await reload();
       const answer = await judgeWindow.approve(folder, shown);
       setAsking(false);
       show(answer.state);
       setChanged(answer.changed);
     });
 
-  const agreement = state.destination ? status?.agreement : undefined;
+  const counted = status?.configured.destination === state.destination && status?.configured.model === state.model;
+  const agreement = state.destination && counted ? status?.agreement : undefined;
   return (
     <>
       <Header>
-        <StatusBadge tone={on ? "ok" : state.destination && !state.approved ? "warn" : "muted"}>{t(on ? "judge.state_on" : state.destination && !state.approved ? "judge.state_waiting" : "judge.state_off")}</StatusBadge>
-        <Switch on={on} label={t("judge.title")} disabled={busy || (!on && (state.server || !!blocker))} onChange={toggle} />
+        <StatusBadge tone={on ? "ok" : waiting ? "warn" : "muted"}>{t(on ? "judge.state_on" : waiting ? "judge.state_waiting" : suggested ? "judge.state_suggested" : "judge.state_off")}</StatusBadge>
+        <Switch on={on} label={t("judge.title")} disabled={busy || state.server || (!on && !!blocker)} onChange={toggle} />
       </Header>
       {!on && !state.server && blocker && <p className="text-xs text-muted-fg">{t(blocker)}</p>}
       {asking && info && <Consent shown={{ folder: state.folder, origin: state.origin, destination: choice.destination, model: choice.model, address: info.address }} busy={busy} onApprove={approve} onCancel={() => setAsking(false)} />}
@@ -225,16 +228,15 @@ function Judge({ folder, project, children }: { folder: string; project: Project
       <Cards destinations={state.destinations} value={choice.destination} onChange={(destination) => choose({ destination, model: modelOf(state, destination) })} />
       {info && (
         <SettingsGroup>
-          {info.editable && !state.server && (
+          {info.editable && (
             <SettingsRow key={`address:${info.id}`} title={t("judge.address")}>
               <TextInput
                 value={info.address}
                 mono
-                onSave={(address) =>
-                  void act(async () => {
-                    show(await judgeWindow.setAddress(folder, info.id, address));
-                  })
-                }
+                onSave={(address) => {
+                  if (state.server) return setServerAddress((a) => ({ ...a, [info.id]: address }));
+                  void act(async () => show(await judgeWindow.setAddress(folder, info.id, address)));
+                }}
               />
             </SettingsRow>
           )}
@@ -247,7 +249,7 @@ function Judge({ folder, project, children }: { folder: string; project: Project
           {!state.server && <Test key={`${info.id}:${choice.model}:${info.address}:${hasKey}`} folder={folder} destination={info.id} model={choice.model} disabled={!!blocker} />}
         </SettingsGroup>
       )}
-      {state.server && <ServerCommands commands={state.commands} />}
+      {state.server && <ServerCommands folder={folder} destination={choice.destination} model={choice.model} address={info?.editable ? info.address : ""} />}
       {agreement && (
         <p className="text-xs text-muted-fg">
           {agreement.compared < agreement.min
@@ -443,7 +445,7 @@ function Test({ folder, destination, model, disabled }: { folder: string; destin
             {result.answers.map((a, i) => (
               <li key={i} className="flex flex-wrap gap-x-3">
                 <span>{a.text}</span>
-                <span className="font-medium">{answerText(a.answer, a.confidence)}</span>
+                <span className="font-medium">{answerText(a.answer, a.p)}</span>
               </li>
             ))}
           </ul>
@@ -479,8 +481,18 @@ function Consent({ shown, busy, onApprove, onCancel }: { shown: Shown; busy: boo
   );
 }
 
-function ServerCommands({ commands }: { commands: string[] }) {
+function ServerCommands({ folder, destination, model, address }: { folder: string; destination: string; model: string; address: string }) {
   const t = useT();
+  const [commands, setCommands] = useState<string[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    judgeWindow.commands(folder, destination, model, address).then(
+      (c) => live && setCommands(c),
+      () => live && setCommands([]),
+    );
+    return () => void (live = false);
+  }, [folder, destination, model, address]);
+  if (!commands) return null;
   if (commands.length === 0) return <p className="text-sm text-muted-fg">{t("judge.server_path")}</p>;
   return (
     <div className="space-y-2">

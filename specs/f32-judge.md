@@ -371,15 +371,20 @@ differs from *Words on screen*, from ARCH 009 or from the other tasks here, this
 - **Your code**: one line, who receives it (in 9router, the chosen model's provider).
   A price only where it is known, else "depends on the model".
 - **Test with an example**: its answers, or why it failed.
-- **Approval**: turning the switch on asks for it, naming destination, address and model.
-  Changing any of the three leaves it off until approved again. No switching on without a
-  model, or without a key where one is needed. Off saves an empty destination and revokes.
-- **Server project**: no key field; the commands to run there and its state.
+- **The person's choice**: on or off, destination and model are kept per project folder on
+  their machine (`~/.orch/judge.json`); `config.yaml` only suggests what is preselected,
+  shown as "suggested by this project", off. Off keeps choice, key and approval.
+- **Approval**: turning it on asks for it, naming destination, address and model, unless that
+  is approved already. Another destination, model or address leaves it off until approved.
+  No switching on without a model, or without a key where one is needed.
+- **Certainty**: from `p`, the probability of yes: p for a yes, 1-p for a no, as "94% sure";
+  nothing for not sure or not seen. The answering model is named when it differs.
+- **Server project**: no key field, its state, and the commands to run there (`orch judge use`,
+  `orch judge key`, `orch approve judge`, `orch judge on|off`), the path quoted.
 
-Choosing saves `verify.judge.destination` and `model` by `PATCH /api/config`, as
-`SettingsOCR`. The agreement line stays. A server with an older orch says to update it.
-Calls to the window and to `/api/judge` live in `desktop/frontend/src/judge.ts`. Add the
-section to `prefs.ts`.
+The window's calls (`desktop/judge.go`) and `GET /api/judge` live in
+`desktop/frontend/src/judge.ts`. The agreement line stays. A server with an older orch says
+to update it. Add the section to `prefs.ts`.
 
 Done when: these tests pass and were seen failing first, in
 `desktop/frontend/src/shell/SettingsJudge.test.tsx` and `judge.test.ts` — nothing is saved
@@ -407,8 +412,8 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
 ### F32.2.T3 — Its opinion on the task page
 
 In the evidence block, under the reviewer's line: "Judge's opinion (model) · does not
-block", one row per question with yes, no, not seen in the change, not sure; its
-confidence only when the engine reports one; "partial" and the steering warning when so;
+block", one row per question with yes, no, not seen in the change, not sure; how sure it is
+of a yes or a no, from `p`; "partial" and the steering warning when so;
 "no answer: reason" in the muted tone, never red. Model text is plain text. Nothing when
 the evidence has none. The block is its own lazy chunk (`TaskJudge.tsx`).
 
