@@ -1093,7 +1093,7 @@ verify:
   max_attempts: 2
   timeout_s: 600
   judge:                # a second opinion beside the review; see "verify.judge"
-    destination: ""     # "" = off | openrouter | typesafe | own | 9router
+    destination: ""     # only a suggestion: each person turns it on
 ```
 
 **On in new projects, off when the block is absent**: `orch init` writes
@@ -1516,20 +1516,27 @@ Without the block, or with `enabled: false`, a clean exit is pushed as before.
 #### `verify.judge` — new
 
 A small, fast decision model answers yes or no questions about each finished
-change. It is an opinion: it blocks nothing. **Off by default.**
+change. It is an opinion: it blocks nothing.
+
+**Each person turns it on for themselves.** Whether it runs, where and with
+which model are kept per project folder in your own `~/.orch/judge.json`
+(`orch judge use`, or Settings > Judge in the desktop app), never in the
+project. In `config.yaml`, `destination` and `model` are only the team's
+suggestion, preselected for someone who has not chosen; alone they turn nothing
+on. The other keys are the project's.
 
 ```yaml
 verify:
   judge:
-    destination: ""     # "" off | openrouter | typesafe | own | 9router
-    model: ""           # "" = the destination's default; any model id may be written
-    context_tokens: 0   # 0 = the default; 1000..250000 (typesafe: up to 32000)
+    destination: ""     # suggestion: openrouter | typesafe | own | 9router
+    model: ""           # suggestion; "" = the destination's first
+    context_tokens: 0   # 0 = the model's default; 1000..250000 (typesafe: up to 32000)
     timeout_s: 20       # 1..120; the wait when no review runs beside it
     max_requests: 4     # 1..16 requests per task
     block: false        # not available yet: true is refused
 ```
 
-| `destination` | Goes to | Default `model` (other suggestions) |
+| Destination | Goes to | Default model (other suggestions) |
 |---|---|---|
 | `openrouter` | OpenRouter, then the model's maker | `typesafe/jev-1.16` (`perplexity/pplx-decider-v1.3:free`) |
 | `typesafe` | TypeSafe, with your TypeSafe key | `jev-1.16.0` (`jev-1.14.0`) |
@@ -1538,8 +1545,8 @@ verify:
 
 The model is open: orch checks only that it looks like a model id, and `orch
 judge test` checks that it answers. By default a request holds 30000 tokens for
-a Jev model, 200000 for pplx-decider and 7000 for any other; raise
-`context_tokens` if you know yours takes more.
+a Jev model, 200000 for pplx-decider and 7000 for any other (never more than
+32000 on `typesafe`); raise `context_tokens` if you know yours takes more.
 
 There is **no address or key here**: a project's file cannot say where code or
 a key goes. Your own addresses and every key are in `~/.orch/judge.json`, and
@@ -2499,7 +2506,7 @@ what is in them (a `hooks` key in `config.yaml` is an unknown key).
 | File | Holds | Written by | Refused when |
 |---|---|---|---|
 | `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks`, `orch approve origin` | not a regular file, not yours, any permission for group or others (it is written 0600) |
-| `~/.orch/judge.json` | the judge's keys, and the addresses of `own` and `9router` | `orch judge key`, the desktop app | as `approvals.json` (it is written 0600) |
+| `~/.orch/judge.json` | your judge choice per project, your keys, and the addresses of `own` and `9router` | `orch judge`, the desktop app | as `approvals.json` (it is written 0600) |
 | `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
 
 Both are also refused when `~/.orch` is not yours or is writable by group or

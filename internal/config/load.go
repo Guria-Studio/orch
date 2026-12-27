@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/Guria-Studio/orch/internal/collide"
+	"github.com/Guria-Studio/orch/internal/judge"
 )
 
 // ErrFileBackend is returned when a config still asks for the JSONL file
@@ -337,20 +338,17 @@ func validate(cfg *Config) error {
 // no space and no control character.
 var judgeModel = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
 
-// resolveJudge settles verify.judge: each bound, then the destination's own
-// model and room.
+// resolveJudge checks verify.judge. destination and model are only the team's
+// suggestion and stay as written: the person's own choice is what runs.
 func resolveJudge(j *Judge) error {
-	suggested := JudgeSuggestions(j.Destination)
+	_, known := judge.Info(j.Destination)
 	switch {
-	case j.Destination != "" && suggested == nil:
+	case j.Destination != "" && !known:
 		return fmt.Errorf("verify.judge.destination: %q is not one of openrouter, typesafe, own, 9router", j.Destination)
 	case j.Model != "" && !judgeModel.MatchString(j.Model):
 		return fmt.Errorf("verify.judge.model: %q is not a model id", j.Model)
 	case j.ContextTokens != 0 && (j.ContextTokens < 1000 || j.ContextTokens > 250_000):
 		return fmt.Errorf("verify.judge.context_tokens: %d is not between 1000 and 250000", j.ContextTokens)
-	// Without its long-context header TypeSafe takes 32k per question.
-	case j.Destination == JudgeTypeSafe && j.ContextTokens > 32_000:
-		return fmt.Errorf("verify.judge.context_tokens: %d is above the 32000 TypeSafe takes", j.ContextTokens)
 	case j.TimeoutS < 1 || j.TimeoutS > 120:
 		return fmt.Errorf("verify.judge.timeout_s: %d is not between 1 and 120", j.TimeoutS)
 	case j.MaxRequests < 1 || j.MaxRequests > 16:
@@ -358,28 +356,7 @@ func resolveJudge(j *Judge) error {
 	case j.Block:
 		return errors.New("verify.judge.block: letting the judge send tasks back is not available yet")
 	}
-	if j.Destination == "" {
-		return nil
-	}
-	if j.Model == "" {
-		j.Model = suggested[0]
-	}
-	if j.ContextTokens == 0 {
-		j.ContextTokens = judgeRoom(j.Model)
-	}
 	return nil
-}
-
-// judgeRoom is the default context_tokens: what is known to hold for the
-// model, and a careful size for one orch does not know.
-func judgeRoom(model string) int {
-	switch {
-	case strings.Contains(model, "pplx-decider"):
-		return 200_000
-	case strings.HasPrefix(model[strings.LastIndex(model, "/")+1:], "jev-"):
-		return 30_000
-	}
-	return 7_000
 }
 
 // resolveLanguage settles dashboard.language, falling back to its older name

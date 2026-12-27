@@ -1016,46 +1016,18 @@ func TestOCRReviewerNeedsAReviewModel(t *testing.T) {
 }
 
 // verify.judge (ARCH 009): each destination has its model and its room.
+// The project's destination and model are a suggestion, kept as written: what
+// runs is the person's choice (internal/judge).
 func TestJudgeDefaults(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	for _, tc := range []struct {
-		destination, model, want string
-		room                     int
-	}{
-		{"", "", "", 0},
-		{"openrouter", "", "typesafe/jev-1.16", 30_000},
-		{"openrouter", "perplexity/pplx-decider-v1.3:free", "perplexity/pplx-decider-v1.3:free", 200_000},
-		{"typesafe", "", "jev-1.16.0", 30_000},
-		{"own", "", "kev-latest", 7_000},
-		{"own", "clef-flash", "clef-flash", 7_000},
-		{"9router", "", "openrouter/typesafe/jev-1.13", 30_000},
-		{"9router", "oc/jev-1.13-free", "oc/jev-1.13-free", 30_000},
-		// A model orch does not know gets the careful room.
-		{"openrouter", "someone/new-decider", "someone/new-decider", 7_000},
-		{"typesafe", "something-else", "something-else", 7_000},
-	} {
-		write(t, path, "verify:\n  judge:\n    destination: \""+tc.destination+"\"\n    model: \""+tc.model+"\"\n")
-		res, err := Load(path, dir)
-		if err != nil {
-			t.Fatalf("%q: %v", tc.destination, err)
-		}
-		got := res.Config.Verify.Judge
-		want := Judge{Destination: tc.destination, Model: tc.want, ContextTokens: tc.room, TimeoutS: 20, MaxRequests: 4}
-		if got != want {
-			t.Errorf("%q %q: %+v, want %+v", tc.destination, tc.model, got, want)
-		}
-		if len(res.Warnings) != 0 {
-			t.Errorf("%q: warnings %v", tc.destination, res.Warnings)
-		}
-	}
-	for destination, first := range map[string]string{"openrouter": "typesafe/jev-1.16", "typesafe": "jev-1.16.0", "own": "kev-latest", "9router": "openrouter/typesafe/jev-1.13"} {
-		if got := JudgeSuggestions(destination); len(got) == 0 || got[0] != first {
-			t.Errorf("JudgeSuggestions(%q) = %v", destination, got)
-		}
+	write(t, path, "verify:\n  judge:\n    destination: 9router\n")
+	res, err := Load(path, dir)
+	if err != nil || res.Config.Verify.Judge != (Judge{Destination: "9router", TimeoutS: 20, MaxRequests: 4}) || len(res.Warnings) != 0 {
+		t.Errorf("%+v %v %v", res.Config.Verify.Judge, res.Warnings, err)
 	}
 	write(t, path, "verify:\n  enabled: true\n")
-	res, err := Load(path, dir)
+	res, err = Load(path, dir)
 	if err != nil || res.Config.Verify.Judge != (Judge{TimeoutS: 20, MaxRequests: 4}) {
 		t.Errorf("without the block: %+v, %v", res.Config.Verify.Judge, err)
 	}
@@ -1072,7 +1044,6 @@ func TestJudgeBounds(t *testing.T) {
 		"room too low":  {"context_tokens: 999", "verify.judge.context_tokens"},
 		"room too high": {"context_tokens: 250001", "verify.judge.context_tokens"},
 		"room negative": {"context_tokens: -1", "verify.judge.context_tokens"},
-		"typesafe room": {"destination: typesafe\n    context_tokens: 32001", "verify.judge.context_tokens"},
 		"timeout 0":     {"timeout_s: 0", "verify.judge.timeout_s"},
 		"timeout high":  {"timeout_s: 121", "verify.judge.timeout_s"},
 		"requests 0":    {"max_requests: 0", "verify.judge.max_requests"},

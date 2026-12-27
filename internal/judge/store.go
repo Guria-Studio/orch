@@ -16,25 +16,9 @@ import (
 	"unicode"
 
 	"github.com/Guria-Studio/orch/internal/approvals"
-	"github.com/Guria-Studio/orch/internal/config"
 )
 
 const maxKey = 512
-
-// defaultNineRouter is where a 9router answers out of the box.
-const defaultNineRouter = "http://localhost:20128"
-
-// fixed are the addresses nobody changes.
-var fixed = map[string]string{
-	config.JudgeOpenRouter: "https://openrouter.ai/api/v1/decisions",
-	config.JudgeTypeSafe:   "https://api.typesafe.ai/v1/systemone",
-}
-
-// HasOwnAddress says the person gives this destination its address; its key
-// is then optional.
-func HasOwnAddress(destination string) bool {
-	return destination == config.JudgeOwn || destination == config.JudgeNineRouter
-}
 
 // Access is where one destination is and the key for it.
 type Access struct {
@@ -55,16 +39,16 @@ func (p Person) entry(destination string) map[string]any {
 // Access is where destination is asked and with which key; a zero Access for a
 // destination orch does not know.
 func (p Person) Access(destination string) Access {
-	if config.JudgeSuggestions(destination) == nil {
+	info, ok := Info(destination)
+	if !ok {
 		return Access{}
 	}
 	e := p.entry(destination)
 	key, _ := e["key"].(string)
-	address := fixed[destination]
-	if HasOwnAddress(destination) {
-		address, _ = e["url"].(string)
-		if address == "" && destination == config.JudgeNineRouter {
-			address = defaultNineRouter
+	address := info.Address
+	if info.Editable {
+		if own, _ := e["url"].(string); own != "" {
+			address = own
 		}
 	}
 	return Access{URL: address, Key: Key(key)}
@@ -96,11 +80,8 @@ func Load(path string) (Person, error) {
 	return Person{raw}, nil
 }
 
-// edit changes destination's object and writes the file in one rename, 0600.
-func edit(path, destination string, change func(map[string]any)) error {
-	if config.JudgeSuggestions(destination) == nil {
-		return fmt.Errorf("%q is not a destination: openrouter, typesafe, own or 9router", destination)
-	}
+// edit changes the file and writes it in one rename, 0600.
+func edit(path string, change func(map[string]any)) error {
 	return approvals.Replace(path, func() ([]byte, error) {
 		p, err := Load(path)
 		if err != nil {
@@ -109,13 +90,23 @@ func edit(path, destination string, change func(map[string]any)) error {
 		if p.raw == nil {
 			p.raw = map[string]any{}
 		}
-		e := p.entry(destination)
+		change(p.raw)
+		return json.MarshalIndent(p.raw, "", "  ")
+	})
+}
+
+// editDestination changes destination's object.
+func editDestination(path, destination string, change func(map[string]any)) error {
+	if _, ok := Info(destination); !ok {
+		return fmt.Errorf("%q is not a destination: openrouter, typesafe, own or 9router", destination)
+	}
+	return edit(path, func(raw map[string]any) {
+		e, _ := raw[destination].(map[string]any)
 		if e == nil {
 			e = map[string]any{}
 		}
 		change(e)
-		p.raw[destination] = e
-		return json.MarshalIndent(p.raw, "", "  ")
+		raw[destination] = e
 	})
 }
 
@@ -124,25 +115,25 @@ func SetKey(path, destination, key string) error {
 	if key == "" || len(key) > maxKey || strings.IndexFunc(key, func(r rune) bool { return r > unicode.MaxASCII || !unicode.IsPrint(r) || r == ' ' }) >= 0 {
 		return errors.New("that is not a key: it is one word of printable characters")
 	}
-	return edit(path, destination, func(e map[string]any) { e["key"] = key })
+	return editDestination(path, destination, func(e map[string]any) { e["key"] = key })
 }
 
 // RemoveKey removes destination's key.
 func RemoveKey(path, destination string) error {
-	return edit(path, destination, func(e map[string]any) { delete(e, "key") })
+	return editDestination(path, destination, func(e map[string]any) { delete(e, "key") })
 }
 
 // SetAddress writes the address of own or 9router. A different one drops the
 // key, which was for the old address, and every approval of the destination.
 func SetAddress(path, approvalsPath, destination, address string) error {
-	if !HasOwnAddress(destination) {
+	if info, _ := Info(destination); !info.Editable {
 		return fmt.Errorf("the address of %q is fixed", destination)
 	}
 	if err := CheckAddress(address); err != nil {
 		return err
 	}
 	changed := false
-	err := edit(path, destination, func(e map[string]any) {
+	err := editDestination(path, destination, func(e map[string]any) {
 		old := Person{map[string]any{destination: e}}.Access(destination).URL
 		if changed = old != address; changed {
 			delete(e, "key")
