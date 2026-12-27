@@ -21,7 +21,7 @@ const destinations = [
   { id: "own", keyRequired: false, editable: true, address: "", models: [{ id: "kev-latest" }] },
   { id: "9router", keyRequired: false, editable: true, address: "http://localhost:20128", models: [{ id: "openrouter/typesafe/jev-1.13" }, { id: "oc/jev-1.13-free" }] },
 ];
-const state = (over: Partial<JudgeState> = {}): JudgeState => ({ server: false, folder: "/work/app", origin: "git@host:me/app", destination: "", model: "", on: false, suggested: false, approved: false, keys: {}, destinations, ...over });
+const state = (over: Partial<JudgeState> = {}): JudgeState => ({ server: false, supported: true, folder: "/work/app", origin: "git@host:me/app", destination: "", model: "", on: false, suggested: false, approved: false, keys: {}, destinations, ...over });
 
 // The project's dashboard: verify and /api/judge. Nothing is written to it.
 let verify = "true";
@@ -416,7 +416,7 @@ describe("a project on a server", () => {
   const remote = "remote://ab12/srv/demo";
   const onIt = { destination: "openrouter", model: "typesafe/jev-1.16", url: "https://openrouter.ai/api/v1/decisions", on: true, approved: true, key_set: true };
   const openServer = async (configured: object) => {
-    now = state({ server: true, folder: "/srv/demo" });
+    now = state({ server: true, supported: false, folder: "/srv/demo" });
     status = { configured, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 }, tasks: {} };
     render(<JudgeSettings folders={[{ root: remote, name: "demo", project: { ...project, root: remote, server: "ab12" } }]} root={remote} servers={[{ id: "ab12", name: "Lab" } as ServerInfo]} />);
     await screen.findByRole("switch", { name: "Judge" });
@@ -495,7 +495,7 @@ describe("a project on a server", () => {
   });
 
   it("says to update an older orch", async () => {
-    now = state({ server: true });
+    now = state({ server: true, supported: false });
     status = null;
     show();
     expect(await screen.findByText(/older than the judge\. Update it there/)).toBeTruthy();
