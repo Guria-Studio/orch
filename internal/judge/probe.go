@@ -103,4 +103,8 @@ type Agreement struct {
 	Problems int `json:"problems"`
 	Warned   int `json:"warned"`
 	Min      int `json:"min"`
+	// Warnings are the compared tasks it was concerned about. BlockOffer:
+	// its record is good enough to offer letting it block.
+	Warnings   int  `json:"warnings"`
+	BlockOffer bool `json:"block_offer"`
 }

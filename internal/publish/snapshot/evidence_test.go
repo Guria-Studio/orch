@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/contract"
 	"github.com/Guria-Studio/orch/internal/evidence"
 )
 
@@ -124,5 +125,23 @@ func TestStripEvidenceMedia(t *testing.T) {
 	}
 	if got := MediaPaths(Build(evidenceInput(true))); len(got) != 1 {
 		t.Errorf("MediaPaths = %v, want the one video", got)
+	}
+}
+
+// The judge's opinion is the operator's: a client reads nothing of it.
+func TestTheSnapshotShowsNothingOfTheJudge(t *testing.T) {
+	in := evidenceInput(true)
+	m := in.Evidence["F0.1.T1"]
+	m.Judge = &contract.JudgeOpinion{Provider: "openrouter", Model: "typesafe/jev-1.16",
+		Answers: []contract.JudgeAnswer{{ID: "c1", Kind: contract.JudgeCriterion, Text: "secret criterion", Answer: "no"}}}
+	in.Evidence["F0.1.T1"] = m
+	b, err := json.Marshal(Build(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"judge", "openrouter", "jev-1", "secret criterion"} {
+		if strings.Contains(string(b), word) {
+			t.Errorf("the snapshot shows %q", word)
+		}
 	}
 }

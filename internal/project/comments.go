@@ -85,6 +85,7 @@ func (s Steer) Comments(ctx context.Context, taskID string, batch []state.Review
 	if err != nil {
 		return StopResult{}, fmt.Errorf("the comments were not sent: %w", err)
 	}
+	s.sentBack(ctx, taskID)
 	msg := fmt.Sprintf("%d comment(s) sent; %s %s -> %s", len(batch), taskID, from, model.StatusTodo)
 	if waiting > 0 {
 		msg += fmt.Sprintf(", with the %d already waiting", waiting)

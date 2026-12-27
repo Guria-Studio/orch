@@ -256,6 +256,8 @@ var eventTypes = map[string]bool{
 	// A model server that is down or back, and a hand-over the cap stopped
 	// (F29).
 	"route_paused": true, "route_resumed": true, "handover_capped": true,
+	// A person returned a task's work (ARCH 009): the judge is compared with it.
+	"operator_sent_back": true,
 }
 
 // OrphanRows reports rows whose project_id has no row in `projects`, keyed by

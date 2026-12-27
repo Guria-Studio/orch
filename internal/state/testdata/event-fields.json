@@ -287,6 +287,12 @@
     ],
     "written": true
   },
+  "operator_sent_back": {
+    "fields": [
+      "requested_by"
+    ],
+    "written": true
+  },
   "operator_stop": {
     "fields": [
       "attempt",

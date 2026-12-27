@@ -418,5 +418,9 @@ func (s Steer) SendBack(ctx context.Context, taskID, note string) (StopResult, e
 	if err := s.Note(ctx, taskID, note); err != nil {
 		return StopResult{}, err
 	}
-	return s.Move(ctx, taskID, model.StatusTodo, "sent back by the operator")
+	res, err := s.Move(ctx, taskID, model.StatusTodo, "sent back by the operator")
+	if err == nil {
+		s.sentBack(ctx, taskID)
+	}
+	return res, err
 }
