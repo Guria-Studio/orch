@@ -123,14 +123,47 @@ asked once, in whichever comes first.
 
 The app's Settings → General → *Anonymous error reports* has the switch, the
 reason when nothing can be sent, the last report sent exactly as it left, and
-the install number with a reset. It is this computer's choice: orch on a server
-you connect to keeps its own.
+the install number with a reset. It is your choice on this computer, and orch on
+your [servers](#servers) follows it.
 
 An error report may leave only when all of this holds: there is a collector
 (built in, or your `endpoint`), the binary is a release and not a development
 or test build, `CI` is not set, `DO_NOT_TRACK` is not set, `enabled` is not
-`false`, you have been shown the current notice, and no project here says
-`enabled: false`.
+`false`, you have been shown the current notice (on a [server](#servers), a
+connected computer may stand for that), no connected computer said no, and no
+project here says `enabled: false`.
+
+### Servers
+
+orch on your servers follows your choice while the app is connected to them. If
+any connected computer, or the server itself, says no, nothing is sent from
+there.
+
+- The app tells the server's orch over the ssh connection it already has: when
+  it connects, at once when you change the setting in the app, and within about
+  15 seconds after a change made in a terminal. It writes no file on the server,
+  and the server's orch keeps the answer in memory only.
+- The app says **yes** only when you were shown the notice on that computer and
+  left error reports on; **no** when you turned them off, `DO_NOT_TRACK` is set
+  there or the file cannot be read; and nothing otherwise.
+- The server's own file and environment apply first: no computer can turn
+  reporting on where the server says off. A yes does stand for the notice not
+  shown on the server, and a server where you saw the notice in a terminal and
+  left it on reports with no app connected.
+- A yes lasts as long as the connection that said it: it ends when that closes
+  or goes quiet for 15 seconds, as a sleeping computer's does. A no lasts until
+  the same computer says yes, or the server's daemon exits.
+- A no deletes the reports waiting on the server and its crash files. So does
+  the end of the last yes, unless the server's own file shows the notice.
+- A new daemon has heard nothing: it goes by the server's file until a computer
+  answers, and keeps what was waiting for that first answer.
+- `orch run` and the other orch processes on the server ask its daemon when an
+  error happens. A process of another version than the daemon gets no answer and
+  goes by the server's file, as one does with no daemon running.
+- A program running as your user on the server can change your choice there, as
+  it can edit the file; it can never override the server's own off.
+
+An app or a server from before this sends and receives nothing of it.
 
 **A project can only turn telemetry off**, for itself, in its `config.yaml`:
 

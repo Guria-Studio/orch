@@ -12,6 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/telemetry"
+	"github.com/Guria-Studio/orch/internal/update"
 	"github.com/Guria-Studio/orch/internal/workspace/daemon"
 	"github.com/Guria-Studio/orch/internal/workspace/sshx"
 )
@@ -88,6 +90,11 @@ func workspaceDaemonOptions(home, socket, version, exe string, logf func(string,
 		// not import cli (arch 002, C4 Portfolio); orch.db is opened by it,
 		// on this machine only (NFR-6).
 		Portfolio: PortfolioHandler,
+		// This server's own answer about error reports; the daemon adds the
+		// connected computers'. No project: the daemon is in none.
+		Telemetry: func() telemetry.Conditions {
+			return telemetryConditions(update.IsRelease(version), false, nil)
+		},
 	}
 }
 

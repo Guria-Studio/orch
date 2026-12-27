@@ -206,3 +206,9 @@ func Describe(c telemetry.Conditions) Setting {
 		LastSent:    string(last),
 	}
 }
+
+// DropWaiting deletes what is waiting to be sent from here and the crash
+// files. The choice, the install number and the last report sent stay.
+func DropWaiting() error {
+	return errors.Join(remove(telemetry.DataDir, telemetry.QueueDir), remove(telemetry.DataDir, telemetry.CrashDir))
+}

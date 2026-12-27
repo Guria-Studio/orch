@@ -75,6 +75,9 @@ type Conditions struct {
 	// one whose config cannot be read, and so may say that.
 	ProjectOff bool
 	ProjectErr error
+	// ConnectedOn and ConnectedOff are what the computers connected to this
+	// server's orch said: one was shown the notice and left it on, one said no.
+	ConnectedOn, ConnectedOff bool
 }
 
 // Endpoint is where a report would go: the person's own collector when they
@@ -95,6 +98,7 @@ const (
 	ReasonDoNotTrack        Reason = "do-not-track"
 	ReasonUnreadableChoice  Reason = "unreadable-choice"
 	ReasonOff               Reason = "off"
+	ReasonConnectedOff      Reason = "connected-off"
 	ReasonProjectOff        Reason = "project-off"
 	ReasonUnreadableProject Reason = "unreadable-project"
 	ReasonDevBuild          Reason = "dev-build"
@@ -115,6 +119,8 @@ func MaySend(c Conditions) (bool, Reason) {
 		why = ReasonUnreadableChoice
 	case c.Choice.Off():
 		why = ReasonOff
+	case c.ConnectedOff:
+		why = ReasonConnectedOff
 	case c.ProjectOff:
 		why = ReasonProjectOff
 	case c.ProjectErr != nil:
@@ -127,7 +133,7 @@ func MaySend(c Conditions) (bool, Reason) {
 		why = ReasonNoDestination
 	case !ValidDSN(c.Endpoint()):
 		why = ReasonBadEndpoint
-	case c.Choice.NoticeVersion < NoticeVersion:
+	case c.Choice.NoticeVersion < NoticeVersion && !c.ConnectedOn:
 		why = ReasonNoNotice
 	}
 	return why == ReasonNone, why
@@ -146,6 +152,8 @@ func (c Conditions) Text(why Reason) string {
 		return "your telemetry choice cannot be read: " + c.ChoiceErr.Error()
 	case ReasonOff:
 		return "you turned telemetry off"
+	case ReasonConnectedOff:
+		return "a computer connected to this server's orch turned telemetry off"
 	case ReasonProjectOff:
 		return "this project's config.yaml turns telemetry off"
 	case ReasonUnreadableProject:

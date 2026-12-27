@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -11,6 +14,9 @@ import (
 	"github.com/Guria-Studio/orch/internal/telemetry"
 	"github.com/Guria-Studio/orch/internal/telemetry/choice"
 	"github.com/Guria-Studio/orch/internal/update"
+	"github.com/Guria-Studio/orch/internal/workspace/daemon"
+	"github.com/Guria-Studio/orch/internal/workspace/sshx"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
 // telemetryStatus is `orch telemetry status --json`.
@@ -37,7 +43,35 @@ func conditionsHere(flags *projectFlags, version string) (telemetry.Conditions, 
 	if err == nil {
 		off, err = config.TelemetryOff(paths)
 	}
-	return telemetryConditions(update.IsRelease(version), off, err), err == nil && !off
+	return withConnected(telemetryConditions(update.IsRelease(version), off, err)), err == nil && !off
+}
+
+// withConnected is c with what the computers connected to this server's daemon
+// said, asked only when it could change the answer.
+func withConnected(c telemetry.Conditions) telemetry.Conditions {
+	if may, why := telemetry.MaySend(c); may || why == telemetry.ReasonNoNotice {
+		if got, ok := connectedComputers(); ok {
+			c.ConnectedOn, c.ConnectedOff = got.On, got.Off
+		}
+	}
+	return c
+}
+
+// askTimeout bounds the question to this user's daemon.
+const askTimeout = 500 * time.Millisecond
+
+// connectedComputers asks this user's workspace daemon what the computers
+// connected to it said; false with no daemon to answer. Tests replace it.
+var connectedComputers = func() (wire.Connected, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return wire.Connected{}, false
+	}
+	exe, _ := os.Executable() // "": not an install, the build is unknown
+	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
+	defer cancel()
+	got, err := daemon.Ask(ctx, home, sshx.InstalledKey(home, exe))
+	return got, err == nil
 }
 
 func currentTelemetry(flags *projectFlags, version string) telemetryStatus {

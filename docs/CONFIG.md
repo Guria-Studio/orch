@@ -1108,7 +1108,8 @@ telemetry:
 
 Whether anything is sent at all, and to which collector, is your choice on your
 computer, in `~/.orch/telemetry.json` ([personal files](#personal-files);
-`orch telemetry` shows and changes it).
+`orch telemetry` shows and changes it; on a server, the desktop app connected to
+it has a say too, [Servers](TELEMETRY.md#servers)).
 `telemetry.enabled: true` and `telemetry.endpoint` in `config.yaml` still load
 and are ignored, with a warning. The standard `DO_NOT_TRACK` environment
 variable always wins. See [`TELEMETRY.md`](TELEMETRY.md) for the exact field
