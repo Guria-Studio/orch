@@ -6,7 +6,8 @@ name: Release desktop app
 # the same tag (release-go.yml). That release is made with GITHUB_TOKEN, so
 # no `release: published` event would ever reach this workflow: it listens to
 # the tag push itself and, once the DMG is built, waits for the release to
-# exist before uploading to it.
+# exist before uploading to it. A signed build also attaches the app as a zip
+# and then, last, desktop.json, the manifest installed apps read for updates.
 #
 # Signing and notarization need Apple secrets (docs/RELEASING.md, "Desktop
 # app"). Without them the DMG is still published, ad-hoc signed, named
@@ -208,6 +209,34 @@ jobs:
           sh desktop/scripts/sign-macos.sh
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
+      # The in-app update's archive and manifest, from the app just signed and
+      # stapled. An unsigned release gets neither; a dry run gets both in its
+      # artifact (entry checks only, a v0.0.0 manifest) and publishes nothing.
+      - name: Zip the app and write the update manifest
+        if: steps.sign.outputs.signed == 'true' || steps.v.outputs.publish != 'true'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          IS_TAG: ${{ steps.v.outputs.is_tag }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          set -eu
+          if [ ! -f desktop/scripts/update-archive.sh ]; then
+            echo "::notice::$VERSION predates the in-app update: no zip, no manifest"
+            exit 0
+          fi
+          zip="dist/orch-desktop_${VERSION}_macos_universal.zip"
+          verify=""
+          if [ "$SIGNED" = true ]; then verify=--verify; fi
+          sh desktop/scripts/update-archive.sh desktop/bin/orch.app "$zip" $verify
+          tag=v0.0.0
+          if [ "$IS_TAG" = true ]; then tag=$VERSION; fi
+          if printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            sh desktop/scripts/update-manifest.sh "$tag" "$zip" > dist/desktop.json
+            cat dist/desktop.json
+          else
+            echo "::notice::$tag has a suffix: no update manifest"
+          fi
+
       - name: Make the DMG
         id: dmg
         env:
@@ -241,6 +270,7 @@ jobs:
           name: orch-desktop-dmg
           path: dist/
           if-no-files-found: error
+          overwrite: true # "re-run all jobs" repairs a release
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
 
   publish:
@@ -249,13 +279,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      contents: write # upload the DMG to the release, label an unsigned one
+      contents: write # upload the assets to the release, label an unsigned one
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.package.outputs.version }}
       DMG: ${{ needs.package.outputs.dmg }}
     steps:
+      # Only for desktop/scripts/publish-release.sh, from the commit this
+      # workflow file comes from (not `ref`, which may predate the script).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: desktop/scripts
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: orch-desktop-dmg
@@ -275,8 +312,9 @@ jobs:
           echo "::error::no release $TAG after 30 minutes: did release-go.yml fail?"
           exit 1
 
-      - name: Upload the DMG
-        run: gh release upload "$TAG" "dist/$DMG" "dist/$DMG.sha256" --clobber
+      # DMG, then the zip, then desktop.json, which must be last.
+      - name: Upload the assets
+        run: sh desktop/scripts/publish-release.sh dist
 
       # The notice the README and the app's users read: no list item, so the
       # notes' highlights (internal/update.Highlights) stay the PRs'.
@@ -294,3 +332,32 @@ jobs:
           **The macOS app in this release is not signed.** \`$DMG\` is ad-hoc signed only: no Developer ID, not notarized by Apple. macOS blocks it the first time; open it from System Settings > Privacy & Security > Open Anyway (or run \`xattr -dr com.apple.quarantine /Applications/orch.app\` once). Check it against \`$DMG.sha256\` first.
           EOF
           gh release edit "$TAG" --notes-file notes.md
+
+  # A release was due and did not get the app: say so in an issue. The run
+  # itself is already red (or cancelled).
+  missing:
+    needs: [package, publish]
+    if: >-
+      ${{ always()
+      && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+      && !endsWith(inputs.ref || github.ref, '-py')
+      && (needs.package.result != 'success' || needs.publish.result != 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # open the issue, or comment on the open one
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: desktop/scripts
+          persist-credentials: false
+
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.ref || github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+        run: sh desktop/scripts/report-missing-app.sh
