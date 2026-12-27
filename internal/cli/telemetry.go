@@ -27,18 +27,26 @@ type telemetryStatus struct {
 	Problem string `json:"problem,omitempty"`
 }
 
-func currentTelemetry(flags *projectFlags, version string) telemetryStatus {
+// telemetryConditions is choice.Current; tests give it a build with a collector.
+var telemetryConditions = choice.Current
+
+// conditionsHere is what decides whether an error report may leave from here.
+func conditionsHere(flags *projectFlags, version string) (telemetry.Conditions, bool) {
 	var off bool
 	paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath)
 	if err == nil {
 		off, err = config.TelemetryOff(paths)
 	}
-	c := choice.Current(update.IsRelease(version), off, err)
+	return telemetryConditions(update.IsRelease(version), off, err), err == nil && !off
+}
+
+func currentTelemetry(flags *projectFlags, version string) telemetryStatus {
+	c, projectAllows := conditionsHere(flags, version)
 	ok, why := telemetry.MaySend(c)
 	st := telemetryStatus{
 		ErrorReports: c.ChoiceErr == nil && !c.Choice.Off() && !c.DoNotTrack,
 		MaySend:      ok, Reason: why, Detail: c.Text(why),
-		Usage:     !c.DoNotTrack && !off && err == nil && c.Choice.UsageOn() && c.Choice.UsageEndpoint != "",
+		Usage:     !c.DoNotTrack && projectAllows && c.Choice.UsageOn() && c.Choice.UsageEndpoint != "",
 		InstallID: choice.InstallID(),
 	}
 	if e := c.Choice.Endpoint; e != "" && !telemetry.ValidDSN(e) {
@@ -120,6 +128,9 @@ func newTelemetryCmd(flags *projectFlags, version string) *cobra.Command {
 	})
 	change("on", "Turn error reports on", func(w io.Writer) error {
 		if err := choice.TurnOn(); err != nil {
+			return err
+		}
+		if _, err := showReportNotice(w, flags, version); err != nil {
 			return err
 		}
 		return printTelemetryStatus(w, currentTelemetry(flags, version))

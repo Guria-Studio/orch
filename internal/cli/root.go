@@ -162,7 +162,7 @@ func Run(version string, args []string) int {
 	reportTelemetry(matched, flags, version, time.Since(start), err == nil)
 	// After everything the command printed, its error included.
 	defer printUpdateNotice(matched, version, os.Stderr)
-	defer writeTelemetryNotice(matched, flags, os.Stderr, isTerminal(os.Stderr))
+	defer writeTelemetryNotice(matched, flags, version, os.Stderr, isTerminal(os.Stderr))
 
 	if err != nil {
 		var ee *exitError

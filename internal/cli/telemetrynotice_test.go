@@ -29,7 +29,7 @@ func noticeRun(t *testing.T, block string, terminal bool, args ...string) string
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	writeTelemetryNotice(matched, flags, &out, terminal)
+	writeTelemetryNotice(matched, flags, "test", &out, terminal)
 	return out.String()
 }
 

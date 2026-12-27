@@ -1,5 +1,5 @@
 import { copyOrSay } from "../clipboard";
-import { useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Copy, Info, TriangleAlert, X } from "lucide-react";
 import { useT } from "../i18n";
 import { detailText, hasDetail, paramsOf, toasts, type Toast, type ToastKind, type ToastStore } from "../toasts";
@@ -17,7 +17,7 @@ const ICON: Record<ToastKind, { Icon: typeof Info; tone: string; stripe: string 
   success: { Icon: CircleCheck, tone: "text-emerald-400", stripe: "bg-emerald-500/80" },
 };
 
-export function Toaster({ store = toasts }: { store?: ToastStore }) {
+export function Toaster({ store = toasts, children }: { store?: ToastStore; children?: ReactNode }) {
   const t = useT();
   const { visible, waiting } = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   return (
@@ -25,6 +25,7 @@ export function Toaster({ store = toasts }: { store?: ToastStore }) {
       aria-label={t("toast.region")}
       className="pointer-events-none fixed right-3 bottom-[calc(var(--statusbar-h)+0.5rem)] z-[60] flex w-[360px] max-w-[calc(100vw-1.5rem)] flex-col items-stretch gap-2"
     >
+      {children}
       {visible.map((toast) => (
         <ToastCard key={toast.id} toast={toast} onDismiss={() => store.dismiss(toast.id)} />
       ))}

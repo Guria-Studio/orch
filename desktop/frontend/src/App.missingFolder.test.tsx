@@ -370,3 +370,20 @@ it("a saved server terminal still attaches: it goes by its session", async () =>
   await waitFor(() => expect(argsOf("Terminals.Attach").map((a) => a[0])).toEqual([`${SID}:t1`]));
   expect(missing()).toBeNull();
 });
+
+// Settings holds what has nothing to do with a project (updates, error
+// reports): with none added it opens all the same.
+it("Settings opens with no project at all, on General, and every section draws", async () => {
+  local = served = [];
+  h.answers["Updates.Status"] = () => ({ current: "v0.42.0" });
+  render(<App />);
+  await waitFor(() => expect(argsOf("Projects.Status").length).toBeGreaterThan(0));
+  fireEvent.keyDown(window, { key: ",", metaKey: true });
+  await act(async () => void (await import("./shell/Settings")));
+  expect(await screen.findByRole("switch", { name: "Download updates automatically" })).toBeTruthy();
+  const nav = screen.getByRole("heading", { name: "Settings" }).closest("nav")!;
+  for (const section of [...nav.querySelectorAll("button")]) {
+    await click(section);
+    expect(section.getAttribute("aria-current"), section.title).toBe("page");
+  }
+});

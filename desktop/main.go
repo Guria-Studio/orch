@@ -106,6 +106,7 @@ func main() {
 			application.NewService(search),
 			application.NewService(servers),
 			application.NewService(findings),
+			application.NewService(newTelemetry()),
 			application.NewService(drafts),
 			application.NewService(&Quit{quitter: quitting}),
 			application.NewService(updates),
