@@ -2,7 +2,6 @@ package doctor
 
 import (
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -97,7 +96,7 @@ func CheckDefaultModels(defaults map[string]string, backendOf func(string) strin
 		if backend == "" {
 			backend, _, _ = strings.Cut(key, "/")
 		}
-		if _, err := exec.LookPath(backend); err != nil {
+		if !router.OnPath(model.Backend(backend)) {
 			missing = append(missing, fmt.Sprintf("%s %s (%s is not on PATH)", tier, key, backend))
 		}
 	}
