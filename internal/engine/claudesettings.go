@@ -3,7 +3,10 @@ package engine
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+
+	"github.com/Guria-Studio/orch/internal/grants"
 )
 
 // claudeSettingsFiles are the project-level settings claude loads from its
@@ -23,8 +26,9 @@ var claudeSettingsFiles = []string{"settings.json", "settings.local.json"}
 // accepted its trust dialog in, and every worktree is a new directory beside
 // the project — so the rules the operator wrote counted nowhere an agent
 // worked. `--settings` is honoured untrusted. The rest of that file claude
-// loads itself; passing it again would run its hooks twice. Empty when there
-// are no settings.
+// loads itself; passing it again would run its hooks twice. Its allow rules
+// pass only when the project's own copy of a settings file has them too
+// (onlyProjectRules). Empty when there are no settings.
 func projectClaudeSettings(root, workdir string) string {
 	if root == "" {
 		return ""
@@ -48,6 +52,9 @@ func projectClaudeSettings(root, workdir string) string {
 			if !ok {
 				continue
 			}
+			if p, ok := perms.(map[string]any); ok && workdir != root {
+				onlyProjectRules(p, root)
+			}
 			doc = map[string]any{"permissions": perms}
 		}
 		merged = mergeSettings(merged, doc)
@@ -60,6 +67,78 @@ func projectClaudeSettings(root, workdir string) string {
 		return ""
 	}
 	return string(out)
+}
+
+// dispatchClaudeSettings is projectClaudeSettings plus what orch itself puts
+// in every claude dispatch: the rules a person granted (internal/grants), so
+// one reaches the next attempt with no commit, and a deny on the ways of
+// granting, which are a person's only.
+func dispatchClaudeSettings(root, workdir string) string {
+	if root == "" {
+		return ""
+	}
+	doc := map[string]any{}
+	if base := projectClaudeSettings(root, workdir); base != "" {
+		if json.Unmarshal([]byte(base), &doc) != nil {
+			return base
+		}
+	}
+	deny := []any{"Bash(orch claude-permissions:*)", "Bash(orch agy-permissions:*)"}
+	if abs, err := filepath.Abs(root); err == nil {
+		for _, rel := range []string{".claude/settings.json", ".claude/settings.local.json", grants.Rel} {
+			// `//path` is claude's spelling of an absolute path.
+			deny = append(deny, "Edit(/"+filepath.Join(abs, filepath.FromSlash(rel))+")")
+		}
+	}
+	allow := []any{}
+	for _, rule := range grants.Read(root) {
+		allow = append(allow, rule)
+	}
+	perms := map[string]any{"deny": deny}
+	if len(allow) > 0 {
+		perms["allow"] = allow
+	}
+	out, err := json.Marshal(mergeSettings(doc, map[string]any{"permissions": perms}))
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+// onlyProjectRules drops from a worktree copy's allow rules those that no
+// copy of the project's own settings has, committed or in its folder: a
+// worktree's file is as much the task's as the rest of its tree. Outside a
+// git repository there are no worktrees, and it is left as it is.
+func onlyProjectRules(perms map[string]any, root string) {
+	list, ok := perms["allow"].([]any)
+	if !ok || exec.Command("git", "-C", root, "rev-parse", "--git-dir").Run() != nil { // #nosec G204 -- fixed git argv
+		return
+	}
+	known := map[any]bool{}
+	for _, name := range claudeSettingsFiles {
+		working, _ := os.ReadFile(filepath.Join(root, ".claude", name))                          // #nosec G304 -- the project's own settings file
+		committed, _ := exec.Command("git", "-C", root, "show", "HEAD:./.claude/"+name).Output() // #nosec G204 -- fixed git argv and file names
+		for _, raw := range [][]byte{working, committed} {
+			var doc struct {
+				Permissions struct{ Allow []any }
+			}
+			if json.Unmarshal(raw, &doc) != nil {
+				continue
+			}
+			for _, r := range doc.Permissions.Allow {
+				if s, ok := r.(string); ok {
+					known[s] = true
+				}
+			}
+		}
+	}
+	kept := []any{}
+	for _, r := range list {
+		if s, ok := r.(string); ok && known[s] {
+			kept = append(kept, s)
+		}
+	}
+	perms["allow"] = kept
 }
 
 func fileExists(path string) bool {
