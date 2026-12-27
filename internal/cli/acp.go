@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/acp"
+	"github.com/Guria-Studio/orch/internal/acpgate"
 	"github.com/Guria-Studio/orch/internal/config"
 )
 
@@ -45,6 +46,14 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 			dir, err := os.Getwd()
 			if err != nil {
 				return withExitCode(2, err)
+			}
+			// Every unattended start of an agent comes through here.
+			paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath)
+			if err != nil {
+				return withExitCode(2, err)
+			}
+			if a := acpgate.Check(cmd.Context(), paths.Root, dir, id, argv); a.Held() {
+				return withExitCode(2, errors.New(a.Why()))
 			}
 			// The engine stops a task with SIGTERM, then SIGKILL, to the
 			// bridge's process group, which the agent shares (SameGroup).
