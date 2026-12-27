@@ -109,7 +109,7 @@ func (s *stager) Fetch(ctx context.Context, m update.Manifest, progress func(int
 		return &appupdate.Failure{Reason: appupdate.ReasonDisk, Err: err}
 	}
 	defer unlock()
-	if v, _, ok := k.Ready(); ok && v == m.Version {
+	if k.Has(m.Version, m.Archive.SHA256) {
 		return nil
 	}
 	if err := k.CleanLocked(); err != nil {

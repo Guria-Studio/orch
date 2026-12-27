@@ -248,3 +248,16 @@ func TestStoreKeepsWhatItCannotSave(t *testing.T) {
 		t.Error("the change was lost")
 	}
 }
+
+// The same version built again is not the one kept.
+func TestKeepHas(t *testing.T) {
+	k := testKeep(t)
+	adopted(t, k, "v0.31.0")
+	ready := k.Store.Read().Ready
+	if !k.Has("v0.31.0", ready.SHA256) {
+		t.Error("the kept update is not there")
+	}
+	if k.Has("v0.31.0", "other") || k.Has("v0.32.0", ready.SHA256) {
+		t.Error("another build passes for the kept one")
+	}
+}

@@ -68,7 +68,7 @@ func (p *Policy) Decide(m update.Manifest, st State) Decision {
 		return none("")
 	case p.Ineligible != "":
 		return none(p.Ineligible)
-	case st.Ready != nil && st.Ready.Version == m.Version:
+	case st.Ready != nil && st.Ready.Version == m.Version && st.Ready.SHA256 == m.Archive.SHA256:
 		return none("")
 	}
 	b := st.Builds[m.Archive.SHA256]

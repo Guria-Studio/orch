@@ -290,3 +290,11 @@ func (k *Keep) save(fn func(*State)) {
 		log.Printf("appupdate: %v", err)
 	}
 }
+
+// Has reports whether this very build is the one ready: a version built again
+// has another digest.
+func (k *Keep) Has(version, sha string) bool {
+	v, _, ok := k.Ready()
+	r := k.Store.Read().Ready
+	return ok && v == version && r != nil && r.SHA256 == sha
+}

@@ -26,7 +26,7 @@ func decide(set func(*Policy), m update.Manifest, st State, at time.Time) Decisi
 func TestPolicyRules(t *testing.T) {
 	m := release("v0.31.0", "aa")
 	builds := func(b Build) State { return State{CheckedAt: checked, Builds: map[string]Build{"aa": b}} }
-	ready := State{Ready: &ReadyUpdate{Version: "v0.31.0"}}
+	ready := State{Ready: &ReadyUpdate{Version: "v0.31.0", SHA256: "aa"}}
 	asked := func(p *Policy) { p.Asked = true }
 	download := Decision{Action: ActionDownload}
 	none := func(r string) Decision { return Decision{Action: ActionNone, Reason: r} }
@@ -56,6 +56,7 @@ func TestPolicyRules(t *testing.T) {
 		"automatic off, pressed": {set: func(p *Policy) { p.AutoOff, p.Asked = true, true }, m: m, want: download},
 		"already ready":          {set: asked, m: m, st: ready, want: none("")},
 		"a newer one than ready": {m: release("v0.32.0", "bb"), st: ready, want: download},
+		"ready, built again":     {m: release("v0.31.0", "bb"), st: ready, want: download},
 		"refused":                {set: asked, m: m, st: builds(Build{Refused: "team"}), want: none("team")},
 		"refused, another sha":   {m: release("v0.31.0", "bb"), st: builds(Build{Refused: "team"}), want: download},
 		"install failed twice":   {set: asked, m: m, st: builds(Build{InstallFailures: 2}), want: none("install")},
