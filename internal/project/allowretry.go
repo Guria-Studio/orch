@@ -87,6 +87,15 @@ func (s Steer) AllowedRetry(ctx context.Context, taskID string, rules []string, 
 	return res(NextRunNeeded, taskID+" is queued; start orch run to run it")
 }
 
+// isAllowedRecord: the note of rules just allowed, which moves nothing. Other
+// decision records do say where the task stands.
+func isAllowedRecord(comment json.RawMessage) bool {
+	var c struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(comment, &c) == nil && c.Kind == state.NoteKindAllowed
+}
+
 // heldByPerson reports whether the newest note that records a decision, past
 // the records of allowed rules, is a person blocking or holding the task, with
 // no later move by anyone else.
@@ -96,11 +105,17 @@ func heldByPerson(comments []json.RawMessage) bool {
 			continue
 		}
 		var c struct {
+			Author   string `json:"author"`
+			Body     string `json:"body"`
 			Kind     string `json:"kind"`
 			Decision string `json:"decision"`
 		}
 		if json.Unmarshal(comments[i], &c) != nil {
 			return false
+		}
+		// The run's own note of a hold it was asked for.
+		if c.Author == "orch" && c.Body == HeldReason {
+			return true
 		}
 		// A note for the agent moves nothing.
 		if c.Kind == state.NoteKindOperator {
