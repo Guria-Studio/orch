@@ -45,7 +45,7 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
     const applies = (p: typeof read) => !!p && (p.uses_claude || p.acp.length > 0);
     const seen = applies(read) ? usableAnswered(root) : null;
     const news = read && seen ? shownBy(read, seen) : null;
-    return read && news && (rowsOf(news, read).length || news.unapproved.some(informs) || lostOwn(read).length || news.acp.some((a) => !a.approved)) ? { perms: read, seen, run: true } : null;
+    return read && news && (rowsOf(news, read).length || news.unapproved.some(informs) || lostOwn(read).length || news.acp.some((a) => !a.approved && !a.left)) ? { perms: read, seen, run: true } : null;
   }, [root, base]);
   const ask = useCallback(
     (what: Open): Promise<boolean> => {
@@ -75,12 +75,15 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
   const listed = (!!project?.uses_claude && (project.approved.length > 0 || lostOwn(project).length > 0)) || !!project?.acp.length || !!project?.undenied.length;
   const approved = project?.uses_claude ? project.approved.filter((r) => !isOwn(r)).length : 0;
 
+  const agents = project?.acp.filter((a) => a.approved).length ?? 0;
+  const granted = [approved ? t("perms.approved.line", { count: approved }) : "", agents ? t("perms.approved.agents", { count: agents }) : ""].filter(Boolean).join(" · ");
+
   // The line stays under its card, to take the focus back.
   const card = (
     <>
       {project && (skipped || listed) && !open?.run ? (
         <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 max-w-full cursor-pointer text-left [overflow-wrap:anywhere] text-sky-300 underline underline-offset-2 hover:text-sky-200">
-          {skipped ? t("perms.skipped", { count: skipped }) : approved ? t("perms.approved.line", { count: approved }) : t("perms.optional.title")}
+          {skipped ? t("perms.skipped", { count: skipped }) : granted || t("perms.optional.title")}
           <span aria-hidden="true"> ›</span>
         </button>
       ) : null}

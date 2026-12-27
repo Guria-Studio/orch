@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { approveAcp, grant, isOwn, lostOwn, putPermissions, readPermissions, removeRules, revokeAcp, type AcpAgent, type Approved as Granted, type Item, type Perms, type Rule, type Undenied } from "../../claudePerms";
 import { visible } from "../../agentTrust";
 import { errorText } from "../../coded";
-import { parseRoot } from "../../hosts";
 import { fmt, useT } from "../../i18n";
 import { AcpRow } from "./Acp";
 import { textOf } from "./answered";
@@ -61,13 +60,13 @@ export function OwnNotice({ lost, busy, onGive }: { lost: readonly Rule[]; busy:
 
 // One taken back that claude may still have: said, never offered. It names the
 // rule in words, its own text behind Details.
-function Held({ held, what }: { held: Undenied; what: string }) {
+function Held({ held, what, line }: { held: Undenied; what: string; line: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <div className="text-muted-fg">
       <p>
-        <span className="text-fg">{what}</span>. <span>{t("perms.undenied")}</span>{" "}
+        <span>{line}</span>{" "}
         <button type="button" aria-expanded={open} aria-label={t("perms.row.details_of", { what })} onClick={() => setOpen(!open)} className="text-3xs underline underline-offset-2 hover:text-fg">
           {t("perms.row.details")}
         </button>
@@ -91,7 +90,6 @@ export function Approved({ root, base, perms, onRead, named }: Props) {
   const word = useWords();
   const { approved, problem } = perms;
   const lost = lostOwn(perms);
-  const local = parseRoot(root).host === "local";
   const agents = perms.acp.filter((a) => a.approved);
   const { undenied } = perms;
   if (!approved.length && !agents.length && !revoked && !lost.length && !undenied.length) return null;
@@ -101,6 +99,7 @@ export function Approved({ root, base, perms, onRead, named }: Props) {
     return visible(word({ kind: "rule", rule: u.rule, action: known?.action ?? "" }));
   };
   const just = revoked ? undenied.find((u) => u.id === gone) : undefined;
+  const older = undenied.filter((u) => u !== just);
   const onlyHeld = undenied.length > 0 && !approved.length && !agents.length && !revoked && !lost.length;
   const drop = (a: AcpAgent) =>
     act(async () => {
@@ -153,19 +152,26 @@ export function Approved({ root, base, perms, onRead, named }: Props) {
       {agents.length > 0 && (
         <ul className="space-y-1.5">
           {agents.map((a) => (
-            <AcpRow key={a.agent} agent={a} local={local} disabled={busy} onRevoke={() => void drop(a)} />
+            <AcpRow key={a.agent} agent={a} root={root} above={approved.length > 0} disabled={busy} onRevoke={() => void drop(a)} />
           ))}
         </ul>
       )}
       {approved.length > 0 && <Exact rules={exact(approved)} />}
       {problem && <ProblemLine problem={problem} />}
-      {revoked && <p role="status">{t("perms.approved.revoked")}</p>}
-      {just && <Held held={just} what={inWords(just)} />}
-      {undenied
-        .filter((u) => u !== just)
-        .map((u) => (
-          <Held key={u.id} held={u} what={inWords(u)} />
-        ))}
+      {revoked && !just && <p role="status">{t("perms.approved.revoked")}</p>}
+      {just && (
+        <div role="status">
+          <Held held={just} what={inWords(just)} line={t("perms.undenied.just", { what: inWords(just) })} />
+        </div>
+      )}
+      {older.length > 0 && (
+        <div className="space-y-0.5">
+          <p className="text-muted-fg">{t("perms.undenied.older")}</p>
+          {older.map((u) => (
+            <Held key={u.id} held={u} what={inWords(u)} line={inWords(u)} />
+          ))}
+        </div>
+      )}
       {error && (
         <p role="alert" className="break-words text-red-300">
           {t("perms.found.failed", { error })}
@@ -179,23 +185,21 @@ export function Approved({ root, base, perms, onRead, named }: Props) {
 export function PendingAcp({ root, base, perms }: { root: string; base: string; perms: Perms }) {
   const t = useT();
   const { busy, error, act } = useChange(base);
-  const [changed, setChanged] = useState(false);
-  const local = parseRoot(root).host === "local";
+  const [changed, setChanged] = useState<Set<string>>(new Set());
   const agents = perms.acp.filter((a) => !a.approved);
   if (!agents.length) return null;
   const approve = (a: AcpAgent) =>
     act(async () => {
-      setChanged(false);
-      if (!(await approveAcp(root, a))) setChanged(true);
+      setChanged(new Set());
+      if (!(await approveAcp(root, a))) setChanged(new Set([a.agent]));
     });
   return (
     <section aria-label={t("perms.acp.title")} className="min-w-0 space-y-1.5 rounded border border-red-500/40 px-2 py-2 [overflow-wrap:anywhere]">
       <ul className="space-y-1.5">
         {agents.map((a) => (
-          <AcpRow key={a.agent} agent={a} local={local} disabled={busy} onApprove={() => void approve(a)} />
+          <AcpRow key={a.agent} agent={a} root={root} changed={changed.has(a.agent)} disabled={busy} onApprove={() => void approve(a)} />
         ))}
       </ul>
-      {changed && <p role="status">{t("perms.changed")}</p>}
       {error && (
         <p role="alert" className="break-words text-red-300">
           {t("perms.found.failed", { error })}

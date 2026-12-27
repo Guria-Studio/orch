@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { visible } from "../../agentTrust";
-import { approveAcp, grant, leave, lostOwn, readPermissions, reloadPermissions, type AcpAgent, type Item, type Perms, type Rule } from "../../claudePerms";
+import { approveAcp, grant, leave, leaveAcp, lostOwn, readPermissions, reloadPermissions, type AcpAgent, type Item, type Perms, type Rule } from "../../claudePerms";
 import { causeOf, errorText } from "../../coded";
 import { parseRoot } from "../../hosts";
 import { useT, type MessageKey } from "../../i18n";
@@ -23,7 +23,7 @@ export const WAIT_MS = 1500;
 export type Open = { perms: Perms; seen: Answered | null; run: boolean };
 export const shownBy = (perms: Perms, seen: Answered | null) => (seen ? unanswered(perms, seen) : perms);
 
-const key = (p: Perms, all: Perms) => JSON.stringify([rowsOf(p, all).map((r) => [r.key, r.item.risk, r.approvable]), p.unapproved.filter(informs).map(ident), p.acp.map((a) => [a.agent, a.pin, a.approved, a.problem ?? ""])]);
+const key = (p: Perms, all: Perms) => JSON.stringify([rowsOf(p, all).map((r) => [r.key, r.item.risk, r.approvable]), p.unapproved.filter(informs).map(ident), p.acp.map((a) => [a.agent, a.pin, a.approved, a.left ?? false, a.may_run_project_files ?? false, a.problem ?? "", a.problem_code ?? ""])]);
 
 type Props = {
   root: string;
@@ -48,6 +48,7 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   // What was pressed when the answer could not be saved, and what of it was.
   const [unsaved, setUnsaved] = useState<"allow" | "start" | null>(null);
   const [saved, setSaved] = useState<string[]>([]);
+  const [changed, setChanged] = useState<Set<string>>(new Set()); // agents whose command moved
   const running = useRef(false);
 
   const { problem } = perms;
@@ -82,28 +83,50 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   const mine = (a: AcpAgent) => JSON.stringify([a.agent, a.pin]);
   const approving = local ? agents.filter((a) => !a.problem && agreed.has(mine(a))) : [];
   const count = chosen.length + approving.length;
-  const agree = (key: string) =>
+  const tickable = local ? agents.filter((a) => !a.problem) : [];
+  const reviewed = agents.filter((a) => !a.problem);
+  // A changed tick is another answer: what failed is not what to repeat.
+  const answerChanged = () => {
+    setUnsaved(null);
+    setError("");
+  };
+  const agree = (key: string) => (
+    answerChanged(),
     setAgreed((s) => {
       const next = new Set(s);
       if (!next.delete(key)) next.add(key);
       return next;
-    });
-  const toggle = (r: Row) =>
+    })
+  );
+  const toggle = (r: Row) => (
+    answerChanged(),
     setFlipped((s) => {
       const next = new Set(s);
       if (!next.delete(r.key)) next.add(r.key);
       return next;
-    });
+    })
+  );
 
   // An answer is remembered; Cancel is none. Before a run what was not ticked
   // is recorded first, and the run waits for it: unrecorded, it is not denied.
   // A server too old to record anything is said, and the person may still start.
-  const done = async (approved: readonly Row[]) => {
+  const done = async (approved: readonly Row[], allowed: readonly AcpAgent[] = []) => {
     if (run) {
       if (behind) return onAnswer(true);
       // Never an empty id, nor one that names what was approved.
       const kept = new Set(["", ...approved.map((r) => r.id), ...open.perms.approved.map((r) => r.id)]);
-      await leave(root, [...new Set(rows.map((r) => r.id).filter((id) => !kept.has(id)))]);
+      const out = [...new Set(rows.map((r) => r.id).filter((id) => !kept.has(id)))];
+      await leave(root, out);
+      // An agent not ticked is recorded too, so that its tasks wait. A
+      // server's cannot be recorded from here: its row says so.
+      if (local) {
+        if (out.length) setSaved((s) => [...new Set([...s, t("perms.run.saved_left")])]);
+        const yes = new Set(allowed.map(mine));
+        await leaveAcp(
+          root,
+          perms.acp.filter((a) => !a.approved && !a.left && !yes.has(mine(a))).map((a) => a.agent),
+        );
+      }
     }
     recordAnswered(root, perms);
     onAnswer(true);
@@ -137,7 +160,10 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
         onChange(fresh);
         const now = shownBy(fresh, seen);
         if (!rowsOf(now, fresh).length && !now.acp.some((a) => !a.approved)) return onAnswer(true);
-        setStale(true);
+        const moved = now.acp.filter((a) => perms.acp.some((b) => b.agent === a.agent && mine(b) !== mine(a))).map((a) => a.agent);
+        setChanged(new Set(moved));
+        // Said on the agent's row when that is all that moved.
+        setStale(!moved.length || key({ ...now, acp: [] }, fresh) !== key({ ...perms, acp: [] }, open.perms));
         return;
       }
       // What got saved, to say it when the rest does not.
@@ -158,11 +184,11 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
           if (after) onChange(after);
           setSaved((s) => [...new Set([...s, ...kept])]);
           setAgreed(new Set());
-          setStale(true);
+          setChanged((s) => new Set(s).add(a.agent));
           return;
         }
         void reloadPermissions(base);
-        await done(chosen);
+        await done(chosen, approving);
       } catch (err) {
         // A grant can stop part way: what is approved now is read, not guessed.
         const after = await readPermissions(base, WAIT_MS);
@@ -185,13 +211,15 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   const parts = [
     at(0) ? t(blocked ? "perms.review.sure" : "perms.review.ticked", { count: at(0) }) : "",
     at(1) ? t("perms.review.decide", { count: at(1) }) : "",
-    at(2) ? t("perms.review.risky", { count: at(2) }) : "",
+    at(2) + reviewed.length ? t("perms.review.risky", { count: at(2) + reviewed.length }) : "",
   ].filter(Boolean);
   const about = rows.length
-    ? [t("perms.review.total", { count: rows.length, parts: list(parts) }), rows.some((r) => r.found) ? t("perms.review.found") : ""].filter(Boolean).join(" ")
-    : t(run ? "perms.run.body" : "perms.optional.body");
+    ? [t("perms.review.total", { count: rows.length + reviewed.length, parts: list(parts) }), rows.some((r) => r.found) ? t("perms.review.found") : ""].filter(Boolean).join(" ")
+    : agents.length
+      ? t("perms.run.acp", { count: agents.length })
+      : t(run ? "perms.run.body" : "perms.optional.body");
   // With only risky things and none ticked, starting without them is the answer.
-  const onlyRisky = rows.length + agents.filter((a) => local && !a.problem).length > 0 && rows.every((r) => r.level === 2);
+  const onlyRisky = rows.length + tickable.length > 0 && rows.every((r) => r.level === 2);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
@@ -206,26 +234,33 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
         <div tabIndex={0} className="min-h-0 flex-1 space-y-3 overflow-auto">
           {lost.length > 0 && <OwnNotice lost={lost} busy={busy || blocked} onGive={(r) => void give(r)} />}
           {sections.map(({ id, title, tone, rows }) => {
-            if (!rows.length) return null;
-            const list = <RowList rows={rows} nameOf={(r) => words(r.item)} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />;
-            return title ? (
+            const apart = id === "risky" ? agents : [];
+            if (!rows.length && !apart.length) return null;
+            // "Tick only what you need" is for where there is something to tick.
+            const heading = rows.length || (apart.length && tickable.length) ? title : undefined;
+            const content = (
+              <>
+                {rows.length > 0 && <RowList rows={rows} nameOf={(r) => words(r.item)} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />}
+                {apart.length > 0 && (
+                  <ul aria-label={t("perms.acp.title")} className="space-y-1">
+                    {apart.map((a) => (
+                      <AcpRow key={a.agent} agent={a} root={root} run={run} above={sections.some((s) => s.rows.length > 0)} changed={changed.has(a.agent)} disabled={busy} checked={agreed.has(mine(a))} onToggle={() => agree(mine(a))} />
+                    ))}
+                  </ul>
+                )}
+              </>
+            );
+            return heading ? (
               <section key={id} aria-labelledby={`perms-${id}-title`} className="space-y-1">
                 <h3 id={`perms-${id}-title`} className={`font-medium ${tone}`}>
-                  {t(title as MessageKey)}
+                  {t(heading as MessageKey)}
                 </h3>
-                {list}
+                {content}
               </section>
             ) : (
-              <div key={id}>{list}</div>
+              <div key={id}>{content}</div>
             );
           })}
-          {agents.length > 0 && (
-            <ul aria-label={t("perms.acp.title")} className="space-y-1">
-              {agents.map((a) => (
-                <AcpRow key={a.agent} agent={a} local={local} disabled={busy} checked={agreed.has(mine(a))} onToggle={() => agree(mine(a))} />
-              ))}
-            </ul>
-          )}
           {read.length > 0 && (
             <details>
               <summary className="cursor-pointer text-muted-fg hover:text-fg">{t("perms.read.summary", { count: read.length })}</summary>
@@ -256,7 +291,7 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
         </div>
         <footer className="shrink-0 space-y-2">
           {rows.length > 0 && <p className="text-muted-fg">{t(run && behind ? "perms.run.not_denied" : rows.some((r) => r.unblockable) ? "perms.run.left_except" : "perms.run.left")}</p>}
-          {perms.settings_tracked && <p className="text-muted-fg">{t("perms.tracked")}</p>}
+          {perms.settings_tracked && (rows.length > 0 || (!run && open.perms.approved.length > 0)) && <p className="text-muted-fg">{t("perms.tracked")}</p>}
           {problem ? <ProblemLine problem={problem} /> : behind && !error && <ProblemLine problem={{ code: "claude.server_unsupported", reason: "" }} />}
           {stale && <p role="status">{t("perms.changed")}</p>}
           {saved.length > 0 && <p>{t("perms.run.saved", { what: list(saved) })}</p>}
@@ -265,30 +300,34 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
               {error}
             </p>
           )}
-          {unsaved && (
-            <button type="button" disabled={busy} onClick={() => void (unsaved === "allow" ? allow() : start())} className={button}>
-              {t("perms.run.retry")}
-            </button>
-          )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button ref={first} type="button" disabled={busy} onClick={close} className="mr-auto rounded px-1.5 py-1 text-muted-fg hover:text-fg disabled:opacity-50">
               {t(run ? "perms.run.cancel" : "perms.optional.close")}
             </button>
-            {run && count > 0 && (
-              <button type="button" disabled={busy} onClick={() => void start()} className={button}>
-                {t("perms.run.skip")}
-              </button>
-            )}
-            {count > 0 ? (
-              <button type="button" disabled={busy} onClick={() => void allow()} className={primary}>
-                {busy ? t("perms.working") : t(run ? "perms.run.go" : "perms.optional.allow", { count })}
+            {/* After a failed save there is one way on: the same press again. */}
+            {unsaved ? (
+              <button type="button" disabled={busy} onClick={() => void (unsaved === "allow" ? allow() : start())} className={primary}>
+                {t("perms.run.retry")}
               </button>
             ) : (
-              run && (
-                <button type="button" disabled={busy} onClick={() => void start()} className={primary}>
-                  {t(onlyRisky ? "perms.run.skip" : "perms.run.start")}
-                </button>
-              )
+              <>
+                {run && count > 0 && (
+                  <button type="button" disabled={busy} onClick={() => void start()} className={button}>
+                    {t("perms.run.skip")}
+                  </button>
+                )}
+                {count > 0 ? (
+                  <button type="button" disabled={busy} onClick={() => void allow()} className={primary}>
+                    {busy ? t("perms.working") : t(run ? "perms.run.go" : "perms.optional.allow", { count })}
+                  </button>
+                ) : (
+                  run && (
+                    <button type="button" disabled={busy} onClick={() => void start()} className={primary}>
+                      {t(onlyRisky ? "perms.run.skip" : "perms.run.start")}
+                    </button>
+                  )
+                )}
+              </>
             )}
           </div>
         </footer>

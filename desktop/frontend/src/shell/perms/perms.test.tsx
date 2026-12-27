@@ -16,7 +16,7 @@ const h = vi.hoisted(() => ({
   projects: { StartRun: vi.fn(), StopRun: vi.fn(), AttachRunOutput: vi.fn() },
   servers: { List: vi.fn() },
   on: vi.fn(),
-  personal: { ApproveACP: vi.fn(), RevokeACP: vi.fn() },
+  personal: { ApproveACP: vi.fn(), RevokeACP: vi.fn(), LeaveACP: vi.fn() },
   files: { ClaudeAllowProposal: vi.fn(), AllowClaude: vi.fn(), RemoveClaudeRules: vi.fn(), LeaveClaudeRules: vi.fn(), Worktrees: () => new Promise(() => {}) },
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: (name: string, f: (ev: { data: object }) => void) => h.on(name, f) ?? (() => {}) } }));
@@ -115,6 +115,7 @@ beforeEach(() => {
   h.files.AllowClaude.mockImplementation(async (_root: string, rules: string[]) => rules);
   h.files.LeaveClaudeRules.mockImplementation(async (_root: string, rules: string[]) => rules);
   h.files.RemoveClaudeRules.mockImplementation(async (_root: string, rules: string[]) => rules);
+  h.personal.LeaveACP.mockResolvedValue(undefined);
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
@@ -1580,12 +1581,13 @@ describe("what the card and the lists read like", () => {
 describe("agents that work through ACP", () => {
   const agent = (more: object = {}) => ({ agent: "demo-agent", command: "demo-agent acp", approved: false, required: true, blocked_tasks: ["T1", "T2"], sentence: "Let demo-agent work: orch allows all it asks.", pin: "p1", approve_command: "orch approve acp demo-agent", ...more });
   const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
-  const box = () => within(card()).getByRole("checkbox", { name: "Let demo-agent work through ACP" }) as HTMLInputElement;
+  const box = () => within(card()).getByRole("checkbox", { name: "Let demo-agent work on this project" }) as HTMLInputElement;
   const approve = () => h.personal.ApproveACP.mockImplementation(async () => ((server.perms = view({ acp: [agent({ approved: true, blocked_tasks: [] })] })), { agent: agent({ approved: true }), changed: false }));
   const todo = () => project([task({ status: "todo", permission_denials: undefined })]);
 
   async function start(perms: object, at = root) {
     server.perms = view(perms);
+    h.servers.List.mockResolvedValue([{ id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" }]);
     render(<Tasks workspace={{ root: at, name: "app", project: { ...todo(), root: at } }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun servers={[{ id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" }]} />);
     await settle();
     const ask = screen.queryByRole("alertdialog");
@@ -1596,15 +1598,20 @@ describe("agents that work through ACP", () => {
     await start({ acp: [agent()] });
     expect(box().checked).toBe(false);
     expect(within(card()).getByText("Risky")).toBeTruthy();
-    expect(within(card()).getByText("2 tasks wait for it.")).toBeTruthy();
-    expect(within(card()).getByText("Let demo-agent work: orch allows all it asks.")).toBeTruthy();
+    expect(within(card()).getByText("2 tasks of demo-agent will wait until you approve it.")).toBeTruthy();
+    expect(within(card()).getByText("Permissions do not limit it: orch allows all it asks for, also deleting files or pushing changes.")).toBeTruthy();
+    expect(within(card()).getByText("An agent of this project needs your approval to work.")).toBeTruthy();
+    expect(within(card()).queryByRole("heading", { name: "Risky: tick only what you need" })).toBeTruthy();
+    expect(card().textContent).not.toContain("ACP");
     const command = within(card()).getByText("demo-agent acp");
     expect(command.tagName).toBe("CODE");
     expect(command.className).not.toMatch(/truncate|line-clamp|ellipsis/);
     expect(box().getAttribute("aria-describedby")).toContain(command.id);
     expect(card().textContent).not.toContain("cannot check");
-    fireEvent.click(within(card()).getByRole("button", { name: "Details: Let demo-agent work through ACP" }));
+    fireEvent.click(within(card()).getByRole("button", { name: "Details: Let demo-agent work on this project" }));
     expect(within(card()).getByText(/orch cannot check what the command downloads or finds on PATH/)).toBeTruthy();
+    expect(within(card()).getByText("It connects through ACP.")).toBeTruthy();
+    expect(within(card()).getByText("Let demo-agent work: orch allows all it asks.")).toBeTruthy();
   });
 
   it("gives a very long command whole, in a box that scrolls, with its size", async () => {
@@ -1621,7 +1628,7 @@ describe("agents that work through ACP", () => {
     approve();
     await start({ acp: [agent(), agent({ agent: "demo-other", approve_command: "orch approve acp demo-other" })] });
     fireEvent.click(box());
-    const other = within(card()).getByRole("checkbox", { name: "Let demo-other work through ACP" }) as HTMLInputElement;
+    const other = within(card()).getByRole("checkbox", { name: "Let demo-other work on this project" }) as HTMLInputElement;
     expect([box().checked, other.checked]).toEqual([true, false]);
     await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
     expect(h.personal.ApproveACP.mock.calls).toEqual([[root, "demo-agent", "p1"]]);
@@ -1630,7 +1637,7 @@ describe("agents that work through ACP", () => {
   it("approves a ticked agent by its pin and starts, outside the claude count", async () => {
     approve();
     await start({ groups: groupsOf([rm]), acp: [agent()] });
-    expect(card().textContent).toContain("There is 1 permission to review: 1 risky.");
+    expect(card().textContent).toContain("There are 2 permissions to review: 2 risky.");
     fireEvent.click(box());
     await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
     expect(h.personal.ApproveACP).toHaveBeenCalledWith(root, "demo-agent", "p1");
@@ -1645,7 +1652,8 @@ describe("agents that work through ACP", () => {
     fireEvent.click(box());
     await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
     expect(h.projects.StartRun).not.toHaveBeenCalled();
-    expect(within(card()).getByText("This changed. Check it and allow again.")).toBeTruthy();
+    expect(within(card()).getByText("The command changed since you saw it. Read it again before you approve.")).toBeTruthy();
+    expect(card().textContent).not.toContain("This changed.");
     expect(box().checked).toBe(false);
   });
 
@@ -1653,10 +1661,11 @@ describe("agents that work through ACP", () => {
     await start({ uses_claude: false, acp: [agent()] });
     await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
     expect(h.personal.ApproveACP).not.toHaveBeenCalled();
+    expect(h.personal.LeaveACP).toHaveBeenCalledWith(root, ["demo-agent"]);
     cleanup();
     clearPermissions();
     h.projects.StartRun.mockClear();
-    await start({ uses_claude: false, acp: [agent()] });
+    await start({ uses_claude: false, acp: [agent({ left: true })] });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
   });
@@ -1673,9 +1682,10 @@ describe("agents that work through ACP", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     await start({ acp: [agent()] }, "remote://ab12cd34/srv/demo");
     expect(within(card()).queryByRole("checkbox")).toBeNull();
-    expect(within(card()).getByText("orch approve acp demo-agent")).toBeTruthy();
+    expect(within(card()).getByText("On Lab, inside the folder /srv/demo:")).toBeTruthy();
+    expect(within(card()).getByText("cd '/srv/demo' && orch approve acp demo-agent")).toBeTruthy();
     await click(within(card()).getByRole("button", { name: "Copy the command for demo-agent" }));
-    expect(writeText).toHaveBeenCalledWith("orch approve acp demo-agent");
+    expect(writeText).toHaveBeenCalledWith("cd '/srv/demo' && orch approve acp demo-agent");
   });
 
   it("approves and revokes in the project's settings", async () => {
@@ -1688,11 +1698,11 @@ describe("agents that work through ACP", () => {
     try {
       render(<ProjectSettings project={project([])} onOpenFile={() => {}} />);
       await settle();
-      await click(screen.getByRole("button", { name: "Approve: Let demo-agent work through ACP" }));
+      await click(screen.getByRole("button", { name: "Approve: Let demo-agent work on this project" }));
       expect(h.personal.ApproveACP).toHaveBeenCalledWith(root, "demo-agent", "p1");
-      await click(screen.getByRole("button", { name: "Revoke: Let demo-agent work through ACP" }));
+      await click(screen.getByRole("button", { name: "Revoke: Let demo-agent work on this project" }));
       expect(h.personal.RevokeACP).toHaveBeenCalledWith(root, "demo-agent");
-      expect(screen.getByRole("button", { name: "Approve: Let demo-agent work through ACP" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Approve: Let demo-agent work on this project" })).toBeTruthy();
     } finally {
       fetchMock.mockImplementation(base);
     }
@@ -1702,8 +1712,8 @@ describe("agents that work through ACP", () => {
     server.perms = view({ uses_claude: false, acp: [agent({ approved: true, blocked_tasks: [] })] });
     render(<RunPanel root={root} server="" running={false} project={project([])} />);
     await settle();
-    await click(screen.getByRole("button", { name: "Project permissions" }));
-    expect(screen.getByRole("button", { name: "Revoke: Let demo-agent work through ACP" })).toBeTruthy();
+    await click(screen.getByRole("button", { name: "1 agent approved" }));
+    expect(screen.getByRole("button", { name: "Revoke: Let demo-agent work on this project" })).toBeTruthy();
   });
 });
 
@@ -1743,7 +1753,8 @@ describe("a run asked for on a server's folder", () => {
 describe("taken back and not deniable", () => {
   const make = { id: "Bash(make:*)", kind: "rule", rule: "Bash(make:*)", action: "x", risk: "decide", group: "other", at, via: "desktop" };
   const held = { id: "Bash(make:*)", rule: "Bash(make:*)", note: "orch cannot deny it" };
-  const sure = "You took it back, but claude may still have it from its own settings: orch cannot forbid it without shutting something you approved.";
+  const sure = "but claude may still have it from its own settings: orch cannot forbid it without shutting something you approved.";
+  const before = "Taken back before, and claude may still have these from its own settings: orch cannot forbid them without shutting something you approved.";
   const list = () => screen.getByRole("region", { name: /^(Approved permissions|Project permissions)$/ });
   const open = async (perms: object) => {
     server.perms = view(perms);
@@ -1756,8 +1767,9 @@ describe("taken back and not deniable", () => {
     await open({ approved: [make], undenied: [] });
     await click(screen.getByRole("button", { name: "1 permission approved" }));
     await click(within(list()).getByRole("button", { name: "Revoke: use make" }));
-    expect(within(list()).getByText("Revoked. It applies from the next task.")).toBeTruthy();
-    expect(within(list()).getAllByText(sure)).toHaveLength(1);
+    expect(within(list()).getByText(`You took back use make, ${sure}`)).toBeTruthy();
+    expect(list().textContent).not.toContain("It applies from the next task.");
+    expect(list().textContent).not.toContain("Taken back before");
     expect(list().textContent).not.toContain("Bash(make:*)");
     expect(list().textContent).not.toContain("orch cannot deny it");
     fireEvent.click(within(list()).getByRole("button", { name: "Details: use make" }));
@@ -1769,7 +1781,7 @@ describe("taken back and not deniable", () => {
     await open({ approved: [make] });
     await click(screen.getByRole("button", { name: "1 permission approved" }));
     await click(within(list()).getByRole("button", { name: "Revoke: use make" }));
-    expect(screen.queryByText(sure)).toBeNull();
+    expect(screen.queryByText(sure, { exact: false })).toBeNull();
   });
 
   it("keeps a line for each in the project's permissions, in the rule's words", async () => {
@@ -1777,13 +1789,13 @@ describe("taken back and not deniable", () => {
     await click(screen.getByRole("button", { name: "Project permissions" }));
     expect(within(list()).getByText("use make")).toBeTruthy();
     expect(within(list()).getByText("delete files with rm")).toBeTruthy();
-    expect(within(list()).getAllByText(sure)).toHaveLength(2);
+    expect(within(list()).getAllByText(before)).toHaveLength(1);
     expect(within(list()).queryByRole("checkbox")).toBeNull();
   });
 
   it.each([
-    ["es", "Lo sacaste, pero claude todavía puede tenerlo por sus propios ajustes: orch no lo puede prohibir sin cerrar algo que aprobaste."],
-    ["pt", "Você tirou isto, mas o claude ainda pode tê-lo pelas próprias configurações: o orch não pode proibir sem fechar algo que você aprovou."],
+    ["es", "Sacados antes, que claude todavía puede tener por sus propios ajustes: orch no los puede prohibir sin cerrar algo que aprobaste."],
+    ["pt", "Retirados antes, que o claude ainda pode ter pelas próprias configurações: o orch não pode proibi-los sem fechar algo que você aprovou."],
   ] as const)("says it in %s in the project's settings", async (lang, words) => {
     setLanguage(lang);
     server.perms = view({ undenied: [held] });
@@ -1804,7 +1816,7 @@ describe("taken back and not deniable", () => {
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
     const card = screen.getByRole("dialog", { name: "Before the agents start" });
-    expect(within(card).queryByText(sure)).toBeNull();
+    expect(card.textContent).not.toContain("still have these");
     expect(within(card).getAllByRole("checkbox")).toHaveLength(1);
   });
 });
@@ -1821,17 +1833,174 @@ describe("the engine's sentence on an ACP agent", () => {
   };
 
   it.each([
-    ["es", "Dejar que demo-agent, con el comando de abajo, trabaje en este proyecto. Se conecta por ACP: orch le permite todo lo que pida, incluso lo que le negaste a claude.", "Ninguna tarea va a él"],
-    ["pt", "Deixar demo-agent, com o comando abaixo, trabalhar neste projeto. Ele se conecta por ACP: o orch permite tudo o que ele pedir, inclusive o que você negou ao claude.", "Nenhuma tarefa vai para ele"],
+    ["es", "Dejar que demo-agent trabaje en este proyecto", "Ninguna tarea va a él"],
+    ["pt", "Deixar demo-agent trabalhar neste projeto", "Nenhuma tarefa vai para ele"],
   ] as const)("is said in %s in our words", async (lang, ours, noTask) => {
     const text = await details(lang, said("demo-agent acp", alone));
     expect(text).toContain(ours);
     expect(text).toContain(noTask);
     expect(text).not.toContain("work on this project");
     expect(text).not.toContain("escalation");
+    expect(text).not.toContain("ACP");
   });
 
-  it("is shown as sent when it is not one we know", async () => {
-    expect(await details("es", `${said("demo-agent acp")} It can also do something new.`)).toContain("something new");
+  it("is shown as sent, under Details, when it is not one we know", async () => {
+    expect(await details("es", `${said("demo-agent acp")} It can also do something new.`)).not.toContain("something new");
+    fireEvent.click(screen.getByRole("button", { name: /^Detalles/ }));
+    expect(screen.getByRole("dialog").textContent).toContain("something new");
+  });
+});
+
+describe("an ACP agent left out, and why one cannot be approved", () => {
+  const agent = (more: object = {}) => ({ agent: "demo-agent", command: "demo-agent acp", approved: false, required: false, left: false, may_run_project_files: false, blocked_tasks: [], sentence: "s", pin: "p1", approve_command: "orch approve acp demo-agent", ...more });
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  const press = (name: string) => click(within(card()).getByRole("button", { name }));
+  const lab = { id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" };
+
+  async function start(perms: object, at = root) {
+    server.perms = view(perms);
+    h.servers.List.mockResolvedValue([lab]);
+    render(<Tasks workspace={{ root: at, name: "app", project: { ...project([task({ status: "todo", permission_denials: undefined })]), root: at } }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun servers={[lab]} />);
+    await settle();
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
+  }
+
+  it("says before the press that the unticked one's tasks wait, and records it", async () => {
+    await start({ acp: [agent(), agent({ agent: "demo-other", required: true, blocked_tasks: ["T1", "T2"] })] });
+    expect(within(card()).getByText("The tasks of demo-agent will wait until you approve it.")).toBeTruthy();
+    expect(within(card()).getByText("2 tasks of demo-other will wait until you approve it.")).toBeTruthy();
+    await press("Start without allowing any");
+    expect(h.personal.LeaveACP).toHaveBeenCalledWith(root, ["demo-agent", "demo-other"]);
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("records only the unticked one when another is approved", async () => {
+    h.personal.ApproveACP.mockResolvedValue({ agent: agent(), changed: false });
+    await start({ acp: [agent(), agent({ agent: "demo-other" })] });
+    fireEvent.click(within(card()).getByRole("checkbox", { name: "Let demo-agent work on this project" }));
+    expect(within(card()).queryByText("The tasks of demo-agent will wait until you approve it.")).toBeNull();
+    await press("Allow the ticked one and start");
+    expect(h.personal.LeaveACP).toHaveBeenCalledWith(root, ["demo-other"]);
+  });
+
+  it("starts nothing when it cannot be recorded", async () => {
+    h.personal.LeaveACP.mockRejectedValueOnce(new Error("read-only"));
+    await start({ acp: [agent()], groups: groupsOf([rm]) });
+    await press("Start without allowing any");
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(within(card()).getByRole("alert").textContent).toContain("Your answer could not be saved, so the run did not start: read-only");
+    expect(within(card()).getByText("Saved: what you left unticked for claude.")).toBeTruthy();
+    await press("Try again");
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("records nothing on Cancel", async () => {
+    await start({ acp: [agent()] });
+    await press("Cancel");
+    expect(h.personal.LeaveACP).not.toHaveBeenCalled();
+  });
+
+  it("shows one already left with the way to approve it, and does not ask for it alone", async () => {
+    await start({ acp: [agent({ left: true })] });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+    cleanup();
+    await start({ acp: [agent({ left: true }), agent({ agent: "demo-other" })] });
+    expect(within(card()).getByText("You did not allow it: its tasks wait.")).toBeTruthy();
+    expect(within(card()).getByRole("checkbox", { name: "Let demo-agent work on this project" })).toBeTruthy();
+    await press("Start without allowing any");
+    expect(h.personal.LeaveACP).toHaveBeenCalledWith(root, ["demo-other"]);
+  });
+
+  it("promises nothing on a server's folder, and shows the command", async () => {
+    await start({ acp: [agent()] }, "remote://ab12cd34/srv/demo");
+    expect(card().textContent).not.toContain("will wait until you approve");
+    expect(within(card()).getByText("Your answer about demo-agent cannot be saved from this window. To leave it out, run this on the server:")).toBeTruthy();
+    expect(within(card()).getByText("cd '/srv/demo' && orch approve acp demo-agent --leave")).toBeTruthy();
+    await press("Start");
+    expect(h.personal.LeaveACP).not.toHaveBeenCalled();
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("says in the row that the program may run the project's files", async () => {
+    await start({ acp: [agent({ may_run_project_files: true })] });
+    expect(within(card()).getByText("orch cannot tell whether this program runs files of the project, which can change after your yes.")).toBeTruthy();
+  });
+
+  it.each([
+    ["program_not_found", { program: "demo" }, "demo was not found: install it, or fix the command in acp.agents."],
+    ["project_file", { path: "./demo" }, "It runs a file of the project (./demo), which can change after your yes, so it cannot be approved. Point it to a program outside the project."],
+    ["unverifiable_command", { program: "sh" }, "sh runs files of the project, which can change after your yes, so it cannot be approved."],
+    ["file_unreadable", { path: "/demo/f" }, "orch cannot read /demo/f: check that it is there and that you may read it."],
+    ["config_unreadable", { path: "/demo/c" }, "orch cannot read /demo/c: fix that file."],
+    ["no_fixed_version", { package: "demo-pkg" }, "demo-pkg has no fixed version. Give an exact one, such as package@1.2.3, to be able to approve it."],
+    ["command_empty", {}, "It has no command: write one in acp.agents."],
+    ["unknown_agent", {}, "orch does not know this agent: give its command in acp.agents."],
+    ["no_distribution", {}, "There is no build of this agent for this computer: give its command in acp.agents."],
+    ["invalid_agent", {}, "The agent's name is not valid: rename it in acp.agents."],
+    ["other", {}, "the engine's own words"],
+    ["something_new", {}, "the engine's own words"],
+  ])("says why for %s", async (problem_code, problem_params, words) => {
+    await start({ acp: [agent({ problem: "the engine's own words", problem_code, problem_params })] });
+    expect(within(card()).getByText(words)).toBeTruthy();
+    expect(within(card()).queryByRole("checkbox")).toBeNull();
+  });
+
+  it.each([
+    ["es", "Poné una versión exacta, por ejemplo paquete@1.2.3, para poder aprobarlo", "No lo permitiste: sus tareas esperan"],
+    ["pt", "Informe uma versão exata, por exemplo pacote@1.2.3, para poder aprovar", "Você não permitiu: as tarefas dele esperam"],
+  ] as const)("says it in %s", async (lang, fix, left) => {
+    setLanguage(lang);
+    server.perms = view({ acp: [agent({ problem: "x", problem_code: "no_fixed_version", problem_params: { package: "demo-pkg" } }), agent({ agent: "demo-other", left: true })] });
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+    await click(screen.getByRole("button", { name: /(permiso opcional|permissão opcional|Permisos del proyecto|Permissões do projeto)/ }));
+    const text = screen.getByRole("dialog").textContent;
+    expect(text).toContain(fix);
+    expect(text).toContain(left);
+  });
+});
+
+describe("the ACP rows' places and the panel", () => {
+  const agent = (more: object = {}) => ({ agent: "demo-agent", command: "demo-agent acp", approved: false, required: true, blocked_tasks: ["T1", "T2"], sentence: "s", pin: "p1", approve_command: "orch approve acp demo-agent", ...more });
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  async function open(perms: object) {
+    server.perms = view(perms);
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
+  }
+
+  it("says the permissions above do not limit it only under a list, and counts it with the risky ones", async () => {
+    await open({ groups: groupsOf([rm]), acp: [agent()], settings_tracked: true });
+    expect(card().textContent).toContain("The permissions above do not limit it");
+    expect(within(card()).getAllByRole("heading", { name: "Risky: tick only what you need" })).toHaveLength(1);
+    expect(card().textContent).toContain("The settings file is in git");
+  });
+
+  it("says nothing of the settings file with only ACP, nor asks to choose with nothing to tick", async () => {
+    await open({ settings_tracked: true, acp: [agent({ problem: "p", problem_code: "command_empty" })] });
+    expect(card().textContent).not.toContain("The settings file is in git");
+    expect(card().textContent).not.toContain("Choose");
+    expect(card().textContent).not.toContain("tick only");
+  });
+
+  it("keeps one way on after a failed save, until the answer changes", async () => {
+    h.personal.LeaveACP.mockRejectedValueOnce(new Error("read-only"));
+    await open({ acp: [agent()] });
+    await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
+    expect(within(card()).getAllByRole("button", { name: /Try again|Start|Allow/ }).map((b) => b.textContent)).toEqual(["Try again"]);
+    fireEvent.click(within(card()).getByRole("checkbox"));
+    expect(within(card()).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(card()).getByRole("button", { name: "Allow the ticked one and start" })).toBeTruthy();
+  });
+
+  it("names the approved agents apart in the run panel", async () => {
+    server.perms = view({ approved: [{ id: "Bash(make:*)", kind: "rule", rule: "Bash(make:*)", action: "x", risk: "decide", group: "other", at, via: "desktop" }], acp: [agent({ approved: true, blocked_tasks: [] })] });
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+    expect(screen.getByRole("button", { name: "1 permission approved \u00b7 1 agent approved" })).toBeTruthy();
   });
 });
