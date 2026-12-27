@@ -25,6 +25,12 @@ export function AcpRow({ agent, local, disabled, checked, onToggle, onApprove, o
   const [copied, setCopied] = useState(false);
   const who = visible(agent.agent);
   const what = t("perms.acp.name", { agent: who });
+  // The engine's sentence in our words; one we do not know is shown as sent.
+  const known = `Let ${agent.agent}, run with \`${agent.command}\`, work on this project. It connects through ACP: orch allows everything it asks for, including what you refused for claude.`;
+  const unrouted = " No task is routed to it: a run can reach it by escalation, failover or handover_to.";
+  const vars = { agent: who, command: visible(agent.command) };
+  const sentence =
+    agent.sentence === known ? t("perms.acp.sentence", vars) : agent.sentence === known + unrouted ? `${t("perms.acp.sentence", vars)} ${t("perms.acp.unrouted")}` : visible(agent.sentence);
   const can = !agent.approved && !agent.problem;
   const small = "shrink-0 text-3xs text-muted-fg underline underline-offset-2 hover:text-fg";
   return (
@@ -69,7 +75,7 @@ export function AcpRow({ agent, local, disabled, checked, onToggle, onApprove, o
       )}
       {open && (
         <div className="space-y-0.5 text-muted-fg">
-          <p>{visible(agent.sentence)}</p>
+          <p>{sentence}</p>
           <p className="rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-2xs text-fg select-text">{visible(agent.command)}</p>
         </div>
       )}

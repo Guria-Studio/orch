@@ -27,7 +27,9 @@ export const lostOwn = (p: Perms): Rule[] => p.groups.flatMap((g) => g.rules).fi
 export type Problem = { code: string; reason: string };
 /** An agent orch runs over ACP, as internal/acpgate says it; pin is what an approval is of. */
 export type AcpAgent = { agent: string; command: string; approved: boolean; required: boolean; blocked_tasks: string[]; sentence: string; pin: string; approve_command: string; problem?: string };
-export type Perms = { acp: AcpAgent[]; uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; approved: Approved[]; settings_tracked: boolean };
+/** Taken back, and no deny of orch's holds it; absent on an older server. */
+export type Undenied = { id: string; rule: string; note: string };
+export type Perms = { undenied: Undenied[]; acp: AcpAgent[]; uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; approved: Approved[]; settings_tracked: boolean };
 
 const list = <T,>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
 // An orch that names no ids takes the rule's own text.
@@ -40,6 +42,7 @@ export function parsePermissions(raw: unknown): Perms | null {
   if (!d || d.version !== 1) return null;
   return {
     uses_claude: d.uses_claude === true,
+    undenied: list<Undenied>((d as { undenied?: unknown }).undenied),
     acp: list<AcpAgent>((d as { acp?: unknown }).acp).map((a) => ({ ...a, blocked_tasks: list<string>(a.blocked_tasks) })),
     ...(d.problem?.code ? { problem: d.problem } : {}),
     groups: list<Group>(d.groups).map((g) => ({ ...g, rules: named<Rule>(g.rules) })).filter((g) => g.rules.length),
