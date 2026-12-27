@@ -60,7 +60,7 @@ export function usePermissions(base: string, sig: string): Perms | null | undefi
 }
 
 /** What was shown, to compare with what is there now. */
-export const rulesKey = (rules: readonly Rule[]) => rules.map((r) => r.rule).sort().join("\n");
+export const rulesKey = (rules: readonly Rule[]) => JSON.stringify(rules.map((r) => JSON.stringify([r.id, r.rule])).sort());
 
 const NEXT = new Set(["queued", "run_needed", "waiting", "running", "question", "held", "blocked", "backlog", "done"]);
 const STATUS: Record<string, TaskStatus> = { queued: "todo", run_needed: "todo", waiting: "todo", running: "in-progress", backlog: "backlog", done: "done" };

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { putPermissions, readPermissions, removeRules, type Approved as Granted, type Item, type Perms } from "../../claudePerms";
+import { isOwn, putPermissions, readPermissions, removeRules, type Approved as Granted, type Item, type Perms } from "../../claudePerms";
 import { errorText } from "../../coded";
 import { fmt, useT } from "../../i18n";
 import { textOf } from "./answered";
@@ -60,8 +60,8 @@ export function Approved({ root, base, perms, onRead }: Props) {
       </h4>
       {approved.length > 0 && <p className="text-muted-fg">{t("perms.approved.body")}</p>}
       <ul className="space-y-1.5">
-        {approved.map((r) => (
-          <li key={r.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {approved.map((r, i) => (
+          <li key={`${i} ${r.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="min-w-0 flex-1 basis-24">
               <span className="block">
                 <Cut text={words(r)} />
@@ -69,8 +69,14 @@ export function Approved({ root, base, perms, onRead }: Props) {
               <span className="block text-muted-fg">
                 <Cut text={[r.at && fmt.dateTime(r.at), from(r.via)].filter(Boolean).join(" · ")} />
               </span>
+              {isOwn(r) && (
+                <>
+                  <span className="block text-muted-fg">{t("perms.own.label")}</span>
+                  <span className="block text-amber-300">{t("perms.own.warning")}</span>
+                </>
+              )}
             </span>
-            <button type="button" disabled={busy || !!problem} aria-label={t("perms.approved.revoke_one", { what: words(r) })} onClick={() => void revoke(r)} className={button}>
+            <button type="button" disabled={busy || !!problem || !r.id} aria-label={t("perms.approved.revoke_one", { what: words(r) })} onClick={() => void revoke(r)} className={button}>
               {t("perms.approved.revoke")}
             </button>
           </li>

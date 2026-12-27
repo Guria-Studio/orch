@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { grant, readPermissions, rulesKey, type Group, type Perms } from "../../claudePerms";
+import { grant, isOwn, readPermissions, rulesKey, type Group, type Perms } from "../../claudePerms";
 import { errorText } from "../../coded";
 import { useT } from "../../i18n";
 import { Groups, primary, ProblemLine, type Part } from "../perms/parts";
@@ -11,8 +11,9 @@ import type { BodyProps } from "./bodies";
 // A group with rules of more than one risk is two entries, so that one box
 // never ticks what orch does not recommend.
 function split(g: Group): Part[] {
-  const sure = g.rules.filter((r) => level(r.risk) === 0);
-  const rest = g.rules.filter((r) => level(r.risk) !== 0);
+  const asked = g.rules.filter((r) => !isOwn(r));
+  const sure = asked.filter((r) => level(r.risk) === 0);
+  const rest = asked.filter((r) => level(r.risk) !== 0);
   const risk = rest.some((r) => level(r.risk) === 2) ? "risky" : "decide";
   return [...(sure.length ? [{ ...g, risk: "recommended" as const, rules: sure }] : []), ...(rest.length ? [{ ...g, key: `${g.id}:rest`, risk: risk as Group["risk"], rules: rest }] : [])];
 }
@@ -65,7 +66,7 @@ export function PermissionsCard({ shown }: BodyProps) {
       </div>
     );
   }
-  if (!perms.uses_claude || !perms.groups.length) return <p className="text-muted-fg">{t("perms.chat.none")}</p>;
+  if (!perms.uses_claude || !perms.groups.flatMap(split).length) return <p className="text-muted-fg">{t("perms.chat.none")}</p>;
 
   const parts = perms.groups.flatMap(split);
   const id = (g: Part) => g.key ?? g.id;

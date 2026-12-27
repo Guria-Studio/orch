@@ -9,14 +9,17 @@ import { postJSON } from "./taskApi";
 
 export type Risk = "recommended" | "decide" | "risky";
 // id names an item to the bound calls, and is sent back unchanged.
-export type Rule = { id: string; rule: string; action: string; asked: number; examples?: string[]; blocked_by?: string; granted: boolean; group: string; risk: Risk };
+export type Rule = { id: string; rule: string; action: string; asked: number; examples?: string[]; blocked_by?: string; granted: boolean; group: string; risk: Risk; note?: string; reason?: string };
 export type Group = { id: string; title: string; detail: string; warning?: string; risk: Risk; checked: boolean; rules: Rule[] };
 export type Notice = { task_id: string; title: string; status: string; backend: string; at: string; grantable: boolean; rules: Rule[]; calls: string[]; unfixable: string[] };
 /** A rule, or a setting (key, and value as compact JSON), of the project's own files. */
 export type Item = { id: string; kind: "rule" | "setting"; rule?: string; key?: string; value?: string; action: string; risk: Risk; group: string };
 /** One nobody here approved; not used until approved. unblockable: leaving it does not forbid it. */
 export type Unapproved = Item & { source: string; approvable: boolean; reason?: string; unblockable?: boolean };
-export type Approved = Item & { at: string; via: string };
+export type Approved = Item & { at: string; via: string; reason?: string };
+// orch's own rules pass by themselves and are never asked for. Only the engine
+// knows which they are: the same text can point at something else.
+export const isOwn = (r: { reason?: string }) => r.reason === "orch_own";
 export type Problem = { code: string; reason: string };
 export type Perms = { uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; approved: Approved[]; settings_tracked: boolean };
 

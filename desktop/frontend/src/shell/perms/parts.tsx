@@ -37,8 +37,8 @@ export function Actions({ rules, badges }: { rules: readonly Rule[]; badges?: bo
   const action = useAction();
   return (
     <ul className="space-y-0.5">
-      {rules.map((r) => (
-        <li key={r.rule} className="break-words">
+      {rules.map((r, i) => (
+        <li key={i} className="break-words">
           <span className="mr-1.5">{action(r)}</span>
           {badges && r.risk === "risky" && <RiskBadge risk={r.risk} />}
           {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
@@ -54,8 +54,8 @@ export function Exact({ rules }: { rules: readonly Pick<Rule, "rule">[] }) {
     <details>
       <summary className="cursor-pointer text-muted-fg hover:text-fg">{t("perms.exact")}</summary>
       <ul className="mt-1 space-y-0.5 rounded-md border border-line bg-bg p-1.5 font-mono text-2xs select-text">
-        {rules.map((r) => (
-          <li key={r.rule} className="break-all">
+        {rules.map((r, i) => (
+          <li key={i} className="break-all">
             {visible(r.rule)}
           </li>
         ))}
@@ -169,4 +169,15 @@ export function Cut({ text, max = 80 }: { text: string; max?: number }) {
       </button>
     </>
   );
+}
+
+// The engine's notes on a rule, worded here when we know them.
+const NOTES: Record<string, MessageKey> = {
+  "orch already runs this command to check each task": "perms.note.orch_runs",
+  "the same check with other options, for example a single test": "perms.note.other_options",
+};
+
+export function useNote() {
+  const t = useT();
+  return (note: string) => (Object.prototype.hasOwnProperty.call(NOTES, note) ? t(NOTES[note]) : visible(note));
 }

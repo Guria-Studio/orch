@@ -1,5 +1,5 @@
-import type { Item, Perms, Risk, Rule } from "../../claudePerms";
-import { informs, textOf } from "./answered";
+import { isOwn, type Item, type Perms, type Risk, type Rule } from "../../claudePerms";
+import { ident, informs, textOf } from "./answered";
 
 // The one list a person ticks: what the project's files already ask for, then
 // what is missing, each thing once. Risk is the engine's.
@@ -8,9 +8,8 @@ import { informs, textOf } from "./answered";
 export const level = (risk: Risk): 0 | 1 | 2 => (risk === "recommended" ? 0 : risk === "decide" ? 1 : 2);
 
 export type Row = {
-  key: string;
-  id: string; // what approving sends
-  ids: string[]; // what leaving it out sends
+  key: string; // of this line alone
+  id: string; // what a decision sends
   item: Item;
   found: boolean; // already in the project's files
   approvable: boolean;
@@ -19,29 +18,54 @@ export type Row = {
   unblockable?: boolean;
   examples?: string[];
   blocked_by?: string;
+  note?: string;
 };
 
 export function ruleRow(r: Rule): Row {
   const item: Item = { id: r.id, kind: "rule", rule: r.rule, action: r.action, risk: r.risk, group: r.group };
-  return { key: r.rule, id: r.id, ids: [r.id], item, found: false, approvable: true, level: level(r.risk), examples: r.examples, blocked_by: r.blocked_by };
+  return { key: ident(item), id: r.id, item, found: false, approvable: true, level: level(r.risk), examples: r.examples, blocked_by: r.blocked_by, note: r.note };
 }
 
-export function rowsOf(perms: Perms): Row[] {
-  const rows = new Map<string, Row>();
-  for (const r of perms.unapproved) {
-    if (informs(r)) continue;
-    rows.set(textOf(r), { key: textOf(r), id: r.id, ids: [r.id], item: r, found: true, approvable: r.approvable, level: !r.approvable || r.kind === "setting" ? 2 : level(r.risk), reason: r.reason, unblockable: r.unblockable });
+// The ids that name more than one thing: a decision could not say which.
+function sharedIds(perms: Perms): Set<string> {
+  const first = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const item of [...perms.unapproved, ...perms.approved, ...perms.groups.flatMap((g) => g.rules)]) {
+    const is = JSON.stringify(["kind" in item ? item.kind : "rule", textOf(item)]);
+    if ((first.get(item.id) ?? is) !== is) shared.add(item.id);
+    first.set(item.id, is);
   }
-  for (const r of perms.groups.flatMap((g) => g.rules)) {
-    const there = rows.get(r.rule);
-    if (!there) rows.set(r.rule, ruleRow(r));
+  return shared;
+}
+
+/** The rows of what is shown; all is everything read, to see which ids are shared. */
+export function rowsOf(perms: Perms, all: Perms = perms): Row[] {
+  const rows: Row[] = [];
+  for (const r of perms.unapproved) {
+    if (informs(r) || isOwn(r)) continue;
+    rows.push({ key: ident(r), id: r.id, item: r, found: true, approvable: r.approvable, level: !r.approvable || r.kind === "setting" ? 2 : level(r.risk), reason: r.reason, unblockable: r.unblockable });
+  }
+  // What is missing is often what the files already ask for: one line then.
+  for (const r of perms.groups.flatMap((g) => g.rules).filter((r) => !isOwn(r))) {
+    const add = ruleRow(r);
+    const there = rows.find((x) => x.found && x.key === add.key);
+    if (!there) rows.push(add);
     else {
-      if (!there.ids.includes(r.id)) there.ids.push(r.id);
-      there.level = Math.max(there.level, level(r.risk)) as Row["level"];
+      there.level = Math.max(there.level, add.level) as Row["level"];
       there.blocked_by ??= r.blocked_by;
+      there.note ??= r.note;
     }
   }
-  return [...rows.values()].sort((a, b) => a.level - b.level);
+  const shared = sharedIds(all);
+  const seen = new Map<string, number>();
+  for (const row of rows) {
+    const reason = !row.id ? "no_id" : shared.has(row.id) ? "shared_id" : "";
+    if (reason) Object.assign(row, { approvable: false, level: 2, reason });
+    const n = seen.get(row.key) ?? 0;
+    seen.set(row.key, n + 1);
+    if (n) row.key += `#${n}`;
+  }
+  return rows.sort((a, b) => a.level - b.level);
 }
 
 /** The refused calls a rule is for: the engine's examples, else those that name its program. */
@@ -49,4 +73,10 @@ export function commandsOf(rule: string, examples: readonly string[] | undefined
   if (examples?.length) return examples;
   const program = /^Bash\((.*?)(?::\*| \*)?\)$/s.exec(rule)?.[1];
   return calls.filter((c) => (program ? c === `Bash(${program})` || c.startsWith(`Bash(${program} `) : c === rule || c.startsWith(`${rule}(`)));
+}
+
+/** orch's own among what was read, each once: said, never counted or sent. */
+export function ownOf(perms: Perms): { key: string; rule: string; action: string }[] {
+  const all = [...perms.unapproved, ...perms.groups.flatMap((g) => g.rules)].filter(isOwn);
+  return [...new Map(all.map((r) => [ident(r), { key: ident(r), rule: r.rule ?? "", action: r.action }])).values()];
 }

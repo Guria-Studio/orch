@@ -3,8 +3,9 @@ import { visible } from "../../agentTrust";
 import { markBehind, useBehind, afterRetry, grant, putPermissions, readPermissions, reloadPermissions, retryAllowed, rulesKey, type Group, type Notice, type Problem, type RetryReply, type Rule } from "../../claudePerms";
 import { causeOf, errorText } from "../../coded";
 import { useT } from "../../i18n";
-import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction } from "./parts";
+import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction, useNote } from "./parts";
 import { RowList } from "./RowList";
+import { ident } from "./answered";
 import { useModal } from "./modal";
 import { commandsOf, level, ruleRow, type Row } from "./rows";
 
@@ -34,6 +35,7 @@ export function RefusalBox({
 }) {
   const t = useT();
   const action = useAction();
+  const say = useNote();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
@@ -158,11 +160,12 @@ export function RefusalBox({
           {rules.length > 0 && (
             <>
               <ul className="space-y-0.5">
-                {rules.map((r) => (
-                  <li key={r.rule} className="break-words">
+                {rules.map((r, i) => (
+                  <li key={`${i} ${r.id}`} className="break-words">
                     <span className="mr-1.5">{action(r)}</span>
                     {level(r.risk) === 2 && <RiskBadge risk={r.risk} />}
                     {unknown(r) && <span className="block text-muted-fg">{t("perms.explain.other", { program: visible(unknown(r)!) })}</span>}
+                    {r.note && <span className="block text-muted-fg">{say(r.note)}</span>}
                     {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
                   </li>
                 ))}
@@ -200,8 +203,8 @@ function Choice({ task, rules, calls, busy, onAllow, onClose }: { task: string; 
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
   const ticked = (r: Row) => r.level < 2 !== flipped.has(r.key);
   const { box, first } = useModal(onClose);
-  const rows = rules.map(ruleRow);
-  const chosen = rules.filter((r) => ticked(ruleRow(r)));
+  const rows = rules.map((r, i) => ({ ...ruleRow(r), key: `${i} ${ident(r)}` }));
+  const chosen = rules.filter((_, i) => ticked(rows[i]));
   const under = (r: Row) => commandsOf(r.item.rule ?? "", r.examples, calls);
   const rest = calls.filter((c) => !rows.some((r) => under(r).includes(c)));
   return (

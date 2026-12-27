@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { readPermissions, reloadPermissions, usePermissions } from "../../claudePerms";
 import { t as tr, useT } from "../../i18n";
 import { toastError } from "../../toasts";
-import { readAnswered, skippedCount, usableAnswered } from "./answered";
+import { informs, readAnswered, skippedCount, usableAnswered } from "./answered";
 import { rowsOf } from "./rows";
 import { RunCard, shownBy, WAIT_MS, type Open } from "./RunCard";
 
@@ -44,7 +44,7 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
     const read = await readPermissions(base, WAIT_MS);
     const seen = read?.uses_claude ? usableAnswered(root) : null;
     const news = read && seen ? shownBy(read, seen) : null;
-    return read && news && (rowsOf(news).length || news.unapproved.length) ? { perms: read, seen, run: true } : null;
+    return read && news && (rowsOf(news, read).length || news.unapproved.some(informs)) ? { perms: read, seen, run: true } : null;
   }, [root, base]);
   const ask = useCallback(
     (what: Open): Promise<boolean> => {

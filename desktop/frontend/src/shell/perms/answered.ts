@@ -1,13 +1,15 @@
-import type { Group, Item, Perms, Unapproved } from "../../claudePerms";
+import { isOwn, type Group, type Item, type Perms, type Rule, type Unapproved } from "../../claudePerms";
 
 /** An item's own text: the rule, or the setting with its value. */
 export const textOf = (r: Pick<Item, "rule" | "key" | "value">) => r.rule ?? `${r.key ?? ""}: ${r.value ?? ""}`;
+/** What tells one item from another: its id, with its kind and text for ids that are missing or shared. */
+export const ident = (r: { id: string; kind?: string; rule?: string; key?: string; value?: string }) => JSON.stringify([r.kind ?? "rule", r.id, textOf(r)]);
 /** What orch cannot stop: said, never asked for. */
-export const informs = (r: Unapproved) => !r.approvable && r.reason === "claude_reads_it";
+export const informs = (r: Unapproved) => !isOwn(r) && !r.approvable && r.reason === "claude_reads_it";
 
 // What the person has already answered on the card before a run, by allowing or
 // by starting without: a personal preference of this window, per project
-// folder, by group id and rule text.
+// folder, by group id and item.
 
 export type Answered = { groups: Record<string, string[]>; found: string[] };
 
@@ -42,25 +44,25 @@ export function usableAnswered(root: string): Answered | null {
 export function recordAnswered(root: string, shown: Perms) {
   const value = readAnswered(root);
   if (!value) return;
-  for (const g of shown.groups) value.groups[g.id] = [...new Set([...(value.groups[g.id] ?? []), ...g.rules.map((r) => r.rule)])];
-  value.found = [...new Set([...value.found, ...shown.unapproved.map(textOf)])];
+  for (const g of shown.groups) value.groups[g.id] = [...new Set([...(value.groups[g.id] ?? []), ...g.rules.map(ident)])];
+  value.found = [...new Set([...value.found, ...shown.unapproved.map(ident)])];
   write(root, value);
 }
 
-const answeredIn = (a: Answered, g: Group, rule: string) => !!a.groups[g.id]?.includes(rule);
+const answeredIn = (a: Answered, g: Group, r: Rule) => !!a.groups[g.id]?.includes(ident(r));
 
 /** Only what has not been answered yet. */
 export function unanswered(perms: Perms, a: Answered): Perms {
   return {
     ...perms,
-    groups: perms.groups.map((g) => ({ ...g, rules: g.rules.filter((r) => !answeredIn(a, g, r.rule)) })).filter((g) => g.rules.length),
-    unapproved: perms.unapproved.filter((r) => !a.found.includes(textOf(r))),
+    groups: perms.groups.map((g) => ({ ...g, rules: g.rules.filter((r) => !answeredIn(a, g, r)) })).filter((g) => g.rules.length),
+    unapproved: perms.unapproved.filter((r) => !a.found.includes(ident(r))),
   };
 }
 
 /** How many of the answered ones are still not allowed. */
 export function skippedCount(perms: Perms, a: Answered): number {
-  const rules = new Set(perms.groups.flatMap((g) => g.rules.filter((r) => answeredIn(a, g, r.rule)).map((r) => r.rule)));
-  for (const r of perms.unapproved) if (!informs(r) && a.found.includes(textOf(r))) rules.add(textOf(r));
+  const rules = new Set(perms.groups.flatMap((g) => g.rules.filter((r) => !isOwn(r) && answeredIn(a, g, r)).map(ident)));
+  for (const r of perms.unapproved) if (!informs(r) && !isOwn(r) && a.found.includes(ident(r))) rules.add(ident(r));
   return rules.size;
 }

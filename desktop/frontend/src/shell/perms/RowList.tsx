@@ -2,7 +2,7 @@ import { useState } from "react";
 import { visible } from "../../agentTrust";
 import { hasKey, useT, type MessageKey } from "../../i18n";
 import { textOf } from "./answered";
-import { RiskBadge, useWords } from "./parts";
+import { RiskBadge, useNote, useWords } from "./parts";
 import type { Row } from "./rows";
 
 // One line per thing: a checkbox with its plain name, what tells it apart, and
@@ -28,6 +28,7 @@ export function RowList({ rows, ticked, onToggle, disabled, commands }: Props) {
 function Line({ row, ticked, onToggle, disabled, commands }: { row: Row; ticked: boolean; onToggle: () => void; disabled?: boolean; commands?: readonly string[] }) {
   const t = useT();
   const words = useWords();
+  const say = useNote();
   const [open, setOpen] = useState(false);
   const name = visible(words(row.item));
   const note = "shrink-0 text-3xs text-muted-fg";
@@ -35,11 +36,11 @@ function Line({ row, ticked, onToggle, disabled, commands }: { row: Row; ticked:
     <li>
       <div className="flex min-w-0 items-center gap-2">
         <label className="flex min-w-0 flex-1 items-center gap-2">
-          <input type="checkbox" name={row.key} checked={ticked} disabled={disabled || !row.approvable} onChange={onToggle} />
+          <input type="checkbox" name={textOf(row.item)} checked={ticked} disabled={disabled || !row.approvable} onChange={onToggle} />
           {/* A risky one is read whole: what makes it risky may be at its end. */}
           <span className={row.level === 2 ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"}>{name}</span>
         </label>
-        {!row.approvable && <span className="shrink-0 text-3xs text-amber-300">{t("perms.row.never")}</span>}
+        {!row.approvable && <span className="shrink-0 text-3xs text-amber-300">{t(row.reason === "no_id" || row.reason === "shared_id" ? "perms.row.not_here" : "perms.row.never")}</span>}
         {row.unblockable && <span className="shrink-0 text-3xs text-amber-300">{t("perms.row.unblockable")}</span>}
         {row.found && <span className={note}>{t("perms.row.found")}</span>}
         {row.level === 2 && <RiskBadge risk="risky" />}
@@ -61,6 +62,7 @@ function Line({ row, ticked, onToggle, disabled, commands }: { row: Row; ticked:
               {visible(e)}
             </p>
           ))}
+          {row.note && <p>{say(row.note)}</p>}
           {row.blocked_by && <p className="text-amber-300">{t("perms.blocked_by", { rule: visible(row.blocked_by) })}</p>}
           {!row.approvable && <p>{t(reasonKey(row.reason))}</p>}
           {row.unblockable && <p>{t("perms.found.unblockable")}</p>}

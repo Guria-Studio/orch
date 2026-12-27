@@ -3,12 +3,12 @@ import { grant, leave, readPermissions, reloadPermissions, type Perms } from "..
 import { causeOf, errorText } from "../../coded";
 import { t as tr, useT, type MessageKey } from "../../i18n";
 import { toastError } from "../../toasts";
-import { informs, recordAnswered, textOf, unanswered, type Answered } from "./answered";
+import { ident, informs, recordAnswered, unanswered, type Answered } from "./answered";
 import { Approved } from "./Approved";
 import { useModal } from "./modal";
 import { button, Cut, primary, ProblemLine, useWords } from "./parts";
 import { RowList } from "./RowList";
-import { rowsOf, type Row } from "./rows";
+import { ownOf, rowsOf, type Row } from "./rows";
 
 // The card before a run, also opened from the run panel's quiet line: one list
 // of checkboxes and one button that says what it does. What is not ticked when
@@ -20,7 +20,7 @@ export const WAIT_MS = 1500;
 export type Open = { perms: Perms; seen: Answered | null; run: boolean };
 export const shownBy = (perms: Perms, seen: Answered | null) => (seen ? unanswered(perms, seen) : perms);
 
-const key = (p: Perms) => [...rowsOf(p).map((r) => `${r.ids.join()} ${r.key} ${r.item.risk}`), ...p.unapproved.filter(informs).map(textOf)].join("\n");
+const key = (p: Perms, all: Perms) => JSON.stringify([rowsOf(p, all).map((r) => [r.key, r.item.risk, r.approvable]), p.unapproved.filter(informs).map(ident)]);
 
 type Props = {
   root: string;
@@ -47,13 +47,14 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   const { problem } = perms;
   const behind = old || problem?.code === "claude.server_unsupported";
   const blocked = behind || !!problem;
-  const rows = rowsOf(perms);
+  const rows = rowsOf(perms, open.perms);
   const sections = [
     { id: "recommended" },
     { id: "decide", title: "perms.risk.decide", tone: "" },
     { id: "risky", title: "perms.run.apart", tone: "text-amber-300" },
   ].map((s, level) => ({ ...s, rows: rows.filter((r) => r.level === level) }));
   const read = perms.unapproved.filter(informs);
+  const own = ownOf(perms);
   const ticked = (r: Row) => !blocked && r.approvable && (r.level === 0) !== flipped.has(r.key);
   const chosen = rows.filter(ticked);
   const toggle = (r: Row) =>
@@ -69,10 +70,9 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
   const done = async (approved: readonly Row[]) => {
     if (run) {
       try {
-        await leave(
-          root,
-          rows.filter((r) => !approved.includes(r)).flatMap((r) => r.ids),
-        );
+        // Never an empty id, nor one that names what was approved.
+        const kept = new Set(["", ...approved.map((r) => r.id), ...open.perms.approved.map((r) => r.id)]);
+        await leave(root, [...new Set(rows.map((r) => r.id).filter((id) => !kept.has(id)))]);
       } catch (err) {
         toastError(err, (error) => tr("perms.leave_failed", { error }));
         return onAnswer(true);
@@ -102,9 +102,9 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
     answering(async () => {
       // What is granted is what was shown: a list that changed is shown first.
       const fresh = await readPermissions(base, WAIT_MS);
-      if (fresh && key(shownBy(fresh, seen)) !== key(perms)) {
+      if (fresh && key(shownBy(fresh, seen), fresh) !== key(perms, open.perms)) {
         onChange(fresh);
-        if (!rowsOf(shownBy(fresh, seen)).length) return onAnswer(true);
+        if (!rowsOf(shownBy(fresh, seen), fresh).length) return onAnswer(true);
         setStale(true);
         return;
       }
@@ -160,9 +160,21 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
             <details>
               <summary className="cursor-pointer text-muted-fg hover:text-fg">{t("perms.read.summary", { count: read.length })}</summary>
               <ul className="mt-1 space-y-0.5 [overflow-wrap:anywhere]">
-                {read.map((r) => (
-                  <li key={r.id}>
+                {read.map((r, i) => (
+                  <li key={i}>
                     <Cut text={words(r)} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {own.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-muted-fg hover:text-fg">{t("perms.own.summary", { count: own.length })}</summary>
+              <ul className="mt-1 space-y-0.5 [overflow-wrap:anywhere]">
+                {own.map((r) => (
+                  <li key={r.key}>
+                    <Cut text={words({ ...r, id: r.key, kind: "rule", risk: "recommended", group: "" })} />
                   </li>
                 ))}
               </ul>

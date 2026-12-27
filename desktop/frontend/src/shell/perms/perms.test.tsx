@@ -802,7 +802,7 @@ describe("a retry the engine refuses", () => {
 describe("one list before a run", () => {
   const item = (id: string, more: object = {}) => ({ id, kind: "rule", rule: `Bash(${id}:*)`, action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
   const cat = { ...rule("Bash(cat:*)", "read"), id: "g1" };
-  const make = { ...rule("Bash(make:*)", "other"), id: "g2" };
+  const make = { ...rule("Bash(make:*)", "other"), id: "make" };
   const del = { ...rule("Bash(rm:*)", "delete", "risky"), id: "g3" };
   const dirs = item("u2", { kind: "setting", rule: undefined, key: "permissions.additionalDirectories", value: '["/data"]' });
   const all = { groups: groupsOf([cat, make, del]), unapproved: [item("make"), dirs] };
@@ -855,7 +855,7 @@ describe("one list before a run", () => {
     await start(all);
     await press("Start without allowing any");
     expect(h.files.AllowClaude).not.toHaveBeenCalled();
-    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["make", "g2", "g1", "u2", "g3"]);
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["make", "g1", "u2", "g3"]);
   });
 
   it("is just Start with nothing ticked", async () => {
@@ -935,7 +935,7 @@ describe("a refused task, on its card and on its page", () => {
 
 describe("only what orch recommends comes ticked", () => {
   const cat = { ...rule("Bash(cat:*)", "read"), id: "g1" };
-  const web = { ...rule("WebSearch", "web", "decide"), id: "g2" };
+  const web = { ...rule("WebSearch", "web", "decide"), id: "u1" };
   const odd = { ...rule("Bash(odd:*)", "other", "brand-new" as "risky"), id: "g3" };
   const found = { id: "u1", kind: "rule", rule: "WebSearch", action: "search the web", risk: "decide", group: "web", source: "project", approvable: true };
   const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
@@ -957,7 +957,7 @@ describe("only what orch recommends comes ticked", () => {
     expect(ticks(section("Risky: tick only what you need"))).toEqual([["Bash(odd:*)", false]]);
     await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
     expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["g1"]);
-    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["u1", "g2", "g3"]);
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["u1", "g3"]);
   });
 
   it("shows no empty section", async () => {
@@ -1071,7 +1071,7 @@ describe("the card keeps the keyboard", () => {
 
   it("gives focus back to the line that opened it", async () => {
     server.perms = view({ groups: groupsOf([sure]) });
-    localStorage.setItem(`orch.perms.answered:${root}`, JSON.stringify({ groups: { read: ["Bash(cat:*)"] }, found: [] }));
+    localStorage.setItem(`orch.perms.answered:${root}`, JSON.stringify({ groups: { read: [JSON.stringify(["rule", "g1", "Bash(cat:*)"])] }, found: [] }));
     render(<RunPanel root={root} server="" running={false} project={project([])} />);
     await settle();
     const line = screen.getByRole("button", { name: "1 optional permission not allowed" });
@@ -1147,5 +1147,122 @@ describe("a refusal box and its button", () => {
     fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
     await settle();
     expect(screen.getByRole("button", { name: "Permitir y reintentar" }).textContent).toBe("Permitir");
+  });
+});
+
+describe("the project's checks, notes and orch's own rules", () => {
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  const note = "orch already runs this command to check each task";
+  const own = { id: "o1", kind: "rule", rule: "mcp__orch", action: "report on its task to orch", risk: "recommended", group: "project", source: "project", approvable: false, reason: "orch_own" };
+  const checks = { id: "checks", title: "Engine words", detail: "Engine detail.", risk: "decide", checked: false, rules: [{ ...rule("Bash(pnpm test *)", "checks", "decide"), id: "c1", note: "something new \u202e" }] };
+  const es = async (perms: object) => {
+    setLanguage("es");
+    await act(async () => {});
+    server.perms = view(perms);
+    render(asked());
+    await settle();
+    return screen.getByRole("dialog");
+  };
+
+  it("words the checks group by its id", async () => {
+    server.perms = view({ groups: [checks], tasks: [refused(checks.rules)] });
+    await refusedPage();
+    expect(screen.getByText("Run the commands the project's checks use, in forms orch does not run by itself.")).toBeTruthy();
+    expect(screen.queryByText("Engine detail.")).toBeNull();
+  });
+
+  it("shows a rule's note: a known one translated, another as it comes, escaped", async () => {
+    const box = await es({ groups: [checks, ...groupsOf([{ ...sure, note } as Rule])] });
+    for (const b of within(box).getAllByRole("button", { name: /^Detalles/ })) fireEvent.click(b);
+    expect(within(box).getByText("orch ya ejecuta este comando para comprobar cada tarea")).toBeTruthy();
+    expect(within(box).getByText("something new \\u202e")).toBeTruthy();
+  });
+
+  it("says orch's own rules as information: not counted, not ticked, not left", async () => {
+    server.perms = view({ groups: groupsOf([sure, { ...rule("Bash(scripts/task-finish.sh:*)", "project"), id: "o2", reason: "orch_own" } as Rule]), unapproved: [own] });
+    render(asked());
+    await settle();
+    expect(within(card()).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(card()).getByText("orch's own, to report tasks: 2")).toBeTruthy();
+    await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["g1"]);
+  });
+
+  it("does not ask when orch's own is all there is", async () => {
+    server.perms = view({ unapproved: [own] });
+    render(asked());
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("revokes one of orch's own with a plain warning", async () => {
+    server.perms = view({ approved: [{ ...own, at, via: "desktop" }] });
+    const base = fetchMock.getMockImplementation()!;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (url.endsWith("/api/config/effective") ? answer({ path: `${root}/config.yaml`, values: {}, config: {} }) : base(url, init)));
+    render(<ProjectSettings project={project([])} onOpenFile={() => {}} />);
+    await settle();
+    expect(screen.getByText("Without this, agents cannot tell orch that they finished.")).toBeTruthy();
+    await click(screen.getByRole("button", { name: /^Revoke: / }));
+    expect(h.files.RemoveClaudeRules).toHaveBeenCalledWith(root, ["o1"]);
+  });
+});
+
+describe("orch's own is the engine's word, and an id is what tells things apart", () => {
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  const setting = (id: string, key: string, value: string) => ({ id, kind: "setting", key, value, action: `set ${key}`, risk: "risky", group: "outside", source: "project", approvable: true });
+  const model = setting("setting:model#1", "model", '"opus"');
+  const env = setting("setting:env#abc", "env", '{"A":"1"}');
+  const hooks = setting("setting:hooks#2", "hooks", '{"Stop":[]}');
+  const mimic = { id: "setting:env#abc", kind: "rule", rule: "setting:env#abc", action: "use a thing", risk: "risky", group: "other", source: "project", approvable: true };
+  const show = async (perms: object) => {
+    server.perms = view(perms);
+    render(asked());
+    await settle();
+  };
+  const boxes = () => within(card()).getAllByRole("checkbox") as HTMLInputElement[];
+  const details = () => within(card()).getAllByRole("button", { name: /^Details/ });
+
+  it.each(["mcp__orch", "Bash(scripts/task-finish.sh:*)"])("takes %s as any other rule when the engine does not call it orch's own", async (text) => {
+    await show({ unapproved: [found({ id: text, rule: text })] });
+    expect(boxes().map((b) => [b.name, b.checked])).toEqual([[text, true]]);
+  });
+
+  it("shows every setting, and approving one sends only its id", async () => {
+    await show({ unapproved: [model, env, hooks, mimic] });
+    expect(boxes()).toHaveLength(4);
+    // The two that share a name cannot be told apart in a decision: shown, not ticked.
+    expect(boxes().map((b) => b.disabled)).toEqual([false, true, false, true]);
+    fireEvent.click(boxes()[2]);
+    await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["setting:hooks#2"]);
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["setting:model#1", "setting:env#abc"]);
+  });
+
+  it("shows two with one id, and ones with no id, without sending an empty one", async () => {
+    await show({ unapproved: [{ ...model, id: "" }, { ...hooks, id: "" }, model, model] });
+    expect(boxes()).toHaveLength(4);
+    expect(details()).toHaveLength(4);
+    expect(boxes().map((b) => b.disabled)).toEqual([true, true, false, false]);
+    await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["setting:model#1"]);
+  });
+
+  it("asks about a second thing under an answered id", async () => {
+    localStorage.setItem(`orch.perms.answered:${root}`, JSON.stringify({ groups: {}, found: [] }));
+    await show({ unapproved: [env] });
+    await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
+    cleanup();
+    clearPermissions();
+    await show({ unapproved: [env, mimic] });
+    expect(boxes().map((b) => [b.name, b.disabled])).toEqual([["setting:env#abc", true]]);
+  });
+
+  it("lists two approvals that share an id", async () => {
+    const at2 = { ...env, at, via: "cli" };
+    server.perms = view({ approved: [at2, { ...mimic, at, via: "cli" }] });
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+    await click(screen.getByRole("button", { name: "2 permissions approved" }));
+    expect(screen.getAllByRole("button", { name: /^Revoke: / })).toHaveLength(2);
   });
 });
