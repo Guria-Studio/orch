@@ -74,3 +74,49 @@ func TestTelemetrySetRefusesThePersonsChoices(t *testing.T) {
 		t.Errorf("turning a project off: %v", err)
 	}
 }
+
+// A project's enabled: false holds in its subfolders and in the subfolders of
+// its task worktrees, whatever a project nested in it says.
+func TestTelemetryOffInSubfolders(t *testing.T) {
+	base := t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		full := filepath.Join(base, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const off = "telemetry:\n  enabled: false\n"
+	write("off/.orchestrator/config.yaml", off)
+	write("off/nested/.orchestrator/config.yaml", "spec_root: specs\n")
+	write("off.worktrees/T1/pkg/main.go", "")
+	write("dash/dashboard.yaml", off)
+	write("on/.orchestrator/config.yaml", "spec_root: specs\n")
+	write("broken/.orchestrator/config.yaml", "telemetry: [\n")
+	for dir, want := range map[string]struct{ off, err bool }{
+		"off":                  {off: true},
+		"off/a/b":              {off: true},
+		"off/nested":           {off: true},
+		"off.worktrees/T1/pkg": {off: true},
+		"dash/a":               {off: true},
+		"on/a":                 {},
+		"none":                 {},
+		"broken/a":             {err: true},
+	} {
+		full := filepath.Join(base, dir)
+		if err := os.MkdirAll(full, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		paths, err := config.ResolvePaths(full, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := config.TelemetryOff(paths)
+		if got != want.off || (err != nil) != want.err {
+			t.Errorf("%s: off=%v err=%v, want off=%v err=%v", dir, got, err, want.off, want.err)
+		}
+	}
+}

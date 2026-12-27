@@ -81,7 +81,7 @@ them (#547): **Start a project** (`start`, `init`, `atomize`,
 results** (`report`, `publish`, `cloud`, `sync`, `export`), **Integrations**
 (`mcp`, `ci`, `notify`, `claude-permissions`, `agy-permissions`) and
 **Advanced** (`config`, `router`, `provider`, `budget`, `knowledge`,
-`upgrade`, `bench`, `help`, `completion`). Of the four that overlap, `status`
+`upgrade`, `bench`, `telemetry`, `help`, `completion`). Of the four that overlap, `status`
 is the quick check (and `--json` for scripts), `explain` says in plain words
 what is safe to do next, `tasks` is the full table, and `tui` is for watching
 a run as it goes. Hidden but still there: `task-status` (the task scripts'
@@ -145,6 +145,9 @@ start "<idea>"` to plan one there, `orch dashboard --demo` for a sample, or
 | `judge key <openrouter\|typesafe\|own\|9router>` | `--remove` | no | Reads your key from the terminal without echo, or from stdin; never from an argument. Writes `~/.orch/judge.json` (0600). |
 | `judge test [destination]` | `--model`, `--project-root`, `--project-id`, `--config` | no | Asks a built-in example of the chosen (or named) destination and prints the answers, or why there are none. It sends nothing of the project; it can spend a little. |
 | `judge status` | `--json`, `--project-root`, `--project-id`, `--config` | yes with `--json` | `destination`, `model`, `url`, `on`, `approved`, `key_set`. Never the key. Without `--json` it also says, when the judge is on, which of `verify.enabled` and `dispatch.worktree_mode` is off (it will not run), and the limits in use (CONFIG.md, `verify.judge`). |
+| `telemetry status` | `--json`, `--project-root`, `--project-id`, `--config` | yes with `--json` | `errorReports`, `maySend`, `reason`, `detail`, `usage`, `installId`, and `problem` when the file has one. Says why nothing may be sent from here ([`TELEMETRY.md`](TELEMETRY.md)). |
+| `telemetry show` | | no | Prints the last error report sent from this computer, byte for byte, or that there is none. |
+| `telemetry on`, `telemetry off`, `telemetry reset` | | no | Your choice in `~/.orch/telemetry.json`: error reports on; everything off, deleting what was waiting and the install number; a new install number. A person at a terminal only: refused inside anything orch started. |
 
 ## Conventions every row above follows
 

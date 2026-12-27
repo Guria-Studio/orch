@@ -1,7 +1,8 @@
-// Package telemetry sends anonymous, opt-in usage pings — G8.6 (F4.9).
+// Package telemetry sends anonymous, opt-in usage pings — G8.6 (F4.9) — and
+// says whether an anonymous error report may leave (MaySend, switch.go).
 //
-// Off by default. Whether this computer sends them, and where to, is the
-// person's choice (Choice, ~/.orch/telemetry.json). A project's config.yaml
+// The usage ping is off by default. Whether this computer sends it, and where
+// to, is the person's choice (Choice, ~/.orch/telemetry.json). A project's config.yaml
 // can only turn them off for that project, and the standard DO_NOT_TRACK
 // environment variable (https://consoledonottrack.com) always wins — see
 // DoNotTrack. What one event carries, in full:
@@ -57,20 +58,6 @@ func DoNotTrack() bool {
 	return set && v != "0"
 }
 
-// ChoiceFile is the person's choice on this computer, in ~/.orch.
-const ChoiceFile = "telemetry.json"
-
-// Choice is what ChoiceFile holds. The zero value sends nothing.
-type Choice struct {
-	// Enabled is nil when the person has not said.
-	Enabled *bool `json:"enabled"`
-	// Endpoint is the collector; empty means defaultEndpoint.
-	Endpoint string `json:"endpoint"`
-}
-
-// On reports whether the person turned telemetry on.
-func (c Choice) On() bool { return c.Enabled != nil && *c.Enabled }
-
 // Event is exactly what one report sends — see the package doc comment
 // for the "why only this" list. Every field here is safe to publish; if a
 // field wouldn't be, it does not belong on this struct.
@@ -87,7 +74,7 @@ type Event struct {
 // Reporter sends one Event per orch invocation, when enabled.
 type Reporter struct {
 	// Enabled is the already-resolved decision — the caller ANDs the
-	// person's Choice with the project not being off and !DoNotTrack()
+	// person's Choice.UsageOn with the project not being off and !DoNotTrack()
 	// before setting this, so Report itself has exactly one policy question to ask
 	// ("am I on"), which keeps it simple to test both ways.
 	Enabled bool

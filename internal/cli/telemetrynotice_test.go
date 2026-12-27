@@ -49,7 +49,7 @@ func TestTelemetryNoticeOnce(t *testing.T) {
 		}
 	}
 	got := noticeRun(t, projectOn, true, "status")
-	if !strings.Contains(got, "~/.orch/telemetry.json") || !strings.Contains(got, "only turn it off") {
+	if !strings.Contains(got, "~/.orch/telemetry.json") || !strings.Contains(got, "only turn it off") || !strings.Contains(got, `"usageEndpoint"`) {
 		t.Fatalf("notice = %q", got)
 	}
 	if strings.Contains(got, "project.example") {
