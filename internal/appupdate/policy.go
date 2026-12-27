@@ -40,6 +40,8 @@ type Decision struct {
 	Reason string
 	// Discard says to remove the update already kept.
 	Discard bool
+	// Needs is the macOS version wanted, with reason CheckSystem.
+	Needs string
 }
 
 // Policy is the circumstances a manifest is judged in.
@@ -54,6 +56,8 @@ type Policy struct {
 	AutoOff bool
 	// Asked is a download the person pressed for.
 	Asked bool
+	// System is the macOS version (SystemVersion), "" when not known.
+	System string
 }
 
 // Decide says what to do about m, with the history in st.
@@ -73,6 +77,9 @@ func (p *Policy) Decide(m update.Manifest, st State) Decision {
 	}
 	b := st.Builds[m.Archive.SHA256]
 	switch {
+	// Nobody can ask for what would not open.
+	case b.NeedsSystem != "" && (p.System == "" || older(p.System, b.NeedsSystem)):
+		return Decision{Action: ActionNone, Reason: CheckSystem, Needs: b.NeedsSystem}
 	case b.Refused != "":
 		return none(b.Refused)
 	case b.InstallFailures >= maxInstallFailures:
@@ -120,7 +127,7 @@ func Record(st *State, sha string, err error, now time.Time) {
 	var check *VerifyError
 	switch reason := Reason(err); {
 	case err == nil:
-		b.NetworkFailures, b.RetryAfter, b.Cancelled, b.Unanswered, b.UnansweredTries = 0, time.Time{}, false, "", 0
+		b.NetworkFailures, b.RetryAfter, b.Cancelled, b.Unanswered, b.UnansweredTries, b.NeedsSystem = 0, time.Time{}, false, "", 0, ""
 	case reason == ReasonCancelled:
 		b.Cancelled = true
 	case reason == ReasonNetwork:
@@ -129,6 +136,8 @@ func Record(st *State, sha string, err error, now time.Time) {
 	case errors.As(err, &check) && check.Unanswered:
 		b.RetryAfter, b.Unanswered = next(), check.Check
 		b.UnansweredTries++
+	case reason == CheckSystem && errors.As(err, &check):
+		b.NeedsSystem = check.Needs
 	case reason == ReasonChecksum || reason == CheckTeam || reason == CheckSignature ||
 		reason == CheckGatekeeper || reason == CheckVersion:
 		b.Refused = reason

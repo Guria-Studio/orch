@@ -56,6 +56,8 @@ type tools struct {
 	hang    string
 	// spctl replaces what an accepting spctl prints.
 	spctl string
+	// system is the macOS version and needs the app's minimum.
+	system, needs string
 }
 
 func step(name string, args []string) string {
@@ -68,7 +70,12 @@ func step(name string, args []string) string {
 	case "spctl":
 		return "gatekeeper"
 	case "plutil":
+		if args[1] == "LSMinimumSystemVersion" {
+			return "minimum"
+		}
 		return "version"
+	case "sw_vers":
+		return "system"
 	}
 	return name
 }
@@ -93,18 +100,24 @@ func (f *tools) run(ctx context.Context, name string, args ...string) ([]byte, e
 		return fmt.Appendf(nil, spctlAccepts, args[len(args)-1]), nil
 	case "version":
 		return []byte(f.version + "\n"), nil
+	case "minimum":
+		return []byte(f.needs + "\n"), nil
+	case "system":
+		return []byte(f.system + "\n"), nil
 	}
 	return nil, nil
 }
 
-func goodTools() *tools { return &tools{team: testTeam, version: "0.31.0"} }
+func goodTools() *tools {
+	return &tools{team: testTeam, version: "0.31.0", system: "26.5.2", needs: "12.0.0"}
+}
 
 func candidate(t *testing.T) string {
 	t.Helper()
 	return mkdir(t, filepath.Join(t.TempDir(), AppName))
 }
 
-func TestTrustGoodRunsTheFourChecks(t *testing.T) {
+func TestTrustGoodRunsTheChecks(t *testing.T) {
 	f, app := goodTools(), candidate(t)
 	if err := NewVerifier(f.run, "/running/orch.app")(context.Background(), app, "v0.31.0", "v0.30.0"); err != nil {
 		t.Fatal(err)
@@ -116,6 +129,8 @@ func TestTrustGoodRunsTheFourChecks(t *testing.T) {
 				` and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`, app},
 		{"/usr/sbin/spctl", "--assess", "--type", "execute", "-vv", app},
 		{"/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", app + "/Contents/Info.plist"},
+		{"/usr/bin/plutil", "-extract", "LSMinimumSystemVersion", "raw", "-o", "-", app + "/Contents/Info.plist"},
+		{"/usr/bin/sw_vers", "-productVersion"},
 	}
 	if !slices.EqualFunc(f.calls, want, slices.Equal) {
 		t.Errorf("ran %q", f.calls)
@@ -173,6 +188,46 @@ func TestTrustRefuses(t *testing.T) {
 }
 
 // A link in the candidate's place is not looked through.
+// A release may raise the oldest macOS it runs on: an older Mac installs
+// nothing it could not open.
+func TestTrustMinimumSystem(t *testing.T) {
+	for name, c := range map[string]struct {
+		needs, system string
+		minimum       error
+		old           bool
+		unanswered    bool
+	}{
+		"older major":          {needs: "14.0", system: "13.6.7", old: true},
+		"older minor":          {needs: "14.4", system: "14.3", old: true},
+		"older patch":          {needs: "14.4.1", system: "14.4", old: true},
+		"the same":             {needs: "14.0", system: "14"},
+		"newer":                {needs: "12.0.0", system: "26.5"},
+		"nine is before ten":   {needs: "10.15", system: "9.0", old: true},
+		"no minimum":           {minimum: exit(1), system: "13.0"},
+		"minimum unreadable":   {minimum: exit(2), system: "13.0", unanswered: true},
+		"a minimum of nothing": {needs: "soon", system: "13.0", unanswered: true},
+		"no system version":    {needs: "12.0", system: "", unanswered: true},
+	} {
+		f := goodTools()
+		f.needs, f.system = c.needs, c.system
+		if c.minimum != nil {
+			f.fail = map[string]error{"minimum": c.minimum}
+		}
+		err := NewVerifier(f.run, "/running/orch.app")(context.Background(), candidate(t), "v0.31.0", "v0.30.0")
+		var v *VerifyError
+		switch {
+		case !c.old && !c.unanswered:
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		case !errors.As(err, &v) || v.Check != CheckSystem || v.Unanswered != c.unanswered:
+			t.Errorf("%s: %v (%+v)", name, err, v)
+		case c.old && v.Needs != c.needs:
+			t.Errorf("%s: needs %q", name, v.Needs)
+		}
+	}
+}
+
 func TestTrustRefusesALink(t *testing.T) {
 	link := filepath.Join(t.TempDir(), AppName)
 	if err := os.Symlink(candidate(t), link); err != nil {

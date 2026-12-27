@@ -26,7 +26,7 @@ func check(args []string) error {
 	if len(args) != 1 {
 		return errors.New("give the archive")
 	}
-	info, err := os.Stat(args[0])
+	info, err := os.Stat(args[0]) // #nosec G703 -- a release tool, on the path it is given
 	if err != nil {
 		return err
 	}

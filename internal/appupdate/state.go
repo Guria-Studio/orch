@@ -55,6 +55,8 @@ type InstallError struct {
 	// Reason is install, disk, a check or an eligibility code.
 	Reason string    `json:"reason"`
 	At     time.Time `json:"at"`
+	// Needs is the macOS version wanted, for CheckSystem.
+	Needs string `json:"needs,omitempty"`
 }
 
 // Build is the history of one archive.
@@ -64,6 +66,9 @@ type Build struct {
 	RetryAfter time.Time `json:"retryAfter,omitzero"`
 	// Refused is the check that refused it; final.
 	Refused string `json:"refused,omitempty"`
+	// NeedsSystem is the oldest macOS it runs on, when this one is older: no
+	// ban, Policy compares it with the system's.
+	NeedsSystem string `json:"needsSystem,omitempty"`
 	// Unanswered is the check that gave no answer last time: tried again at
 	// the next daily check, UnansweredTries times at most.
 	Unanswered      string `json:"unanswered,omitempty"`

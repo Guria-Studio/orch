@@ -156,7 +156,13 @@ Read in the module source (`pkg/updater/`).
      loses the automatic install, not the safety of it;
   4. `CFBundleShortVersionString` (sealed by the signature) equals the
      manifest's version and is greater than the running one. This refuses an
-     old, validly signed release offered as new.
+     old, validly signed release offered as new;
+  5. `LSMinimumSystemVersion` is not newer than this Mac's macOS
+     (`sw_vers -productVersion`): a release may raise the floor, and an older
+     Mac would be left with an app it cannot open. Too old is `system`: the
+     update is let go, nothing is banned, and the build's `needsSystem` in
+     `state.json` keeps it from being downloaded again until macOS is new
+     enough. Settings says which version it needs.
   A missing tool, a timeout or any doubt is a failure: the app is not
   installed. Only a definite refusal bans the build: `codesign` ending 1 or 3,
   `spctl` 3, `plutil` 1, or a version that does not match. No answer (a
@@ -173,7 +179,8 @@ Read in the module source (`pkg/updater/`).
     changes, which macOS App Management allows.
   - It waits for the parent (up to 5 min; else does nothing), puts a copy of
     the new app beside the target as `.orch-update-<version>.app` (APFS clone,
-    else `ditto`), runs D5 on **that** copy, then exchanges the two folders
+    else `ditto`), runs D5 on **that** copy, runs **that** copy's program with
+    `--self-check`, then exchanges the two folders
     with `renamex_np(RENAME_SWAP)` (`golang.org/x/sys/unix.RenamexNp`, already
     in the module graph). There is no instant without a complete app at the
     target; a crash, a kill or a power-off leaves the old or the new one.
@@ -188,6 +195,13 @@ Read in the module source (`pkg/updater/`).
     and logout by the seconds D5 takes.
   - Rejected: running the helper from the staged app: it would execute code not
     yet verified.
+  - The self-check. The new program prints its version and exits 0 without a
+    window, settings, state, network or lock (the contract is in
+    `docs/RELEASING.md`). Anything else within 30 s (it does not load, another
+    version, no answer) keeps the old app, says `self-check`, and counts as a
+    failed install. It runs only after D5 passed. It catches the new version
+    that cannot start, the one case where deleting the old app would hurt, so
+    the old one is still deleted.
   - How it is built (`internal/appupdate/swap.go`):
     - The helper holds `updates/download.lock` for the whole install, so no
       other helper, download or clean-up touches the staged app or the copy.
@@ -444,6 +458,14 @@ feature; the window in WKWebView.
   of *latest*. That line is closed. *Mitigation:* mark the right release again.
 - **Older apps** (≤ v0.41.0) keep reading the API and the DMG's name: the DMG
   asset name does not change.
+
+## Known limits
+
+- **Another macOS user running the same installed app** holds a lock of their
+  own, not this one: their process keeps running, but the files of its bundle
+  become the new version's under it.
+- **The old app is not kept.** After the exchange there is no way back but
+  installing the earlier DMG by hand.
 
 ## Follow-ups (not tasks)
 

@@ -58,6 +58,7 @@ const (
 	StepCopied        = "copied"
 	StepSynced        = "synced"
 	StepVerified      = "verified"
+	StepSelfChecked   = "self-checked"
 	StepRunningLocked = "running-locked"
 	StepExchanged     = "exchanged"
 	StepRemovedOld    = "removed-old"
@@ -67,7 +68,7 @@ const (
 
 // SwapSteps is every step, in order.
 var SwapSteps = []string{
-	StepWaited, StepLocked, StepCopied, StepSynced, StepVerified,
+	StepWaited, StepLocked, StepCopied, StepSynced, StepVerified, StepSelfChecked,
 	StepRunningLocked, StepExchanged, StepRemovedOld, StepRemovedStaged, StepForgotten,
 }
 
@@ -81,7 +82,7 @@ type Swapper struct {
 	ParentEnded func() bool
 	// Wait bounds the wait for it; zero is five minutes.
 	Wait time.Duration
-	// Run runs plutil, ditto and open.
+	// Run runs plutil, ditto, open and the new version's self-check.
 	Run Runner
 	// Clone and Exchange are the file system's clonefile and renamex_np.
 	Clone, Exchange func(a, b string) error
@@ -236,10 +237,23 @@ func (s *Swapper) install(ctx context.Context) error {
 			return err
 		case v.Unanswered:
 			return kept(v.Check, err)
+		case v.Check == CheckSystem:
+			s.tooOld(ready, v.Needs)
+			return fmt.Errorf("not installed: %w", err)
 		}
 		return failed(v.Check, err)
 	}
 	if s.stop(StepVerified) {
+		return nil
+	}
+	// Only what Verify passed is run.
+	if err := selfCheck(ctx, s.Run, next, version); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		return failed(ReasonSelfCheck, err)
+	}
+	if s.stop(StepSelfChecked) {
 		return nil
 	}
 
@@ -358,6 +372,32 @@ func (s *Swapper) tell(ready ReadyUpdate, reason string, counted bool) {
 		if err != nil {
 			log.Printf("appupdate: discarding the update: %v", err)
 		}
+	}
+}
+
+// tooOld lets go of an update this system cannot run, without counting it
+// against the build: Policy asks for it again once the system is new enough.
+func (s *Swapper) tooOld(ready ReadyUpdate, needs string) {
+	err := s.Store.Update(func(st *State) {
+		b := st.Builds[ready.SHA256]
+		b.NeedsSystem = needs
+		if st.Builds == nil {
+			st.Builds = map[string]Build{}
+		}
+		st.Builds[ready.SHA256] = b
+		st.Ready = nil
+		st.InstallError = &InstallError{Version: ready.Version, Reason: CheckSystem, Needs: needs, At: time.Now().UTC()}
+	})
+	if err != nil {
+		log.Printf("appupdate: %v", err)
+		return
+	}
+	dir, err := s.Store.Dir()
+	if err == nil {
+		err = os.RemoveAll(filepath.Join(dir, ready.Version))
+	}
+	if err != nil {
+		log.Printf("appupdate: discarding the update: %v", err)
 	}
 }
 

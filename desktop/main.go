@@ -30,6 +30,11 @@ var dist embed.FS
 var version = "dev"
 
 func main() {
+	// Asked by an installed older app whether this one loads: it says its
+	// version and ends, before anything else (updateswap.go).
+	if selfChecked() {
+		return
+	}
 	// Run as the update helper, the app swaps itself and exits here: no
 	// window, no service, no settings (updateswap.go).
 	runUpdateHelperIfRequested()

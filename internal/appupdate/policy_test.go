@@ -145,3 +145,27 @@ func TestPolicyUnknownArchiveIsNoAttempt(t *testing.T) {
 		}
 	}
 }
+
+// Too old a macOS is no ban: the build is left alone while the system is older
+// than it needs, asked for or not, and downloaded once it is not.
+func TestPolicyWaitsForTheSystem(t *testing.T) {
+	var st State
+	Record(&st, sha, &VerifyError{Check: CheckSystem, Needs: "14.0", Err: errors.New("x")}, checked)
+	if b := st.Builds[sha]; b.NeedsSystem != "14.0" || b.Refused != "" || b.InstallFailures != 0 {
+		t.Fatalf("build = %+v", b)
+	}
+	for _, asked := range []bool{false, true} {
+		p := Policy{Current: "v0.30.0", Now: func() time.Time { return checked }, System: "13.6", Asked: asked}
+		if got := p.Decide(release("v0.31.0", sha), st); got != (Decision{Action: ActionNone, Reason: CheckSystem, Needs: "14.0"}) {
+			t.Errorf("asked %v: %+v", asked, got)
+		}
+		p.System = "14.0"
+		if got := p.Decide(release("v0.31.0", sha), st); got.Action != ActionDownload {
+			t.Errorf("after the upgrade: %+v", got)
+		}
+		p.System = "13.6"
+		if got := p.Decide(release("v0.32.0", "bb"), st); got.Action != ActionDownload {
+			t.Errorf("another release: %+v", got)
+		}
+	}
+}

@@ -192,6 +192,25 @@ and downloads nothing. `TestManifestContractIsFrozen` and
 `TestParseManifestFromTheReleaseScript` (`internal/update`) fail when the
 constants or the script's output change.
 
+### The self-check flag is frozen
+
+Before an installed app puts a newer one in its place, it runs the new one's
+program (`CFBundleExecutable`) with `--self-check`. Every release has to:
+
+- answer it first thing, before a window, settings, state, the network or any
+  lock, whatever its environment says (the helper's own variables are set);
+- print its version, the release tag (`v1.2.3`), on a line of its own, and
+  exit 0 within 30 seconds.
+
+A release that does not is never installed by the apps already out there.
+`TestSelfCheckContract`, `TestDesktopAnswersTheSelfCheck` and
+`TestMainStartsWithTheHelper` (`internal/appupdate`) fail when the flag or
+`main()` stop keeping it.
+
+Raising `LSMinimumSystemVersion` (`desktop/build/darwin/Info.plist`) is safe:
+an older Mac does not install that release, and Settings says which macOS it
+needs.
+
 ### A release without the app: repair or withdraw
 
 **Repair.** When the build or an upload fails, the run is red and its last job

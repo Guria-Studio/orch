@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ const (
 	codesignTool = "/usr/bin/codesign"
 	spctlTool    = "/usr/sbin/spctl"
 	plutilTool   = "/usr/bin/plutil"
+	swVersTool   = "/usr/bin/sw_vers"
 	// AppID is the bundle identifier an update must be signed as.
 	AppID = "us.tryorch.desktop"
 )
@@ -32,6 +34,8 @@ const (
 	// spctl then accepts anything, so nothing is installed. Never a ban.
 	CheckGatekeeperOff = "gatekeeper-off"
 	CheckVersion       = "version"
+	// CheckSystem is a macOS older than the app's LSMinimumSystemVersion.
+	CheckSystem = "system"
 )
 
 // toolTimeout bounds each tool; a deep check of a large app reads all of it.
@@ -58,6 +62,8 @@ type VerifyError struct {
 	// team. The app is not installed, and nothing bans it: only a definite
 	// refusal does.
 	Unanswered bool
+	// Needs is the oldest macOS the app runs on, for CheckSystem.
+	Needs string
 }
 
 func (e *VerifyError) Error() string {
@@ -169,6 +175,59 @@ func BundleVersion(ctx context.Context, run Runner, app string) (string, error) 
 	return "v" + strings.TrimSuffix(string(out), "\n"), nil
 }
 
+// versionForm is a macOS version.
+var versionForm = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$`)
+
+// older reports whether macOS version have is older than need.
+func older(have, need string) bool {
+	h, n := strings.Split(have, "."), strings.Split(need, ".")
+	for i := range max(len(h), len(n)) {
+		var a, b int
+		if i < len(h) {
+			a, _ = strconv.Atoi(h[i])
+		}
+		if i < len(n) {
+			b, _ = strconv.Atoi(n[i])
+		}
+		if a != b {
+			return a < b
+		}
+	}
+	return false
+}
+
+// SystemVersion is this Mac's macOS version.
+func SystemVersion(ctx context.Context, run Runner) (string, error) {
+	out, err := tool(ctx, run, swVersTool, "-productVersion")
+	if err != nil {
+		return "", err
+	}
+	v := strings.TrimSpace(string(out))
+	if !versionForm.MatchString(v) {
+		return "", fmt.Errorf("sw_vers said %.100q", v)
+	}
+	return v, nil
+}
+
+// minimumSystem is LSMinimumSystemVersion of the app at a path, "" when its
+// Info.plist, readable, names none.
+func minimumSystem(ctx context.Context, run Runner, app string) (string, error) {
+	out, err := tool(ctx, run, plutilTool, "-extract", "LSMinimumSystemVersion", "raw", "-o", "-",
+		filepath.Join(app, "Contents", "Info.plist"))
+	var ran *toolError
+	switch {
+	case errors.As(err, &ran) && ran.refused:
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	v := strings.TrimSpace(string(out))
+	if !versionForm.MatchString(v) {
+		return "", fmt.Errorf("LSMinimumSystemVersion is %.100q", v)
+	}
+	return v, nil
+}
+
 // NewVerifier checks a candidate against the app that is running: the team is
 // that app's, never anything the candidate says.
 func NewVerifier(run Runner, running string) Verifier {
@@ -218,6 +277,27 @@ func NewVerifier(run Runner, running string) Verifier {
 			return refuse(CheckVersion, fmt.Errorf("the app says %q, the release %q", signed, wantVersion))
 		case !update.IsRelease(currentVersion) || !update.Less(currentVersion, signed):
 			return refuse(CheckVersion, fmt.Errorf("%s is not newer than the running %s", signed, currentVersion))
+		}
+		// No answer here is never a refusal of the build.
+		unknown := func(err error) error {
+			if cause := context.Cause(ctx); cause != nil {
+				return cause
+			}
+			return &VerifyError{Check: CheckSystem, Err: err, Unanswered: true}
+		}
+		needs, err := minimumSystem(ctx, run, app)
+		if err != nil {
+			return unknown(err)
+		}
+		if needs != "" {
+			have, err := SystemVersion(ctx, run)
+			if err != nil {
+				return unknown(err)
+			}
+			if older(have, needs) {
+				return &VerifyError{Check: CheckSystem, Needs: needs,
+					Err: fmt.Errorf("it needs macOS %s, this is %s", needs, have)}
+			}
 		}
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
