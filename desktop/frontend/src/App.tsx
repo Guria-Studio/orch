@@ -32,6 +32,7 @@ import { draftStore } from "./draftStore";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { PaneCrash } from "./shell/Crash";
+import { TelemetryCard } from "./shell/TelemetryCard";
 import { Toaster } from "./shell/Toaster";
 import { causeOf } from "./coded";
 import { refuseOffline, toast, toastError } from "./toasts";
@@ -1212,7 +1213,9 @@ export default function App() {
         )}
         {quickOpen && <QuickOpen root={activeRoot} servers={servers.servers} label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
         {addChoice && <AddProjectFlow choice={addChoice} servers={servers.servers} onClose={() => setAddChoice(null)} onAdded={(root, r) => void projectAdded(root, r)} />}
-        <Toaster />
+        <Toaster>
+          <TelemetryCard />
+        </Toaster>
       </div>
     </AddProjectContext.Provider>
   );

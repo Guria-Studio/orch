@@ -77,9 +77,9 @@ project you run orch on here. To get the usage ping at your own collector:
 
 | Field | What it is | Written by |
 |---|---|---|
-| `version` | The file's format, `1` | `orch telemetry on` / `off` |
-| `enabled` | `false` turns everything off, the usage ping too. Absent, error reports count as on; it never turns the usage ping on | `orch telemetry on` / `off` |
-| `noticeVersion`, `noticeShownAt` | Which [notice](#the-notice) about error reports you were shown, and when. No error report may leave without it | orch |
+| `version` | The file's format, `1` | orch |
+| `enabled` | `false` turns everything off, the usage ping too. Absent, error reports count as on; it never turns the usage ping on | `orch telemetry on` / `off`, or the app |
+| `noticeVersion`, `noticeShownAt` | Which [notice](#the-notice) about error reports you were shown, and when. No error report may leave without it | orch, when it shows the notice in a terminal or you close the app's card |
 | `endpoint` | Your own collector of error reports, as a DSN (`https://key@host/project-number`). Anything else there is refused, and `orch telemetry status` and `orch doctor` say so | you |
 | `usage`, `usageEndpoint` | Turn the usage ping on, and where it goes | you |
 
@@ -115,6 +115,16 @@ only written when a person is reading: not with `--json`, in CI, without a
 terminal or inside something orch started. Where nobody reads it, it is not
 shown and nothing is sent. It appears only in a build that has somewhere to
 send reports, so no release shows it today.
+
+In the desktop app it is a card, not a dialog, with *See what is sent*, *Got it*
+and *Turn off*. Nothing is sent until one of the last two closes it; hiding the
+window or quitting does not. Terminal and app read the same file, so you are
+asked once, in whichever comes first.
+
+The app's Settings → General → *Anonymous error reports* has the switch, the
+reason when nothing can be sent, the last report sent exactly as it left, and
+the install number with a reset. It is this computer's choice: orch on a server
+you connect to keeps its own.
 
 An error report may leave only when all of this holds: there is a collector
 (built in, or your `endpoint`), the binary is a release and not a development

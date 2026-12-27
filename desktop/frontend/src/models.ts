@@ -35,3 +35,6 @@ export type {
   WorktreeList,
   WriteResult,
 } from "../bindings/github.com/Guria-Studio/orch/internal/workspace/models";
+
+// The error reports' setting (desktop/telemetry.go).
+export type { Setting as TelemetrySetting } from "../bindings/github.com/Guria-Studio/orch/internal/telemetry/choice/models";
