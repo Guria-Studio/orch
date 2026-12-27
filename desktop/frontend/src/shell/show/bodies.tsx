@@ -4,6 +4,7 @@ import { AgentChart } from "./AgentChart";
 import { AgentTable } from "./AgentTable";
 import { EstimateCard } from "./EstimateCard";
 import { OptionsCard } from "./OptionsCard";
+import { PermissionsCard } from "./PermissionsCard";
 import { SpendChart } from "./SpendChart";
 import { TasksTable } from "./TasksTable";
 
@@ -19,6 +20,7 @@ const BODIES: Record<string, ComponentType<BodyProps>> = {
   spend: SpendChart,
   chart: AgentChart,
   table: AgentTable,
+  permissions: PermissionsCard,
 };
 
 export default function Body(props: BodyProps) {

@@ -18,7 +18,7 @@ describe("readShown", () => {
     expect(readShown(null)).toBeNull();
   });
   it("names the components the lazy chunk draws", () => {
-    expect(ASYNC_COMPONENTS).toEqual(["tasks", "options", "estimate", "spend", "chart", "table"]);
+    expect(ASYNC_COMPONENTS).toEqual(["tasks", "options", "estimate", "spend", "chart", "table", "permissions"]);
   });
 });
 
