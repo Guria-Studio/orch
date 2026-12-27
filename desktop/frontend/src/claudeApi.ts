@@ -26,7 +26,7 @@ const OWN_RULES = new Set(["mcp__orch", "Bash(scripts/task-finish.sh:*)", "Bash(
 export const lostOwn = (p: Perms): Rule[] => p.groups.flatMap((g) => g.rules).filter((r) => r.group === "revoked" && !r.granted && OWN_RULES.has(r.rule));
 export type Problem = { code: string; reason: string };
 /** An agent orch runs over ACP, as internal/acpgate says it; pin is what an approval is of. */
-export type AcpAgent = { agent: string; command: string; approved: boolean; required: boolean; blocked_tasks: string[]; sentence: string; pin: string; approve_command: string; problem?: string };
+export type AcpAgent = { agent: string; command: string; approved: boolean; required: boolean; blocked_tasks: string[]; sentence: string; pin: string; approve_command: string; left?: boolean; may_run_project_files?: boolean; problem?: string; problem_code?: string; problem_params?: Record<string, string> };
 /** Taken back, and no deny of orch's holds it; absent on an older server. */
 export type Undenied = { id: string; rule: string; note: string };
 export type Perms = { undenied: Undenied[]; acp: AcpAgent[]; uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; approved: Approved[]; settings_tracked: boolean };
@@ -78,18 +78,29 @@ export const removeRules = (root: string, ids: string[]) => Files.RemoveClaudeRu
 
 const LEAVE_MS = 5000;
 
-/** Records what the person saw and left out, which forbids it to the agents. A server that does not answer in time is a failure. */
-export async function leave(root: string, ids: string[]): Promise<void> {
-  if (!ids.length) return;
+// A record that is not made in time is a failure.
+async function inTime(record: PromiseLike<unknown>): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, fail) => {
     timer = setTimeout(() => fail(new Error("timed out")), LEAVE_MS);
   });
   try {
-    await Promise.race([Files.LeaveClaudeRules(root, ids), late]);
+    await Promise.race([record, late]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Records what the person saw and left out, which forbids it to the agents. */
+export async function leave(root: string, ids: string[]): Promise<void> {
+  if (ids.length) await inTime(Files.LeaveClaudeRules(root, ids));
+}
+
+// Until the bindings are generated from an app that has it.
+type Leaver = { LeaveACP: (root: string, agents: string[]) => PromiseLike<void> };
+/** Records the agents the person did not allow, whose tasks then wait; this Mac's folders only. */
+export async function leaveAcp(root: string, agents: string[]): Promise<void> {
+  if (agents.length) await inTime((Personal as unknown as Leaver).LeaveACP(root, agents));
 }
 
 /** Approves the agent as shown; false when it is no longer that, and nothing was written. */
