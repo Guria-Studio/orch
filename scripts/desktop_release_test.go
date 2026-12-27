@@ -564,3 +564,40 @@ func TestDesktopReleaseSigningSecrets(t *testing.T) {
 		}
 	}
 }
+
+// The app just built answers the self-check installed apps will ask it, with
+// the tag: a release that would not is one no installed app can move to.
+func TestDesktopReleaseSelfCheck(t *testing.T) {
+	for name, c := range map[string]struct {
+		program string
+		ok      bool
+	}{
+		"the tag":               {program: "echo a warning; echo v1.2.3", ok: true},
+		"another version":       {program: "echo v1.2.2"},
+		"the tag inside a line": {program: "echo orch v1.2.3"},
+		"a failure":             {program: "echo v1.2.3; exit 1"},
+		"no answer":             {program: "exec sleep 30"},
+		"the flag ignored":      {program: `[ "$1" = --self-check ] || echo v1.2.3`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAppEnv(t)
+			if err := os.Chmod(e.write("orch.app/Contents/MacOS/orch", "#!/bin/sh\n"+c.program+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			e.extraVars = []string{"SELF_CHECK_SECONDS=2"}
+			out, errs, err := e.run("self-check.sh", "orch.app", appTag)
+			if (err == nil) != c.ok {
+				t.Errorf("self-check.sh: %v\n%s%s", err, out, errs)
+			}
+		})
+	}
+}
+
+// Before the manifest, and after the DMG, which does not depend on it.
+func TestDesktopReleaseSelfChecksBeforeTheManifest(t *testing.T) {
+	_, zip := readReleaseWorkflow(t).step(t, "Zip the app and write the update manifest")
+	check := strings.Index(zip.Run, "sh desktop/scripts/self-check.sh desktop/bin/orch.app \"$VERSION\"")
+	if check < 0 || check > strings.Index(zip.Run, "update-manifest.sh") {
+		t.Errorf("the app is not self-checked before the manifest is written:\n%s", zip.Run)
+	}
+}

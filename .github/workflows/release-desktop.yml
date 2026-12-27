@@ -272,6 +272,12 @@ jobs:
           verify=""
           if [ "$SIGNED" = true ]; then verify=--verify; fi
           sh desktop/scripts/update-archive.sh desktop/bin/orch.app "$zip" $verify
+          # A tag's app answers the self-check installed apps ask it before
+          # moving to it; if not, no manifest names it. A tag from before the
+          # flag has nothing to answer.
+          if [ "$IS_TAG" = true ] && [ -f internal/appupdate/selfcheck.go ]; then
+            sh desktop/scripts/self-check.sh desktop/bin/orch.app "$VERSION"
+          fi
           tag=v0.0.0
           if [ "$IS_TAG" = true ]; then tag=$VERSION; fi
           if printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
