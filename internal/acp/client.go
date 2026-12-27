@@ -17,7 +17,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -28,7 +30,9 @@ const ProtocolVersion = 1
 
 // Client is one running agent process and its JSON-RPC connection.
 type Client struct {
-	cmd      *exec.Cmd
+	cmd *exec.Cmd
+	// tmp is the folder a package runner was started in, "" for others.
+	tmp      string
 	in       io.WriteCloser
 	ownGroup bool
 
@@ -99,7 +103,8 @@ type StartOptions struct {
 }
 
 // Start runs the agent under ctx — cancelling it stops the agent — and
-// connects to it.
+// connects to it. A package runner starts in a folder of orch's, not in Dir,
+// which Close removes: the session is what names the folder to work in.
 func Start(ctx context.Context, o StartOptions) (*Client, error) {
 	if len(o.Argv) == 0 {
 		return nil, errors.New("acp: no agent command")
@@ -122,7 +127,17 @@ func Start(ctx context.Context, o StartOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if packageRunner(o.Argv) {
+		if c.tmp, err = runnerDir(); err != nil {
+			return nil, fmt.Errorf("acp: a folder to start %s in: %w", o.Argv[0], err)
+		}
+		cmd.Dir = c.tmp
+		if cmd.Env != nil {
+			cmd.Env = append(slices.Clip(cmd.Env), "PWD="+c.tmp)
+		}
+	}
 	if err := cmd.Start(); err != nil {
+		c.removeTmp()
 		return nil, fmt.Errorf("acp: starting %s: %w", o.Argv[0], err)
 	}
 	c.in = in
@@ -179,12 +194,19 @@ func (c *Client) Exit() error {
 	return c.exit
 }
 
+func (c *Client) removeTmp() {
+	if c.tmp != "" {
+		_ = os.RemoveAll(c.tmp)
+	}
+}
+
 // Close ends the agent's process group and waits for it.
 func (c *Client) Close() error {
 	_ = c.in.Close()
 	_ = c.signal(syscall.SIGTERM)
 	<-c.done
 	err := c.cmd.Wait()
+	c.removeTmp()
 	c.mu.Lock()
 	c.exit = err
 	c.mu.Unlock()

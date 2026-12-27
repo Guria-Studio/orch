@@ -26,9 +26,11 @@ var loaders = []string{
 	"exec", "flock", "script", "arch", "xcrun", "docker", "podman",
 }
 
-// scriptRunners run the file named as their first argument.
+// scriptRunners run the file named as their first argument, and load no code
+// that a configuration in their working folder names; bun, deno, tsx, ts-node
+// and lua do.
 var scriptRunners = []string{
-	"node", "nodejs", "deno", "bun", "tsx", "ts-node", "python", "pypy", "ruby", "perl", "php", "lua",
+	"node", "nodejs", "python", "pypy", "ruby", "perl", "php",
 	"sh", "bash", "zsh", "dash", "fish", "ksh",
 }
 

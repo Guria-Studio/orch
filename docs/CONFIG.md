@@ -2367,7 +2367,7 @@ the command it checked; the bridge starts only that command.
 **What the approval covers**: the agent's id; the command as resolved, from
 `acp.agents` or the registry snapshot; the project's folder and `origin`; the
 content of the files outside the project that the command names; and, for
-`npx`, `npm`, `pnpm`, `yarn` and `bun`, the `.npmrc` of the folder they run in.
+`npx`, `npm`, `pnpm`, `yarn` and `bun`, the `.npmrc` of the project's folder.
 Any change asks again. A command that runs a file of the project (`./agent.sh`,
 `node agent.js`) cannot be approved: the file could change after your yes, and
 each task runs its own checkout's copy.
@@ -2381,6 +2381,15 @@ project:
   the approval pins its content;
 - a package of an exact version through `npx`, `uvx`, `pnpm dlx` or `bunx`.
 
+`bun`, `deno`, `tsx`, `ts-node` and `lua` load code that their working folder
+names, so they cannot be approved in either form.
+
+**Where a package runner starts.** orch starts `npx`, `uvx`, `pnpm dlx` and
+`bunx` in an empty temporary folder of its own, with a `package.json` of `{}`,
+and removes it at the end, so they resolve the package from the registry your
+own settings name, not from the project's folder. The agent's session still
+works in the task's folder. Chat starts them the same way.
+
 So `node .`, `npm start`, `make agent`, `go run .` or `env NODE_OPTIONS=... node`
 cannot be approved. **For any other program orch cannot know whether it reads or
 runs files of the project**; what you approve says so.
@@ -2389,7 +2398,7 @@ runs files of the project**; what you approve says so.
 
 - A registry agent run with `npx` or `uvx` is pinned to a package **version,
   not to its content**: it is downloaded when it runs, its dependencies are
-  not pinned, and `npx` uses a matching copy already installed in the folder.
+  not pinned.
 - A program found on `PATH`, a registry binary agent included: its name, not
   its content.
 - What a command loads by itself: a script that calls another, a module named

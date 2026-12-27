@@ -51,4 +51,26 @@ func TestACPRunInTheSandbox(t *testing.T) {
 	if started, out := run("--approved-pin", pin); !started || !strings.Contains(out, `"orch_acp_result"`) {
 		t.Errorf("with the pin the engine checked: started %v\n%s", started, out)
 	}
+
+	// A package runner starts in a folder of orch's under the temporary one,
+	// which the same policy lets it read and write.
+	bin := filepath.Dir(mark)
+	runner := "#!/bin/sh\n{ pwd; cat package.json; : > probe && echo writable; } > '" + mark + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "npx"), []byte(runner), 0o700); err != nil { // #nosec G306 -- a test's own script
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(root, ".orchestrator", "config.yaml"),
+		[]byte("acp:\n  agents:\n    fake: [npx, -y, \"demo@1.0.0\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started, out := run("--approved-pin", approveFakeACP(t, root))
+	got, _ := os.ReadFile(mark)
+	lines := strings.Split(string(got), "\n")
+	if !started || len(lines) < 3 || !strings.HasPrefix(lines[0], filepath.Join(tmp, "orch-acp-")) || lines[1] != "{}" || lines[2] != "writable" {
+		t.Fatalf("started %v in %q\n%s", started, got, out)
+	}
+	if _, err := os.Stat(lines[0]); !os.IsNotExist(err) {
+		t.Errorf("%s is left behind: %v", lines[0], err)
+	}
 }

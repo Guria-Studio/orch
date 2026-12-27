@@ -52,7 +52,7 @@ func TestApproveACPRefuses(t *testing.T) {
 }
 
 // Leaving is always possible from the window: an agent with a problem, and a
-// list with one the config no longer has.
+// list with one the config does not have.
 func TestLeaveACP(t *testing.T) {
 	s, root, _ := personalEnv(t, "acp:\n  agents:\n    fake: [node, \".\"]\n    \"a b\": [mine]\n")
 	ctx := context.Background()

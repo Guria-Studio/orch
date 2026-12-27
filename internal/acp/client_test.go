@@ -56,6 +56,7 @@ func fakeAgent() {
 				send(map[string]any{"id": m.ID, "error": map[string]any{"code": code, "message": "authentication required"}})
 				continue
 			}
+			fmt.Fprintf(os.Stderr, "session cwd: %v\n", m.Params["cwd"])
 			servers, _ := m.Params["mcpServers"].([]any)
 			fmt.Fprintf(os.Stderr, "mcp servers: %d\n", len(servers))
 			if len(servers) > 0 {

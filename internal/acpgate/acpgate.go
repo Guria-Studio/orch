@@ -81,8 +81,8 @@ func (a Agent) HeldWith(pin string) bool {
 }
 
 // Leave records that the person leaves these agents unapproved in root,
-// whether or not they could be approved; one the config no longer has is
-// ignored. Only a person's command or screen may call it.
+// whether or not they could be approved: one the config does not have yet is
+// held once it does. Only a person's command or screen may call it.
 func Leave(ctx context.Context, root, configPath string, agents []string) error {
 	left := map[string]approvals.ACP{}
 	for _, agent := range agents {
@@ -90,7 +90,7 @@ func Leave(ctx context.Context, root, configPath string, agents []string) error 
 		if err != nil {
 			a = Broken(root, agent, err)
 		}
-		if agent == "" || a.ProblemCode == acp.ProblemUnknownAgent {
+		if agent == "" {
 			continue
 		}
 		left[agent] = approvals.ACP{Origin: a.origin, Command: a.Command, Pin: a.Pin}

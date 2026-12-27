@@ -79,7 +79,9 @@ func TestCommandsThatMayRunTheProjectCannotBeApproved(t *testing.T) {
 		`[node, "."]`, `[node, agent]`, `[node, "-r./hook.js"]`, `[npm, start]`, `[make, agent]`, `[go, run, "."]`,
 		`[bun, run, agent]`, `[env, "NODE_OPTIONS=--require=./hook.js", node]`, `[python3.12, -m, agent]`,
 		`[/usr/bin/node]`, "[node, -r, hook, '" + outside + "']", `[sh, -c, "make agent"]`,
-		`[pnpm, run, agent]`, `[yarn, agent]`, `[npx, -p, "a@1.0.0", agent]`, `[npx, "file:agent"]`, `[uvx, --from, "x", y]`,
+		`[pnpm, run, agent]`, `[yarn, agent]`, `[npx, -p, "a@1.0.0", agent]`,
+		"[bun, '" + outside + "']", "[deno, '" + outside + "']", "[tsx, '" + outside + "']",
+		"[ts-node, '" + outside + "']", "[lua, '" + outside + "']", "[lua5.4, '" + outside + "']", `[npx, "file:agent"]`, `[uvx, --from, "x", y]`,
 		"[sudo, '" + outside + "']",
 	} {
 		agents(t, root, command)
@@ -210,7 +212,7 @@ func TestLeavingSeveralAgents(t *testing.T) {
 	root := project(t)
 	write(t, filepath.Join(root, ".orchestrator", "config.yaml"),
 		"acp:\n  agents:\n    fake: [fake-agent]\n    other: [node, \".\"]\n    \"a b\": [mine]\n")
-	// An agent the config no longer has is ignored.
+	// An agent the config does not have is left too.
 	if err := Leave(ctx, root, "", []string{"fake", "gone-agent", "other", "a b", ""}); err != nil {
 		t.Fatal(err)
 	}
@@ -226,18 +228,20 @@ func TestLeavingSeveralAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := slices.Sorted(maps.Keys(f.ACPLeft[key])); !slices.Equal(got, []string{"a b", "fake", "other"}) {
+	if got := slices.Sorted(maps.Keys(f.ACPLeft[key])); !slices.Equal(got, []string{"a b", "fake", "gone-agent", "other"}) {
 		t.Errorf("left = %q", got)
 	}
 }
 
-// Nothing to leave decides nothing.
-func TestLeavingOnlyWhatIsGoneDecidesNothing(t *testing.T) {
+// An agent left before the config has it is held once it does.
+func TestAnAgentLeftBeforeItIsDefinedIsHeld(t *testing.T) {
 	root := project(t)
-	if err := Leave(ctx, root, "", []string{"gone-agent"}); err != nil {
+	if err := Leave(ctx, root, "", []string{"later"}); err != nil {
 		t.Fatal(err)
 	}
-	if a := look(t, root); a.Required {
-		t.Errorf("%+v", a)
+	write(t, filepath.Join(root, ".orchestrator", "config.yaml"), "acp:\n  agents:\n    later: [fake-agent]\n")
+	a, err := Inspect(ctx, root, root, "", "later")
+	if err != nil || !a.Held() || a.Left {
+		t.Errorf("%+v %v", a, err)
 	}
 }
