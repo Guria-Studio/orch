@@ -356,6 +356,11 @@ func renderStatusTable(cmd *cobra.Command, snap statusSnapshot, plain bool) erro
 			return err
 		}
 	}
+	if line := judgeSecretLine(snap.Tasks); line != "" {
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+	}
 	for _, line := range budgetWaitLines(snap.Tasks, statusNow()) {
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err
@@ -380,6 +385,22 @@ func unreviewedLine(rows []statusRow) string {
 	}
 	return fmt.Sprintf("Not reviewed: %d task(s) passed the local verify with no completed review. Most common reason (%d): %s",
 		u.Tasks, u.WithReason, u.Reason)
+}
+
+// judgeSecretLine names the tasks in the table the judge was not asked about
+// because a field looked like it held a secret; "" when there are none. The
+// field is named, never the text.
+func judgeSecretLine(rows []statusRow) string {
+	var held []string
+	for _, r := range rows {
+		if m := r.Evidence; m != nil && m.Judge != nil && len(m.Judge.SecretIn) > 0 {
+			held = append(held, fmt.Sprintf("%s (%s)", r.ID, strings.Join(m.Judge.SecretIn, ", ")))
+		}
+	}
+	if len(held) == 0 {
+		return ""
+	}
+	return "Judge not asked, something looks like a secret: " + strings.Join(held, ", ")
 }
 
 // budgetWaitLines is one line per provider whose budget holds tasks in the

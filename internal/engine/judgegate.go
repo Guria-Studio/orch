@@ -35,7 +35,9 @@ func judgeSetup(root string, cfg config.Judge, gate *budget.Gate, warnings io.Wr
 			return nil
 		}
 		limits := c.Limits(judge.Limits{ContextTokens: cfg.ContextTokens, TimeoutS: cfg.TimeoutS, MaxRequests: cfg.MaxRequests})
+		ceiling := c.Limits(judge.Limits{})
 		s := &verify.JudgeSetup{
+			CeilTokens: ceiling.ContextTokens, CeilRequests: ceiling.MaxRequests,
 			Destination: c.Choice.Destination, Model: c.Choice.Model, Access: c.Access, Approved: c.Approved,
 			Tokens: limits.ContextTokens, MaxRequests: limits.MaxRequests, Timeout: time.Duration(limits.TimeoutS) * time.Second,
 		}

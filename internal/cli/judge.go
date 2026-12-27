@@ -23,24 +23,25 @@ import (
 const destinations = "openrouter|typesafe|own|9router"
 
 // judgeProject is the project's folder and what its config suggests.
-func judgeProject(flags *projectFlags) (root string, suggested config.Judge, err error) {
+func judgeProject(flags *projectFlags) (root string, cfg config.Config, err error) {
 	paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath)
 	if err != nil {
-		return "", suggested, err
+		return "", cfg, err
 	}
 	res, err := config.Load(paths.ConfigYAML, paths.Root)
 	if err != nil {
 		// It may quote the project's file.
-		return "", suggested, fmt.Errorf("config: %s", approvals.Printable(err.Error()))
+		return "", cfg, fmt.Errorf("config: %s", approvals.Printable(err.Error()))
 	}
-	return paths.Root, res.Config.Verify.Judge, nil
+	return paths.Root, res.Config, nil
 }
 
 func currentJudge(c *cobra.Command, flags *projectFlags) (judge.Current, error) {
-	root, suggested, err := judgeProject(flags)
+	root, cfg, err := judgeProject(flags)
 	if err != nil {
 		return judge.Current{}, err
 	}
+	suggested := cfg.Verify.Judge
 	return judge.Resolve(c.Context(), root, suggested.Destination, suggested.Model)
 }
 
@@ -85,10 +86,11 @@ func newJudgeCmd(flags *projectFlags) *cobra.Command {
 
 	turn := func(on bool) func(*cobra.Command, []string) error {
 		return func(c *cobra.Command, _ []string) error {
-			root, suggested, err := judgeProject(flags)
+			root, cfg, err := judgeProject(flags)
 			if err != nil {
 				return err
 			}
+			suggested := cfg.Verify.Judge
 			if err := judge.SetOn(c.Context(), root, on, suggested.Destination, suggested.Model); err != nil {
 				return err
 			}
@@ -138,9 +140,23 @@ func printJudge(c *cobra.Command, flags *projectFlags, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	limits := now.Limits(judge.Limits{ContextTokens: cfg.ContextTokens, TimeoutS: cfg.TimeoutS, MaxRequests: cfg.MaxRequests})
+	asked := cfg.Verify.Judge
+	limits := now.Limits(judge.Limits{ContextTokens: asked.ContextTokens, TimeoutS: asked.TimeoutS, MaxRequests: asked.MaxRequests})
 	_, err = fmt.Fprintf(out, "judge: %s\ndestination: %s\nmodel: %s\naddress: %s\nkey set: %s\napproved: %s\nlimits: %s\n",
 		state, s.Destination, approvals.Printable(s.Model), approvals.Printable(s.URL), yes[s.KeySet], yes[s.Approved], limits)
+	if err != nil || !s.On {
+		return err
+	}
+	var off []string
+	if !cfg.Verify.Enabled {
+		off = append(off, "verify.enabled")
+	}
+	if !cfg.Dispatch.WorktreeMode {
+		off = append(off, "dispatch.worktree_mode")
+	}
+	if len(off) > 0 {
+		_, err = fmt.Fprintf(out, "will not run: %s off in config.yaml\n", strings.Join(off, " and "))
+	}
 	return err
 }
 
