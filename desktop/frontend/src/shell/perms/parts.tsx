@@ -76,19 +76,22 @@ export function useGroupText() {
   };
 }
 
-export function Groups({ groups, checked, onToggle, disabled }: { groups: readonly Group[]; checked: (g: Group) => boolean; onToggle: (g: Group) => void; disabled?: boolean }) {
+// key tells apart two entries of one group.
+export type Part = Group & { key?: string };
+
+export function Groups({ groups, checked, onToggle, disabled }: { groups: readonly Part[]; checked: (g: Part) => boolean; onToggle: (g: Part) => void; disabled?: boolean }) {
   const id = useId();
   const text = useGroupText();
   return (
     <ul className="space-y-2">
       {groups.map((g) => (
-        <li key={g.id} className={`space-y-1 rounded-md border p-2 ${g.risk === "risky" ? "border-red-500/40" : "border-line"}`}>
+        <li key={g.key ?? g.id} className={`space-y-1 rounded-md border p-2 ${g.risk === "risky" ? "border-red-500/40" : "border-line"}`}>
           <label className="flex items-center gap-2 font-medium">
-            <input type="checkbox" name={g.id} checked={checked(g)} disabled={disabled} onChange={() => onToggle(g)} className="accent-accent" aria-describedby={`${id}-${g.id}`} />
+            <input type="checkbox" name={g.key ?? g.id} checked={checked(g)} disabled={disabled} onChange={() => onToggle(g)} className="accent-accent" aria-describedby={`${id}-${g.key ?? g.id}`} />
             <span>{text(g, "title")}</span>
             <RiskBadge risk={g.risk} />
           </label>
-          <div id={`${id}-${g.id}`} className="space-y-1 pl-5 text-muted-fg">
+          <div id={`${id}-${g.key ?? g.id}`} className="space-y-1 pl-5 text-muted-fg">
             {text(g, "detail") && <p>{text(g, "detail")}</p>}
             {text(g, "warning") && <p className="text-red-300">{text(g, "warning")}</p>}
             <div className="text-fg">

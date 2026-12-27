@@ -3,7 +3,7 @@ import { visible } from "../../agentTrust";
 import { hasKey, useT, type MessageKey } from "../../i18n";
 import { textOf } from "./answered";
 import { RiskBadge, useWords } from "./parts";
-import type { Row } from "./rows";
+import { level, type Row } from "./rows";
 
 // One line per thing: a checkbox with its plain name, what tells it apart, and
 // the rest behind Details.
@@ -39,7 +39,7 @@ function Line({ row, ticked, onToggle, disabled }: { row: Row; ticked: boolean; 
         {!row.approvable && <span className="shrink-0 text-3xs text-amber-300">{t("perms.row.never")}</span>}
         {row.unblockable && <span className="shrink-0 text-3xs text-amber-300">{t("perms.row.unblockable")}</span>}
         {row.found && <span className={note}>{t("perms.row.found")}</span>}
-        {row.item.risk === "risky" && <RiskBadge risk="risky" />}
+        {level(row.item.risk) === 2 && <RiskBadge risk="risky" />}
         <button type="button" aria-expanded={open} aria-label={t("perms.row.details_of", { what: name })} onClick={() => setOpen(!open)} className={`${note} underline underline-offset-2 hover:text-fg`}>
           {t("perms.row.details")}
         </button>

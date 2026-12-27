@@ -5,7 +5,7 @@ import { errorText } from "../../coded";
 import { useT } from "../../i18n";
 import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction } from "./parts";
 import { RowList } from "./RowList";
-import { ruleRow, type Row } from "./rows";
+import { level, ruleRow, type Row } from "./rows";
 
 // One notice per refused task: what its agent was refused, in plain words, and
 // "Allow and try again". One click when nothing in it is risky, else the
@@ -41,7 +41,7 @@ export function RefusalBox({
   const running = useRef(false); // a double click lands before the button is off
 
   const { rules } = notice;
-  const risky = rules.some((r) => r.risk === "risky" && !r.granted);
+  const risky = rules.some((r) => level(r.risk) === 2 && !r.granted);
   const granted = rules.every((r) => r.granted);
 
   const run = async (chosen: Rule[]) => {
@@ -154,7 +154,7 @@ export function RefusalBox({
                 {rules.map((r) => (
                   <li key={r.rule} className="break-words">
                     <span className="mr-1.5">{action(r)}</span>
-                    {r.risk === "risky" && <RiskBadge risk={r.risk} />}
+                    {level(r.risk) === 2 && <RiskBadge risk={r.risk} />}
                     {unknown(r) && <span className="block text-muted-fg">{t("perms.explain.other", { program: visible(unknown(r)!) })}</span>}
                     {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
                   </li>
@@ -191,7 +191,7 @@ export function RefusalBox({
 function Choice({ task, rules, calls, busy, onAllow, onClose }: { task: string; rules: Rule[]; calls: string[]; busy: boolean; onAllow: (chosen: Rule[]) => void; onClose: () => void }) {
   const t = useT();
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
-  const ticked = (r: Row) => !r.apart !== flipped.has(r.key);
+  const ticked = (r: Row) => r.level < 2 !== flipped.has(r.key);
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus({ preventScroll: true }), []);
   const rows = rules.map(ruleRow);

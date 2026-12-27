@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { grant, leave, readPermissions, reloadPermissions, type Perms } from "../../claudePerms";
 import { causeOf, errorText } from "../../coded";
-import { t as tr, useT } from "../../i18n";
+import { t as tr, useT, type MessageKey } from "../../i18n";
 import { toastError } from "../../toasts";
 import { informs, recordAnswered, textOf, unanswered, type Answered } from "./answered";
 import { Approved } from "./Approved";
@@ -38,10 +38,13 @@ export function RunCard({ root, base, open, onChange, onAnswer }: { root: string
   const { problem } = perms;
   const blocked = old || !!problem;
   const rows = rowsOf(perms);
-  const normal = rows.filter((r) => !r.apart);
-  const apart = rows.filter((r) => r.apart);
+  const sections = [
+    { id: "recommended" },
+    { id: "decide", title: "perms.risk.decide", tone: "" },
+    { id: "risky", title: "perms.run.apart", tone: "text-amber-300" },
+  ].map((s, level) => ({ ...s, rows: rows.filter((r) => r.level === level) }));
   const read = perms.unapproved.filter(informs);
-  const ticked = (r: Row) => !blocked && r.approvable && !r.apart !== flipped.has(r.key);
+  const ticked = (r: Row) => !blocked && r.approvable && (r.level === 0) !== flipped.has(r.key);
   const chosen = rows.filter(ticked);
   const toggle = (r: Row) =>
     setFlipped((s) => {
@@ -123,15 +126,20 @@ export function RunCard({ root, base, open, onChange, onAnswer }: { root: string
           <p className="text-muted-fg">{found ? `${t("perms.found.title", { count: found })} ${t("perms.found.body")}` : t(run ? "perms.run.body" : "perms.optional.body")}</p>
         </header>
         <div tabIndex={0} className="min-h-0 flex-1 space-y-3 overflow-auto">
-          {normal.length > 0 && <RowList rows={normal} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />}
-          {apart.length > 0 && (
-            <section aria-labelledby="perms-apart-title" className="space-y-1">
-              <h3 id="perms-apart-title" className="font-medium text-amber-300">
-                {t("perms.run.apart")}
-              </h3>
-              <RowList rows={apart} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />
-            </section>
-          )}
+          {sections.map(({ id, title, tone, rows }) => {
+            if (!rows.length) return null;
+            const list = <RowList rows={rows} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />;
+            return title ? (
+              <section key={id} aria-labelledby={`perms-${id}-title`} className="space-y-1">
+                <h3 id={`perms-${id}-title`} className={`font-medium ${tone}`}>
+                  {t(title as MessageKey)}
+                </h3>
+                {list}
+              </section>
+            ) : (
+              <div key={id}>{list}</div>
+            );
+          })}
           {read.length > 0 && (
             <details>
               <summary className="cursor-pointer text-muted-fg hover:text-fg">{t("perms.read.summary", { count: read.length })}</summary>

@@ -347,9 +347,9 @@ describe("the card before a run", () => {
     await start();
     expect(h.projects.StartRun).not.toHaveBeenCalled();
     const boxes = within(card()).getAllByRole("checkbox") as HTMLInputElement[];
-    expect(boxes.map((b) => [b.name, b.checked])).toEqual([["Bash(cat:*)", true], ["WebSearch", true], ["Bash(rm:*)", false]]);
-    await click(within(card()).getByRole("button", { name: "Allow the 2 ticked and start" }));
-    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)", "WebSearch"]);
+    expect(boxes.map((b) => [b.name, b.checked])).toEqual([["Bash(cat:*)", true], ["WebSearch", false], ["Bash(rm:*)", false]]);
+    await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)"]);
     expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -501,7 +501,7 @@ describe("the card before a run, once answered", () => {
   });
 
   it("shows a found rule that was not shown before, and only that", async () => {
-    const found = (r: string) => ({ rule: r, action: "x", risk: "decide", group: "other", source: "project", approvable: true });
+    const found = (r: string) => ({ rule: r, action: "x", risk: "recommended", group: "other", source: "project", approvable: true });
     await skipFirst({ unapproved: [found("Bash(make:*)")] });
     await start();
     started();
@@ -538,8 +538,8 @@ describe("the card before a run, once answered", () => {
     const dialog = screen.getByRole("dialog", { name: "Project permissions" });
     expect(within(dialog).getAllByRole("checkbox")).toHaveLength(2);
     h.projects.StartRun.mockClear();
-    await click(within(dialog).getByRole("button", { name: "Allow the 2 ticked" }));
-    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)", "WebSearch"]);
+    await click(within(dialog).getByRole("button", { name: "Allow the ticked one" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)"]);
     expect(h.projects.StartRun).not.toHaveBeenCalled();
   });
 
@@ -560,7 +560,7 @@ describe("the card before a run, once answered", () => {
 });
 
 describe("what the project comes with", () => {
-  const item = (id: string, more: object) => ({ id, kind: "rule", action: "x", risk: "decide", group: "other", source: "project", approvable: true, ...more });
+  const item = (id: string, more: object) => ({ id, kind: "rule", action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
   const make = item("u1", { rule: "Bash(make:*)" });
   const dirs = item("u2", { kind: "setting", key: "permissions.additionalDirectories", value: '["/data"]' });
   const mode = item("u3", { kind: "setting", key: "permissions.defaultMode", value: '"acceptEdits"' });
@@ -615,7 +615,7 @@ describe("what the project comes with", () => {
 });
 
 describe("what the person leaves out", () => {
-  const item = (id: string, more: object = {}) => ({ id, kind: "rule", rule: `Bash(${id}:*)`, action: "x", risk: "decide", group: "other", source: "project", approvable: true, ...more });
+  const item = (id: string, more: object = {}) => ({ id, kind: "rule", rule: `Bash(${id}:*)`, action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
   const cat = { ...rule("Bash(cat:*)", "read"), id: "g1" };
   const web = { ...rule("WebSearch", "web", "decide"), id: "g2" };
   const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
@@ -638,9 +638,9 @@ describe("what the person leaves out", () => {
 
   it("records what was not approved on Allow and start", async () => {
     await start(all);
-    await press("Allow the 3 ticked and start");
-    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["u1", "g1", "g2"]);
-    expect(h.files.LeaveClaudeRules).not.toHaveBeenCalled();
+    await press("Allow the 2 ticked and start");
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["u1", "g1"]);
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["g2"]);
   });
 
   it("records nothing on Cancel", async () => {
@@ -796,9 +796,9 @@ describe("a retry the engine refuses", () => {
 });
 
 describe("one list before a run", () => {
-  const item = (id: string, more: object = {}) => ({ id, kind: "rule", rule: `Bash(${id}:*)`, action: "x", risk: "decide", group: "other", source: "project", approvable: true, ...more });
+  const item = (id: string, more: object = {}) => ({ id, kind: "rule", rule: `Bash(${id}:*)`, action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
   const cat = { ...rule("Bash(cat:*)", "read"), id: "g1" };
-  const make = { ...rule("Bash(make:*)", "other", "decide"), id: "g2" };
+  const make = { ...rule("Bash(make:*)", "other"), id: "g2" };
   const del = { ...rule("Bash(rm:*)", "delete", "risky"), id: "g3" };
   const dirs = item("u2", { kind: "setting", rule: undefined, key: "permissions.additionalDirectories", value: '["/data"]' });
   const all = { groups: groupsOf([cat, make, del]), unapproved: [item("make"), dirs] };
@@ -925,5 +925,53 @@ describe("a refused task, on its card and on its page", () => {
     await click(within(box).getByRole("button", { name: "Allow the ticked one and try again" }));
     expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(rm:*)"]);
     expect(server.posts).toHaveLength(1);
+  });
+});
+
+describe("only what orch recommends comes ticked", () => {
+  const cat = { ...rule("Bash(cat:*)", "read"), id: "g1" };
+  const web = { ...rule("WebSearch", "web", "decide"), id: "g2" };
+  const odd = { ...rule("Bash(odd:*)", "other", "brand-new" as "risky"), id: "g3" };
+  const found = { id: "u1", kind: "rule", rule: "WebSearch", action: "search the web", risk: "decide", group: "web", source: "project", approvable: true };
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  const ticks = (el: HTMLElement) => (within(el).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => [b.name, b.checked]);
+  const section = (name: string) => within(card()).getByRole("region", { name });
+
+  async function start(perms: object) {
+    server.perms = view(perms);
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+  }
+
+  it("leaves a web rule the project already has for the person to decide", async () => {
+    await start({ groups: groupsOf([cat, web, odd]), unapproved: [found] });
+    expect(ticks(card())).toEqual([["Bash(cat:*)", true], ["WebSearch", false], ["Bash(odd:*)", false]]);
+    expect(ticks(section("You decide"))).toEqual([["WebSearch", false]]);
+    expect(ticks(section("Risky: tick only what you need"))).toEqual([["Bash(odd:*)", false]]);
+    await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["g1"]);
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["u1", "g2", "g3"]);
+  });
+
+  it("shows no empty section", async () => {
+    await start({ groups: groupsOf([cat]) });
+    expect(within(card()).queryByRole("region")).toBeNull();
+  });
+
+  it("ticks the same in the chat's card, a mixed group split in two", async () => {
+    const make = { ...rule("Bash(make:*)", "project", "decide"), id: "g4" };
+    const just = { ...rule("Bash(just:*)", "project"), id: "g5" };
+    server.perms = view({ groups: [{ id: "project", title: "Project", detail: "", risk: "recommended", checked: true, rules: [just, make] }, ...groupsOf([web])] });
+    const item = { kind: "show" as const, id: "s1", shown: { id: "s1", component: "permissions", v: 1, at, source: "orch" as const, data: {} } };
+    render(
+      <ShowActionsContext.Provider value={{ conversationId: "c", project: "/p/app", root, blocked: "", openTask: () => {}, runRequest: () => {}, draft: () => {} }}>
+        <ShowItem item={item} />
+      </ShowActionsContext.Provider>,
+    );
+    await settle();
+    expect((screen.getAllByRole("checkbox") as HTMLInputElement[]).map((b) => b.checked)).toEqual([true, false, false]);
+    await click(screen.getByRole("button", { name: "Allow" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["g5"]);
   });
 });

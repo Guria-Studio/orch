@@ -2,10 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import { grant, readPermissions, rulesKey, type Group, type Perms } from "../../claudePerms";
 import { errorText } from "../../coded";
 import { useT } from "../../i18n";
-import { Groups, primary, ProblemLine } from "../perms/parts";
+import { Groups, primary, ProblemLine, type Part } from "../perms/parts";
 import { RefusalBox } from "../perms/RefusalBox";
+import { level } from "../perms/rows";
 import { useShowActions } from "./actions";
 import type { BodyProps } from "./bodies";
+
+// A group with rules of more than one risk is two entries, so that one box
+// never ticks what orch does not recommend.
+function split(g: Group): Part[] {
+  const sure = g.rules.filter((r) => level(r.risk) === 0);
+  const rest = g.rules.filter((r) => level(r.risk) !== 0);
+  const risk = rest.some((r) => level(r.risk) === 2) ? "risky" : "decide";
+  return [...(sure.length ? [{ ...g, risk: "recommended" as const, rules: sure }] : []), ...(rest.length ? [{ ...g, key: `${g.id}:rest`, risk: risk as Group["risk"], rules: rest }] : [])];
+}
 
 // The Permissions component: the agent only asks for it. What it shows is read
 // from orch by the window, never taken from the agent's payload beyond which
@@ -57,9 +67,12 @@ export function PermissionsCard({ shown }: BodyProps) {
   }
   if (!perms.uses_claude || !perms.groups.length) return <p className="text-muted-fg">{t("perms.chat.none")}</p>;
 
-  const checked = (g: Group) => g.checked !== flipped.has(g.id);
-  const chosen = perms.groups.filter(checked).flatMap((g) => g.rules);
-  const key = (groups: readonly Group[]) => groups.map((g) => `${g.id}:${rulesKey(g.rules)}`).join(" ");
+  const parts = perms.groups.flatMap(split);
+  const id = (g: Part) => g.key ?? g.id;
+  // Only what orch recommends comes ticked.
+  const checked = (g: Part) => (level(g.risk) === 0) !== flipped.has(id(g));
+  const chosen = parts.filter(checked).flatMap((g) => g.rules);
+  const key = (groups: readonly Group[]) => groups.map((g) => `${g.id}:${rulesKey(g.rules)}:${g.rules.map((r) => r.risk).join()}`).join(" ");
   const allow = async () => {
     if (running.current || !guard()) return;
     running.current = true;
@@ -86,13 +99,13 @@ export function PermissionsCard({ shown }: BodyProps) {
   return (
     <div className="space-y-2">
       <Groups
-        groups={perms.groups}
+        groups={parts}
         checked={checked}
         disabled={busy}
         onToggle={(g) =>
           setFlipped((s) => {
             const next = new Set(s);
-            if (!next.delete(g.id)) next.add(g.id);
+            if (!next.delete(id(g))) next.add(id(g));
             return next;
           })
         }
