@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/doctor"
+	"github.com/Guria-Studio/orch/internal/grants"
 	"github.com/Guria-Studio/orch/internal/scaffold"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
@@ -33,7 +36,10 @@ func (f *Files) ClaudeAllowProposal(denied []string) []string {
 
 // AllowClaude is bound: adds rules to permissions.allow in root's
 // .claude/settings.json, creating the folder and the file when there are
-// none, and returns the rules it added (none when all were there). Every
+// none, and records them in the project's grants (internal/grants), which is
+// what reaches a task whose worktree has its own settings file. It returns
+// the rules settings.json did not have (none when all were there). Bound to
+// the window only: a person grants, never an agent. Every
 // other key and rule is kept, in its order; a rule already allowed is not
 // repeated. A blanket rule (doctor.IsBlanketRule) is refused before anything
 // is read, and a file that is not a settings object is refused, never
@@ -53,7 +59,77 @@ func (f *Files) AllowClaude(root string, rules []string) ([]string, error) {
 	if remote {
 		files = h.Files()
 	}
-	return allowClaudeRules(context.Background(), files, p, rules)
+	if !remote {
+		// What the seam's write would not notice: a read-only file, a link.
+		if err := localSettingsProblem(p); err != nil {
+			return nil, err
+		}
+	}
+	ctx := context.Background()
+	// The ledger is read first, so a broken one stops before anything is
+	// written.
+	ledger, version, err := readGrants(ctx, files, p)
+	if err != nil {
+		return nil, err
+	}
+	next, _, err := grants.Merge(ledger, rules, "desktop", time.Now())
+	if err != nil {
+		return nil, codedErr("claude.grants_invalid", grants.Rel+" is not a grants file orch can read; nothing was granted", "file", grants.Rel)
+	}
+	added, err := allowClaudeRules(ctx, files, p, rules)
+	if err != nil || next == nil {
+		return added, err
+	}
+	if err := writeGrants(ctx, files, p, next, version); err != nil {
+		return nil, codedErr("claude.grants_not_recorded", "the rules are in "+claudeSettingsRel+" but could not be recorded in "+grants.Rel+" ("+err.Error()+"); try again",
+			"file", grants.Rel, "reason", err.Error())
+	}
+	return added, nil
+}
+
+func localSettingsProblem(root string) error {
+	code, reason := doctor.ClaudeSettingsProblem(root)
+	switch code {
+	case "claude.settings_readonly":
+		return codedErr("claude.settings_readonly", claudeSettingsRel+" is read-only; nothing was written", "file", claudeSettingsRel)
+	case "claude.settings_link":
+		return codedErr("claude.settings_link", claudeSettingsRel+" leads outside the project; nothing was written", "file", claudeSettingsRel)
+	case "claude.grants_invalid":
+		return codedErr("claude.grants_invalid", grants.Rel+" is not a grants file orch can read; nothing was granted", "file", grants.Rel)
+	case "claude.settings_invalid":
+		return codedErr("claude.settings_invalid", claudeSettingsRel+" cannot take the rules ("+reason+"); nothing was written",
+			"file", claudeSettingsRel, "reason", reason)
+	}
+	return nil
+}
+
+// readGrants is the project's ledger and the version the write must expect;
+// no file is an empty one.
+func readGrants(ctx context.Context, files settingsFiles, root string) ([]byte, string, error) {
+	content, err := files.Read(ctx, root, grants.Rel)
+	if err != nil {
+		return nil, "", nil // the write expects no file, and conflicts with one
+	}
+	if content.Binary || content.Truncated {
+		return nil, "", codedErr("claude.grants_invalid", grants.Rel+" is not a grants file orch can read; nothing was granted", "file", grants.Rel)
+	}
+	return []byte(content.Text), content.Version, nil
+}
+
+// writeGrants writes the ledger against the version read, making its folders
+// when a project that never ran has none.
+func writeGrants(ctx context.Context, files settingsFiles, root string, data []byte, version string) error {
+	res, err := files.Write(ctx, root, grants.Rel, string(data), version)
+	if err != nil && version == "" {
+		// Either folder may be there already: the write says what is wrong.
+		_, _ = files.Create(ctx, root, "", ".orchestrator", true)
+		_, _ = files.Create(ctx, root, ".orchestrator", "state", true)
+		res, err = files.Write(ctx, root, grants.Rel, string(data), "")
+	}
+	if err == nil && res.Conflict {
+		err = errors.New("it changed while orch was writing it")
+	}
+	return err
 }
 
 // settingsFiles is the part of the workspace seam the write needs.
@@ -76,7 +152,7 @@ func allowClaudeRules(ctx context.Context, files settingsFiles, root string, rul
 		if readErr == nil {
 			if content.Binary || content.Truncated {
 				return nil, codedErr("claude.settings_invalid", claudeSettingsRel+" cannot take the rules (it is not a text file orch can read); nothing was written",
-				"file", claudeSettingsRel, "reason", "not a text file")
+					"file", claudeSettingsRel, "reason", "not a text file")
 			}
 			raw = []byte(content.Text)
 		}

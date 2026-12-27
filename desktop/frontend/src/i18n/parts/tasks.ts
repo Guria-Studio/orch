@@ -67,6 +67,10 @@ export const en = {
   "code.claude.blanket_rule": "orch does not add {rule}: it would allow more than one program.",
   "code.claude.settings_invalid": "{file} cannot take the rules ({reason}); nothing was written.",
   "code.claude.settings_changed": "{file} kept changing while orch added the rules; nothing was written.",
+  "code.claude.settings_readonly": "{file} is read-only; nothing was written.",
+  "code.claude.settings_link": "{file} leads outside the project; nothing was written.",
+  "code.claude.grants_invalid": "{file} is not a grants file orch can read; nothing was granted.",
+  "code.claude.grants_not_recorded": "The rules are in .claude/settings.json but could not be recorded in {file} ({reason}); try again.",
 
   "tasks.page.position": "{index} of {total}",
   "tasks.page.prev": "Previous task",
@@ -312,6 +316,10 @@ export const es = {
   "code.claude.blanket_rule": "orch no añade {rule}: permitiría más de un programa.",
   "code.claude.settings_invalid": "{file} no admite las reglas ({reason}); no se escribió nada.",
   "code.claude.settings_changed": "{file} siguió cambiando mientras orch añadía las reglas; no se escribió nada.",
+  "code.claude.settings_readonly": "{file} es de solo lectura; no se escribió nada.",
+  "code.claude.settings_link": "{file} apunta fuera del proyecto; no se escribió nada.",
+  "code.claude.grants_invalid": "{file} no es un archivo de permisos que orch pueda leer; no se concedió nada.",
+  "code.claude.grants_not_recorded": "Las reglas están en .claude/settings.json pero no se pudieron registrar en {file} ({reason}); probá de nuevo.",
 
   "tasks.page.position": "{index} de {total}",
   "tasks.page.prev": "Tarea anterior",
@@ -557,6 +565,10 @@ export const pt = {
   "code.claude.blanket_rule": "O orch não adiciona {rule}: permitiria mais de um programa.",
   "code.claude.settings_invalid": "{file} não aceita as regras ({reason}); nada foi escrito.",
   "code.claude.settings_changed": "{file} continuou mudando enquanto o orch adicionava as regras; nada foi escrito.",
+  "code.claude.settings_readonly": "{file} é somente leitura; nada foi escrito.",
+  "code.claude.settings_link": "{file} aponta para fora do projeto; nada foi escrito.",
+  "code.claude.grants_invalid": "{file} não é um arquivo de permissões que o orch consiga ler; nada foi concedido.",
+  "code.claude.grants_not_recorded": "As regras estão em .claude/settings.json, mas não puderam ser registradas em {file} ({reason}); tente de novo.",
 
   "tasks.page.position": "{index} de {total}",
   "tasks.page.prev": "Tarefa anterior",

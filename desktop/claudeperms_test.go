@@ -1,12 +1,16 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/grants"
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // localFolder is a folder added to a Projects, and the Files that serves it.
@@ -142,6 +146,56 @@ func TestAllowClaudeWritesARemoteFolder(t *testing.T) {
 	if err != nil || !slices.Equal(added, []string{"Bash(ls:*)"}) {
 		t.Errorf("second Allow = %q, %v; want only Bash(ls:*)", added, err)
 	}
+	if got := grants.Read(dir); !slices.Equal(got, []string{"Bash(cat:*)", "Bash(ls:*)"}) {
+		t.Errorf("the server's grants = %q", got)
+	}
+}
+
+// A grant is recorded as the desktop's, a rule the file already had too, and a
+// read-only settings file or a broken ledger writes nothing.
+func TestAllowClaudeRecordsTheGrant(t *testing.T) {
+	f, root := localFolder(t)
+	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(root, ".claude", "settings.json")
+	if err := os.WriteFile(settings, []byte(`{"permissions":{"allow":["Bash(cat:*)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.AllowClaude(root, []string{"Bash(cat:*)"}); err != nil {
+		t.Fatal(err)
+	}
+	gs, err := grants.Load(root)
+	if err != nil || len(gs) != 1 || gs[0].Via != "desktop" || gs[0].Rule != "Bash(cat:*)" {
+		t.Fatalf("grants = %+v, %v", gs, err)
+	}
+
+	if err := os.Chmod(settings, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.AllowClaude(root, []string{"Bash(ls:*)"}); codeOfErr(err) != "claude.settings_readonly" {
+		t.Errorf("read-only: %v", err)
+	}
+	if err := os.Chmod(settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, grants.Rel), []byte("["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.AllowClaude(root, []string{"Bash(ls:*)"}); codeOfErr(err) != "claude.grants_invalid" {
+		t.Errorf("broken ledger: %v", err)
+	}
+	if got := readSettings(t, root); strings.Contains(got, "Bash(ls:*)") {
+		t.Errorf("settings written: %s", got)
+	}
+}
+
+func codeOfErr(err error) string {
+	var c *workspace.Coded
+	if errors.As(err, &c) {
+		return c.Code
+	}
+	return ""
 }
 
 // Every code claudeperms.go emits has a message in en, es and pt.

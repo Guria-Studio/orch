@@ -25,7 +25,10 @@ import * as $models from "./models.js";
 /**
  * AllowClaude is bound: adds rules to permissions.allow in root's
  * .claude/settings.json, creating the folder and the file when there are
- * none, and returns the rules it added (none when all were there). Every
+ * none, and records them in the project's grants (internal/grants), which is
+ * what reaches a task whose worktree has its own settings file. It returns
+ * the rules settings.json did not have (none when all were there). Bound to
+ * the window only: a person grants, never an agent. Every
  * other key and rule is kept, in its order; a rule already allowed is not
  * repeated. A blanket rule (doctor.IsBlanketRule) is refused before anything
  * is read, and a file that is not a settings object is refused, never
