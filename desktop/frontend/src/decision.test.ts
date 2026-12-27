@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskComment } from "./api";
 import { clearDecisions, decide, decisionText, nextStep, recordedDecision, shownDecision } from "./decision";
 import { t as tr } from "./i18n";
@@ -186,10 +186,20 @@ describe("whose decision it is", () => {
 describe("when it was decided", () => {
   const at = (when: string) => decisionText(tr, { kind: "unblocked", note: "", at: when, via: "", mine: true, agent: false, status: "todo" }, null).line;
 
-  it("is the time today, and the date as well before that", () => {
-    const today = new Date();
-    today.setHours(9, 5, 0, 0);
-    expect(at(today.toISOString())).toBe("You unblocked it · 09:05");
-    expect(at("2026-01-02T09:05:00")).toMatch(/Jan 2.*09:05/);
+  // A fixed clock: the runner's own day and zone decide nothing.
+  it.each([
+    ["the same day", "2026-12-26T23:00:00", "2026-12-26T09:05:00", /^You unblocked it · 09:05$/],
+    ["across midnight", "2026-12-27T00:01:00", "2026-12-26T23:59:00", /^You unblocked it · Dec 26,? 23:59$/],
+  ])("is the time on %s, with the date once it is another day", (_, now, when, line) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(now));
+    expect(at(when)).toMatch(line);
+    vi.useRealTimers();
   });
+});
+
+// The poller does not watch a queued merge, so its words must not go stale.
+it("says of a queued merge only what stays true after the forge merges it", () => {
+  const d = { kind: "merge_queued", note: "", at: "", via: "desktop", mine: true, agent: false, status: "done" } as const;
+  expect(decisionText(tr, d, { key: "merge_queued" }).next).toBe("Merge queued; it merges when its checks pass");
 });
