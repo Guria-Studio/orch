@@ -355,15 +355,32 @@ WebFetch, `mcp__orch__*`…) is refused without a prompt, and the run still ends
 `success`. A worktree only holds what git tracks, so a repo that ignores
 `.claude/` would give the agent no allow-list at all. orch passes the project
 root's `.claude/settings.json` and `.claude/settings.local.json` with
-`--settings` when the worktree lacks them, and the permissions of the
-worktree's own copy when it has one; of that copy's allow rules, only those
-the project's own copy (committed or in its folder) also has. What you grant
-through orch (`orch claude-permissions`, the desktop app's Allow) is recorded
-in `.orchestrator/state/claude-grants.json` and added to every claude dispatch,
-so it reaches the next attempt without a commit; a ledger git tracks, or a
-link, is ignored. A deny or ask rule of any settings file still wins. orch also
-denies the agent editing the project root's settings files and that ledger, and
-running the permission commands. Refused calls are logged and land
+`--settings` when the worktree lacks them; when the worktree has its own copy,
+from that copy only its deny rules, its ask rules and the allow rules the
+project's own copy (committed or in its folder) also has. Every other
+permission key, such as `defaultMode` or `additionalDirectories`, comes from
+the project's folder. A deny or ask rule of any settings file still wins.
+
+**Approved allow rules.** A dispatch gets an allow rule only when the project's
+settings have it *and* you approved it. Approvals are kept in your own
+`~/.orch/claude-grants.json`, one record per project folder and git origin,
+never inside the project, so a clone cannot bring its own. What the settings
+allow the first time orch dispatches the folder, or you grant there, is the
+starting point; a rule that appears later, edited by hand or granted from
+claude itself, is left out of dispatches and shown by `orch run`,
+`orch claude-permissions` and the dashboard until you approve or remove it. A
+rule that names no program (`Bash(*)`, `Bash(npx:*)`) is never approved; remove
+it or narrow it. orch also denies the agent editing the project root's settings
+files and that record, running the permission commands, and the options that
+make `git log`/`diff`/`show` and `rg` write files or run programs.
+
+**What this does not do.** Without a sandbox (`dispatch.sandbox`, Linux), an agent allowed to
+run the project's own tools runs code as you, and code running as you can
+change any of your files, this record included. The rules decide what claude
+asks for; they are not a wall around it.
+
+For a project on a server, the record is the server user's, on the server.
+Refused calls are logged and land
 in the outcome event's `permission_denials`. A minimal allow-list for
 dispatched agents:
 
