@@ -2,6 +2,7 @@
 // a draft into the prompt blocks the Go side sends (ChatService.SendBlocks).
 import type { PromptBlock } from "./models";
 import { t } from "./i18n";
+import type { Img } from "./promptQueue";
 
 // ---- Fuzzy matching ---------------------------------------------------------
 
@@ -169,6 +170,13 @@ export function splitDataURL(url: string): { mimeType: string; data: string } | 
   const m = /^data:([^;,]+);base64,(.*)$/s.exec(url);
   return m ? { mimeType: m[1], data: m[2] } : null;
 }
+
+// ---- Unsent drafts ----------------------------------------------------------
+
+// What was typed and not sent, per conversation, while the app is open: the
+// pane reuses the composer for whichever conversation it shows.
+export type Unsent = { text: string; mentions: string[]; images: Img[] };
+export const unsent = new Map<string, Unsent>();
 
 // ---- Dragging a path from the file tree -------------------------------------
 

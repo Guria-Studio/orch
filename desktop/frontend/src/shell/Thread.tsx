@@ -31,6 +31,7 @@ import {
   relInRoot,
   slashAt,
   strayCommand,
+  unsent,
   splitDataURL,
   type Cmd,
   type SendExtra,
@@ -83,7 +84,8 @@ export function Thread({
 }) {
   const t = useT();
   // A component's Adjust puts a draft in the composer, focused, not sent.
-  const [draft, setDraft] = useState<string | undefined>();
+  const [draft, setDraft] = useState<{ id: string; text: string }>();
+  if (draft && draft.id !== conversation.id) setDraft(undefined);
   const can = servers ? canAct(conversation.root, servers) : ({ ok: true } as const);
   const blocked = can.ok ? "" : fromCode(can.code, can.code, can.params);
   const actions = useMemo<ShowActions>(
@@ -94,7 +96,7 @@ export function Thread({
       blocked,
       openTask: (p, task) => onOpenTask?.(p, task),
       runRequest: (root) => onRunRequest?.(root),
-      draft: (text) => setDraft(text),
+      draft: (text) => setDraft({ id: conversation.id, text }),
     }),
     [conversation.id, conversation.root, project, blocked, onOpenTask, onRunRequest],
   );
@@ -211,13 +213,14 @@ export function Thread({
         )}
       </div>
       <Composer
+        key={conversation.id}
         conversation={conversation}
         busy={conversation.busy}
         root={conversation.root}
         commands={conversation.commands ?? null}
         imagesAllowed={!!conversation.capabilities?.image}
         imagesReason={t("chat.images.unsupported")}
-        initialText={draft}
+        initialText={draft?.id === conversation.id ? draft.text : undefined}
         disabled={noSend}
         queue={conversation.queue}
         onQueue={onQueue}
@@ -516,10 +519,18 @@ export function Composer({
   const offline = servers ? offlineSend(conversation?.root ?? root ?? "", servers) : null;
   const disabled = !!disabledProp || !!offline;
   const disabledReason = offline ? t("remote.chat.composer_offline", { server: offline.server }) : reasonProp;
-  const [text, setText] = useState(initialText ?? "");
+  // Kept by conversation (unsent): the box starts with what was left in it.
+  const [kept] = useState(() => (conversation ? unsent.get(conversation.id) : undefined));
+  const [text, setText] = useState(kept?.text ?? initialText ?? "");
   useEffect(() => void (initialText && setText(initialText)), [initialText]);
-  const [mentions, setMentions] = useState<string[]>([]);
-  const [images, setImages] = useState<Img[]>([]);
+  const [mentions, setMentions] = useState<string[]>(kept?.mentions ?? []);
+  const [images, setImages] = useState<Img[]>(kept?.images ?? []);
+  const id = conversation?.id;
+  useEffect(() => {
+    if (!id) return;
+    if (text || images.length) unsent.set(id, { text, mentions, images });
+    else unsent.delete(id);
+  }, [id, text, mentions, images]);
   const [caret, setCaret] = useState(0);
   const pendingCaret = useRef<number | null>(null);
   const [active, setActive] = useState(0);
@@ -713,6 +724,8 @@ export function Composer({
     try {
       await onSend(msg, draftExtra(msg, m, imgs));
     } catch (err) {
+      // Kept too: another conversation may be on screen by now.
+      if (id) unsent.set(id, { text: msg, mentions: m, images: imgs });
       setText(msg);
       setMentions(m);
       setImages(imgs);
