@@ -32,13 +32,6 @@ var dist embed.FS
 // version is set at build time (-ldflags "-X main.version=…").
 var version = "dev"
 
-// When the app looks at its queued error reports: a minute after it starts,
-// then every quarter. It sends at most once an hour.
-const (
-	reportFirst = time.Minute
-	reportWake  = 15 * time.Minute
-)
-
 // panicked reports a panic Wails recovered, logs it as Wails would and ends
 // the app where Wails would have.
 func panicked(d *application.PanicDetails) {
@@ -281,9 +274,9 @@ func main() {
 	}()
 
 	// Off the main thread, for as long as the app runs.
-	reportTicker := time.NewTicker(reportWake)
+	reportTicker := time.NewTicker(appcapture.Every)
 	defer reportTicker.Stop()
-	go appcapture.Run(updatesCtx, time.After(reportFirst), reportTicker.C)
+	go appcapture.Run(updatesCtx, time.After(appcapture.First), reportTicker.C)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

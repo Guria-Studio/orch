@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/Guria-Studio/orch/internal/publish"
 	"github.com/Guria-Studio/orch/internal/publish/cloudworker"
@@ -383,14 +384,10 @@ func cloudProjectIDFromFlags(flags *projectFlags) (string, error) {
 	return publish.CloudProjectID(paths.ID)
 }
 
-// isTerminal reports whether r is a character device — a terminal a person
-// would type into. Anything that is not an *os.File (a test's buffer, a
-// pipe cobra was handed) is not.
-func isTerminal(r io.Reader) bool {
-	f, ok := r.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+// isTerminal reports whether v is a terminal: somebody reads it or types into
+// it. Only an *os.File can be one, so a test's buffer is not, and neither is
+// /dev/null, which is a character device like a terminal.
+func isTerminal(v any) bool {
+	f, ok := v.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd())) // #nosec G115 -- a file descriptor fits in an int
 }

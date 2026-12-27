@@ -1099,7 +1099,7 @@ stable address, run a named Cloudflare Tunnel yourself
 
 ### `telemetry` — new (G8.6)
 
-Anonymous, opt-in usage pings. A project can only turn them off:
+Anonymous error reports and the usage ping. A project can only turn them off:
 
 ```yaml
 telemetry:
@@ -1112,8 +1112,8 @@ computer, in `~/.orch/telemetry.json` ([personal files](#personal-files);
 it has a say too, [Servers](TELEMETRY.md#servers)).
 `telemetry.enabled: true` and `telemetry.endpoint` in `config.yaml` still load
 and are ignored, with a warning. The standard `DO_NOT_TRACK` environment
-variable always wins. See [`TELEMETRY.md`](TELEMETRY.md) for the exact field
-list and why each one is safe to send.
+variable always wins. See [`TELEMETRY.md`](TELEMETRY.md) for what each one
+sends, field by field.
 
 ### `sync` — new (G8.7)
 
@@ -2952,9 +2952,9 @@ Each says so with a line naming the path, at the moment it writes:
 
 orch's own state outside the project is under `~/.orch/`: the update check's
 cache (`update-check.json`) and the agent CLIs' latest versions
-(`cli-versions.json`), `install_id` only when telemetry is on
-([`TELEMETRY.md`](TELEMETRY.md)), `telemetry-notice` once you have been told
-where telemetry is turned on, `credentials` after `orch cloud login` /
+(`cli-versions.json`), `telemetry.json` (your choice), `telemetry/` and
+`install_id` for [telemetry](TELEMETRY.md#files-on-disk), `telemetry-notice`
+once you have been told where the usage ping is turned on, `credentials` after `orch cloud login` /
 `orch cloud setup`, your [personal files](#personal-files) (`approvals.json`
 after `orch approve`, `hooks-status.json` after a hook runs), and the desktop app's `bin/`, `workspace/` and `run/`.
 Those are not announced on each write; `ORCH_NO_UPDATE_CHECK=1` stops the two
@@ -2967,4 +2967,4 @@ caches.
 - [`history/SQLITE-BACKEND.md`](history/SQLITE-BACKEND.md) — historical: the SQLite backend as the Python line introduced it; `orch migrate` is in [`CLI.md`](CLI.md)
 - [`DASHBOARD-PROFILES.md`](DASHBOARD-PROFILES.md) — profiles, tokens, tunnels
 - [`PREFLIGHT.md`](PREFLIGHT.md) — what `orch doctor` checks
-- [`TELEMETRY.md`](TELEMETRY.md) — the exact field list for the opt-in usage ping
+- [`TELEMETRY.md`](TELEMETRY.md) — what orch sends, field by field, and how to turn it off

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
@@ -24,11 +23,7 @@ import (
 // approve` shows and typing its answer: both ends are a terminal. A variable
 // so a test can stand in for the person.
 var approveAtTerminal = func(in io.Reader, out io.Writer) bool {
-	isTerm := func(v any) bool {
-		f, ok := v.(*os.File)
-		return ok && term.IsTerminal(int(f.Fd())) // #nosec G115 -- a file descriptor fits in an int
-	}
-	return isTerm(in) && isTerm(out)
+	return isTerminal(in) && isTerminal(out)
 }
 
 // newApproveCmd is the one way, with the IDE's window, to write the personal

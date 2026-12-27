@@ -659,3 +659,56 @@ func TestNoProject(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(q *http.Request) (*http.Response, error) { return f(q) }
+
+// A command inside a project that turns reports off sends nothing, not even
+// what other projects left waiting.
+func TestOwnProjectHoldsBackEverything(t *testing.T) {
+	r := newRig(t)
+	r.start()
+	Fail(report.StartFailed, report.Database)
+	End(false)
+	r.root = t.TempDir()
+	r.write(filepath.Join(r.root, ".orchestrator", "config.yaml"), "telemetry:\n  enabled: false\n")
+	r.start()
+	End(true)
+	if got := r.sent(); len(got) != 0 {
+		t.Fatalf("sent %q", got)
+	}
+	if len(r.files("queue")) != 1 {
+		t.Errorf("queue %q", r.files("queue"))
+	}
+}
+
+// A no that comes while a send is being prepared leaves no install number.
+func TestNoInstallNumberAfterANo(t *testing.T) {
+	r := newRig(t)
+	r.start()
+	Fail(report.StartFailed, report.Database)
+	asked := 0
+	Use(func() telemetry.Conditions {
+		c := Current(true, false, nil)
+		if asked++; asked > 1 {
+			off := false
+			c.Choice.Enabled = &off
+		}
+		return c
+	})
+	End(true)
+	if _, err := os.Stat(filepath.Join(r.home, ".orch", "install_id")); !os.IsNotExist(err) {
+		t.Errorf("install_id: %v", err)
+	}
+}
+
+// A data folder that is a link is not used: no crash file through it.
+func TestLinkedDataFolderGetsNoCrashFile(t *testing.T) {
+	r := newRig(t)
+	elsewhere := t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(r.home, ".orch", "telemetry")); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	Fail(report.StartFailed, report.Database)
+	if got, _ := os.ReadDir(elsewhere); len(got) != 0 {
+		t.Errorf("wrote %v", got)
+	}
+}

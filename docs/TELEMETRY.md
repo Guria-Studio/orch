@@ -1,19 +1,311 @@
 # Network calls and telemetry
 
-This page lists every request orch itself makes over the network, when it
-makes it, what it sends, and how to turn it off. It is checked against the
-code (`internal/update`, `internal/telemetry`, `desktop/updates.go`,
-`desktop/usage_claude.go`); if this page and the code disagree, the code is
+What orch sends over the network, when, and how to stop it. Telemetry comes
+first: anonymous reports of orch's own errors. [Every other request](#other-network-calls)
+follows, and the [usage ping](#the-usage-ping), which only you can turn on, is
+last. If this page and the code (`internal/telemetry`) disagree, the code is
 the truth and this page is the bug.
 
-Short version: **orch sends nothing about you or your projects anywhere by
-default.** It does read public release metadata from GitHub and npm at most
-once a day, to tell you an update is out. `ORCH_NO_UPDATE_CHECK=1` turns all
-of that off.
+## Error reports
 
----
+**No published build has a collector yet**, so nothing is sent unless you name
+your own.
 
-## Calls orch makes on its own
+### What is sent
+
+A report says that orch failed, and where inside orch:
+
+- the kind of failure and a code, both from fixed lists;
+- orch's own function names, with their file and line;
+- orch's version, your operating system and processor;
+- a random install number.
+
+orch reports a crash, a panic it recovered from, a `run` that cannot start and
+an `upgrade` that fails. A mistake orch explains to you is not reported: a bad
+flag, no project or no tasks yet, another run holding the project. Nor is your
+network: an `upgrade`, or its check, that fails for want of it.
+
+From the desktop app:
+
+- a crash or a recovered panic;
+- an error in its window: an uncaught error, an unhandled rejection or a view
+  that fails to render, with line and column in the app's own built scripts,
+  never a message, a URL or a component's name. Not reported: cancelled work,
+  the browser's "ResizeObserver loop" notice, a call into the app's Go side that
+  answered with an error, and what has no place in the app's scripts;
+- an update of the app that fails: the step and a code. Not reported: your
+  computer's own situation (no network, no permission, no room, a read-only
+  disk), GitHub's request limit, a release without the app, Gatekeeper turned
+  off, a macOS too old for the new version, a system tool that gave no answer,
+  and an install that only had to wait.
+
+### What is never sent
+
+- Your code, prompts, specs, task titles, agent output or log lines.
+- Error messages.
+- File paths, project names or ids, hostnames, user names.
+- Flags and arguments.
+
+As for any request, the collector sees your IP address.
+
+### When
+
+Before the first report you are told once (the [notice](#the-notice)). Then a
+report may leave only when all of this is true:
+
+- there is a collector (built in, or your `endpoint`);
+- orch is a released build, not a development or test one;
+- neither `CI` nor `DO_NOT_TRACK` is set;
+- you have not turned telemetry off, and no project here has;
+- you have seen the current notice (on a [server](#servers), a connected
+  computer may stand for that), and no connected computer said no.
+
+Nothing is queued while reports may not leave. Reports are sent after a command
+you are reading at a terminal, and right after a panic orch recovered from. A
+server's daemon also sends on its own. A command or daemon working in a project
+that turns telemetry off sends nothing, not even reports from other projects.
+
+The desktop app is no project's: only this computer's answer counts for its own
+reports. It runs for days, so it sends on its own clock, never as it quits, and
+turning the switch off removes its crash file at once.
+
+A `run` whose `config.yaml` cannot be loaded is not reported: orch cannot tell
+whether that project turns reports off.
+
+### How to turn it off
+
+| Where | How |
+|---|---|
+| The desktop app | Settings → General → *Anonymous error reports* |
+| A terminal | `orch telemetry off` |
+| One project | `telemetry.enabled: false` in its `config.yaml` |
+| Any program | Set `DO_NOT_TRACK` |
+
+The app and `orch telemetry off` are the same switch: your choice on this
+computer, in `~/.orch/telemetry.json`. Turning it off also turns the usage ping
+off, and deletes the reports waiting, the last one sent, the crash files and the
+install number.
+
+**A project can only turn telemetry off**, for itself:
+
+```yaml
+telemetry:
+  enabled: false
+```
+
+It holds in the project's subfolders and its task worktrees too.
+`telemetry.enabled: true` and `telemetry.endpoint` in a project are ignored.
+`orch doctor` and `orch config show` say so; `orch config set` and the
+dashboard do not write them.
+
+**`DO_NOT_TRACK` always wins.** orch honours the standard
+[`DO_NOT_TRACK`](https://consoledonottrack.com) environment variable: set to
+anything but `0`, even to nothing, it turns telemetry off whatever the files
+say.
+
+### `orch telemetry`
+
+| Command | What it does |
+|---|---|
+| `status` (`--json`) | Whether error reports are on, whether one may leave from here and if not why, whether the usage ping is on, and the install number |
+| `show` | Prints the last error report sent from this computer, exactly as it left |
+| `on` | Turns error reports on. It prints the notice when that is still due, and counts as having shown it |
+| `off` | Turns everything off, and deletes what is listed above |
+| `reset` | Deletes the pending reports, which carry the old install number, and makes a new one unless telemetry is off |
+
+`on`, `off` and `reset` ask for a person: they refuse without a terminal, and
+inside anything orch started (a task's agent, a hook, a run). That guards
+against accidents and is not a barrier: any program running as you can edit
+telemetry's [files](#files-on-disk) and read the reports waiting there.
+
+### The notice
+
+> Anonymous error reports. When orch fails, it sends what failed and where
+> inside orch. Never your code, prompts, names or paths. You can turn this off
+> any time in Settings.
+
+It appears only when there is somewhere to send reports. In a terminal it is one
+line on stderr, after the command, ending in
+`` `orch telemetry off` turns it off. ``; nothing is sent in that run. It is
+written only when a person is reading: not with `--json`, in CI, without a
+terminal or inside something orch started.
+
+In the desktop app it is a card, not a dialog, with *See what is sent*, *Got it*
+and *Turn off*. Nothing is sent until one of the last two closes it; hiding the
+window or quitting does not. Terminal and app read the same file, so you are
+asked once, in whichever comes first.
+
+The app's Settings has the switch, why nothing can be sent when nothing can, the
+last report sent exactly as it left, and the install number with a reset.
+
+### Why nothing is sent
+
+`orch telemetry status` says why. With `--json`, `reason` is one of these, or
+empty when a report may leave. When several apply, the first one here is given.
+
+| `reason` value | Meaning |
+|---|---|
+| `do-not-track` | `DO_NOT_TRACK` is set |
+| `unreadable-choice` | `~/.orch/telemetry.json` cannot be read, or others can write it |
+| `off` | You turned telemetry off |
+| `connected-off` | A computer connected to this server's orch turned it off |
+| `project-off` | This project's `config.yaml` turns it off |
+| `unreadable-project` | A project's `config.yaml` cannot be read, and may turn it off |
+| `dev-build` | A development or test build |
+| `ci` | `CI` is set |
+| `no-destination` | No collector is built in, and your file names none |
+| `bad-endpoint` | Your `endpoint` is not a DSN |
+| `no-notice` | You have not been shown the notice |
+
+## What a report carries, field by field
+
+A report is a Sentry envelope: a line of header, a line about the item, and the
+event. These are all its keys.
+
+| Field | What it is |
+|---|---|
+| `header.event_id` | The report's random id |
+| `item.type` | `event` |
+| `item.length` | The event's size in bytes |
+| `event_id` | The same random id |
+| `timestamp` | When it failed, UTC, to the second |
+| `platform` | `go`, or `javascript` for the app's window |
+| `release` | orch's version, or `other` for a build between releases |
+| `environment` | `production` |
+| `level` | `error` |
+| `user` | Holds the next field only |
+| `user.id` | The install number, added as it is sent |
+| `tags` | Holds the next four fields |
+| `tags.component` | Which part of orch failed |
+| `tags.os` | Operating system |
+| `tags.arch` | Processor |
+| `tags.code` | Why, when the kind alone does not say |
+| `exception` | Holds the failure |
+| `exception.values` | A list of one |
+| `exception.values.type` | The kind of failure |
+| `exception.values.stacktrace` | Where, when there is a stack |
+| `exception.values.stacktrace.frames` | Up to 50 places in orch's own code |
+| `exception.values.stacktrace.frames.function` | orch's function |
+| `exception.values.stacktrace.frames.filename` | Its file, as a path inside orch's repository; in the app's window, one of its built scripts |
+| `exception.values.stacktrace.frames.lineno` | Line |
+| `exception.values.stacktrace.frames.colno` | Column, in the app's window only |
+| `fingerprint` | A hash that puts the same failure together |
+
+The request also carries the collector's key and `orch/<version>` as its user
+agent. It follows no redirect. A report in which orch's redaction of secrets
+finds anything is dropped whole.
+
+### The words a report can hold
+
+| Field | All its values |
+|---|---|
+| `tags.component` | `cli`, `server`, `dashboard`, `app`, `window`, `other` |
+| `exception.values.type` | `panic`, `nil_dereference`, `index_out_of_range`, `slice_out_of_range`, `nil_map_write`, `concurrent_map_access`, `type_assertion`, `divide_by_zero`, `stack_overflow`, `out_of_memory`, `deadlock`, `unexpected_signal`, `js_error`, `js_type_error`, `js_reference_error`, `js_range_error`, `js_syntax_error`, `js_unhandled_rejection`, `js_render_error`, `start_failed`, `update_check`, `update_download`, `update_verify`, `update_install`, `update_replace`, `other` |
+| `tags.code` | `config`, `tasks`, `missing_agent`, `no_session`, `git`, `database`, `sandbox`, `network`, `disk`, `checksum`, `cancelled`, `team`, `signature`, `gatekeeper`, `gatekeeper_off`, `version`, `system`, `self_check`, `other` |
+| `tags.os` | `darwin`, `linux`, `windows`, `other` |
+| `tags.arch` | `amd64`, `arm64`, `other` |
+
+## Servers
+
+orch on your servers follows your choice while the app is connected to them. If
+any connected computer, or the server itself, says no, nothing is sent from
+there.
+
+- The app tells the server's orch over the ssh connection it already has: as
+  it connects, before anything else, at once when you change the setting in the app, and within about
+  15 seconds after a change made in a terminal. It writes no file on the server,
+  and the server's orch keeps the answer in memory only.
+- A server's daemon of another version than the app is told a **no** too, when
+  the app connects, even if you decline to replace it. It takes no yes from
+  another version, and a change made while the app stays unconnected reaches it
+  at the next connect.
+- The app says **yes** only when you were shown the notice on that computer and
+  left error reports on; **no** when you turned them off, `DO_NOT_TRACK` is set
+  there or the file cannot be read; and nothing otherwise.
+- The server's own file and environment apply first: no computer can turn
+  reporting on where the server says off. A yes does stand for the notice not
+  shown on the server. A server where you saw the notice in a terminal and left
+  it on reports with no app connected.
+- A yes lasts as long as the connection that said it: it ends when that closes
+  or goes quiet, as a sleeping computer's does. A no lasts until the same
+  computer says yes, or the server's daemon exits.
+- A no deletes the reports waiting on the server and its crash files. So does
+  the end of the last yes, unless the server's own file shows the notice.
+- A new daemon has heard nothing: it goes by the server's file until a computer
+  answers. When that file already allows reports, it sends at once. Otherwise it
+  keeps what was waiting for that first answer. A crash of the server's daemon
+  that waited too long is deleted, whatever the answer.
+- The daemon sends what waits at each answer and about every 15 seconds while a
+  yes is held, within the [limits](#limits).
+- `orch run` and the other orch processes on the server ask its daemon as they
+  start and when an error happens. A daemon that does not answer in time is no
+  permission. With no daemon running, or one from before this, they go by the
+  server's file.
+- `DO_NOT_TRACK` on a server counts as the daemon's environment has it, and a
+  daemon started over ssh may not have what your shell's profile sets. The sure
+  way to stop a server is `orch telemetry off` there.
+- A program running as your user on the server can change your choice there, as
+  it can edit the file; it can never override the server's own off.
+
+An app or a server from before this sends and receives nothing of it.
+
+## Files on disk
+
+| Path | What |
+|---|---|
+| `~/.orch/telemetry.json` | Your choice |
+| `~/.orch/install_id` | The install number: 16 random bytes, not derived from your machine. Made when something is first about to be sent, or by `reset` |
+| `~/.orch/telemetry/queue/` | Reports waiting, one a file. Each also notes the project folders it happened in, to ask them again before sending; those are never sent |
+| `~/.orch/telemetry/last.envelope` | The last report sent |
+| `~/.orch/telemetry/crash/` | A file per running orch, only while a report could leave, where the Go runtime writes a crash. It can hold paths and the panic's message. It is never sent: the next command turns it into a report and deletes it |
+| `~/.orch/telemetry/state.json`, `lock`, `send.lock` | What the limits need |
+| `~/.orch/telemetry-notice` | That you were told where the usage ping is turned on now |
+| `<project>/.orchestrator/state/onboarding.json` | Which [milestones](#onboarding-milestones-378) went out |
+
+`telemetry.json` holds:
+
+| Field | What it is | Written by |
+|---|---|---|
+| `version` | The file's format, `1` | orch |
+| `enabled` | `false` turns everything off. Absent, error reports count as on; it never turns the usage ping on | `orch telemetry on` / `off`, or the app |
+| `noticeVersion`, `noticeShownAt` | Which notice you were shown, and when | orch, when it shows the notice in a terminal or you close the app's card |
+| `endpoint` | Your own collector of error reports, as a DSN (`https://key@host/project-number`). Anything else is refused, and `orch telemetry status` and `orch doctor` say so | you |
+| `usage`, `usageEndpoint` | Turn the usage ping on, and where it goes | you |
+
+orch reads the file only when it is yours and nobody else can write it (nor
+`~/.orch`) and it is not inside the project you are in (a `HOME` set to a
+repository); otherwise nothing is sent, and `orch doctor` says why. A
+`~/.orch/telemetry` that is a link is not used. What orch
+writes is mode `0600`, and fields it does not know are kept.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Reports waiting to be sent | 20 |
+| New reports in a day | 20 |
+| The same error | once every 24 hours |
+| A report that could not be sent is dropped after | 7 days |
+| ... or after this many refusals | 5 |
+| Least time between two sends from one computer | 1 hour |
+| A send takes at most | 2 s |
+| Places in orch's code per report | 50 |
+| Errors the app's window reports in a minute, at most | 5 |
+| The app's first send after it starts | 1 min |
+| ... and then it tries again every | 15 min |
+| On a server, a command's question to the daemon as it starts | 0.1 s |
+| ... and when an error happens | 0.5 s |
+| A yes from a computer that went quiet ends after | 15 s |
+| A crash of a server's daemon waits for an answer at most | 24 hours |
+
+A failed send never shows an error and never changes an exit code.
+
+## Other network calls
+
+orch reads public release information from GitHub and npm at most once a day,
+to tell you an update is out. `ORCH_NO_UPDATE_CHECK=1` turns that off.
+
+### Calls orch makes on its own
 
 | Call | When | What it sends | Turn it off |
 |---|---|---|---|
@@ -32,7 +324,7 @@ A release whose notes carry `<!-- orch:critical -->` is **critical**: `orch run`
 run `orch upgrade` or pass `--skip-update-check`. Not knowing (offline, GitHub
 down, a dev build) never blocks.
 
-## Calls you ask for
+### Calls you ask for
 
 These only happen when you run the command or set the key; each talks to the
 service you named.
@@ -54,22 +346,11 @@ The agent CLIs orch dispatches (claude, codex, opencode, gemini, agy, muse, pi,
 or an ACP agent) talk to their own model providers with your prompts and code;
 that is their traffic, under their own terms, not orch's.
 
-## Telemetry: nothing is sent today
+## The usage ping
 
-No release build has a collector built in, so nothing leaves your computer
-unless you name one yourself. There are two separate things, and turning one on
-never turns on the other:
-
-- **The usage ping**, described below. It is off unless you write `usage: true`
-  and a `usageEndpoint` yourself.
-- **Error reports**, about orch's own failures: a crash or a recovered panic, a
-  `run` that cannot start and an `upgrade` that fails. From the desktop app: a
-  crash or a recovered panic, an error in its window and an update of the app
-  that fails. An `upgrade`, its check or an update that fails for want of the
-  network is not reported: that is your network, not orch. None leaves until the conditions under `orch telemetry` hold.
-
-Your choice is per computer, in `~/.orch/telemetry.json`, and covers every
-project you run orch on here. To get the usage ping at your own collector:
+A separate thing from error reports: which command ran, how long it took and whether it
+worked. It is off unless you write both of these in `~/.orch/telemetry.json`
+yourself; no command and no screen does it, and no address is built in.
 
 ```json
 {
@@ -78,162 +359,21 @@ project you run orch on here. To get the usage ping at your own collector:
 }
 ```
 
-| Field | What it is | Written by |
-|---|---|---|
-| `version` | The file's format, `1` | orch |
-| `enabled` | `false` turns everything off, the usage ping too. Absent, error reports count as on; it never turns the usage ping on | `orch telemetry on` / `off`, or the app |
-| `noticeVersion`, `noticeShownAt` | Which [notice](#the-notice) about error reports you were shown, and when. No error report may leave without it | orch, when it shows the notice in a terminal or you close the app's card |
-| `endpoint` | Your own collector of error reports, as a DSN (`https://key@host/project-number`). Anything else there is refused, and `orch telemetry status` and `orch doctor` say so | you |
-| `usage`, `usageEndpoint` | Turn the usage ping on, and where it goes | you |
-
-orch reads the file only when it is yours and nobody else can write it (nor
-`~/.orch`); otherwise nothing is sent, and `orch doctor` says why. What it
-writes is mode `0600`, and the fields it does not know are kept.
-
-### `orch telemetry`
-
-| Command | What it does |
-|---|---|
-| `status` (`--json`) | Whether error reports are on, whether one may leave from here now and if not why, whether the usage ping is on, and the install number |
-| `on` | Turns error reports on. It prints the [notice](#the-notice) when that is still due, and counts as having shown it |
-| `off` | Turns everything off, then deletes pending reports, crash files and the install number |
-| `show` | Prints the last error report sent from this computer, exactly as it left |
-| `reset` | Changes the install number and drops pending reports, which carry the old one |
-
-`on`, `off` and `reset` ask for a person: they refuse without a terminal, and
-inside anything orch started (a task's agent, a hook, a run). What waits to be
-sent and the last report are under `~/.orch/telemetry/`.
-
-### The notice
-
-Before any error report leaves, you are told once:
-
-> Anonymous error reports. When orch fails, it sends what failed and where
-> inside orch. Never your code, prompts, names or paths. You can turn this off
-> any time in Settings.
-
-In a terminal it is one line on stderr, after the command, ending in
-`` `orch telemetry off` turns it off. ``; nothing is sent in that run. It is
-only written when a person is reading: not with `--json`, in CI, without a
-terminal or inside something orch started. Where nobody reads it, it is not
-shown and nothing is sent. It appears only in a build that has somewhere to
-send reports, so no release shows it today.
-
-In the desktop app it is a card, not a dialog, with *See what is sent*, *Got it*
-and *Turn off*. Nothing is sent until one of the last two closes it; hiding the
-window or quitting does not. Terminal and app read the same file, so you are
-asked once, in whichever comes first.
-
-The app's Settings → General → *Anonymous error reports* has the switch, the
-reason when nothing can be sent, the last report sent exactly as it left, and
-the install number with a reset. It is your choice on this computer, and orch on
-your [servers](#servers) follows it.
-
-An error report may leave only when all of this holds: there is a collector
-(built in, or your `endpoint`), the binary is a release and not a development
-or test build, `CI` is not set, `DO_NOT_TRACK` is not set, `enabled` is not
-`false`, you have been shown the current notice (on a [server](#servers), a
-connected computer may stand for that), no connected computer said no, and no
-project here says `enabled: false`.
-
-### Servers
-
-orch on your servers follows your choice while the app is connected to them. If
-any connected computer, or the server itself, says no, nothing is sent from
-there.
-
-- The app tells the server's orch over the ssh connection it already has: when
-  it connects, at once when you change the setting in the app, and within about
-  15 seconds after a change made in a terminal. It writes no file on the server,
-  and the server's orch keeps the answer in memory only.
-- The app says **yes** only when you were shown the notice on that computer and
-  left error reports on; **no** when you turned them off, `DO_NOT_TRACK` is set
-  there or the file cannot be read; and nothing otherwise.
-- The server's own file and environment apply first: no computer can turn
-  reporting on where the server says off. A yes does stand for the notice not
-  shown on the server, and a server where you saw the notice in a terminal and
-  left it on reports with no app connected.
-- A yes lasts as long as the connection that said it: it ends when that closes
-  or goes quiet for 15 seconds, as a sleeping computer's does. A no lasts until
-  the same computer says yes, or the server's daemon exits.
-- A no deletes the reports waiting on the server and its crash files. So does
-  the end of the last yes, unless the server's own file shows the notice.
-- A new daemon has heard nothing: it goes by the server's file until a computer
-  answers, and keeps what was waiting for that first answer. A crash file of the
-  server's daemon is good for a day: older, it is deleted, whatever the answer.
-- On a server the daemon sends what waits, at each answer and about every 15
-  seconds while a yes is held, with the same limits as below.
-- `orch run` and the other orch processes on the server ask its daemon as they
-  start (waiting at most a tenth of a second) and when an error happens (half a
-  second). A daemon that does not answer in time is no permission. A process of
-  another version than the daemon gets no answer and goes by the server's file,
-  as one does with no daemon running.
-- A program running as your user on the server can change your choice there, as
-  it can edit the file; it can never override the server's own off.
-
-An app or a server from before this sends and receives nothing of it.
-
-What a report carries is the kind of failure, a code, orch's own function names
-with their file and line, the version, the system, and the install number.
-Never a message, a path, an argument or anything of a project. A mistake orch
-explains to you is not reported: a bad flag, no project or no tasks yet,
-another run holding the project.
-
-Nothing is queued while reports may not leave. A crash is written by the Go
-runtime to `~/.orch/telemetry/crash/`, a file per process that exists only when
-a report could leave; it holds paths, is never sent, and the next command turns
-it into a report and deletes it. Reports are sent after a command you are
-reading at a terminal (by a running dashboard or daemon after a recovered
-panic, and by a [server's](#servers) daemon on its own), at most once an hour,
-waiting at most 2 seconds.
-
-The desktop app is no project's, so only this computer's answer counts for its
-own reports. It runs for days, so it sends on its own clock: a minute after it
-starts and then every quarter of an hour, within the same once an hour and 2
-seconds, never as it quits. Turning the switch off removes its crash file at
-once.
-
-- **The window.** An uncaught error, an unhandled rejection and a view that
-  fails to render: the kind of error, and line and column in the app's own
-  built scripts. Never the message, a URL or a component's name. Not reported:
-  cancelled work, the browser's "ResizeObserver loop" notice, a call into the
-  app's Go side that answered with an error, and anything thrown with no place
-  in the app's scripts. At most 5 a minute, and the daily limit of 20 covers
-  everything.
-- **The app's updates.** The step (check, download, verify, install, replace)
-  and a code. Not reported: your computer's own situation (no network, no
-  permission, no room, a read-only disk), GitHub's request limit, a release
-  without the app, Gatekeeper turned off, a macOS too old for the new version,
-  a system tool that gave no answer, and an install that only had to wait.
-
-**A project can only turn telemetry off**, for itself, in its `config.yaml`:
-
-```yaml
-telemetry:
-  enabled: false
-```
-
-It holds in the project's subfolders and its task worktrees too.
-`telemetry.enabled: true` and `telemetry.endpoint` in a project are ignored.
-`orch doctor` and `orch config show` say so, `orch config set` and the
-dashboard do not write them, and the first command you run at a terminal in a
-project that still has `enabled: true` tells you once, unless you have already
+It stops with `orch telemetry off`, `DO_NOT_TRACK`, or a project's
+`telemetry.enabled: false`. The conditions of [error reports](#when) do not
+apply to it: once on, it is sent after every command, also in CI and inside what
+orch starts. A project whose `config.yaml` still has `enabled: true` is told
+once, at a terminal, where the ping is turned on now, unless you have already
 chosen.
-
-### `DO_NOT_TRACK` always wins
-
-Setting the standard [`DO_NOT_TRACK`](https://consoledonottrack.com)
-environment variable turns telemetry off whatever the files say. Its mere
-presence is enough: any value other than `0` opts out.
 
 ### Exactly what one usage event carries
 
-One JSON object, sent once per `orch` invocation, over HTTPS, as soon as the
-command finishes:
+One JSON object, sent once per `orch` invocation, to your `usageEndpoint`, as soon as
+the command finishes:
 
 | Field | Type | What it is |
 |---|---|---|
-| `install_id` | string | A random id generated once per machine/user account (see below): identifies an **installation**, never a person or a project. |
+| `install_id` | string | The [install number](#files-on-disk), the same one error reports carry: it names an installation, never a person or a project. |
 | `version` | string | The `orch` binary's own version (`orch --version`). |
 | `os` | string | `runtime.GOOS`, e.g. `linux`, `darwin`. |
 | `arch` | string | `runtime.GOARCH`, e.g. `amd64`, `arm64`. |
@@ -241,21 +381,16 @@ command finishes:
 | `duration_ms` | integer | How long the invocation took, in milliseconds. |
 | `success` | boolean | Whether it exited 0. |
 
-**That is the whole list.** Never sent, on principle:
-
-- A file path, a project id, or a project name.
-- Anything from `tasks.json`: task ids, titles, models, specs.
-- Prompt content, agent output, or log lines.
-- Flag values or command arguments (only which subcommand ran).
-- Hostname or anything else not listed above (an HTTP request necessarily has
-  a source IP; orch puts nothing extra there beyond the JSON body).
+**That is the whole list.** No path, project id or name, nothing from
+`tasks.json`, no prompt, output or log line, and no argument or flag value. The
+collector sees your IP address.
 
 ### Onboarding milestones (#378)
 
 Besides the per-command event, three **milestones** say how far a project got
 from `orch init` to an agent finishing a task. Each is sent **at most once per
-project**, with telemetry on, and only once the collector accepts it (a 2xx);
-one reached while telemetry was off or the collector down goes out on a later
+project**, with the usage ping on, and only once the collector accepts it (a 2xx);
+one reached while the ping was off or the collector down goes out on a later
 command. `.orchestrator/state/onboarding.json` records which went out, and the
 template `orch init` scaffolded.
 
@@ -266,37 +401,9 @@ template `orch init` scaffolded.
 | `first_task_done` | an agent first finished a task successfully | none |
 
 A milestone carries `install_id`, `version`, `os`, `arch`, `event` and, where
-the table says so, `backend` or `template`. Nothing else, and none of the
-"never sent" list above.
+the table says so, `backend` or `template`. Nothing else.
 
 `orch doctor` shows the same progress as `onboarding.progress`, from the same
-local state, whether telemetry is on or not.
+local state, whether the ping is on or not.
 
-### The install id
-
-Generated once and stored at `~/.orch/install_id` (mode `0600`) the first time
-telemetry actually sends an event. 16 random bytes, hex-encoded: not derived
-from your hardware or hostname, not a secret. It lets a collector tell "the
-same install reported N events" from "N installs reported once each". `orch
-telemetry reset` changes it and `off` deletes it; a new one is made when
-something next needs it.
-
-### Failure is always silent
-
-A telemetry send that fails (network down, collector unreachable, timeout)
-never surfaces as an error, never changes the command's exit code, and never
-prints anything. The command already finished by the time a report is
-attempted.
-
-### Implementation
-
-`internal/telemetry` is the whole implementation: `Reporter.Report` builds the
-`Event` above and POSTs it as JSON. `internal/cli.Run` calls it once per
-invocation, after the command has returned, with the decision (you asked for
-the usage ping, the project is not off, no `DO_NOT_TRACK`, and an endpoint set)
-already resolved. Milestones need a project; a command run outside one reports only
-itself. Whether an
-error report may leave is `telemetry.MaySend`, over what
-`internal/telemetry/choice` reads. Failures reach
-`internal/telemetry/report`, which builds, queues and sends the reports, only
-through `internal/telemetry/capture`, which asks that question first.
+A failed send never shows an error and never changes an exit code.

@@ -3,11 +3,8 @@ package cli
 import (
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"unicode/utf8"
-
-	"golang.org/x/term"
 )
 
 // boxTableRow is one data row of a box-drawn table. separatorAbove draws a
@@ -93,16 +90,4 @@ func renderBoxTable(w io.Writer, headers []string, rows []boxTableRow) error {
 // Factored out so the decision itself is unit-testable without a real TTY.
 func useBoxTable(plain, isTTY bool) bool {
 	return !plain && isTTY
-}
-
-// isTerminalWriter reports whether w is a terminal orch can draw borders on.
-// Same pattern as `orch tui` (tui.go): only an *os.File's fd can be checked,
-// so anything else (a bytes.Buffer in a test, a pipe wrapped by cobra) reads
-// as "not a terminal" and gets the plain layout.
-func isTerminalWriter(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	return term.IsTerminal(int(f.Fd())) // #nosec G115 -- a file descriptor fits in an int
 }

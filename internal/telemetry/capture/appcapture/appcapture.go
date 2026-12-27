@@ -32,6 +32,13 @@ func options(version string) capture.Options {
 // Stop ends as the app quits: nothing is sent and nothing waited for.
 func Stop() { capture.End(false) }
 
+// When Run is woken: First after the app starts, then every Every. capture
+// itself sends at most once an hour.
+const (
+	First = time.Minute
+	Every = 15 * time.Minute
+)
+
 // Run keeps the crash file as the choice says, which `orch telemetry` may
 // change while the app runs, and sends what waits. first and tick say when;
 // capture itself sends at most once an hour. It blocks until ctx ends.
