@@ -54,6 +54,19 @@ type MCPServer struct {
 	Env     []EnvVar `json:"env"`
 }
 
+// MarshalJSON sends args and env as lists, empty when there is nothing to
+// set: an agent that checks the shape refuses a null.
+func (m MCPServer) MarshalJSON() ([]byte, error) {
+	type plain MCPServer
+	if m.Args == nil {
+		m.Args = []string{}
+	}
+	if m.Env == nil {
+		m.Env = []EnvVar{}
+	}
+	return json.Marshal(plain(m))
+}
+
 // EnvVar is one variable of an MCP server's environment.
 type EnvVar struct {
 	Name  string `json:"name"`
