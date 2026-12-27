@@ -357,9 +357,13 @@ type JudgeOpinion struct {
 	Partial bool `json:"partial,omitempty"`
 	// Unavailable is one of orch's fixed words (internal/judge's Failure) for
 	// why there are no answers; it is set only when there are none.
-	Unavailable string  `json:"unavailable,omitempty"`
-	DurationS   float64 `json:"duration_s,omitempty"`
-	InputTokens int     `json:"input_tokens,omitempty"`
+	Unavailable string `json:"unavailable,omitempty"`
+	// SecretIn names what held what looks like a secret, never the value:
+	// title, description, spec section, criteria, file names, diff, a secret
+	// file or a review finding.
+	SecretIn    []string `json:"secret_in,omitempty"`
+	DurationS   float64  `json:"duration_s,omitempty"`
+	InputTokens int      `json:"input_tokens,omitempty"`
 	// CostUSD means nothing without CostReported.
 	CostUSD      float64 `json:"cost_usd,omitempty"`
 	CostReported bool    `json:"cost_reported,omitempty"`
@@ -384,4 +388,7 @@ type JudgeAnswer struct {
 	Answer string  `json:"answer"`
 	// Partial: a yes on a part of the change.
 	Partial bool `json:"partial,omitempty"`
+	// Held: a finding that was not asked about because it holds what looks
+	// like a secret.
+	Held bool `json:"held,omitempty"`
 }

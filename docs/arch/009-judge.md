@@ -167,6 +167,14 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 - **Own work.** The verify's `sameModel`, against the model asked (then nothing is sent)
   and against the one the response reports (then the answers are dropped).
 
+- **Secrets are found line by line**, by known formats. A key split across two lines or
+  two fields is not recognised (a known limit). The providers' published example keys,
+  matched exactly, are not taken for secrets. When something is, nothing is sent and the
+  record names the field (`secret_in`), never the text; a finding that holds one is not
+  asked about and has its own row (`held`), the others are asked.
+- **Lowered limits.** Requests made smaller are more of them; together they send no more
+  than the limits before lowering would have.
+
 ## Privacy, approval and keys
 
 - **The choice is the person's.** `~/.orch/judge.json` keeps, per project folder,

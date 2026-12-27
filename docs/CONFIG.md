@@ -1581,7 +1581,15 @@ Prices, limits and data terms, **as read on 2026-12-26** from public pages:
 **Known limits.** A verify that runs again after orch was restarted asks the
 judge again, and sends the change again. Without the sandbox
 (`dispatch.sandbox`, Linux only), an agent running as you can read your files,
-`~/.orch/judge.json` and its keys included.
+`~/.orch/judge.json` and its keys included. What looks like a secret is found
+line by line, so a token split across two lines or two fields is not
+recognised.
+
+**When something looks like a secret** nothing is sent, and the record names the
+field, never the text: the evidence's `judge.secret_in` and a line of `orch
+status`. The providers' published example keys (AWS's
+`AKIAIOSFODNN7EXAMPLE` and the like), matched exactly, do not count. A review
+finding that holds one is not asked about; the others are.
 
 **What is kept.** The opinion is the `judge` field of the attempt's
 `verify_passed` or `verify_failed` event and of its evidence manifest: who was
