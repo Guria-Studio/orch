@@ -49,3 +49,16 @@ export function useFold(id: string): [Fold | undefined, (fold: Fold) => void] {
     },
   ];
 }
+
+/** The person's choices for several parts at once, read together so one layout can weigh them. */
+export function useFolds(ids: readonly string[]): [Partial<Record<string, Fold>>, (id: string, fold: Fold) => void] {
+  const [choices, setChoices] = useState(() => {
+    const saved = readFolds(storage());
+    return Object.fromEntries(ids.map((id) => [id, saved[id]])) as Partial<Record<string, Fold>>;
+  });
+  const choose = (id: string, fold: Fold) => {
+    writeFold(storage(), id, fold);
+    setChoices((was) => ({ ...was, [id]: fold }));
+  };
+  return [choices, choose];
+}
