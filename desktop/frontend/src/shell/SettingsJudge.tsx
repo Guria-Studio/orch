@@ -518,7 +518,7 @@ function Judge({ folder, project, server, connection, lastContact, onOpenConfig,
                 {newAddress?.id === info.id && (
                   <div role="group" aria-label={t("judge.address_change")} className="space-y-2 px-4 py-3 text-[13px]">
                     <p className="text-amber-300 [overflow-wrap:anywhere] select-text">{t("judge.address_confirm", { address: newAddress.address, server })}</p>
-                    <div className="flex flex-wrap gap-2 @max-[28rem]/settings:flex-col">
+                    <div className="flex flex-wrap items-start gap-2">
                       <Press
                         tone="primary"
                         disabled={off}
