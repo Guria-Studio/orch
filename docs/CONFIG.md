@@ -1560,7 +1560,9 @@ yourself, add them to your own `~/.orch/judge.json`, within the maximums above:
 {"limits": {"context_tokens": 100000, "timeout_s": 60, "max_requests": 8}}
 ```
 
-`orch judge status` and `orch doctor` say the limits in use.
+`orch judge status` and `orch doctor` say the limits in use. The judge runs beside
+the local verify, so it needs `verify.enabled` and `dispatch.worktree_mode` (or
+`orch run --worktree-mode`); both commands say when one is off.
 
 There is **no address or key here**: a project's file cannot say where code or
 a key goes. Your own addresses and every key are in `~/.orch/judge.json`, and

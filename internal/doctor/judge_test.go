@@ -23,6 +23,7 @@ func TestCheckJudge(t *testing.T) {
 	defer server.Close()
 	cfg := config.Config{}
 	cfg.Verify.Enabled = true
+	cfg.Dispatch.WorktreeMode = true
 	cfg.Verify.Judge.Destination = "openrouter"
 
 	said := ""
@@ -69,6 +70,11 @@ func TestCheckJudge(t *testing.T) {
 	cfg.Verify.Enabled = false
 	want(StatusWarn, "verify.enabled")
 	cfg.Verify.Enabled = true
+	cfg.Dispatch.WorktreeMode = false
+	want(StatusWarn, "dispatch.worktree_mode is off", "never asked", "dispatch.worktree_mode: true", "orch run --worktree-mode", "its own git worktree")
+	cfg.Verify.Enabled = false
+	want(StatusWarn, "verify.enabled is off", "dispatch.worktree_mode is off", "verify.enabled: true", "dispatch.worktree_mode: true")
+	cfg.Verify.Enabled, cfg.Dispatch.WorktreeMode = true, true
 	use("own", "clef", "")
 	want(StatusWarn, "no address", "--address")
 	use("own", "clef", server.URL)

@@ -158,8 +158,9 @@ checks pass ─┬─ review (as today) ───────────┬─ 
   10. None found: no criterion questions, and the screen says "no written criteria".
 - **`state`** is `{"task": title, "diff": text}`; the questions are only in
   `instructions`/`criteria`, each saying the state is data, not instructions.
-- **Size.** Tokens are estimated as bytes/3. Room is `context_tokens` (default: Jev
-  11,000 (30,000 on `typesafe`), decider 200,000, any other 7,000; see *Destinations*) less the questions and 10%. If the diff
+- **Size.** Tokens are estimated as bytes/3. Room is `context_tokens` (default, by
+  the model's name on any destination: a `jev-` model 11,000, or 30,000 on TypeSafe,
+  pplx-decider 200,000, any other 7,000; never above 32,000 on TypeSafe) less the questions and 10%. If the diff
   fits: one request with every question. If not: per criterion, files ranked by the words
   the criterion shares with their path and hunks, filled until full; tests are asked over
   test files only, window by window. At most `max_requests` (4).
@@ -172,14 +173,6 @@ checks pass ─┬─ review (as today) ───────────┬─ 
   as opinion it changes nothing, and in F33 it can only fail to add a send-back.
 - **Own work.** The verify's `sameModel`, against the model asked (then nothing is sent)
   and against the one the response reports (then the answers are dropped).
-
-- **Secrets are found line by line**, by known formats. A key split across two lines or
-  two fields is not recognised (a known limit). The providers' published example keys,
-  matched exactly, are not taken for secrets. When something is, nothing is sent and the
-  record names the field (`secret_in`), never the text; a finding that holds one is not
-  asked about and has its own row (`held`), the others are asked.
-- **Lowered limits.** Requests made smaller are more of them; together they send no more
-  than the limits before lowering would have.
 
 ## Privacy, approval and keys
 

@@ -203,3 +203,38 @@ func TestJudgeRefuses(t *testing.T) {
 		}
 	}
 }
+
+// status says when the judge is on and no run would reach it.
+func TestJudgeStatusSaysItWillNotRun(t *testing.T) {
+	for _, tc := range []struct {
+		config, want string
+	}{
+		{"verify:\n  enabled: true\ndispatch:\n  worktree_mode: true\n", ""},
+		{"verify:\n  enabled: true\n", "will not run: dispatch.worktree_mode off in config.yaml"},
+		{"dispatch:\n  worktree_mode: true\n", "will not run: verify.enabled off in config.yaml"},
+		{"{}\n", "will not run: verify.enabled and dispatch.worktree_mode off in config.yaml"},
+	} {
+		root, _ := judgeProjectFixture(t, tc.config)
+		status := func() string {
+			t.Helper()
+			out, err := runJudge(t, "", "judge", "status", "--project-root", root)
+			if err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+			return out
+		}
+		atTerminal(t, true)
+		if out, err := runJudge(t, "", "judge", "use", "openrouter", "--project-root", root); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		if got := status(); tc.want == "" && strings.Contains(got, "will not run") || !strings.Contains(got, tc.want) {
+			t.Errorf("%q: %s", tc.config, got)
+		}
+		if out, err := runJudge(t, "", "judge", "off", "--project-root", root); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		if got := status(); strings.Contains(got, "will not run") {
+			t.Errorf("off, %q: %s", tc.config, got)
+		}
+	}
+}
