@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,6 +39,16 @@ func readSettings(path string) (map[string]any, bool) {
 var readingDenials = []string{
 	"Bash(git log*--output*)", "Bash(git diff*--output*)", "Bash(git show*--output*)",
 	"Bash(rg*--pre *)", "Bash(rg*--pre=*)", "Bash(rg*--hostname-bin*)",
+}
+
+var errOriginChanged = errors.New("the repository's origin is not the one you approved in: approve again")
+
+// ClaudeSettings are what a claude orch starts headless in workdir, on the
+// project in root, is given with `--settings`: a task's dispatch, and any
+// other. A record that cannot be used gives nothing approved, and says why.
+func ClaudeSettings(root, workdir string) (string, error) {
+	out, _, err := dispatchSettings(root, workdir)
+	return out, err
 }
 
 func dispatchClaudeSettings(root, workdir string) string {
@@ -84,6 +95,8 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 	}
 	if err == nil {
 		st, err = grants.Check(record, root, workdir != root)
+	} else {
+		st = grants.DenyAll(root)
 	}
 	allow := []any{}
 	for _, a := range st.Entries {
@@ -136,6 +149,13 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 	for _, r := range st.Deny {
 		deny = append(deny, r)
 	}
+	if workdir != root {
+		for _, r := range st.DeniedIn(workdir) {
+			if !slices.Contains(deny, any(r)) {
+				deny = append(deny, r)
+			}
+		}
+	}
 	var personal []string
 	if abs, aerr := filepath.Abs(root); aerr == nil {
 		personal = append(personal, filepath.Join(abs, ".claude", "settings.json"), filepath.Join(abs, ".claude", "settings.local.json"))
@@ -151,6 +171,9 @@ func dispatchSettings(root, workdir string) (settings string, pending []grants.P
 	out, merr := json.Marshal(doc)
 	if merr != nil {
 		return "", st.Pending, merr
+	}
+	if err == nil && st.OriginChanged {
+		err = errOriginChanged
 	}
 	return string(out), st.Pending, err
 }
@@ -222,7 +245,7 @@ func (s *Scheduler) claudeSettings(ctx context.Context, taskID, workdir string, 
 	}
 	if err != nil && !s.saidRules[""] {
 		s.saidRules[""] = true
-		s.logger().Warn("claude agents get none of the project's permissions: the record of approvals cannot be used", "err", err)
+		s.logger().Warn("claude agents are denied the project's own allow rules: nothing of it is approved", "err", err)
 	}
 	var fresh []string
 	for _, p := range pending {

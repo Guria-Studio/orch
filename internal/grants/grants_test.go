@@ -82,7 +82,7 @@ func left(t *testing.T, path, root string, ids ...string) {
 }
 
 // Nothing is approved until the person approves it, and nothing is denied
-// until the person was asked.
+// until the person has answered something.
 func TestNothingIsApprovedUntilThePersonSaysSo(t *testing.T) {
 	path, root := project(t, "Bash(cat:*)", "Bash(curl:*)")
 	s := check(t, path, root)
@@ -94,7 +94,7 @@ func TestNothingIsApprovedUntilThePersonSaysSo(t *testing.T) {
 	}
 	approve(t, path, root, "Bash(cat:*)")
 	s = check(t, path, root)
-	if !slices.Equal(s.Approved, []string{"Bash(cat:*)"}) || !slices.Equal(ids(s.Pending), []string{"Bash(curl:*)"}) || len(s.Deny) != 0 {
+	if !slices.Equal(s.Approved, []string{"Bash(cat:*)"}) || !slices.Equal(ids(s.Pending), []string{"Bash(curl:*)"}) || !slices.Equal(s.Deny, []string{"Bash(curl:*)"}) {
 		t.Errorf("one approved: %+v", s)
 	}
 	left(t, path, root, "Bash(curl:*)")

@@ -24,11 +24,13 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -48,7 +50,7 @@ func Path() (string, error) {
 	return filepath.Join(dir, Name), nil
 }
 
-// Entry is one item by its id (a rule is its own id), when the person decided,
+// Entry is one item by its id (RuleID, SettingID), when the person decided,
 // and through which door: cli or desktop.
 type Entry struct {
 	Rule string `json:"rule"`
@@ -61,6 +63,13 @@ type record struct {
 	Refused  []Entry `json:"refused,omitempty"`
 	// Shown are the items the person was asked about and left.
 	Shown []Entry `json:"shown,omitempty"`
+	// Asked says the person has answered something for the folder.
+	Asked bool `json:"asked,omitempty"`
+}
+
+// answered reports whether the person ever answered anything in r.
+func (r *record) answered() bool {
+	return r != nil && (r.Asked || len(r.Approved)+len(r.Refused)+len(r.Shown) > 0)
 }
 
 // file is the record on disk: by project folder, then by origin.
@@ -75,6 +84,7 @@ const (
 	ReasonSkips       = "skips_permissions"
 	ReasonNoProgram   = "names_no_program"
 	ReasonHidden      = "hidden_characters"
+	ReasonUnknownKey  = "unknown_key"
 )
 
 const (
@@ -104,11 +114,39 @@ type Item struct {
 	Reason string
 }
 
+// The ids of rules and of settings never meet: a setting's starts with
+// "setting:", and a rule whose text could is marked.
+const (
+	settingMark = "setting:"
+	ruleMark    = "rule:"
+)
+
+func marked(s string) bool {
+	return strings.HasPrefix(s, settingMark) || strings.HasPrefix(s, ruleMark)
+}
+
+// RuleID is the id of the rule with this text: the text itself, but for one
+// that starts as an id does.
+func RuleID(rule string) string {
+	if marked(rule) {
+		return ruleMark + rule
+	}
+	return rule
+}
+
+// RuleOf is the text of the rule with this id.
+func RuleOf(id string) string {
+	if rest, ok := strings.CutPrefix(id, ruleMark); ok && marked(rest) {
+		return rest
+	}
+	return id
+}
+
 // SettingID is the id of a setting with its value. The value is hashed: the id
 // travels further than the value should.
 func SettingID(key, value string) string {
 	sum := sha256.Sum256([]byte(value))
-	return "setting:" + key + "#" + hex.EncodeToString(sum[:8])
+	return settingMark + key + "#" + hex.EncodeToString(sum[:])
 }
 
 func hidden(s string) bool {
@@ -151,7 +189,8 @@ func scan(root string) (items []*found, ok bool) {
 	for _, s := range all {
 		hasCommitted[s.name] = hasCommitted[s.name] || s.committed
 	}
-	byID := map[string]*found{}
+	type same struct{ kind, key, value, rule string }
+	seen := map[same]*found{}
 	for _, s := range all {
 		var doc map[string]any
 		if json.Unmarshal(s.raw, &doc) != nil {
@@ -159,10 +198,11 @@ func scan(root string) (items []*found, ok bool) {
 			continue
 		}
 		add := func(it Item) {
-			f := byID[it.ID]
+			k := same{it.Kind, it.Key, it.Value, it.Rule}
+			f := seen[k]
 			if f == nil {
 				f = &found{Item: it}
-				byID[it.ID] = f
+				seen[k] = f
 				items = append(items, f)
 			}
 			if s.committed {
@@ -193,7 +233,7 @@ func scan(root string) (items []*found, ok bool) {
 		}
 		for _, k := range slices.Sorted(maps.Keys(doc)) {
 			if k != "permissions" && k != "$schema" && doc[k] != nil {
-				setting(k, doc[k])
+				setting(asKey(k), doc[k])
 				continue
 			}
 			perms, isMap := doc[k].(map[string]any)
@@ -212,12 +252,12 @@ func scan(root string) (items []*found, ok bool) {
 				case pk == "allow" && isList:
 					for _, r := range list {
 						if rule, isString := r.(string); isString {
-							add(Item{ID: rule, Kind: KindRule, Rule: rule})
+							add(Item{ID: RuleID(rule), Kind: KindRule, Rule: rule})
 						}
 					}
 				case pk == "additionalDirectories" && isList:
 					for _, d := range list {
-						setting(keyDirectories, d)
+						setting(keyDirectories, leadsTo(root, d))
 					}
 				// orch dispatches with its own permission mode, so only one
 				// that skips permissions is worth saying.
@@ -226,12 +266,75 @@ func scan(root string) (items []*found, ok bool) {
 						setting(keyMode, perms[pk])
 					}
 				default:
-					setting("permissions."+pk, perms[pk])
+					setting("permissions."+asKey(pk), perms[pk])
 				}
 			}
 		}
 	}
 	return items, ok
+}
+
+// asKey is a key of the file as an item names it: one with a dot is quoted, so
+// that it is never read as the nested key it spells.
+func asKey(k string) string {
+	if strings.Contains(k, ".") {
+		return strconv.Quote(k)
+	}
+	return k
+}
+
+// LiteralKey is the file's own key of a quoted one, and whether it is one.
+func LiteralKey(k string) (string, bool) {
+	u, err := strconv.Unquote(k)
+	if err != nil || !strings.HasPrefix(k, `"`) || !strings.Contains(u, ".") {
+		return k, false
+	}
+	return u, true
+}
+
+// leadsTo is where a directory of additionalDirectories leads, links followed:
+// what the person approves and claude is given.
+func leadsTo(root string, v any) any {
+	dir, ok := v.(string)
+	if !ok || dir == "" {
+		return v
+	}
+	if rest, home := strings.CutPrefix(dir, "~"); home && (rest == "" || rest[0] == '/') {
+		if h, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(h, rest)
+		}
+	}
+	if !filepath.IsAbs(dir) {
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			return v
+		}
+		dir = filepath.Join(abs, dir)
+	}
+	// The part that exists is followed; the rest is as written.
+	rest := ""
+	for at := filepath.Clean(dir); ; at = filepath.Dir(at) {
+		if real, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if at == filepath.Dir(at) {
+			return filepath.Clean(dir)
+		}
+		rest = filepath.Join(filepath.Base(at), rest)
+	}
+}
+
+// DirValue is the value of the item a directory written as raw JSON makes.
+func DirValue(root string, raw []byte) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	b, err := json.Marshal(leadsTo(root, v))
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // place is why claude or orch decides what becomes of a setting, in a run that
@@ -279,6 +382,9 @@ func Items(root string, worktrees bool) []Item {
 			reason, listed := place(f, worktrees)
 			if !listed {
 				continue
+			}
+			if _, literal := LiteralKey(strings.TrimPrefix(it.Key, "permissions.")); literal {
+				reason = ReasonUnknownKey
 			}
 			if hidden(it.Value) || hidden(it.Key) {
 				reason = ReasonHidden
@@ -330,6 +436,84 @@ type State struct {
 	// Refused the rules the person refused or took back.
 	Own     []string
 	Refused []string
+	// RefusedAt is when the person refused or took back each of Refused.
+	RefusedAt map[string]string
+	// Answered says the person has answered something for the folder: every
+	// rule not approved that can be denied then is, shown to them or not.
+	Answered bool
+	// OriginChanged says the folder was answered under another origin, so
+	// that nothing of it is approved here.
+	OriginChanged bool
+
+	allowed []string
+}
+
+// deny adds rule to Deny, unless that would shut something allowed.
+func (s *State) deny(rule string) bool {
+	if !denyable(rule, s.allowed) {
+		return false
+	}
+	if !slices.Contains(s.Deny, rule) {
+		s.Deny = append(s.Deny, rule)
+	}
+	return true
+}
+
+// DeniedIn are the allow rules of dir's own settings, as they are there and as
+// its HEAD has them, that an agent working in dir is denied.
+func (s State) DeniedIn(dir string) []string {
+	if !s.Answered {
+		return nil
+	}
+	var out []string
+	for _, rule := range ProjectRules(dir) {
+		if !slices.ContainsFunc(s.allowed, func(a string) bool { return Covers(a, rule) }) && denyable(rule, s.allowed) {
+			out = append(out, rule)
+		}
+	}
+	return out
+}
+
+// DenyAll is the state of a project whose approvals cannot be known: nothing
+// approved, and every rule of its settings that can be denied denied.
+func DenyAll(root string) State {
+	s := State{Answered: true, allowed: Own(root, root)}
+	s.Deny = s.DeniedIn(root)
+	return s
+}
+
+// sameOrigin is an origin in one spelling, whichever way it reaches the same
+// repository.
+func sameOrigin(o string) string {
+	var host, path string
+	if u, err := url.Parse(o); err == nil && strings.Contains(o, "://") {
+		if !slices.Contains([]string{"http", "https", "ssh", "git"}, strings.ToLower(u.Scheme)) {
+			return o
+		}
+		host, path = u.Hostname(), u.Path
+		if p := u.Port(); p != "" && p != "22" && p != "80" && p != "443" && p != "9418" {
+			host += ":" + p
+		}
+	} else if h, p, ok := strings.Cut(o, ":"); ok && !strings.ContainsAny(h, "/ ,") && len(h) > 1 {
+		host, path = h, p
+	} else {
+		return o
+	}
+	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	return strings.ToLower(host) + "/" + path
+}
+
+// of is the record of origin among a folder's, under any of its spellings.
+func of(origins map[string]*record, origin string) (string, *record) {
+	if r := origins[origin]; r != nil {
+		return origin, r
+	}
+	for _, k := range slices.Sorted(maps.Keys(origins)) {
+		if sameOrigin(k) == sameOrigin(origin) {
+			return k, origins[k]
+		}
+	}
+	return origin, nil
 }
 
 type folderID struct{ key, origin string }
@@ -402,6 +586,14 @@ func entry(list []Entry, id string) (Entry, bool) {
 // Check reads the record and writes nothing. worktrees says where a run works:
 // in worktrees, or in the project's folder.
 func Check(recordPath, root string, worktrees bool) (State, error) {
+	s, err := read(recordPath, root, worktrees)
+	if err != nil {
+		return DenyAll(root), err
+	}
+	return s, nil
+}
+
+func read(recordPath, root string, worktrees bool) (State, error) {
 	p, err := projectOf(recordPath, root)
 	if err != nil {
 		return State{}, err
@@ -411,15 +603,22 @@ func Check(recordPath, root string, worktrees bool) (State, error) {
 		return State{}, err
 	}
 	_, origins := f.folder(p.key)
-	r := origins[p.origin]
+	var s State
+	_, r := of(origins, p.origin)
 	if r == nil {
 		r = &record{}
+		// Answered, but under another origin.
+		for _, other := range origins {
+			s.OriginChanged = s.OriginChanged || other.answered()
+		}
 	}
-	var s State
-	var allowed []string
+	s.Answered = r.answered() || s.OriginChanged
+	s.RefusedAt = map[string]string{}
 	for _, e := range r.Refused {
-		if !strings.HasPrefix(e.Rule, "setting:") {
-			s.Refused = append(s.Refused, e.Rule)
+		if !strings.HasPrefix(e.Rule, settingMark) {
+			rule := RuleOf(e.Rule)
+			s.Refused = append(s.Refused, rule)
+			s.RefusedAt[rule] = e.At
 		}
 	}
 	for _, rule := range Own(root, root) {
@@ -428,25 +627,16 @@ func Check(recordPath, root string, worktrees bool) (State, error) {
 		}
 	}
 	// orch's own are never shut by a deny.
-	allowed = append(allowed, s.Own...)
+	s.allowed = append(s.allowed, s.Own...)
 	items := Items(root, worktrees)
 	for _, it := range items {
-		if e, ok := entry(r.Approved, it.ID); ok && it.Reason != ReasonNoProgram && it.Reason != ReasonHidden && it.Reason != ReasonSkips {
+		if e, ok := entry(r.Approved, it.ID); ok && it.Reason != ReasonNoProgram && it.Reason != ReasonHidden && it.Reason != ReasonSkips && it.Reason != ReasonUnknownKey {
 			s.Approved = append(s.Approved, it.ID)
 			s.Entries = append(s.Entries, Approval{it, e.At, e.Via})
 			if it.Kind == KindRule {
-				allowed = append(allowed, it.Rule)
+				s.allowed = append(s.allowed, it.Rule)
 			}
 		}
-	}
-	deny := func(rule string) bool {
-		if !denyable(rule, allowed) {
-			return false
-		}
-		if !slices.Contains(s.Deny, rule) {
-			s.Deny = append(s.Deny, rule)
-		}
-		return true
 	}
 	seen := map[string]bool{}
 	for _, it := range items {
@@ -456,7 +646,7 @@ func Check(recordPath, root string, worktrees bool) (State, error) {
 		}
 		if _, refused := entry(r.Refused, it.ID); refused {
 			if it.Kind == KindRule {
-				deny(it.Rule)
+				s.deny(it.Rule)
 			}
 			continue
 		}
@@ -465,26 +655,26 @@ func Check(recordPath, root string, worktrees bool) (State, error) {
 		}
 		pend := Pending{Item: it, Source: "project", Approvable: it.Reason == ""}
 		if it.Kind == KindRule {
-			if slices.ContainsFunc(allowed, func(a string) bool { return Covers(a, it.Rule) }) {
+			if slices.ContainsFunc(s.allowed, func(a string) bool { return Covers(a, it.Rule) }) {
 				continue
 			}
-			if !denyable(it.Rule, allowed) {
+			if !denyable(it.Rule, s.allowed) {
 				pend.Unblockable = true
-			} else if _, shown := entry(r.Shown, it.ID); shown {
-				deny(it.Rule)
+			} else if s.Answered {
+				s.deny(it.Rule)
 			}
 		}
 		s.Pending = append(s.Pending, pend)
 	}
 	// What the person refused stays denied once its line is gone.
 	for _, e := range r.Refused {
-		if !seen[e.Rule] && !strings.HasPrefix(e.Rule, "setting:") {
-			deny(e.Rule)
+		if !seen[e.Rule] && !strings.HasPrefix(e.Rule, settingMark) {
+			s.deny(RuleOf(e.Rule))
 		}
 	}
 	for _, e := range r.Approved {
-		if !seen[e.Rule] && !strings.HasPrefix(e.Rule, "setting:") && Unbounded(e.Rule) {
-			s.Pending = append(s.Pending, Pending{Item: Item{ID: e.Rule, Kind: KindRule, Rule: e.Rule, Reason: ReasonNoProgram}, Source: "record"})
+		if !seen[e.Rule] && !strings.HasPrefix(e.Rule, settingMark) && Unbounded(RuleOf(e.Rule)) {
+			s.Pending = append(s.Pending, Pending{Item: Item{ID: e.Rule, Kind: KindRule, Rule: RuleOf(e.Rule), Reason: ReasonNoProgram}, Source: "record"})
 		}
 	}
 	return s, nil
@@ -554,7 +744,7 @@ func Prune(recordPath, root string) error {
 	gone := func(e Entry) bool {
 		return !slices.ContainsFunc(all, func(it *found) bool { return it.ID == e.Rule })
 	}
-	if r := origins[p.origin]; r == nil || (!slices.ContainsFunc(r.Approved, gone) && !slices.ContainsFunc(r.Shown, gone)) {
+	if _, r := of(origins, p.origin); r == nil || (!slices.ContainsFunc(r.Approved, gone) && !slices.ContainsFunc(r.Shown, gone)) {
 		return nil
 	}
 	return update(recordPath, root, func(r *record) bool {
@@ -586,12 +776,13 @@ func update(recordPath, root string, change func(*record) bool) error {
 			origins = map[string]*record{}
 			f.Projects[key] = origins
 		}
-		r := origins[p.origin]
+		_, r := of(origins, p.origin)
 		if r == nil {
 			r = &record{Approved: []Entry{}}
 			origins[p.origin] = r
 		}
 		change(r)
+		r.Asked = true
 		return json.MarshalIndent(f, "", "  ")
 	})
 }

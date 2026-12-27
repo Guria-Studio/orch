@@ -57,13 +57,16 @@ func GrantClaudeRulesAt(record, root string, ids []string, via string) ([]string
 	have := grants.ProjectRules(root)
 	items := grants.Items(root, worktrees)
 	var rules []string
-	for _, id := range ids {
+	ids = slices.Clone(ids)
+	for i, id := range ids {
 		if strings.HasPrefix(id, settingPrefix) {
 			if !slices.ContainsFunc(items, func(it grants.Item) bool { return it.ID == id && it.Reason == "" }) {
 				return nil, &GrantError{Code: "claude.settings_invalid", Reason: "that setting is not in the project's files as it was shown, or cannot be approved"}
 			}
 			continue
 		}
+		id = grants.RuleOf(id)
+		ids[i] = grants.RuleID(id)
 		// A rule orch would not write itself is approved only when a person
 		// already wrote it in the project, and it names a program.
 		if len(id) > maxRule || approvals.Printable(id) != id || strings.ContainsFunc(id, unicode.IsControl) || grants.Unbounded(id) ||
@@ -84,7 +87,7 @@ func GrantClaudeRulesAt(record, root string, ids []string, via string) ([]string
 	own := grants.Own(root, root)
 	var approve, restore []string
 	for _, id := range ids {
-		if slices.Contains(own, id) {
+		if slices.Contains(own, grants.RuleOf(id)) {
 			restore = append(restore, id)
 		} else {
 			approve = append(approve, id)
@@ -138,6 +141,14 @@ func RemoveClaudeRulesAt(record, root string, ids []string, via string) ([]strin
 		return nil, err
 	}
 	items := grants.Items(root, doctor.WorktreeMode(root))
+	ids = slices.Clone(ids)
+	var texts []string
+	for i, id := range ids {
+		if !strings.HasPrefix(id, settingPrefix) {
+			text := grants.RuleOf(id)
+			texts, ids[i] = append(texts, text), grants.RuleID(text)
+		}
+	}
 	// Refused first: from here on no dispatch gets them.
 	if err := grants.Refuse(record, root, ids, via, time.Now()); err != nil {
 		return nil, &GrantError{Code: "claude.grants_invalid", Reason: err.Error()}
@@ -159,7 +170,7 @@ func RemoveClaudeRulesAt(record, root string, ids []string, via string) ([]strin
 					settings = append(settings, it)
 				}
 			}
-			out, took, err := RemoveAllowRules(raw, ids)
+			out, took, err := RemoveAllowRules(raw, texts)
 			if err != nil {
 				return nil, err
 			}
@@ -167,7 +178,7 @@ func RemoveClaudeRulesAt(record, root string, ids []string, via string) ([]strin
 			if out != nil {
 				raw = out
 			}
-			cut, took, err := removeSettings(raw, settings)
+			cut, took, err := removeSettings(root, raw, settings)
 			if err != nil {
 				return nil, err
 			}
@@ -187,7 +198,7 @@ func RemoveClaudeRulesAt(record, root string, ids []string, via string) ([]strin
 // removeSettings is raw, a settings file or .mcp.json, without the settings
 // items that still have the value shown, and their ids; a nil out means
 // nothing to write.
-func removeSettings(raw []byte, items []grants.Item) (out []byte, removed []string, err error) {
+func removeSettings(root string, raw []byte, items []grants.Item) (out []byte, removed []string, err error) {
 	if len(items) == 0 || len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil, nil
 	}
@@ -206,6 +217,9 @@ func removeSettings(raw []byte, items []grants.Item) (out []byte, removed []stri
 		} else if k, ok := strings.CutPrefix(key, ".mcp.json."); ok {
 			parent, key = "mcpServers", k
 		}
+		if k, literal := grants.LiteralKey(key); literal {
+			key = k
+		}
 		obj := top
 		if parent != "" {
 			p, ok := top.get(parent)
@@ -223,7 +237,7 @@ func removeSettings(raw []byte, items []grants.Item) (out []byte, removed []stri
 		var list []json.RawMessage
 		switch {
 		case it.Key == "permissions.additionalDirectories" && json.Unmarshal(v, &list) == nil:
-			kept := slices.DeleteFunc(slices.Clone(list), func(e json.RawMessage) bool { return same(e, it.Value) })
+			kept := slices.DeleteFunc(slices.Clone(list), func(e json.RawMessage) bool { return grants.DirValue(root, e) == it.Value })
 			if len(kept) == len(list) {
 				continue
 			}

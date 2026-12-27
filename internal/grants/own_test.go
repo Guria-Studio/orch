@@ -125,9 +125,10 @@ func TestOwnRulesInTheRecord(t *testing.T) {
 	if s = check(t, path, root); !slices.Equal(s.Deny, []string{"Bash(curl:*)"}) {
 		t.Errorf("deny = %q", s.Deny)
 	}
-	// Left before the script changed: it is asked then, not denied by it.
+	// A script that is no longer orch's is asked about, and denied as any
+	// rule not approved.
 	write(t, filepath.Join(root, "scripts", "task-finish.sh"), "#!/bin/sh\n")
-	if s = check(t, path, root); slices.Contains(s.Deny, finishRule) {
+	if s = check(t, path, root); !slices.Contains(s.Deny, finishRule) || !slices.Contains(ids(s.Pending), finishRule) {
 		t.Errorf("deny = %q", s.Deny)
 	}
 	if err := Refuse(path, root, []string{blockRule}, "cli", at); err != nil {

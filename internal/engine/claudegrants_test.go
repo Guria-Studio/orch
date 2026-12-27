@@ -314,3 +314,30 @@ func TestDispatchSettingsPassOrchsOwnRules(t *testing.T) {
 		t.Errorf("revoked: allow = %q, deny = %q", got.Allow, got.Deny)
 	}
 }
+
+// A rule pulled in after the person answered is denied in the dispatch, from
+// the project's folder and from the worktree alike, and a damaged record or a
+// literal key never widens what is passed.
+func TestDispatchSettingsDenyWhatArrivesLater(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root, wt := committedRoot(t, `{"permissions":{"allow":["Bash(cat:*)"]}}`), t.TempDir()
+	approveAll(t, root, true)
+	putSettings(t, root, map[string]string{"settings.json": `{"permissions":{"allow":["Bash(cat:*)","Bash(curl:*)"]},"permissions.deny":["x"],"permissions.allow":["Bash(rm:*)"]}`})
+	putSettings(t, wt, map[string]string{"settings.json": `{"permissions":{"allow":["Bash(wget:*)"]}}`})
+	got := passedSettings(t, root, wt).Permissions
+	if !slices.Contains(got.Deny, "Bash(curl:*)") || !slices.Contains(got.Deny, "Bash(wget:*)") ||
+		slices.Contains(got.Allow, "Bash(rm:*)") || slices.Contains(got.Deny, "x") {
+		t.Errorf("allow = %q, deny = %q", got.Allow, got.Deny)
+	}
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got = passedSettings(t, root, wt).Permissions
+	if len(got.Allow) != 0 || !slices.Contains(got.Deny, "Bash(cat:*)") || !slices.Contains(got.Deny, "Bash(wget:*)") {
+		t.Errorf("damaged: allow = %q, deny = %q", got.Allow, got.Deny)
+	}
+}
