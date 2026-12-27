@@ -1311,6 +1311,19 @@ curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/inst
 orch --version
 ```
 
+Both ask GitHub which release is the latest, and GitHub allows 60 such
+requests an hour without an account, counted per internet connection: every
+machine on your network shares them. When they are used up, `orch upgrade` says
+when the limit renews. Naming a version does not ask:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/install.sh | sh -s -- vX.Y.Z   # a version from the Releases page
+```
+
+A copy the desktop app installed (under `~/.orch/bin/`) is updated by the app,
+not by `orch upgrade`: update the app on your computer, then connect to that
+machine from it.
+
 Upgrading the binary never touches a project's own
 `.orchestrator/config.yaml`, `model_router.yaml`, or `budgets.yaml` — if
 you want a new default into an existing project, run `orch init --force`
