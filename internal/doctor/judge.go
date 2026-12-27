@@ -37,6 +37,10 @@ func CheckJudge(ctx context.Context, root string, cfg config.Config) Check {
 	if !cfg.Verify.Enabled {
 		lacks("verify.enabled is off, so it is never asked", "Set verify.enabled: true.")
 	}
+	if !cfg.Dispatch.WorktreeMode {
+		lacks("dispatch.worktree_mode is off, so it is never asked",
+			"Set dispatch.worktree_mode: true, where each task then runs in its own git worktree, or run with `orch run --worktree-mode`.")
+	}
 	info, _ := judge.Info(destination)
 	if now.Access.URL == "" {
 		lacks("no address for it", "Run `orch judge use "+destination+" --address URL`.")

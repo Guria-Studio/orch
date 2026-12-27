@@ -100,7 +100,7 @@ export function ProjectsSetup({ onChanged }: { onChanged: () => void }) {
   };
 
   return (
-    <div className="mt-2 flex w-[28rem] flex-col gap-3">
+    <div className="mt-2 flex w-full max-w-[28rem] flex-col gap-3">
       <p className="text-center text-sm text-muted-fg">{t("shell.folders.hint")}</p>
       {paths.length > 0 && (
         <ul className="divide-y divide-line rounded-lg border border-line">

@@ -7,6 +7,7 @@ package verify
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,6 +40,10 @@ type judgeInput struct {
 	Criteria []string
 	// Tokens is the room of one request.
 	Tokens, MaxRequests int
+	// CeilTokens and CeilRequests are the limits before anyone lowered them.
+	CeilTokens, CeilRequests int
+	// secretIn names what held a secret, when something did.
+	secretIn []string
 	// ctx is the judge's own time, which ranking stops at; nil is no limit.
 	ctx context.Context
 }
@@ -61,7 +66,9 @@ func (in judgeInput) all(r judgeRequest) bool {
 
 type judgePlan struct {
 	Requests []judgeRequest
-	in       judgeInput
+	// full: the limits before they were lowered left no request for findings.
+	full bool
+	in   judgeInput
 }
 
 var (
@@ -248,11 +255,36 @@ func (in judgeInput) fill(order []int, room int) (diff string, whole map[int]boo
 	return b.String(), whole
 }
 
-// request is the request for qs over the files in order; false when there is
-// nothing to show it.
-func (in judgeInput) request(order []int, qs map[string]judge.Question) (judgeRequest, bool) {
-	diff, whole := in.fill(order, in.room(qs))
+// request is the request for qs over the files in order, sending at most
+// most bytes; false when there is nothing to show it or no room to.
+func (in judgeInput) request(order []int, qs map[string]judge.Question, most int) (judgeRequest, bool) {
+	room := min(in.room(qs), most-(in.budget()-in.room(qs)))
+	if room <= 0 {
+		return judgeRequest{}, false
+	}
+	diff, whole := in.fill(order, room)
 	return judgeRequest{judge.State{Task: cutTo(in.Title, maxAsked), Diff: diff}, qs, whole}, diff != ""
+}
+
+// size is the bytes the plan sends.
+func (p judgePlan) size() (n int) {
+	for _, r := range p.Requests {
+		n += len(r.State.Task) + len(r.State.Diff)
+		for _, q := range r.Questions {
+			n += sizeOf(q)
+		}
+	}
+	return n
+}
+
+// ceiling is in before anyone lowered its limits; false when nobody did.
+func (in judgeInput) ceiling() (judgeInput, bool) {
+	if in.CeilTokens <= in.Tokens && in.CeilRequests <= in.MaxRequests {
+		return in, false
+	}
+	in.Tokens, in.MaxRequests = max(in.Tokens, in.CeilTokens), max(in.MaxRequests, in.CeilRequests)
+	in.CeilTokens, in.CeilRequests = 0, 0
+	return in, true
 }
 
 // planJudge makes the requests: one with everything when it fits, else one per
@@ -262,6 +294,13 @@ func planJudge(in judgeInput) judgePlan {
 	p := judgePlan{in: in}
 	if len(in.Files) == 0 || in.MaxRequests < 1 || in.late() {
 		return p
+	}
+	// Smaller requests are more of them: all together they send no more than
+	// the limits that were lowered would have.
+	may := math.MaxInt
+	if high, lowered := in.ceiling(); lowered {
+		plan := planJudge(high)
+		may, p.full = plan.size(), len(plan.Requests) >= high.MaxRequests
 	}
 	ids := make([]int, len(in.Criteria))
 	for i := range ids {
@@ -289,8 +328,9 @@ func planJudge(in judgeInput) judgePlan {
 		if in.late() {
 			return
 		}
-		if r, ok := in.request(order, qs); ok {
+		if r, ok := in.request(order, qs, may); ok {
 			p.Requests = append(p.Requests, r)
+			may -= judgePlan{Requests: []judgeRequest{r}}.size()
 		}
 	}
 	var every, tests []int
@@ -372,6 +412,9 @@ func planFindings(in judgeInput, findings []string) judgePlan {
 	p := judgePlan{in: in}
 	qs, used := map[string]judge.Question{}, 0
 	for i, f := range findings[:min(len(findings), maxFindings)] {
+		if f == "" {
+			continue
+		}
 		q := findingQuestion(cutTo(f, maxAsked))
 		if used+sizeOf(q) > in.budget()*2/3 {
 			break
@@ -383,7 +426,11 @@ func planFindings(in judgeInput, findings []string) judgePlan {
 		return p
 	}
 	order := rankFiles(in, strings.Join(findings, " "))
-	if r, ok := in.request(order, qs); ok && !in.late() {
+	most := math.MaxInt
+	if high, lowered := in.ceiling(); lowered {
+		most = planFindings(high, findings).size()
+	}
+	if r, ok := in.request(order, qs, most); ok && !in.late() {
 		p.Requests = append(p.Requests, r)
 	}
 	return p
@@ -511,7 +558,22 @@ func (p judgePlan) answers(replies []map[string]float64) (out []contract.JudgeAn
 // unaskedFindings records the findings there was no request left for.
 func unaskedFindings(findings []string) (out []contract.JudgeAnswer) {
 	for n, text := range findings[:min(len(findings), maxFindings)] {
+		if text == "" {
+			continue
+		}
 		out = append(out, contract.JudgeAnswer{ID: fmt.Sprintf("f%d", n+1), Kind: contract.JudgeFinding, Text: cutTo(text, maxAsked), Answer: judge.NotSeen})
+	}
+	return out
+}
+
+// heldFindings are the rows of the findings not asked about for what they
+// hold, which is not repeated.
+func heldFindings(findings []string) (out []contract.JudgeAnswer) {
+	for n, text := range findings[:min(len(findings), maxFindings)] {
+		if text == "" {
+			out = append(out, contract.JudgeAnswer{ID: fmt.Sprintf("f%d", n+1), Kind: contract.JudgeFinding,
+				Text: "not asked: it holds what looks like a secret", Answer: judge.NotSeen, Held: true})
+		}
 	}
 	return out
 }

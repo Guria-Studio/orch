@@ -172,7 +172,7 @@ func TestAProjectCannotRaiseTheJudgesLimits(t *testing.T) {
 	}
 	raised := config.Judge{ContextTokens: 250_000, TimeoutS: 120, MaxRequests: 16}
 	got := judgeSetup(root, raised, nil, io.Discard)(context.Background())
-	if got == nil || got.Tokens != 30_000 || got.Timeout != 20*time.Second || got.MaxRequests != 4 {
+	if got == nil || got.Tokens != 11_000 || got.Timeout != 20*time.Second || got.MaxRequests != 4 {
 		t.Fatalf("%d tokens, %v, %d requests", got.Tokens, got.Timeout, got.MaxRequests)
 	}
 }
@@ -181,4 +181,19 @@ type spentAll struct{}
 
 func (*spentAll) SpendSince(context.Context, string, time.Time) ([]state.Spend, error) {
 	return []state.Spend{{TS: time.Now().UTC().Format(time.RFC3339), Backend: "judge", TokensIn: 1000}}, nil
+}
+
+// Lowering keeps the ceiling it was lowered from, so it never sends more.
+func TestALoweredLimitKeepsItsCeiling(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(judge.TestDirEnv, filepath.Join(home, ".orch"))
+	root := t.TempDir()
+	if err := judge.Use(context.Background(), root, "openrouter", "typesafe/jev-1.16", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := judgeSetup(root, config.Judge{ContextTokens: 5_000, TimeoutS: 20, MaxRequests: 2}, nil, io.Discard)(context.Background())
+	if got == nil || got.Tokens != 5_000 || got.MaxRequests != 2 || got.CeilTokens != 11_000 || got.CeilRequests != 4 {
+		t.Fatalf("%+v", got != nil)
+	}
 }

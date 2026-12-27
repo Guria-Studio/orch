@@ -77,7 +77,7 @@ function Commands({ title, text, copy }: { title: string; text: string; copy?: b
   return (
     <div role="group" aria-labelledby={id} className="space-y-2 rounded-lg border border-line-strong/70 bg-card/50 px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
-        <p id={id} className="min-w-0 flex-1 text-sm text-muted-fg">
+        <p id={id} className="min-w-0 flex-1 basis-40 text-sm text-muted-fg">
           {title}
         </p>
         {copy && (
@@ -91,7 +91,7 @@ function Commands({ title, text, copy }: { title: string; text: string; copy?: b
           i % 2 ? (
             word
           ) : (
-            <span key={i} className="whitespace-nowrap">
+            <span key={i} className="inline-block max-w-full [overflow-wrap:anywhere]">
               {word}
             </span>
           ),

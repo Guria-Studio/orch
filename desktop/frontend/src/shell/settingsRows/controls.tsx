@@ -58,7 +58,7 @@ export function TextInput({
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") setDraft(value);
       }}
-      className={`h-8 w-64 rounded-md border border-line-strong bg-bg px-2.5 text-[13px] outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60 ${mono ? "font-mono text-xs" : ""}`}
+      className={`h-8 w-64 max-w-full rounded-md border border-line-strong bg-bg px-2.5 text-[13px] outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60 ${mono ? "font-mono text-xs" : ""}`}
     />
   );
 }
@@ -85,7 +85,7 @@ export function Select<V extends string>({
       {...rowLabelling(ids, label)}
       lang={lang}
       onChange={(e) => onChange(e.target.value as V)}
-      className="h-8 max-w-64 min-w-40 cursor-pointer rounded-md border border-line-strong bg-bg px-2 text-[13px] outline-none focus:border-accent/60"
+      className="h-8 max-w-64 min-w-40 @max-[28rem]/settings:max-w-full @max-[28rem]/settings:min-w-0 cursor-pointer rounded-md border border-line-strong bg-bg px-2 text-[13px] outline-none focus:border-accent/60"
     >
       {options.map((o) => (
         <option key={o.value} value={o.value} lang={o.lang}>

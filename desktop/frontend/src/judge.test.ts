@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectRef } from "./api";
-import { judgeWindow, readStatus, readVerifyOn } from "./judge";
+import { judgeWindow, readStatus, readRunConditions } from "./judge";
 import * as parts from "./i18n/parts/judge";
 
 const bound = vi.hoisted(() => ({ Read: vi.fn(), Commands: vi.fn(), Test: vi.fn(), SetOn: vi.fn(), Revoke: vi.fn() }));
@@ -28,13 +28,16 @@ describe("the dashboard calls", () => {
     await expect(readStatus(project)).rejects.toThrow("500");
   });
 
-  it("reads whether verify is on", async () => {
-    serve(200, { sections: [{ name: "verify", entries: [{ key: "verify.enabled", value: "false" }] }] });
-    expect(await readVerifyOn(project)).toBe(false);
-    serve(200, { sections: [{ name: "verify", entries: [{ key: "verify.enabled", value: "true" }] }] });
-    expect(await readVerifyOn(project)).toBe(true);
+  it("reads the two settings the judge needs", async () => {
+    const effective = (verify: string, worktree: string) => serve(200, { sections: [{ name: "verify", entries: [{ key: "verify.enabled", value: verify }] }, { name: "dispatch", entries: [{ key: "dispatch.worktree_mode", value: worktree }] }] });
+    effective("false", "true");
+    expect(await readRunConditions(project)).toEqual({ verify: false, worktree: true });
+    effective("true", "false");
+    expect(await readRunConditions(project)).toEqual({ verify: true, worktree: false });
+    serve(200, { sections: [] });
+    expect(await readRunConditions(project)).toEqual({ verify: null, worktree: null });
     serve(500, {});
-    expect(await readVerifyOn(project)).toBeNull();
+    expect(await readRunConditions(project)).toEqual({ verify: null, worktree: null });
   });
 
 });

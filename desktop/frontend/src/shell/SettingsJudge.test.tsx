@@ -25,13 +25,14 @@ const state = (over: Partial<JudgeState> = {}): JudgeState => ({ server: false, 
 
 // The project's dashboard: verify and /api/judge. Nothing is written to it.
 let verify = "true";
+let worktree = "true";
 let status: unknown;
 // What the window reads.
 let now: JudgeState;
 const fetchFake = vi.fn((url: string, _init?: RequestInit) => {
   let code = 200;
   let body: unknown = {};
-  if (url.endsWith("/api/config/effective")) body = { sections: [{ name: "verify", entries: [{ key: "verify.enabled", value: verify }] }] };
+  if (url.endsWith("/api/config/effective")) body = { sections: [{ name: "verify", entries: [{ key: "verify.enabled", value: verify }] }, { name: "dispatch", entries: [{ key: "dispatch.worktree_mode", value: worktree }] }] };
   else if (url.endsWith("/api/judge")) [code, body] = status ? [200, status] : [404, {}];
   return Promise.resolve({ ok: code < 300, status: code, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 });
@@ -39,6 +40,7 @@ const chosen = () => win.choose.mock.calls.map(([, destination, model]) => [dest
 
 beforeEach(() => {
   verify = "true";
+  worktree = "true";
   now = state();
   status = { configured: { destination: "", model: "", url: "", approved: false, key_set: false }, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 } };
   vi.stubGlobal("fetch", fetchFake);
@@ -99,14 +101,10 @@ describe("opening the screen", () => {
       expect(screen.getByText(text)).toBeTruthy();
   });
 
-  it("says when it runs, and that it has nothing to run on with verify off", async () => {
+  it("says when it runs", async () => {
     await open();
     expect(screen.getByText(/at the same time as the reviewer, before the push/)).toBeTruthy();
-    expect(screen.queryByText(/Verify is off/)).toBeNull();
-    cleanup();
-    verify = "false";
-    await open();
-    expect(await screen.findByText(/Verify is off.*nothing to run on.*Project settings/)).toBeTruthy();
+    expect(screen.queryByText(/will not run|would not run/)).toBeNull();
   });
 
   it("says what there is to show without an orch project", () => {
@@ -157,10 +155,10 @@ describe("choosing", () => {
   });
 
   it.each([
-    [/OpenRouter/, "", "Your code goes to OpenRouter and TypeSafe.", "About US$0.001 per task or less."],
+    [/OpenRouter/, "", "Your code goes to OpenRouter and TypeSafe.", "At most about US$0.002 per attempt, usually far less."],
     [/OpenRouter/, "perplexity/pplx-decider-v1.3:free", "Your code goes to OpenRouter and Perplexity.", "Free, up to 50 requests a day (1,000 after buying 10 credits)."],
     [/OpenRouter/, "acme/judge", "Your code goes to OpenRouter and acme.", "Price: depends on the model."],
-    [/TypeSafe/, "", "Your code goes to TypeSafe.", "About US$0.001 per task or less."],
+    [/TypeSafe/, "", "Your code goes to TypeSafe.", "At most about US$0.005 per attempt, usually far less."],
     [/Your own model/, "", "Your code goes to the address above, and nowhere else.", "Price: depends on the model."],
     [/9router/, "", "Your code goes to your 9router, which passes it to OpenRouter and TypeSafe.", "Price: depends on the model."],
     [/9router/, "oc/jev-1.13-free", "Your code goes to your 9router, which passes it to OpenCode.", "Price: depends on the model."],
@@ -464,7 +462,7 @@ describe("a project on a server", () => {
     expect(code.className).not.toMatch(/break-/);
     const words = [...code.querySelectorAll("span")];
     expect(words.map((w) => w.textContent)).toContain("--project-root");
-    expect(words.every((w) => w.className === "whitespace-nowrap")).toBe(true);
+    expect(words.every((w) => w.className === "inline-block max-w-full [overflow-wrap:anywhere]")).toBe(true);
     expect(within(block).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(within(block).getByRole("button", { name: "Copy command" }));
     expect(copied).toHaveBeenCalledWith(lines.join("\n"));
@@ -552,5 +550,78 @@ describe("the languages", () => {
     expect(await screen.findByRole("radiogroup", { name: where })).toBeTruthy();
     expect(screen.getByRole("switch", { name })).toBeTruthy();
     expect(screen.getByText(code)).toBeTruthy();
+  });
+});
+
+describe("a project the judge cannot run in", () => {
+  const openConfig = vi.fn();
+  const app = (over: Partial<ProjectTasks> = {}) => <JudgeSettings folders={[{ root: "/work/app", name: "app", project: { ...project, ...over } }]} root="/work/app" onOpenConfig={openConfig} />;
+  const openOn = async (on = true) => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", on, approved: true, keys: { openrouter: true } });
+    const view = render(app());
+    await loaded();
+    await act(async () => {});
+    return view;
+  };
+  const box = () => screen.getByRole("group", { name: /will not run/ });
+  const rows = () => within(box()).getAllByRole("listitem").map((li) => li.textContent);
+  const VERIFY = "Verify before the pushorch runs the project's tests after each task.Open";
+  const WORKTREE = "One worktree per taskEach task works in its own folder and branch, not in your project folder. This changes how orch works.Open";
+  const button = (name: string) => screen.queryByRole("button", { name });
+
+  it("is never plain On with checks off, and opens the place to turn them on", async () => {
+    verify = "false";
+    await openOn();
+    expect(status1()).toContain("On, but it will not run");
+    expect(box().querySelector("h3")?.textContent).toBe("On, but it will not run");
+    expect(within(box()).getByText("This project is missing:")).toBeTruthy();
+    expect(rows()).toEqual([VERIFY]);
+    expect(within(box()).getByText("Verify before the push").className).toMatch(/font-semibold/);
+    const open = button("Open Verify before the push")!;
+    expect(open.textContent).toBe("Open");
+    fireEvent.click(open);
+    expect(openConfig).toHaveBeenCalledWith("/work/app", "verify.enabled");
+    expect(wrote()).toEqual([]);
+  });
+
+  it("says so with one worktree per task off, and that it changes how orch works", async () => {
+    worktree = "false";
+    await openOn();
+    expect(status1()).toContain("On, but it will not run");
+    expect(rows()).toEqual([WORKTREE]);
+    fireEvent.click(button("Open One worktree per task")!);
+    expect(openConfig).toHaveBeenCalledWith("/work/app", "dispatch.worktree_mode");
+    expect(wrote()).toEqual([]);
+    expect(fetchFake.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+  });
+
+  it("lists both, and says what would happen while it is off", async () => {
+    verify = "false";
+    worktree = "false";
+    await openOn(false);
+    expect(status1()).not.toContain("will not run");
+    expect(box().querySelector("h3")?.textContent).toBe("If you turn it on, it will not run");
+    expect(rows()).toEqual([VERIFY, WORKTREE]);
+  });
+
+  it("is On again once the project's settings are fixed", async () => {
+    worktree = "false";
+    const view = await openOn();
+    expect(status1()).toContain("On, but it will not run");
+    worktree = "true";
+    view.rerender(app({ in_progress: 1 }));
+    await vi.waitFor(() => expect(status1()).not.toContain("will not run"));
+    expect(status1()).toContain("On");
+    expect(screen.queryByRole("group", { name: /will not run/ })).toBeNull();
+  });
+});
+
+describe("a narrow column", () => {
+  it("lets the project's path break between its folders", async () => {
+    await open();
+    const path = screen.getByText("/work/app");
+    expect(path.querySelectorAll("wbr").length).toBe(2);
+    expect(path.textContent).toBe("/work/app");
+    expect(path.className).not.toMatch(/break-all/);
   });
 });

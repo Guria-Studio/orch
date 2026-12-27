@@ -74,7 +74,14 @@ func Room(destination, model string, configured int) int {
 	case strings.Contains(model, "pplx-decider"):
 		n = 200_000
 	case strings.HasPrefix(model[strings.LastIndex(model, "/")+1:], "jev-"):
-		n = 30_000
+		// Above about 32,000 bytes of text OpenRouter runs Jev in long-context
+		// mode, slower and less accurate (openrouter.ai/docs/guides/community/jev,
+		// read 2026-12-27). 11,000 tokens is 29,700 bytes of a request. Only
+		// TypeSafe itself is known to have no such step, up to 32,000 tokens.
+		n = 11_000
+		if destination == TypeSafe {
+			n = 30_000
+		}
 	default:
 		n = 7_000
 	}

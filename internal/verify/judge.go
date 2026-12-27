@@ -32,6 +32,9 @@ type JudgeSetup struct {
 	Refuse judge.Failure
 	// Tokens and MaxRequests bound what is sent.
 	Tokens, MaxRequests int
+	// CeilTokens and CeilRequests are Tokens and MaxRequests before anyone
+	// lowered them: lowering never sends more. 0 is no ceiling.
+	CeilTokens, CeilRequests int
 	// Timeout bounds each request; Grace how long it is waited for after the
 	// review, 0 for the default.
 	Timeout, Grace time.Duration
@@ -75,6 +78,8 @@ type judged struct {
 	partial bool
 	// sent is how many requests asking about the change took.
 	sent int
+	// secretIn names what kept the judge from being asked.
+	secretIn []string
 }
 
 // tally sums what the requests cost and keeps the first reason one failed.
@@ -94,9 +99,11 @@ func (t *tally) add(o tally) {
 		t.reported = o.reported
 	}
 	// Held in bounds: an attempt's record must always serialise.
-	t.tokens = min(max(t.tokens, 0), judge.MaxTokens)
-	t.tokens += min(max(o.tokens, 0), judge.MaxTokens-t.tokens)
-	t.cost = min(t.cost+o.cost, judge.MaxCostUSD)
+	// Each answer is already capped; this is the cap of an attempt's requests.
+	const most = judge.MaxMaxRequests * judge.MaxTokens
+	t.tokens = min(max(t.tokens, 0), most)
+	t.tokens += min(max(o.tokens, 0), most-t.tokens)
+	t.cost = min(t.cost+o.cost, judge.MaxMaxRequests*judge.MaxCostUSD)
 	t.priced = t.priced || o.priced
 }
 
@@ -124,13 +131,18 @@ func (v Verifier) startJudge(ctx context.Context, req contract.VerifyRequest) *j
 // grace; without one it is what is left of the timeout.
 func (v Verifier) finish(ctx context.Context, j *judging, reviewed bool, findings []contract.VerifyFinding) *contract.JudgeOpinion {
 	defer j.cancel()
+	// A finding that holds a secret is "": not asked, and said so.
 	var blocking []string
 	held := false
 	for _, f := range findings {
-		if f.Severity == ci.SeverityBlocking {
-			blocking = append(blocking, f.File+": "+f.Title)
-			held = held || f.HoldsSecret
+		if f.Severity != ci.SeverityBlocking {
+			continue
 		}
+		text := f.File + ": " + f.Title
+		if f.HoldsSecret || !guard.MaySendBesidesExamples(text) {
+			text, held = "", true
+		}
+		blocking = append(blocking, text)
 	}
 	wait := j.setup.Timeout
 	if reviewed {
@@ -159,9 +171,6 @@ func (v Verifier) finish(ctx context.Context, j *judging, reviewed bool, finding
 	}
 
 	out := &contract.JudgeOpinion{Provider: j.setup.Destination, Model: j.setup.Model, Partial: got.partial}
-	if held || !guard.MaySend(blocking...) {
-		blocking = nil
-	}
 	answers := got.answers
 	switch {
 	case len(blocking) == 0 || len(got.in.Files) == 0:
@@ -183,6 +192,12 @@ func (v Verifier) finish(ctx context.Context, j *judging, reviewed bool, finding
 			answers = append(answers, unaskedFindings(blocking)...)
 		}
 	}
+	if len(answers) > 0 && len(got.in.Files) > 0 {
+		answers = append(answers, heldFindings(blocking)...)
+	}
+	if len(answers) == 0 && got.failure == "" && held {
+		got.failure, got.secretIn = judge.HoldsSecret, []string{whereFinding}
+	}
 	switch {
 	// An answer of the writer's own model counts for nothing.
 	case sameModel(j.req.Writer, j.req.WriterModel, got.reported):
@@ -194,11 +209,14 @@ func (v Verifier) finish(ctx context.Context, j *judging, reviewed bool, finding
 	default:
 		out.Unavailable = string(judge.NothingToAsk)
 	}
+	if out.Unavailable == string(judge.HoldsSecret) {
+		out.SecretIn = got.secretIn
+	}
 	out.ReportedModel, out.InputTokens = got.reported, got.tokens
 	out.CostUSD, out.CostReported = got.cost, got.priced
 	out.DurationS = time.Since(j.start).Round(time.Millisecond).Seconds()
 	if out.Unavailable != "" {
-		slog.Warn("verify: the judge gave no answer", "task", j.req.TaskID, "reason", out.Unavailable)
+		slog.Warn("verify: the judge gave no answer", "task", j.req.TaskID, "reason", out.Unavailable, "secret_in", strings.Join(out.SecretIn, ", "))
 	}
 	return out
 }
@@ -222,7 +240,9 @@ func (v Verifier) askJudge(ctx context.Context, setup JudgeSetup, req contract.V
 	}
 	in, why, err := v.judgeInput(ctx, setup, req)
 	if why != "" || err != nil {
-		return nothing(why, err)
+		got := nothing(why, err)
+		got.secretIn = in.secretIn
+		return got
 	}
 	in.ctx = ctx
 	p := planJudge(in)
@@ -231,18 +251,29 @@ func (v Verifier) askJudge(ctx context.Context, setup JudgeSetup, req contract.V
 	}
 	replies, t := askAll(ctx, setup, req, p.Requests)
 	answers, partial := p.answers(replies)
-	return judged{in: in, sent: len(p.Requests), tally: t, answers: answers, partial: partial}
+	sent := len(p.Requests)
+	if p.full {
+		sent = setup.MaxRequests
+	}
+	return judged{in: in, sent: sent, tally: t, answers: answers, partial: partial}
 }
+
+// What is said to hold a secret, besides the fields of judgeInput.
+const (
+	whereProtected = "a secret or protected file"
+	whereFinding   = "a review finding"
+)
 
 // judgeInput is what the judge is shown: what the reviewer may get, under the
 // rule of Open Code Review's copy. A secret anywhere means nothing is sent.
 func (v Verifier) judgeInput(ctx context.Context, setup JudgeSetup, req contract.VerifyRequest) (judgeInput, judge.Failure, error) {
-	in := judgeInput{Title: req.Title, Tokens: setup.Tokens, MaxRequests: setup.MaxRequests}
+	in := judgeInput{Title: req.Title, Tokens: setup.Tokens, MaxRequests: setup.MaxRequests, CeilTokens: setup.CeilTokens, CeilRequests: setup.CeilRequests}
 	c, err := change(ctx, req.Dir, v.baseRef(ctx, req.Dir))
 	if err != nil {
 		return in, judge.NothingToAsk, err
 	}
 	if slices.ContainsFunc(c.files, func(f changedFile) bool { return secretPath(f.name, v.Protected) }) {
+		in.secretIn = []string{whereProtected}
 		return in, judge.HoldsSecret, nil
 	}
 	diff, err := c.text(ctx, req.Dir)
@@ -258,11 +289,26 @@ func (v Verifier) judgeInput(ctx context.Context, setup JudgeSetup, req contract
 	}
 	// Everything that any of it is taken from, as written: a secret cut in the
 	// middle is no longer recognised and its first characters would go.
-	raw := []string{diff, req.Title, req.Description, spec}
-	for _, f := range c.files {
-		raw = append(raw, f.name)
+	names := make([]string, len(c.files))
+	for i, f := range c.files {
+		names[i] = f.name
 	}
-	if !guard.MaySend(raw...) {
+	for _, field := range []struct {
+		name  string
+		texts []string
+	}{
+		{"title", []string{req.Title}}, {"description", []string{req.Description}}, {"spec section", []string{spec}},
+		{"file names", names}, {"diff", []string{diff}},
+	} {
+		if !guard.MaySendBesidesExamples(field.texts...) {
+			in.secretIn = append(in.secretIn, field.name)
+		}
+	}
+	// The criteria come from the texts above; alone, joining made it.
+	if len(in.secretIn) == 0 && !guard.MaySendBesidesExamples(in.Criteria...) {
+		in.secretIn = []string{"criteria"}
+	}
+	if len(in.secretIn) > 0 {
 		return in, judge.HoldsSecret, nil
 	}
 	parts := splitDiff(diff)

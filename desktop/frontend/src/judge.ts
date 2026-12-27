@@ -100,15 +100,22 @@ export async function readStatus(project: ProjectRef): Promise<JudgeStatus | nul
   return (await res.json()) as JudgeStatus;
 }
 
-/** Whether the project runs verify, which the judge runs in; null when it cannot be read. */
-export async function readVerifyOn(project: ProjectRef): Promise<boolean | null> {
+/** What the judge needs of the project: verify, which it runs in, and a worktree per task, without which orch verifies nothing. null when it cannot be read. */
+export type RunConditions = { verify: boolean | null; worktree: boolean | null };
+
+export async function readRunConditions(project: ProjectRef): Promise<RunConditions> {
+  const unknown = { verify: null, worktree: null };
   try {
     const res = await fetch(`${projectBase(project)}/api/config/effective`);
-    if (!res.ok) return null;
+    if (!res.ok) return unknown;
     const data = (await res.json()) as { sections?: { entries: { key: string; value: string }[] }[] | null };
-    const found = data.sections?.flatMap((s) => s.entries).find((e) => e.key === "verify.enabled");
-    return found ? found.value === "true" : null;
+    const entries = data.sections?.flatMap((s) => s.entries) ?? [];
+    const on = (key: string) => {
+      const found = entries.find((e) => e.key === key);
+      return found ? found.value === "true" : null;
+    };
+    return { verify: on("verify.enabled"), worktree: on("dispatch.worktree_mode") };
   } catch {
-    return null;
+    return unknown;
   }
 }

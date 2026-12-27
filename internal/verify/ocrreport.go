@@ -76,7 +76,7 @@ func readOCRReport(stdout []byte, exit int) ocrReport {
 			Detail:   plain(c.Content, maxOCRDetail, "\n\t"),
 			Category: plain(c.Category, maxOCRTitle, ""),
 			// Asked of the words as written: the cut ones can hide it.
-			HoldsSecret: !guard.MaySend(c.Path, c.Content),
+			HoldsSecret: !guard.MaySendBesidesExamples(c.Path, c.Content),
 		}
 		switch level := strings.ToLower(c.Severity); level {
 		case "critical", "high":

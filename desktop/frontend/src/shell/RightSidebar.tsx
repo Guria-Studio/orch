@@ -52,6 +52,8 @@ export function RightSidebar({
   onToggle,
   focusSearch = 0,
   showScm = 0,
+  showConfig,
+  onConfigShown,
   servers,
 }: {
   width: number;
@@ -73,6 +75,9 @@ export function RightSidebar({
   focusSearch?: number;
   /** A counter: each bump (the footer's branch) switches to the Source Control tab. */
   showScm?: number;
+  /** Opens Project settings at key; onConfigShown says the request is taken. */
+  showConfig?: { key: string };
+  onConfigShown?: () => void;
   /** What the "server" events say; names the folder's host in the Files header. */
   servers?: ServersState;
 }) {
@@ -89,6 +94,16 @@ export function RightSidebar({
   useEffect(() => {
     if (showScm > 0) setTab("scm");
   }, [showScm]);
+  // The key still to be focused: the panel holds it until the values are there.
+  const [focus, setFocus] = useState<{ key: string }>();
+  useEffect(() => {
+    if (!showConfig) return;
+    setTab("config");
+    setFocus(showConfig);
+    onConfigShown?.();
+    // onConfigShown is a new function on each render; the request says when.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showConfig]);
   // Settings is orch's config.yaml: a folder orch was never set up in has none,
   // so the tab is not there, and leaving an orch folder leaves the tab too.
   const isOrch = project !== null;
@@ -140,7 +155,7 @@ export function RightSidebar({
         ) : tab === "scm" ? (
           <SourceControl root={root} server={hostOf(root) === "local" ? "" : hostLabel(hostOf(root), servers?.servers ?? [])} status={git.status} error={git.error} offline={git.offline}refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
         ) : tab === "config" ? (
-          project && <ProjectSettings project={project} onOpenFile={onOpenFile} />
+          project && <ProjectSettings key={project.root} project={project} onOpenFile={onOpenFile} focus={focus} onFocused={() => setFocus(undefined)} />
         ) : !task || !project ? (
           tab === "details" ? (
             <TaskOverview project={project} onOpenTask={onOpenTask} />
