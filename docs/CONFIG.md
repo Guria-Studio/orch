@@ -2733,7 +2733,7 @@ what is in them (a `hooks` key in `config.yaml` is an unknown key).
 | `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks`, `orch approve origin` | not a regular file, not yours, any permission for group or others (it is written 0600) |
 | `~/.orch/judge.json` | your judge choice per project, your keys, and the addresses of `own` and `9router` | `orch judge`, the desktop app | as `approvals.json` (it is written 0600) |
 | `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
-| `~/.orch/telemetry.json` | whether this computer sends [telemetry](TELEMETRY.md), and where | `orch telemetry on` / `off`, or you, in an editor | not a regular file, not yours, writable by group or others |
+| `~/.orch/telemetry.json` | whether this computer sends [telemetry](TELEMETRY.md), and where | `orch telemetry on` / `off`, the desktop app, or you, in an editor | not a regular file, not yours, writable by group or others |
 
 Each is also refused when `~/.orch` is not yours or is writable by group or
 others, or when `HOME` is not an absolute path. A refused file approves

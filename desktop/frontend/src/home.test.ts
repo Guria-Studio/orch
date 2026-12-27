@@ -263,15 +263,14 @@ describe("quotaChips", () => {
 });
 
 describe("middleView", () => {
-  const view = (o: Partial<Parameters<typeof middleView>[0]>) => middleView({ loaded: true, folders: 0, tab: null, section: "folders", ...o });
+  const view = (o: Partial<Parameters<typeof middleView>[0]>) => middleView({ loaded: true, folders: 0, tab: null, ...o });
   it("is the landing while the window has no folder, here or on a server", () => {
     expect(view({})).toBe("landing");
-    expect(view({ tab: "setup" })).toBe("landing");
     expect(view({ folders: 1 })).toBe("home");
     expect(view({ loaded: false })).toBe("home"); // not read yet is not "none"
   });
-  it("shows Settings on its Servers section, and once there is a folder", () => {
-    expect(view({ tab: "setup", section: "servers" })).toBe("settings");
+  it("shows Settings with a folder or without one", () => {
+    expect(view({ tab: "setup" })).toBe("settings");
     expect(view({ tab: "setup", folders: 1 })).toBe("settings");
   });
   it("never covers an open tab, folder or not", () => {

@@ -142,7 +142,7 @@ func TestRefusedFile(t *testing.T) {
 	dir := home(t)
 	path := filepath.Join(dir, "telemetry.json")
 	put(t, path, `{"enabled":true}`, 0o666)
-	put(t, filepath.Join(dir, "install_id"), "abc", 0o600)
+	put(t, filepath.Join(dir, "install_id"), "1f2e3d4c5b6a79880716253443526170", 0o600)
 	if _, err := choice.Load(); err == nil {
 		t.Error("Load accepted it")
 	}

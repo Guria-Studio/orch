@@ -147,7 +147,7 @@ start "<idea>"` to plan one there, `orch dashboard --demo` for a sample, or
 | `judge status` | `--json`, `--project-root`, `--project-id`, `--config` | yes with `--json` | `destination`, `model`, `url`, `on`, `approved`, `key_set`. Never the key. Without `--json` it also says, when the judge is on, which of `verify.enabled` and `dispatch.worktree_mode` is off (it will not run), and the limits in use (CONFIG.md, `verify.judge`). |
 | `telemetry status` | `--json`, `--project-root`, `--project-id`, `--config` | yes with `--json` | `errorReports`, `maySend`, `reason`, `detail`, `usage`, `installId`, and `problem` when the file has one. Says why nothing may be sent from here ([`TELEMETRY.md`](TELEMETRY.md)). |
 | `telemetry show` | | no | Prints the last error report sent from this computer, byte for byte, or that there is none. |
-| `telemetry on`, `telemetry off`, `telemetry reset` | | no | Your choice in `~/.orch/telemetry.json`: error reports on; everything off, deleting what was waiting and the install number; a new install number. A person at a terminal only: refused inside anything orch started. |
+| `telemetry on`, `telemetry off`, `telemetry reset` | | no | Your choice in `~/.orch/telemetry.json`: error reports on, printing the [notice](TELEMETRY.md#the-notice) when it is still due; everything off, deleting what was waiting and the install number; a new install number. A person at a terminal only: refused inside anything orch started. |
 
 ## Conventions every row above follows
 

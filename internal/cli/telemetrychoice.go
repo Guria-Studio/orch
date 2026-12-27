@@ -23,11 +23,50 @@ It is now your choice on this computer. To turn it on, write this to ~/.orch/tel
 Details: docs/TELEMETRY.md
 `
 
-// writeTelemetryNotice tells a person whose project had telemetry on where it
-// is turned on now: once per computer, at a terminal, and not once they have
-// chosen.
-func writeTelemetryNotice(matched *cobra.Command, flags *projectFlags, stderr io.Writer, stderrIsTerminal bool) {
-	if !personIsReading(matched, stderrIsTerminal) || telemetry.DoNotTrack() {
+// reportNotice is the notice about error reports, shown before any is sent.
+const reportNotice = "Anonymous error reports. When orch fails, it sends what failed and where inside orch. Never your code, prompts, names or paths. You can turn this off any time in Settings. `orch telemetry off` turns it off."
+
+// showReportNotice writes the notice and records it as shown, when it is all
+// that holds a report back. A notice that cannot be recorded is not shown:
+// nothing is sent without the record.
+func showReportNotice(w io.Writer, flags *projectFlags, version string) (bool, error) {
+	c, _ := conditionsHere(flags, version)
+	if _, why := telemetry.MaySend(c); why != telemetry.ReasonNoNotice {
+		return false, nil
+	}
+	if err := choice.MarkNoticeShown(); err != nil {
+		return false, err
+	}
+	_, err := fmt.Fprintln(w, reportNotice)
+	return true, err
+}
+
+// writeTelemetryNotice is what a person at a terminal is told about telemetry
+// after a command, one thing per run: the notice about error reports, else,
+// for a project that had telemetry on, where the usage ping is turned on now.
+// It runs after the command, so nothing leaves in the run that shows it.
+func writeTelemetryNotice(matched *cobra.Command, flags *projectFlags, version string, stderr io.Writer, stderrIsTerminal bool) {
+	if !personIsReading(matched, stderrIsTerminal) {
+		return
+	}
+	if !startedByOrch() {
+		if shown, _ := showReportNotice(stderr, flags, version); shown {
+			return
+		}
+	}
+	// orch telemetry's own commands say their piece.
+	for c := matched; c != nil; c = c.Parent() {
+		if c.Name() == "telemetry" {
+			return
+		}
+	}
+	writeUsageNotice(flags, stderr)
+}
+
+// writeUsageNotice tells a person whose project had telemetry on where the
+// usage ping is turned on now: once per computer and not once they have chosen.
+func writeUsageNotice(flags *projectFlags, stderr io.Writer) {
+	if telemetry.DoNotTrack() {
 		return
 	}
 	paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath)

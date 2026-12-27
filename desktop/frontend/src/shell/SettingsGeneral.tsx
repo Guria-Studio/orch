@@ -4,6 +4,7 @@ import { ChatService, Findings, Skills } from "../../bindings/github.com/Guria-S
 import type { AgentSkills, InstalledAgent, Prefs } from "../models";
 import { useT } from "../i18n";
 import { toastError } from "../toasts";
+import { TelemetryGroup } from "./SettingsTelemetry";
 import { UpdatesGroup } from "./SettingsUpdates";
 import { useAbout } from "./useAbout";
 import { Segmented, SettingsGroup, SettingsPage, SettingsRow, StatusBadge, Switch } from "./settingsRows";
@@ -12,7 +13,7 @@ import { Segmented, SettingsGroup, SettingsPage, SettingsRow, StatusBadge, Switc
 // off (confirmPrefs.ts says which and why only those), whether a terminal
 // finds orch and whether the agents have orch's skills, keeping the Mac
 // awake during a run (macOS), sending the agents' reports about orch by
-// themselves, and updates. Nothing is installed or checked on open: only a
+// themselves, updates, and the anonymous error reports. Nothing is installed or checked on open: only a
 // click installs the skills or asks GitHub.
 
 type Save = (patch: Partial<Prefs>) => Promise<void>;
@@ -63,6 +64,8 @@ export function GeneralSettings({ prefs, save, onSaved = () => {} }: { prefs: Pr
       <FindingsGroup on={!!prefs.findingsAutoSend} onSaved={onSaved} />
 
       <UpdatesGroup about={about} prefs={prefs} save={save} />
+
+      <TelemetryGroup />
     </SettingsPage>
   );
 }
