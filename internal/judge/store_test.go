@@ -15,6 +15,7 @@ func home(t *testing.T) (store, approved string) {
 	t.Helper()
 	h := t.TempDir()
 	t.Setenv("HOME", h)
+	t.Setenv(TestDirEnv, filepath.Join(h, ".orch"))
 	store, err := Path()
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +194,7 @@ func TestEndpointDoesNotDoubleV1(t *testing.T) {
 
 func TestStoreRefusesARelativeHome(t *testing.T) {
 	t.Setenv("HOME", "somewhere")
-	if _, err := Path(); err == nil {
+	if _, err := approvals.Dir(); err == nil {
 		t.Error("a relative HOME was taken")
 	}
 }

@@ -110,7 +110,9 @@ func TestAReverifyKeepsTheOpinion(t *testing.T) {
 
 // The run builds the judge from the person's choice, read at each verify.
 func TestJudgeSetupIsThePersonsChoice(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(judge.TestDirEnv, filepath.Join(home, ".orch"))
 	root := t.TempDir()
 	key, err := approvals.ProjectKey(root)
 	if err != nil {

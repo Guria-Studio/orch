@@ -73,7 +73,11 @@ func Test(ctx context.Context, destination, model string, a Access) TestResult {
 	}
 	out := TestResult{}
 	for _, one := range questions {
-		out.Answers = append(out.Answers, TestAnswer{Text: one.q.Instructions, Answer: Verdict(reply.Answers[one.id]), P: reply.Answers[one.id]})
+		a := TestAnswer{Text: one.q.Instructions, Answer: NotSeen}
+		if p, ok := reply.Answers[one.id]; ok {
+			a.Answer, a.P = Verdict(p), p
+		}
+		out.Answers = append(out.Answers, a)
 	}
 	return out
 }

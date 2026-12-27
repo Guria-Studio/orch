@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"net/netip"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -52,15 +51,6 @@ func (p Person) Access(destination string) Access {
 		}
 	}
 	return Access{URL: address, Key: Key(key)}
-}
-
-// Path is ~/.orch/judge.json.
-func Path() (string, error) {
-	dir, err := approvals.Dir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "judge.json"), nil
 }
 
 // Load reads the file at path. No file is no key and no error; one somebody

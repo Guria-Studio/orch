@@ -133,6 +133,9 @@ checks pass ─┬─ review (as today) ───────────┬─ 
   no key, the change holds a secret, the judge model wrote this task, timed out, refused
   the key, over its quota or budget, no endpoint for this model (9router: update it), this
   model does not answer questions, service down, answered nonsense, nothing to ask.
+- A question with no usable answer in an otherwise good reply is recorded as not seen,
+  never as a concern; the other answers stand. A reply that is not the protocol, or with
+  no usable answer at all, is "answered nonsense".
 - Opinion only: nothing reads it to decide a task until F33.
 
 ## What it is shown

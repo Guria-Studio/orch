@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,7 +13,9 @@ import (
 )
 
 func TestCheckJudge(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(judge.TestDirEnv, filepath.Join(home, ".orch"))
 	root := t.TempDir()
 	ctx := context.Background()
 	requests := 0

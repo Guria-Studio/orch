@@ -110,7 +110,7 @@ func Verdict(p float64) string {
 // approved and nowhere else. Plain http takes no proxy, which would read the
 // key.
 var client = &http.Client{
-	Transport: func() *http.Transport {
+	Transport: guarded{func() *http.Transport {
 		t := http.DefaultTransport.(*http.Transport).Clone()
 		t.Proxy = func(r *http.Request) (*url.URL, error) {
 			if r.URL.Scheme != "https" {
@@ -119,7 +119,7 @@ var client = &http.Client{
 			return http.ProxyFromEnvironment(r)
 		}
 		return t
-	}(),
+	}()},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
@@ -221,8 +221,9 @@ func rejected(body io.Reader) Failure {
 var modelName = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
 
 // read takes from data one probability per question, and nothing else. A
-// refusal, a question left out, another type or a number that is no
-// probability is no answer at all.
+// question left out, or answered with another type or a number that is no
+// probability, is left out of Answers; with none left, or a reply that is not
+// the protocol, there is no answer at all.
 func read(data []byte, questions map[string]Question) (Reply, error) {
 	var got struct {
 		Model   any                        `json:"model"`
@@ -252,9 +253,12 @@ func read(data []byte, questions map[string]Question) (Reply, error) {
 			Noul *float64 `json:"noul"`
 		}
 		if json.Unmarshal(got.Answers[id], &a) != nil || a.Type != "noul" || a.Noul == nil || *a.Noul < 0 || *a.Noul > 1 {
-			return spent, Nonsense
+			continue
 		}
 		answers[id] = *a.Noul
+	}
+	if len(answers) == 0 && len(questions) > 0 {
+		return spent, Nonsense
 	}
 	spent.Answers = answers
 	return spent, nil

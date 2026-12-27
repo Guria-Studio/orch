@@ -2,6 +2,7 @@ package judge
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Guria-Studio/orch/internal/approvals"
 )
@@ -24,10 +25,13 @@ type Current struct {
 func Resolve(ctx context.Context, root, destination, model string) (Current, error) {
 	var c Current
 	store, err := Path()
+	if errors.Is(err, errNoTestStore) {
+		return Current{}, nil // under go test with no folder given: off
+	}
 	if err != nil {
 		return c, err
 	}
-	approved, err := approvals.Path()
+	approved, err := approvalsPath()
 	if err != nil {
 		return c, err
 	}

@@ -48,6 +48,7 @@ func fakeSystemOne(t *testing.T, sent *[]string) string {
 		_ = json.NewEncoder(w).Encode(map[string]any{"model": body.Model, "answers": answers})
 	}))
 	t.Cleanup(s.Close)
+	t.Cleanup(judge.AllowTestServer(s.URL))
 	return s.URL
 }
 
@@ -64,8 +65,16 @@ func judgeState(t *testing.T, root string) judge.Configured {
 	return c
 }
 
+// judgeProjectFixture is approveProject with the judge's folder given.
+func judgeProjectFixture(t *testing.T, config string) (root, home string) {
+	t.Helper()
+	root, home = approveProject(t, config)
+	t.Setenv(judge.TestDirEnv, filepath.Join(home, ".orch"))
+	return root, home
+}
+
 func TestJudgeFromTheCommandLine(t *testing.T) {
-	root, home := approveProject(t, "verify:\n  judge:\n    destination: openrouter\n")
+	root, home := judgeProjectFixture(t, "verify:\n  judge:\n    destination: openrouter\n")
 	atTerminal(t, true)
 	var sent []string
 	address := fakeSystemOne(t, &sent)
@@ -135,7 +144,7 @@ func TestJudgeFromTheCommandLine(t *testing.T) {
 
 // An approval written by the window's function is one the command line reads.
 func TestAnApprovalFromTheFunctionCounts(t *testing.T) {
-	root, _ := approveProject(t, "")
+	root, _ := judgeProjectFixture(t, "")
 	ctx := context.Background()
 	if err := judge.Use(ctx, root, "9router", "", ""); err != nil {
 		t.Fatal(err)
@@ -158,7 +167,7 @@ func TestJudgeIsForAPerson(t *testing.T) {
 		{"judge", "test"}, {"judge", "status"}, {"approve", "judge"}, {"approve", "judge", "--revoke"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			root, home := approveProject(t, "verify:\n  judge:\n    destination: openrouter\n")
+			root, home := judgeProjectFixture(t, "verify:\n  judge:\n    destination: openrouter\n")
 			atTerminal(t, true)
 			t.Setenv("ORCH_TASK_ID", "F1.T1")
 			_, err := runJudge(t, "yes\n", append(args, "--project-root", root)...)
@@ -173,7 +182,7 @@ func TestJudgeIsForAPerson(t *testing.T) {
 }
 
 func TestJudgeRefuses(t *testing.T) {
-	root, _ := approveProject(t, "")
+	root, _ := judgeProjectFixture(t, "")
 	atTerminal(t, false)
 	for name, args := range map[string][]string{
 		"no terminal to approve":    {"approve", "judge"},

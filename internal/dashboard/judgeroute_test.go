@@ -3,6 +3,7 @@ package dashboard
 import (
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,7 +12,9 @@ import (
 )
 
 func TestJudgeRoute(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(judge.TestDirEnv, filepath.Join(home, ".orch"))
 	store, err := judge.Path()
 	if err != nil {
 		t.Fatal(err)

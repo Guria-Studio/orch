@@ -276,6 +276,26 @@ func TestPlanDiffTextNeverReachesAQuestion(t *testing.T) {
 	}
 }
 
+// A question that got no usable answer is recorded as not seen, never as a
+// concern, and the others stand.
+func TestPlanRecordsWhatGotNoAnswer(t *testing.T) {
+	in := input(5000, []string{"loads", "saves"}, part("a.go", "loads saves", 200))
+	p := planJudge(in)
+	replies := []map[string]float64{{"c2": 0.9, "steer": 0}}
+	if got, _ := p.answers(replies); said(got) != "c1=not_seen c2=yes weakened=not_seen" {
+		t.Error(said(got))
+	}
+	findings := []string{"a.go: one", "a.go: two"}
+	f := planFindings(in, findings)
+	if got := f.findingAnswers(findings, []map[string]float64{{"f2": 0.9}}); said(got) != "f1=not_seen f2=yes" {
+		t.Error(said(got))
+	}
+	// A request that gave no answer at all records none.
+	if got := f.findingAnswers(findings, []map[string]float64{nil}); len(got) != 0 {
+		t.Error(said(got))
+	}
+}
+
 func TestPlanAsksAboutTheFindings(t *testing.T) {
 	findings := []string{"a.go: the password is logged", "a.go: the error is dropped"}
 	in := input(2000, nil, part("a.go", "password", 200))

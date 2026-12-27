@@ -78,6 +78,7 @@ func newJudge(t *testing.T, a judgeAnswering) *judgeServer {
 		}
 	}))
 	t.Cleanup(func() { close(done); s.Close() })
+	t.Cleanup(judge.AllowTestServer(s.URL))
 	return s
 }
 
