@@ -171,7 +171,7 @@ func (v Verifier) finish(ctx context.Context, j *judging, reviewed bool, finding
 	case v.mayStillAsk(ctx, j):
 		p := planFindings(got.in, blocking)
 		replies, t := askAll(after, j.setup, j.req, p.Requests)
-		got.tally.add(t)
+		got.add(t)
 		answers = append(answers, p.findingAnswers(blocking, replies)...)
 	}
 	switch {
