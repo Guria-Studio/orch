@@ -20,8 +20,9 @@ import (
 	"github.com/Guria-Studio/orch/internal/telemetry/report"
 )
 
-// destination is the collector a published release is built with (-X). No
-// build sets it today.
+// destination is the collector a published release is built with (-X, from
+// ORCH_REPORTS_DSN; docs/RELEASING.md). Every other build has none. The
+// release files name this variable: renaming it breaks them.
 var destination string
 
 // installIDFile is telemetry.InstallID's, in ~/.orch.

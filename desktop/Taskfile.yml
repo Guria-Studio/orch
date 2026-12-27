@@ -20,6 +20,10 @@ vars:
   # bundle's Info.plist gets it too (scripts/stamp-version.sh).
   VERSION:
     sh: echo "${ORCH_DESKTOP_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+  # The collector of error reports, built into the app and the server builds
+  # of a published release. Only the release workflow sets ORCH_REPORTS_DSN
+  # (docs/RELEASING.md); empty adds nothing.
+  REPORTS_LDFLAG: '{{if .ORCH_REPORTS_DSN}} -X github.com/Guria-Studio/orch/internal/telemetry/choice.destination={{.ORCH_REPORTS_DSN}}{{end}}'
   # Where `build:server` writes; the macOS bundle step points it at
   # Contents/Resources/server. Under `wails3 dev` the app finds bin/server
   # beside its exe (bin/orch on Linux and Windows) or, on macOS, beside the
@@ -105,7 +109,7 @@ tasks:
           bin="$(mktemp)"
           trap 'rm -f "$bin"' EXIT
           (cd .. && CGO_ENABLED=0 GOOS={{.TARGET_OS}} GOARCH={{.ITEM}} \
-            go build -trimpath -ldflags "-s -w -X main.version={{.SERVER_VERSION}}" -o "$bin" ./cmd/orch)
+            go build -trimpath -ldflags "-s -w -X main.version={{.SERVER_VERSION}}{{.REPORTS_LDFLAG}}" -o "$bin" ./cmd/orch)
           gzip -n -9 -c "$bin" > '{{.OUT}}/orch_{{.TARGET_OS}}_{{.ITEM}}.gz'
 
   package:

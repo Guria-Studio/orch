@@ -38,6 +38,12 @@ func TestMain(m *testing.M) {
 	case "nil":
 		var p *struct{ n int }
 		p.n++
+	case "crash":
+		// A child that does not die leaves by itself, long before the
+		// parent's deadline, which also covers a slow start.
+		time.AfterFunc(5*time.Second, func() { os.Exit(0) })
+		crashes[os.Getenv("REPORT_TEST_NAME")].die()
+		os.Exit(0)
 	case "queue":
 		r := Reporter{Dir: os.Getenv("REPORT_TEST_DIR"), Version: "v1.2.3"}
 		for i := range 40 {

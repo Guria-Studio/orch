@@ -166,7 +166,9 @@ func crashKind(line string) Kind {
 	if strings.HasPrefix(msg, "interface conversion: ") {
 		return TypeAssertion
 	}
-	if msg, ok = strings.CutPrefix(msg, "runtime error: "); ok {
+	// A nil map write is the runtime's too, and it prints it without saying so.
+	msg, ok = strings.CutPrefix(msg, "runtime error: ")
+	if ok || strings.HasPrefix(msg, "assignment to entry in nil map") {
 		return runtimeKind(msg)
 	}
 	return Panic
