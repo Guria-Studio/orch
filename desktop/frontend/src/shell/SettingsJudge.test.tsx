@@ -135,6 +135,7 @@ describe("choosing", () => {
     expect(within(suggestions).getAllByRole("button").map((b) => b.textContent)).toEqual(["openrouter/typesafe/jev-1.13", "oc/jev-1.13-free"]);
     fireEvent.click(within(suggestions).getByRole("button", { name: "oc/jev-1.13-free" }));
     await vi.waitFor(() => expect(chosen()[chosen().length - 1]).toEqual(["9router", "oc/jev-1.13-free"]));
+    modelField().focus();
     fireEvent.change(modelField(), { target: { value: " my/model " } });
     fireEvent.blur(modelField());
     await vi.waitFor(() => expect(chosen()[chosen().length - 1]).toEqual(["9router", "my/model"]));
@@ -147,6 +148,7 @@ describe("choosing", () => {
     const address = (await screen.findByRole("textbox", { name: "Address" })) as HTMLInputElement;
     expect(address.value).toBe("http://localhost:20128");
     win.setAddress.mockImplementation(() => Promise.resolve(now));
+    address.focus();
     fireEvent.change(address, { target: { value: "http://10.0.0.2:20128" } });
     fireEvent.blur(address);
     await vi.waitFor(() => expect(win.setAddress).toHaveBeenCalledWith("/work/app", "9router", "http://10.0.0.2:20128"));
