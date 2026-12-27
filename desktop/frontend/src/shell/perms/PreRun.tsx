@@ -1,27 +1,26 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { grant, readPermissions, reloadPermissions, rulesKey, usePermissions, type Group, type Perms } from "../../claudePerms";
-import { errorText } from "../../coded";
-import { useT } from "../../i18n";
-import { button, Groups, primary, ProblemLine } from "./parts";
-import { readAnswered, recordAnswered, skippedCount, unanswered, usableAnswered, type Answered } from "./answered";
-import { Unapproved } from "./Unapproved";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isOwn, readPermissions, reloadPermissions, usePermissions } from "../../claudePerms";
+import { t as tr, useT } from "../../i18n";
+import { toastError } from "../../toasts";
+import { informs, readAnswered, skippedCount, usableAnswered } from "./answered";
+import { rowsOf } from "./rows";
+import { RunCard, shownBy, WAIT_MS, type Open } from "./RunCard";
 
 // Before a run: when claude agents would miss something the person has not
 // answered yet, one card with it, asked between Start and the run. What was
 // skipped stays behind one quiet line that opens the same card. A run is never
 // held back by a read, or a preference, that fails or takes more than a moment.
 
-const WAIT_MS = 1500;
+// A press that ends with no run is never silent.
+const notStarted = () => toastError(new Error(), () => tr("perms.not_started"));
 
-const key = (p: Perms) => [...p.groups.map((g) => `${g.id}:${rulesKey(g.rules)}`), ...p.unapproved.map((r) => r.rule)].join(" ");
-const empty = (p: Perms) => !p.groups.length && !p.unapproved.length;
+type Opts = { tasks?: number; back?: () => HTMLElement | null };
 
-// What a card draws: all of what is missing but what was answered when it opened (seen).
-type Open = { perms: Perms; seen: Answered | null; run: boolean };
-const shownBy = (perms: Perms, seen: Answered | null) => (seen ? unanswered(perms, seen) : perms);
-
-/** gate answers whether to start the run: true at once with no project to read; card is what to draw meanwhile. */
-export function usePreRun(root: string, base: string | undefined) {
+/**
+ * gate answers whether to start the run: true at once with no project to read;
+ * look is what there is to ask, and ask shows it; card is what to draw.
+ */
+export function usePreRun(root: string, base: string | undefined, { tasks, back }: Opts = {}) {
   const t = useT();
   const [open, setOpen] = useState<Open | null>(null);
   const resolve = useRef<((go: boolean) => void) | null>(null);
@@ -36,22 +35,32 @@ export function usePreRun(root: string, base: string | undefined) {
     shown.current = root;
     return () => {
       shown.current = null;
+      if (resolve.current) notStarted();
       answer(false);
     };
   }, [root, answer]);
-  const gate = useCallback((): true | Promise<boolean> => {
-    if (!base) return true;
-    return readPermissions(base, WAIT_MS).then((read) => {
-      // With nothing to ask, the run starts even if the panel is gone by now.
-      const seen = read?.uses_claude ? usableAnswered(root) : null;
-      if (!read || !seen || empty(unanswered(read, seen))) return true;
-      if (shown.current !== root) return false;
+  const look = useCallback(async (): Promise<Open | null> => {
+    if (!base) return null;
+    const read = await readPermissions(base, WAIT_MS);
+    const seen = read?.uses_claude ? usableAnswered(root) : null;
+    const news = read && seen ? shownBy(read, seen) : null;
+    return read && news && (rowsOf(news, read).length || news.unapproved.some(informs)) ? { perms: read, seen, run: true } : null;
+  }, [root, base]);
+  const ask = useCallback(
+    (what: Open): Promise<boolean> => {
+      if (shown.current !== root) {
+        notStarted();
+        return Promise.resolve(false);
+      }
       return new Promise<boolean>((r) => {
         resolve.current = r;
-        setOpen({ perms: read, seen, run: true });
+        setOpen(what);
       });
-    });
-  }, [root, base]);
+    },
+    [root],
+  );
+  // With nothing to ask, the run starts even if the panel is gone by now.
+  const gate = useCallback((): true | Promise<boolean> => (base ? look().then((what) => (what ? ask(what) : true)) : true), [base, look, ask]);
 
   const project = usePermissions(base ?? "", "");
   useEffect(() => {
@@ -60,122 +69,20 @@ export function usePreRun(root: string, base: string | undefined) {
   const answered = project?.uses_claude ? readAnswered(root) : null;
   const skipped = project && answered ? skippedCount(project, answered) : 0;
 
-  const card =
-    open && base ? (
-      <PreRunCard root={root} base={base} open={open} onChange={(perms) => setOpen((o) => o && { ...o, perms })} onAnswer={answer} />
-    ) : project && skipped ? (
-      <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 max-w-full text-left [overflow-wrap:anywhere] text-muted-fg underline-offset-2 hover:text-fg hover:underline">
-        {t("perms.skipped", { count: skipped })}
-      </button>
-    ) : null;
-  return { gate, card };
-}
+  // orch's own were nobody's to approve.
+  const approved = project?.uses_claude ? project.approved.filter((r) => !isOwn(r)).length : 0;
 
-function PreRunCard({ root, base, open, onChange, onAnswer }: { root: string; base: string; open: Open; onChange: (p: Perms) => void; onAnswer: (go: boolean) => void }) {
-  const t = useT();
-  const { seen, run } = open;
-  const perms = shownBy(open.perms, seen);
-  const [flipped, setFlipped] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [stale, setStale] = useState(false);
-  const running = useRef(false);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => cancel.current?.focus(), []); // Enter allows nothing
-  const checked = (g: Group) => g.checked !== flipped.has(g.id);
-  // An answer, by allowing or not, is remembered; Cancel is none.
-  const done = () => {
-    recordAnswered(root, perms);
-    onAnswer(true);
-  };
-  const chosen = perms.groups.filter(checked).flatMap((g) => g.rules);
-
-  const allow = async () => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setError("");
-    setStale(false);
-    try {
-      // What is granted is what was shown: a list that changed is shown first.
-      const fresh = await readPermissions(base, WAIT_MS);
-      if (fresh && key({ ...shownBy(fresh, seen), unapproved: [] }) !== key({ ...perms, unapproved: [] })) {
-        onChange(fresh);
-        if (empty(shownBy(fresh, seen))) return onAnswer(true);
-        setStale(true);
-        return;
-      }
-      await grant(root, chosen);
-      void reloadPermissions(base);
-      done();
-    } catch (err) {
-      setError(t("perms.failed", { error: errorText(err) }));
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
-  };
-  const skip = () => {
-    if (running.current) return;
-    done();
-  };
-  // Opened from the quiet line, there is no run to cancel: closing is enough.
-  const close = () => (run ? onAnswer(false) : done());
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && !running.current) {
-      e.preventDefault();
-      close();
-    }
-  };
-  const { problem } = perms;
-  return (
-    <div role="dialog" aria-labelledby="perms-run-title" aria-describedby="perms-run-body" onKeyDown={onKeyDown} className="mt-2 flex flex-col gap-2 rounded border border-accent/60 bg-accent/10 px-3 py-2">
-      <h4 id="perms-run-title" className="font-medium">
-        {t(run ? "perms.run.title" : "perms.optional.title")}
-      </h4>
-      <p id="perms-run-body" className="text-muted-fg">
-        {t(run ? "perms.run.body" : "perms.optional.body")}
-      </p>
-      {perms.groups.length > 0 && (
-      <div tabIndex={0} className="max-h-[40vh] overflow-auto">
-        <Groups
-          groups={perms.groups}
-          checked={checked}
-          disabled={busy}
-          onToggle={(g) =>
-            setFlipped((s) => {
-              const next = new Set(s);
-              if (!next.delete(g.id)) next.add(g.id);
-              return next;
-            })
-          }
-        />
-      </div>
-      )}
-      <Unapproved root={root} base={base} perms={perms} onRead={onChange} />
-      {problem && !perms.unapproved.length && <ProblemLine problem={problem} />}
-      {perms.settings_tracked && <p className="text-muted-fg">{t("perms.tracked")}</p>}
-      {stale && <p role="status">{t("perms.changed")}</p>}
-      {error && (
-        <p role="alert" className="break-words text-red-300">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <button ref={cancel} type="button" disabled={busy} onClick={close} className={button}>
-          {t(run ? "perms.run.cancel" : "perms.optional.close")}
+  // The line stays under its card, to take the focus back.
+  const card = (
+    <>
+      {project && (skipped || approved) && !open?.run ? (
+        <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 max-w-full cursor-pointer text-left [overflow-wrap:anywhere] text-sky-300 underline underline-offset-2 hover:text-sky-200">
+          {skipped ? t("perms.skipped", { count: skipped }) : t("perms.approved.line", { count: approved })}
+          <span aria-hidden="true"> ›</span>
         </button>
-        {run && (
-          <button type="button" disabled={busy} onClick={skip} className={button}>
-            {t("perms.run.skip")}
-          </button>
-        )}
-        {perms.groups.length > 0 && (
-          <button type="button" disabled={busy || !!problem || chosen.length === 0} onClick={() => void allow()} className={primary}>
-            {busy ? t("perms.working") : t(run ? "perms.run.allow" : "perms.chat.allow")}
-          </button>
-        )}
-      </div>
-    </div>
+      ) : null}
+      {open && base ? <RunCard root={root} base={base} open={open} tasks={tasks} back={back} onChange={(perms) => setOpen((o) => o && { ...o, perms })} onAnswer={answer} /> : null}
+    </>
   );
+  return { gate, look, ask, card };
 }

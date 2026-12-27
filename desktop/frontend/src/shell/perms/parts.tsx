@@ -1,10 +1,9 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { visible } from "../../agentTrust";
-import { actionMessage, SETTINGS, type Group, type Problem, type Risk, type Rule } from "../../claudePerms";
+import { actionMessage, SETTINGS, type Group, type Item, type Problem, type Risk, type Rule } from "../../claudePerms";
 import { codedText } from "../../coded";
-import { hasKey, useT, type MessageKey } from "../../i18n";
+import { fmt, hasKey, useT, type MessageKey } from "../../i18n";
 import "../../i18n/perms";
-import { en } from "../../i18n/parts/perms";
 
 // The pieces the permission cards share: rules in plain words, their exact
 // text on request (nothing in it can hide or reorder characters: visible()),
@@ -38,10 +37,11 @@ export function Actions({ rules, badges }: { rules: readonly Rule[]; badges?: bo
   const action = useAction();
   return (
     <ul className="space-y-0.5">
-      {rules.map((r) => (
-        <li key={r.rule} className="break-words">
+      {rules.map((r, i) => (
+        <li key={i} className="break-words">
           <span className="mr-1.5">{action(r)}</span>
           {badges && r.risk === "risky" && <RiskBadge risk={r.risk} />}
+          {r.at && <span className="block text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(r.at) })}</span>}
           {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
         </li>
       ))}
@@ -55,8 +55,8 @@ export function Exact({ rules }: { rules: readonly Pick<Rule, "rule">[] }) {
     <details>
       <summary className="cursor-pointer text-muted-fg hover:text-fg">{t("perms.exact")}</summary>
       <ul className="mt-1 space-y-0.5 rounded-md border border-line bg-bg p-1.5 font-mono text-2xs select-text">
-        {rules.map((r) => (
-          <li key={r.rule} className="break-all">
+        {rules.map((r, i) => (
+          <li key={i} className="break-all">
             {visible(r.rule)}
           </li>
         ))}
@@ -65,31 +65,34 @@ export function Exact({ rules }: { rules: readonly Pick<Rule, "rule">[] }) {
   );
 }
 
-/** A group's text: in the window's language while orch says what we translated, else as orch sent it. */
+/** A group's text: in the window's language for a group we know, else as orch sent it. */
 export function useGroupText() {
   const t = useT();
   return (g: Group, part: "title" | "detail" | "warning") => {
     const sent = g[part] ?? "";
     const key = `perms.group.${g.id}.${part}`;
-    const known = hasKey(key) && (en as Record<string, unknown>)[key] === sent;
-    if (known || (!sent && part === "title" && hasKey(key))) return t(key as MessageKey);
+    // Ours by the group's id, whatever words orch has; a warning only when it sends one.
+    if (hasKey(key) && (sent || part !== "warning")) return t(key as MessageKey);
     return visible(sent);
   };
 }
 
-export function Groups({ groups, checked, onToggle, disabled }: { groups: readonly Group[]; checked: (g: Group) => boolean; onToggle: (g: Group) => void; disabled?: boolean }) {
+// key tells apart two entries of one group.
+export type Part = Group & { key?: string };
+
+export function Groups({ groups, checked, onToggle, disabled }: { groups: readonly Part[]; checked: (g: Part) => boolean; onToggle: (g: Part) => void; disabled?: boolean }) {
   const id = useId();
   const text = useGroupText();
   return (
     <ul className="space-y-2">
       {groups.map((g) => (
-        <li key={g.id} className={`space-y-1 rounded-md border p-2 ${g.risk === "risky" ? "border-red-500/40" : "border-line"}`}>
+        <li key={g.key ?? g.id} className={`space-y-1 rounded-md border p-2 ${g.risk === "risky" ? "border-red-500/40" : "border-line"}`}>
           <label className="flex items-center gap-2 font-medium">
-            <input type="checkbox" name={g.id} checked={checked(g)} disabled={disabled} onChange={() => onToggle(g)} className="accent-accent" aria-describedby={`${id}-${g.id}`} />
+            <input type="checkbox" name={g.key ?? g.id} checked={checked(g)} disabled={disabled} onChange={() => onToggle(g)} className="accent-accent" aria-describedby={`${id}-${g.key ?? g.id}`} />
             <span>{text(g, "title")}</span>
             <RiskBadge risk={g.risk} />
           </label>
-          <div id={`${id}-${g.id}`} className="space-y-1 pl-5 text-muted-fg">
+          <div id={`${id}-${g.key ?? g.id}`} className="space-y-1 pl-5 text-muted-fg">
             {text(g, "detail") && <p>{text(g, "detail")}</p>}
             {text(g, "warning") && <p className="text-red-300">{text(g, "warning")}</p>}
             <div className="text-fg">
@@ -105,17 +108,7 @@ export function Groups({ groups, checked, onToggle, disabled }: { groups: readon
 
 // The rules of a task, grouped as the project's proposal is, for the choice
 // when one of them is risky: the risky groups start unchecked.
-const ORDER = ["read", "project", "web", "other", "delete", "outside"];
 
-export function groupRules(rules: readonly Rule[], sent: readonly Group[]): Group[] {
-  const ids = [...new Set(rules.map((r) => r.group))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
-  return ids.map((id) => {
-    const mine = rules.filter((r) => r.group === id);
-    const risk = mine[0].risk;
-    const g = sent.find((x) => x.id === id);
-    return { id, title: g?.title ?? "", detail: g?.detail ?? "", warning: g?.warning, risk, checked: risk !== "risky", rules: mine };
-  });
-}
 
 /** What orch says about the groups of rules not granted yet, on a notice: always on screen. */
 export function GroupNotes({ rules, groups }: { rules: readonly Rule[]; groups: readonly Group[] }) {
@@ -137,6 +130,56 @@ export function GroupNotes({ rules, groups }: { rules: readonly Rule[]; groups: 
 /** Why nothing can be granted here. What is wrong with what was granted before is orch's own sentence. */
 export function ProblemLine({ problem }: { problem: Problem }) {
   const reason = visible(problem.reason);
-  const text = problem.code.startsWith("claude.settings_") ? codedText(problem.code, { file: SETTINGS, reason }, reason) : reason;
+  const text = problem.code.startsWith("claude.settings_") || problem.code === "claude.server_unsupported" ? codedText(problem.code, { file: SETTINGS, reason }, reason) : reason;
   return <p className="text-amber-300">{text}</p>;
+}
+
+const json = (value: string): unknown => {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+};
+
+/** An item in plain words, a setting with its value. Its parts come from the repository: show them through Cut. */
+export function useWords() {
+  const t = useT();
+  const action = useAction();
+  return (r: Item) => {
+    if (r.kind !== "setting") return action({ rule: r.rule ?? "", action: r.action });
+    // The whole key: one that only ends like these is something else.
+    const name = r.key?.startsWith("permissions.") ? r.key.slice("permissions.".length) : "";
+    const value = json(r.value ?? "");
+    if (name === "additionalDirectories" && Array.isArray(value)) return t("perms.setting.dirs", { dirs: value.join(", ") });
+    if (name === "defaultMode" && (value === "acceptEdits" || value === "bypassPermissions" || value === "plan")) return t(`perms.setting.mode.${value}`);
+    return `${r.action || r.key}: ${r.value ?? ""}`;
+  };
+}
+
+/** Repository text as data: hidden characters written out, a long one cut with a way to see it whole. */
+export function Cut({ text, max = 80 }: { text: string; max?: number }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const all = Array.from(visible(text));
+  if (all.length <= max) return <>{all.join("")}</>;
+  return (
+    <>
+      {open ? all.join("") : `${all.slice(0, max).join("")}…`}{" "}
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="text-muted-fg underline underline-offset-2 hover:text-fg">
+        {t(open ? "perms.less" : "perms.more")}
+      </button>
+    </>
+  );
+}
+
+// The engine's notes on a rule, worded here when we know them.
+const NOTES: Record<string, MessageKey> = {
+  "orch already runs this command to check each task": "perms.note.orch_runs",
+  "the same check with other options, for example a single test": "perms.note.other_options",
+};
+
+export function useNote() {
+  const t = useT();
+  return (note: string) => (Object.prototype.hasOwnProperty.call(NOTES, note) ? t(NOTES[note]) : visible(note));
 }

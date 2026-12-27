@@ -371,6 +371,7 @@ function TaskCard({ task, project, selected, onSelect, actions }: { task: Task; 
         <div className="px-2 pb-1.5 text-2xs">
           <Suspense fallback={<DeniedChip task={task} />}>
             <TaskRefusal
+              compact
               project={project}
               task={task}
               guard={actions.guard}

@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState } from "react";
 import { visible } from "../../agentTrust";
-import { afterRetry, grant, putPermissions, readPermissions, reloadPermissions, retryAllowed, rulesKey, type Group, type Notice, type Problem, type RetryReply, type Rule } from "../../claudePerms";
-import { errorText } from "../../coded";
-import { useT } from "../../i18n";
-import { Actions, button, Exact, GroupNotes, Groups, groupRules, primary, ProblemLine, useAction } from "./parts";
+import { markBehind, useBehind, afterRetry, grant, putPermissions, readPermissions, reloadPermissions, retryAllowed, rulesKey, type Group, type Notice, type Problem, type RetryReply, type Rule } from "../../claudePerms";
+import { causeOf, errorText } from "../../coded";
+import { fmt, useT } from "../../i18n";
+import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction, useNote } from "./parts";
+import { RowList } from "./RowList";
+import { ident } from "./answered";
+import { useModal } from "./modal";
+import { commandsOf, level, ruleRow, type Row } from "./rows";
 
 // One notice per refused task: what its agent was refused, in plain words, and
 // "Allow and try again". One click when nothing in it is risky, else the
@@ -18,6 +22,7 @@ export function RefusalBox({
   groups,
   guard,
   onQueued,
+  compact,
 }: {
   project: string; // projectBase
   root: string;
@@ -26,9 +31,11 @@ export function RefusalBox({
   groups: readonly Group[]; // orch's, for what it says about them
   guard: () => boolean;
   onQueued?: (rules: Rule[], reply: RetryReply) => void;
+  compact?: boolean; // the board's card: what was refused and the button; the page explains
 }) {
   const t = useT();
   const action = useAction();
+  const say = useNote();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
@@ -37,7 +44,8 @@ export function RefusalBox({
   const running = useRef(false); // a double click lands before the button is off
 
   const { rules } = notice;
-  const risky = rules.some((r) => r.risk === "risky" && !r.granted);
+  const behind = useBehind(project) || problem?.code === "claude.server_unsupported";
+  const risky = rules.some((r) => level(r.risk) === 2 && !r.granted);
   const granted = rules.every((r) => r.granted);
 
   const run = async (chosen: Rule[]) => {
@@ -60,6 +68,7 @@ export function RefusalBox({
       try {
         await grant(root, current);
       } catch (err) {
+        if (causeOf(err)?.code === "claude.server_unsupported") markBehind(project);
         setError(t("perms.failed", { error: errorText(err) }));
         return;
       }
@@ -94,7 +103,44 @@ export function RefusalBox({
     );
   }
 
-  const off = busy || (!!problem && !granted);
+  // The program a command rule names; anything else in its plain words.
+  const program = (r: Rule) => /^Bash\(([^ :)]+)/.exec(r.rule)?.[1] ?? action(r);
+  const what = rules.length ? [...new Set(rules.map((r) => visible(program(r))))] : notice.calls.map((c) => visible(c));
+  // A program orch does not know is explained by itself, not by its whole group.
+  const unknown = (r: Rule) => (r.group === "other" ? /^Bash\(([^ :)]+)/.exec(r.rule)?.[1] : undefined);
+  // With settings that cannot be written, no button could work: the line says what to do.
+  const offered = notice.grantable && rules.length > 0 && !(problem && !granted) && !behind;
+  const label = t(granted ? "perms.notice.retry" : risky ? "perms.notice.choose" : "perms.notice.allow");
+  // The board's card is narrow: a word shows, the whole label is its name.
+  const short = compact && !granted && !busy;
+  const act = offered && (
+    <button type="button" aria-label={short ? label : undefined} disabled={busy} onClick={() => (risky ? setChoosing(true) : void run(rules))} className={primary}>
+      {busy ? t("perms.working") : short ? t(risky ? "perms.notice.choose_short" : "perms.notice.allow_short") : label}
+    </button>
+  );
+  const trouble = (
+    <>
+      {problem && !granted && notice.grantable && <ProblemLine problem={problem} />}
+      {behind && !error && !problem && <ProblemLine problem={{ code: "claude.server_unsupported", reason: "" }} />}
+      {stale && <p role="status">{t("perms.changed")}</p>}
+      {error && (
+        <p role="alert" className="break-words text-red-300">
+          {error}
+        </p>
+      )}
+    </>
+  );
+  const choice = choosing && <Choice task={notice.task_id} rules={rules} calls={notice.calls} busy={busy} onAllow={(chosen) => void run(chosen)} onClose={() => !busy && setChoosing(false)} />;
+  if (compact) {
+    return (
+      <div className="min-w-0 space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 [overflow-wrap:anywhere]">
+        <p className="line-clamp-2 text-amber-300 [overflow-wrap:anywhere]">{t("perms.notice.refused", { what: what.join(", ") })}</p>
+        {trouble}
+        {act}
+        {choice}
+      </div>
+    );
+  }
   return (
     <div className="min-w-0 space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 [overflow-wrap:anywhere]">
       <p className="font-medium text-amber-300">{t("perms.notice.title")}</p>
@@ -113,8 +159,19 @@ export function RefusalBox({
         <>
           {rules.length > 0 && (
             <>
-              <Actions rules={rules} badges />
-              <GroupNotes rules={rules} groups={groups} />
+              <ul className="space-y-0.5">
+                {rules.map((r, i) => (
+                  <li key={`${i} ${r.id}`} className="break-words">
+                    <span className="mr-1.5">{action(r)}</span>
+                    {level(r.risk) === 2 && <RiskBadge risk={r.risk} />}
+                    {unknown(r) && <span className="block text-muted-fg">{t("perms.explain.other", { program: visible(unknown(r)!) })}</span>}
+                    {r.at && <span className="block text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(r.at) })}</span>}
+                    {r.note && <span className="block text-muted-fg">{say(r.note)}</span>}
+                    {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
+                  </li>
+                ))}
+              </ul>
+              <GroupNotes rules={rules.filter((r) => !unknown(r))} groups={groups} />
               <Exact rules={rules} />
             </>
           )}
@@ -130,69 +187,68 @@ export function RefusalBox({
               </ul>
             </div>
           )}
-          {problem && !granted && <ProblemLine problem={problem} />}
-          {stale && <p role="status">{t("perms.changed")}</p>}
-          {error && (
-            <p role="alert" className="break-words text-red-300">
-              {error}
-            </p>
-          )}
-          {rules.length > 0 && (
-            <button type="button" disabled={off} onClick={() => (risky ? setChoosing(true) : void run(rules))} className={primary}>
-              {busy ? t("perms.working") : t(granted ? "perms.notice.retry" : risky ? "perms.notice.choose" : "perms.notice.allow")}
-            </button>
-          )}
+          {trouble}
+          {act}
         </>
       )}
-      {choosing && <Choice task={notice.task_id} rules={rules} sent={groups} busy={busy} onAllow={(chosen) => void run(chosen)} onClose={() => !busy && setChoosing(false)} />}
+      {choice}
     </div>
   );
 }
 
-// The grouped choice for a task with something risky. Cancel has the focus, so
-// Enter allows nothing; Escape and a click outside are Cancel.
-function Choice({ task, rules, sent, busy, onAllow, onClose }: { task: string; rules: Rule[]; sent: readonly Group[]; busy: boolean; onAllow: (chosen: Rule[]) => void; onClose: () => void }) {
+// A risky refusal is reviewed once: the refused commands, a checkbox per rule
+// (the risky ones unticked) and one button. Cancel has the focus, so Enter
+// allows nothing; Escape and a click outside are Cancel.
+function Choice({ task, rules, calls, busy, onAllow, onClose }: { task: string; rules: Rule[]; calls: string[]; busy: boolean; onAllow: (chosen: Rule[]) => void; onClose: () => void }) {
   const t = useT();
-  const groups = groupRules(rules, sent);
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
-  const checked = (g: { id: string; checked: boolean }) => g.checked !== flipped.has(g.id);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => cancel.current?.focus(), []);
-  const chosen = groups.filter(checked).flatMap((g) => g.rules);
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    }
-  };
+  const ticked = (r: Row) => r.level < 2 !== flipped.has(r.key);
+  const { box, first } = useModal(onClose);
+  const rows = rules.map((r, i) => ({ ...ruleRow(r), key: `${i} ${ident(r)}` }));
+  const chosen = rules.filter((_, i) => ticked(rows[i]));
+  const under = (r: Row) => commandsOf(r.item.rule ?? "", r.examples, calls);
+  const rest = calls.filter((c) => !rows.some((r) => under(r).includes(c)));
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-labelledby="perms-choose-title" onKeyDown={onKeyDown} className="flex max-h-[88vh] w-[560px] max-w-[94vw] flex-col gap-3 rounded-xl border border-line-strong bg-card p-4 text-left text-xs text-fg shadow-2xl">
-        <h2 id="perms-choose-title" className="text-sm font-semibold">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="perms-choose-title" className="flex max-h-[min(90vh,100%)] w-[560px] max-w-full flex-col gap-3 rounded-xl border border-line-strong bg-card p-4 text-left text-xs text-fg shadow-2xl">
+        <h2 id="perms-choose-title" className="shrink-0 text-sm font-semibold">
           {t("perms.choose.title", { task })}
         </h2>
-        <div className="min-h-0 overflow-auto">
-          <Groups
-            groups={groups}
-            checked={checked}
+        <div tabIndex={0} className="min-h-0 flex-1 space-y-2 overflow-auto">
+          {rest.length > 0 && (
+            <ul className="space-y-0.5 rounded-md border border-line bg-bg p-1.5 font-mono text-2xs select-text">
+              {rest.map((c, i) => (
+                <li key={i} className="break-all">
+                  {visible(c)}
+                </li>
+              ))}
+            </ul>
+          )}
+          <RowList
+            rows={rows}
+            commands={under}
+            ticked={ticked}
             disabled={busy}
-            onToggle={(g) =>
+            onToggle={(r) =>
               setFlipped((s) => {
                 const next = new Set(s);
-                if (!next.delete(g.id)) next.add(g.id);
+                if (!next.delete(r.key)) next.add(r.key);
                 return next;
               })
             }
           />
         </div>
-        <div className="flex justify-end gap-2">
-          <button ref={cancel} type="button" disabled={busy} onClick={onClose} className={button}>
-            {t("perms.choose.cancel")}
-          </button>
-          <button type="button" disabled={busy || chosen.length === 0} onClick={() => onAllow(chosen)} className={primary}>
-            {busy ? t("perms.working") : t("perms.notice.allow")}
-          </button>
-        </div>
+        <footer className="shrink-0 space-y-2">
+          <p className="text-muted-fg">{t("perms.choose.left")}</p>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button ref={first} type="button" disabled={busy} onClick={onClose} className={`mr-auto ${button}`}>
+              {t("perms.choose.cancel")}
+            </button>
+            <button type="button" disabled={busy || chosen.length === 0} onClick={() => onAllow(chosen)} className={primary}>
+              {busy ? t("perms.working") : t("perms.choose.allow", { count: chosen.length })}
+            </button>
+          </div>
+        </footer>
       </div>
     </div>
   );

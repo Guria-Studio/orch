@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { AlertTriangle, ExternalLink, FilePen, Radio, RotateCw, Square, X } from "lucide-react";
 import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Listener } from "../../bindings/github.com/Guria-Studio/orch/desktop";
@@ -13,6 +13,8 @@ import { postJSON } from "../taskApi";
 import { sharedPort } from "../shares";
 import { RouteList } from "./RouteList";
 import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./Shares";
+
+const ApprovedSettings = lazy(() => import("./perms/ApprovedSettings"));
 
 // Two views of the folder itself: its local servers (the status bar's Ports
 // button and its dialog: open one in a browser tab, share it through a
@@ -275,6 +277,9 @@ export function ProjectSettings({ project, onOpenFile, focus, onFocused }: { pro
       ))}
       <p className="text-2xs leading-relaxed text-muted-fg">{t("shell.config.rest")}</p>
       <RouteList project={project} onOpenFile={onOpenFile} reads={reads} />
+      <Suspense fallback={null}>
+        <ApprovedSettings project={project} />
+      </Suspense>
       <div className="sticky bottom-0 -mx-3 mt-auto flex items-center gap-2 border-t border-line bg-card px-3 py-2">
         <span className="min-w-0 flex-1 text-2xs text-muted-fg">{dirty ? t("shell.config.unsaved", { count: Object.keys(changed).length }) : ""}</span>
         <button type="button" disabled={!dirty || saving} onClick={() => setDraft({})} className={button}>

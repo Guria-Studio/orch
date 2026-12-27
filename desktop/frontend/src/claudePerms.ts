@@ -26,7 +26,12 @@ const changed = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 let seq = 0;
 
-export const clearPermissions = () => (store.clear(), answered.clear(), changed());
+// The projects whose server cannot record permissions yet: nothing to press there.
+const behind = new Set<string>();
+export const markBehind = (base: string) => (behind.add(base), changed());
+export const useBehind = (base: string) => useSyncExternalStore(subscribe, () => behind.has(base));
+
+export const clearPermissions = () => (store.clear(), answered.clear(), behind.clear(), changed());
 
 export function putPermissions(base: string, perms: Perms | null) {
   store.set(base, { sig: store.get(base)?.sig ?? "", perms, seq: ++seq });
@@ -55,7 +60,7 @@ export function usePermissions(base: string, sig: string): Perms | null | undefi
 }
 
 /** What was shown, to compare with what is there now. */
-export const rulesKey = (rules: readonly Rule[]) => rules.map((r) => r.rule).sort().join("\n");
+export const rulesKey = (rules: readonly Rule[]) => JSON.stringify(rules.map((r) => JSON.stringify([r.id, r.rule])).sort());
 
 const NEXT = new Set(["queued", "run_needed", "waiting", "running", "question", "held", "blocked", "backlog", "done"]);
 const STATUS: Record<string, TaskStatus> = { queued: "todo", run_needed: "todo", waiting: "todo", running: "in-progress", backlog: "backlog", done: "done" };
@@ -79,6 +84,8 @@ const FIXED: Record<string, string> = {
 export function actionMessage({ rule, action }: Pick<Rule, "rule" | "action">): { key: MessageKey; vars?: Record<string, string> } {
   const say = (key: string, vars?: Record<string, string>) => ({ key: `perms.action.${key}` as MessageKey, ...(vars ? { vars } : {}) });
   if (Object.prototype.hasOwnProperty.call(FIXED, rule)) return say(FIXED[rule]);
+  const edit = /^(?:Edit|Write|MultiEdit|NotebookEdit)\((.+)\)$/s.exec(rule);
+  if (edit) return say("edit_path", { path: edit[1] });
   const bash = /^Bash\((.*?)(?::\*| \*)?\)$/s.exec(rule);
   if (bash) {
     const program = bash[1];

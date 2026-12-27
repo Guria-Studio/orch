@@ -8,26 +8,38 @@ import { postJSON } from "./taskApi";
 // 404 and all of it stays hidden.
 
 export type Risk = "recommended" | "decide" | "risky";
-export type Rule = { rule: string; action: string; asked: number; examples?: string[]; blocked_by?: string; granted: boolean; group: string; risk: Risk };
+// id names an item to the bound calls, and is sent back unchanged.
+export type Rule = { id: string; rule: string; action: string; asked: number; examples?: string[]; blocked_by?: string; granted: boolean; group: string; risk: Risk; note?: string; at?: string };
 export type Group = { id: string; title: string; detail: string; warning?: string; risk: Risk; checked: boolean; rules: Rule[] };
 export type Notice = { task_id: string; title: string; status: string; backend: string; at: string; grantable: boolean; rules: Rule[]; calls: string[]; unfixable: string[] };
-/** An allow rule found in the project's settings that nobody here approved; not used until approved. */
-export type Unapproved = { rule: string; action: string; risk: Risk; group: string; source: "project" | "record"; approvable: boolean };
+/** A rule, or a setting (key, and value as compact JSON), of the project's own files. */
+export type Item = { id: string; kind: "rule" | "setting"; rule?: string; key?: string; value?: string; action: string; risk: Risk; group: string };
+/** One nobody here approved; not used until approved. unblockable: leaving it does not forbid it. */
+export type Unapproved = Item & { source: string; approvable: boolean; reason?: string; unblockable?: boolean; at?: string };
+export type Approved = Item & { at: string; via: string };
+// orch's own rules pass by themselves: the engine lists them among the
+// approved, with no date, so that they can be taken back.
+export const isOwn = (r: { via: string }) => r.via === "orch";
 export type Problem = { code: string; reason: string };
-export type Perms = { uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; settings_tracked: boolean };
+export type Perms = { uses_claude: boolean; problem?: Problem; groups: Group[]; tasks: Notice[]; unapproved: Unapproved[]; approved: Approved[]; settings_tracked: boolean };
 
 const list = <T,>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
+// An orch that names no ids takes the rule's own text.
+// A text that starts as a setting's or a marked id cannot stand for one.
+const asId = (rule = "") => (/^(setting|rule):/.test(rule) ? "" : rule);
+const named = <T extends { id?: string; rule?: string }>(x: unknown): (T & { id: string })[] => list<T>(x).map((r) => ({ ...r, id: r.id || asId(r.rule) }));
 
 export function parsePermissions(raw: unknown): Perms | null {
-  const d = raw as { version?: unknown; uses_claude?: unknown; problem?: Problem; groups?: unknown; tasks?: unknown; unapproved?: unknown; settings_tracked?: unknown } | null;
+  const d = raw as { version?: unknown; uses_claude?: unknown; problem?: Problem; groups?: unknown; tasks?: unknown; unapproved?: unknown; approved?: unknown; settings_tracked?: unknown } | null;
   if (!d || d.version !== 1) return null;
   return {
     uses_claude: d.uses_claude === true,
     ...(d.problem?.code ? { problem: d.problem } : {}),
-    groups: list<Group>(d.groups).map((g) => ({ ...g, rules: list<Rule>(g.rules) })).filter((g) => g.rules.length),
-    unapproved: list<Unapproved>(d.unapproved),
+    groups: list<Group>(d.groups).map((g) => ({ ...g, rules: named<Rule>(g.rules) })).filter((g) => g.rules.length),
+    unapproved: named<Unapproved>(d.unapproved).map((r) => ({ ...r, kind: r.kind ?? "rule" })),
+    approved: named<Approved>(d.approved),
     settings_tracked: d.settings_tracked === true,
-    tasks: list<Notice>(d.tasks).map((n) => ({ ...n, rules: list<Rule>(n.rules), calls: list<string>(n.calls), unfixable: list<string>(n.unfixable) })),
+    tasks: list<Notice>(d.tasks).map((n) => ({ ...n, rules: named<Rule>(n.rules), calls: list<string>(n.calls), unfixable: list<string>(n.unfixable) })),
   };
 }
 
@@ -45,14 +57,32 @@ export function readPermissions(base: string, ms = 8000): Promise<Perms | null> 
   return Promise.race([read().catch(() => null), late]).finally(() => clearTimeout(timer));
 }
 
-/** Writes the rules that are not granted yet; nothing when all are. */
-export async function grant(root: string, rules: readonly { rule: string; granted?: boolean }[]): Promise<void> {
-  const missing = rules.filter((r) => !r.granted).map((r) => r.rule);
+/** Approves the items that are not granted yet; nothing when all are. */
+export async function grant(root: string, items: readonly { id: string; granted?: boolean }[]): Promise<void> {
+  const missing = items.filter((r) => !r.granted).map((r) => r.id);
   if (missing.length) await Files.AllowClaude(root, missing);
 }
 
-/** Takes rules out of the project's settings. */
-export const removeRules = (root: string, rules: string[]) => Files.RemoveClaudeRules(root, rules);
+/** Refuses an item, or revokes an approved one. */
+export const removeRules = (root: string, ids: string[]) => Files.RemoveClaudeRules(root, ids);
+
+// Bound with the engine's work; typed here until the bindings carry it.
+type Leaver = { LeaveClaudeRules(root: string, ids: string[]): Promise<unknown> };
+const LEAVE_MS = 5000;
+
+/** Records what the person saw and left out, which forbids it to the agents. A server that does not answer in time is a failure. */
+export async function leave(root: string, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, fail) => {
+    timer = setTimeout(() => fail(new Error("timed out")), LEAVE_MS);
+  });
+  try {
+    await Promise.race([(Files as unknown as Leaver).LeaveClaudeRules(root, ids), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export type RetryReply = { task_id: string; next: string; waiting_for?: string[]; message: string };
 

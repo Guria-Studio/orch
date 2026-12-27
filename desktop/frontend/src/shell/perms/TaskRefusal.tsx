@@ -16,6 +16,7 @@ export default function TaskRefusal({
   onChanged,
   chip = null,
   fallback = null,
+  compact,
 }: {
   project: ProjectTasks;
   task: Task;
@@ -23,6 +24,7 @@ export default function TaskRefusal({
   onChanged?: () => void;
   chip?: ReactNode;
   fallback?: ReactNode;
+  compact?: boolean;
 }) {
   const base = projectBase(project);
   // Read again when a task is refused anew or its status moves.
@@ -41,6 +43,7 @@ export default function TaskRefusal({
   if (decision?.kind === "allowed" && (wasAnswered(refusal) || Date.parse(decision.at) >= Date.parse(notice.at))) return null;
   return (
     <RefusalBox
+      compact={compact}
       project={base}
       root={project.root}
       notice={notice}
