@@ -23,8 +23,10 @@ export type DestinationInfo = {
 export type Shown = { folder: string; origin: string; destination: string; model: string; address: string };
 
 export type JudgeState = {
-  /** The folder is on a server, where commands set it up; nothing is written here. */
+  /** The folder is on a server: every field is the server's, and writes go to it. */
   server: boolean;
+  /** Its orch can be set up from here; an older one only with commands run there. */
+  supported?: boolean;
   folder: string;
   origin: string;
   /** The person's choice, else the project's suggestion (`suggested`), else "". */
@@ -55,7 +57,7 @@ const stateOf = (s: unknown): JudgeState => {
   return { ...b, keys: (b.keys ?? {}) as JudgeState["keys"], destinations: (b.destinations ?? []).map((d) => ({ ...d, models: (d.models ?? []) as Suggestion[] })) };
 };
 
-/** The window's side (desktop/judge.go). Every write is the person's own, on this Mac. */
+/** The window's side (desktop/judge.go). Every write is the person's own, on this Mac or on the folder's server. */
 export const judgeWindow = {
   /** Writes and sends nothing. */
   read: async (root: string) => stateOf(await Judge.Read(root)),

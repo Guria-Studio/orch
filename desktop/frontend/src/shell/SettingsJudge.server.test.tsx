@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectTasks } from "../api";
+import { setLanguage } from "../i18n";
+import type { JudgeState } from "../judge";
+import type { ServerInfo } from "../servers";
+import { JudgeSettings } from "./SettingsJudge";
+
+// Settings > Judge for a project on a server that can be set up from here.
+
+const win = vi.hoisted(() => ({ read: vi.fn(), commands: vi.fn(), choose: vi.fn(), setOn: vi.fn(), approve: vi.fn(), revoke: vi.fn(), setKey: vi.fn(), removeKey: vi.fn(), setAddress: vi.fn(), test: vi.fn() }));
+vi.mock("../judge", async (real) => ({ ...(await real<typeof import("../judge")>()), judgeWindow: win }));
+
+const remote = "remote://ab12/srv/demo";
+const project: ProjectTasks = { project_id: "demo", project_name: "demo", root: remote, server: "ab12", available: true, in_progress: 0, blocked: 0, done: 0, tasks: [] };
+const KEY = "sk-or-very-secret-123";
+const destinations = [
+  { id: "openrouter", keyRequired: true, editable: false, address: "https://openrouter.ai/api/v1/decisions", models: [{ id: "typesafe/jev-1.16", price: "jev" as const }] },
+  { id: "own", keyRequired: false, editable: true, address: "http://localhost:8000", models: [{ id: "kev-latest" }] },
+  { id: "9router", keyRequired: false, editable: true, address: "http://localhost:20128", models: [{ id: "openrouter/typesafe/jev-1.13" }] },
+];
+const state = (over: Partial<JudgeState> = {}): JudgeState => ({ server: true, supported: true, folder: "/srv/demo", origin: "git@host:demo", destination: "", model: "", on: false, suggested: false, approved: false, keys: {}, destinations, ...over });
+
+let now: JudgeState;
+const coded = (code: string, message = code, params: Record<string, string> = {}) => Object.assign(new Error(message), { cause: { code, params } });
+const fetchFake = vi.fn((url: string) => {
+  const body = url.endsWith("/api/judge") ? { configured: {}, agreement: { compared: 0, min: 20 } } : {};
+  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve("") });
+});
+
+beforeEach(() => {
+  now = state();
+  vi.stubGlobal("fetch", fetchFake);
+  win.read.mockImplementation(() => Promise.resolve(now));
+  win.commands.mockResolvedValue(["orch judge use openrouter", "orch judge off"]);
+  win.choose.mockImplementation((_: string, destination: string, model: string) => Promise.resolve((now = { ...now, destination, model, approved: false, on: false })));
+  win.setKey.mockImplementation((_: string, d: string) => Promise.resolve((now = { ...now, keys: { ...now.keys, [d]: true } })));
+  win.setAddress.mockImplementation(() => Promise.resolve(now));
+});
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  setLanguage("en");
+});
+
+const writes = () => [win.choose, win.setOn, win.revoke, win.setKey, win.removeKey, win.setAddress, win.approve].flatMap((f) => f.mock.calls);
+const open = async () => {
+  const view = render(<JudgeSettings folders={[{ root: remote, name: "demo", project }]} root={remote} servers={[{ id: "ab12", name: "Lab" } as ServerInfo]} />);
+  await screen.findByRole("switch", { name: "Judge" });
+  await act(async () => {});
+  return view;
+};
+const toggle = () => screen.getByRole("switch", { name: "Judge" }) as HTMLButtonElement;
+const card = (name: RegExp) => screen.getByRole("radio", { name });
+const focusWindow = () => act(async () => void window.dispatchEvent(new Event("focus")));
+const page = () => document.body.textContent ?? "";
+const disabled = (el: Element) => el.matches(":disabled");
+
+describe("the same screen, on the server", () => {
+  it("sets it up here, naming the server, with no commands", async () => {
+    await open();
+    expect(screen.getByRole("radiogroup", { name: "Where to use it" })).toBeTruthy();
+    expect(page()).toContain("Saved on Lab, for your user on that server; it works for all its projects there.");
+    expect(page()).toContain("Lab tests the connection.");
+    expect(page()).toContain("People who use the same server user share this.");
+    expect(page()).not.toContain("localhost is Lab");
+    expect(win.commands).not.toHaveBeenCalled();
+    fireEvent.click(card(/9router/));
+    await vi.waitFor(() => expect(win.choose).toHaveBeenCalledWith(remote, "9router", "openrouter/typesafe/jev-1.13"));
+    expect(page()).toContain("localhost is Lab, not your Mac.");
+  });
+
+  it("approves what the server shows, with the server's folder", async () => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", keys: { openrouter: true } });
+    win.approve.mockImplementation(() => Promise.resolve({ state: (now = { ...now, approved: true, on: true }), changed: false }));
+    await open();
+    vi.useFakeTimers();
+    fireEvent.click(toggle());
+    expect(page()).toContain("You approve this on Lab, and Lab sends the changes, not your Mac.");
+    await act(async () => void vi.advanceTimersByTime(700));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await act(async () => {});
+    expect(win.approve).toHaveBeenCalledWith(remote, { folder: "/srv/demo", origin: "git@host:demo", destination: "openrouter", model: "typesafe/jev-1.16", address: destinations[0].address });
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows a key already there as saved", async () => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", keys: { openrouter: true } });
+    await open();
+    expect(screen.getByText("Saved")).toBeTruthy();
+  });
+
+  const typeKey = async () => {
+    const add = screen.getAllByRole("button", { name: "Add key" });
+    fireEvent.click(add[add.length - 1]);
+    const field = screen.getByLabelText("Key for OpenRouter") as HTMLInputElement;
+    expect(field.value).toBe("");
+    fireEvent.change(field, { target: { value: KEY } });
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+    await act(async () => {});
+    return field;
+  };
+
+  it.each([
+    ["success", null],
+    ["failure", new Error(`bad key ${KEY}`)],
+  ])("empties the key field after %s and keeps the key nowhere", async (_, error) => {
+    await open();
+    if (error) win.setKey.mockRejectedValue(error);
+    const field = await typeKey();
+    expect(field.value).toBe("");
+    expect(win.setKey).toHaveBeenCalledWith(remote, "openrouter", KEY);
+    expect(document.body.innerHTML).not.toContain(KEY);
+  });
+});
+
+describe("a new address", () => {
+  const change = async (to: string) => {
+    fireEvent.click(card(/Your own model/));
+    const address = (await screen.findByRole("textbox", { name: "Address" })) as HTMLInputElement;
+    fireEvent.change(address, { target: { value: to } });
+    fireEvent.blur(address);
+    return address;
+  };
+
+  it("asks first, and Cancel puts the old one back", async () => {
+    await open();
+    await change("http://10.0.0.2:8000");
+    expect(page()).toContain("A new address drops that destination's key and every project's approval of it.");
+    expect(win.setAddress).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect((screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement).value).toBe("http://localhost:8000");
+    expect(win.setAddress).not.toHaveBeenCalled();
+  });
+
+  it("is written once confirmed", async () => {
+    await open();
+    await change("http://10.0.0.2:8000");
+    fireEvent.click(screen.getByRole("button", { name: "Change address" }));
+    await vi.waitFor(() => expect(win.setAddress).toHaveBeenCalledWith(remote, "own", "http://10.0.0.2:8000"));
+    expect(win.setAddress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a write that could not be confirmed", () => {
+  it.each(["judge.unconfirmed", "remote.offline"])("%s: says so, reads again, and does not write again", async (code) => {
+    await open();
+    const reads = win.read.mock.calls.length;
+    win.choose.mockRejectedValue(coded(code));
+    fireEvent.click(card(/9router/));
+    await act(async () => {});
+    expect(page()).toContain("It could not be confirmed.");
+    expect(win.read.mock.calls.length).toBe(reads + 1);
+    expect(win.choose).toHaveBeenCalledTimes(1);
+    // What the server says is on screen.
+    expect(card(/OpenRouter/).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("does the same for the key, which stays out of the page", async () => {
+    await open();
+    const reads = win.read.mock.calls.length;
+    win.setKey.mockRejectedValue(coded("judge.unconfirmed", `no reply ${KEY}`));
+    const add = screen.getAllByRole("button", { name: "Add key" });
+    fireEvent.click(add[add.length - 1]);
+    fireEvent.change(screen.getByLabelText("Key for OpenRouter"), { target: { value: KEY } });
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+    await act(async () => {});
+    expect(page()).toContain("It could not be confirmed.");
+    expect(win.read.mock.calls.length).toBe(reads + 1);
+    expect(win.setKey).toHaveBeenCalledTimes(1);
+    expect(document.body.innerHTML).not.toContain(KEY);
+  });
+
+  it("says an old server wrote nothing", async () => {
+    await open();
+    win.choose.mockRejectedValue(coded("judge.server_unsupported"));
+    fireEvent.click(card(/9router/));
+    await act(async () => {});
+    expect(page()).toContain("orch on Lab is too old to be set up from here. Nothing was written.");
+  });
+});
+
+describe("reading again", () => {
+  it("reads when the window gets the focus, without wiping what is being typed", async () => {
+    now = state({ destination: "own", model: "kev-latest" });
+    await open();
+    const address = screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement;
+    address.focus();
+    fireEvent.change(address, { target: { value: "http://10.0.0.9" } });
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", destinations: destinations.map((d) => (d.id === "own" ? { ...d, address: "http://elsewhere" } : d)) });
+    const reads = win.read.mock.calls.length;
+    await focusWindow();
+    expect(win.read.mock.calls.length).toBe(reads + 1);
+    expect((screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement).value).toBe("http://10.0.0.9");
+    expect(card(/Your own model/).getAttribute("aria-checked")).toBe("true");
+    expect(writes()).toEqual([]);
+  });
+
+  it("follows a choice made elsewhere", async () => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16" });
+    await open();
+    now = state({ destination: "own", model: "kev-latest" });
+    await focusWindow();
+    expect(card(/Your own model/).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps the choice and disables the buttons when the server goes away, until it is back", async () => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", keys: { openrouter: true }, approved: true, on: true });
+    await open();
+    win.read.mockRejectedValue(coded("judge.no_answer"));
+    await focusWindow();
+    expect(page()).toContain("Lab cannot be reached: Lab did not answer.");
+    expect(card(/OpenRouter/).getAttribute("aria-checked")).toBe("true");
+    for (const el of [toggle(), card(/OpenRouter/), screen.getByRole("button", { name: "Test with an example" }), screen.getByRole("button", { name: "Change key" }), screen.getByRole("button", { name: "Remove approval" }), screen.getByRole("textbox", { name: "Model" })]) expect(disabled(el)).toBe(true);
+    win.read.mockImplementation(() => Promise.resolve(now));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => {});
+    expect(page()).not.toContain("cannot be reached");
+    expect(disabled(toggle())).toBe(false);
+  });
+
+  it("says the server did not answer the first read, and reads again on focus", async () => {
+    win.read.mockRejectedValue(coded("judge.no_answer"));
+    render(<JudgeSettings folders={[{ root: remote, name: "demo", project }]} root={remote} servers={[{ id: "ab12", name: "Lab" } as ServerInfo]} />);
+    expect(await screen.findByText(/Lab did not answer\./)).toBeTruthy();
+    win.read.mockImplementation(() => Promise.resolve(now));
+    await focusWindow();
+    expect(await screen.findByRole("switch", { name: "Judge" })).toBeTruthy();
+  });
+
+  it("says a test got no answer", async () => {
+    now = state({ destination: "openrouter", model: "typesafe/jev-1.16", keys: { openrouter: true } });
+    win.test.mockRejectedValue(coded("judge.no_answer"));
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Test with an example" }));
+    await act(async () => {});
+    expect(within(screen.getByRole("alert")).getByText(/Lab did not answer\./)).toBeTruthy();
+  });
+});
+
+describe("an older server", () => {
+  it("keeps the commands, and says to update orch there", async () => {
+    now = state({ supported: false });
+    await open();
+    expect(page()).toContain("Update orch on the server to set it up from here.");
+    expect(await screen.findByRole("group", { name: "To turn it on, run on the server:" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add key" })).toBeNull();
+    expect(toggle().disabled).toBe(true);
+    expect(page()).not.toContain("Saved on Lab");
+  });
+});

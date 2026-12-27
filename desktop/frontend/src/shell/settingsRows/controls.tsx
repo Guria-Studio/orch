@@ -42,7 +42,13 @@ export function TextInput({
 }) {
   const ids = useRowIds();
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  // A value read again does not wipe what is being typed.
+  const last = useRef(value);
+  useEffect(() => {
+    const was = last.current;
+    last.current = value;
+    setDraft((d) => (d === was || d.trim() === value ? value : d));
+  }, [value]);
   return (
     <input
       value={draft}
