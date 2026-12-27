@@ -7,6 +7,7 @@ import * as Drafts from "./drafts.js";
 import * as Files from "./files.js";
 import * as Findings from "./findings.js";
 import * as Git from "./git.js";
+import * as Judge from "./judge.js";
 import * as Personal from "./personal.js";
 import * as Projects from "./projects.js";
 import * as Quit from "./quit.js";
@@ -23,6 +24,7 @@ export {
     Files,
     Findings,
     Git,
+    Judge,
     Personal,
     Projects,
     Quit,
@@ -64,6 +66,9 @@ export type {
     Inspection,
     InstallResult,
     InstalledAgent,
+    JudgeApproval,
+    JudgeShown,
+    JudgeState,
     Listener,
     LiveChat,
     OpenTarget,

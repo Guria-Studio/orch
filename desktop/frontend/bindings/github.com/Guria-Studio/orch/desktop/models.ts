@@ -9,6 +9,9 @@ import * as json$0 from "../../../../encoding/json/models.js";
 import * as chat$0 from "../internal/chat/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as judge$0 from "../internal/judge/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as workspace$0 from "../internal/workspace/models.js";
 
 /**
@@ -510,6 +513,60 @@ export interface InstalledAgent {
     "chat": boolean;
     "chatCommand": string;
     "chatError": string;
+}
+
+/**
+ * JudgeApproval is an approval's answer. Changed: what was shown is not what
+ * is there now, so nothing was written.
+ */
+export interface JudgeApproval {
+    "state": JudgeState;
+    "changed": boolean;
+}
+
+/**
+ * JudgeShown is what an approval holds for. The window gives it back as it
+ * showed it.
+ */
+export interface JudgeShown {
+    "folder": string;
+    "origin": string;
+    "destination": string;
+    "model": string;
+    "address": string;
+}
+
+/**
+ * JudgeState is what the section shows for one folder.
+ */
+export interface JudgeState {
+    /**
+     * Server: the folder is on a server, where Commands set the judge up;
+     * nothing is written here.
+     */
+    "server": boolean;
+    "folder": string;
+    "origin": string;
+
+    /**
+     * Destination and Model are the person's choice, else the project's
+     * suggestion (Suggested), else "".
+     */
+    "destination": string;
+    "model": string;
+    "on": boolean;
+    "suggested": boolean;
+
+    /**
+     * Approved: this destination, model and address are approved.
+     */
+    "approved": boolean;
+
+    /**
+     * Keys says which destinations have a key saved.
+     */
+    "keys": { [_ in string]?: boolean } | null;
+    "destinations": judge$0.DestinationInfo[] | null;
 }
 
 /**
