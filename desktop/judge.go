@@ -298,11 +298,7 @@ func (s *Judge) RemoveKey(ctx context.Context, root, destination string) (JudgeS
 // SetAddress is bound. A different address drops its key and its approvals.
 func (s *Judge) SetAddress(ctx context.Context, root, destination, address string) (JudgeState, error) {
 	return s.write(ctx, root, func(store string) error {
-		approved, err := approvals.Path()
-		if err != nil {
-			return err
-		}
-		return judge.SetAddress(store, approved, destination, strings.TrimSpace(address))
+		return judge.SetAddress(store, destination, strings.TrimSpace(address))
 	})
 }
 
