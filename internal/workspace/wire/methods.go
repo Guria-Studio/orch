@@ -130,5 +130,12 @@ const (
 	// or null expect checks nothing, [] ends none.
 	MethodDaemonShutdown = "daemon.shutdown"
 
+	// A person's claude allow rules for a registered folder, from the app's
+	// window: validated, written to the folder's settings and recorded in this
+	// user's own ~/.orch, whose paths the daemon chooses. A daemon without
+	// them answers -32601.
+	MethodClaudeGrant  = "claude.grant"  // {root, rules[]} → {rules[]} added
+	MethodClaudeRemove = "claude.remove" // {root, rules[]} → {rules[]} removed
+
 	MethodCancel = "$/cancel" // notification {id}: cancels a call's context on the far side
 )
