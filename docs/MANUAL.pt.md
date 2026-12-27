@@ -1428,6 +1428,17 @@ Uma cópia instalada pelo app de desktop (em `~/.orch/bin/`) é atualizada pelo
 app, não pelo `orch upgrade`: atualize o app no seu computador e depois conecte-se
 a essa máquina por ele.
 
+**O app de Mac se atualiza sozinho.** Cerca de uma vez por dia ele procura um
+release novo. Baixa a versão mais nova em segundo plano, confere e instala
+quando você sai do app. Fechar a janela não é sair. Encerrar a sessão, reiniciar
+ou desligar o Mac não instala nada: a atualização espera a próxima vez que você
+sair. O app precisa estar numa pasta que o seu usuário possa alterar, como
+Aplicativos, e não rodar a partir da imagem de disco. Para desligar, use
+*Ajustes > Geral > Atualizações > Baixar atualizações automaticamente*: aí nada
+é baixado nem instalado até você pedir. *Procurar atualizações*, no mesmo lugar,
+desliga também a procura. A v0.42.0 é a última versão que você instala à mão:
+baixe o DMG dela na página de Releases e arraste o orch para Aplicativos.
+
 Atualizar o binário nunca mexe no `.orchestrator/config.yaml`,
 `model_router.yaml` ou `budgets.yaml` próprios de um projeto — se você
 quer levar um padrão novo para um projeto existente, rode `orch init --force`
