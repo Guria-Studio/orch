@@ -84,13 +84,13 @@ Verify: `go test ./internal/judge`
 
 ### F32.1.T2 — Config keys
 
-`verify.judge.*` as ARCH 009 *Config* and *Destinations*, with the per-destination
-defaults, models, limits and validation
+`verify.judge.*` as ARCH 009 *Config*: a suggested destination and model and the
+tuning keys, validated
 (`block: true` is refused until F33: "not available yet"). There is no address key. Add
 the section to `docs/CONFIG.md`, with the limits and data terms of ARCH 009 and their date.
 
 Done when: these tests pass and were seen failing first, in `internal/config/config_test.go`
-— defaults per destination; each bound, TypeSafe's smaller room included; an unknown
+— the suggestion kept as written; each bound; an unknown
 destination; a model id with a space; a
 `url` key under `verify.judge` warns as unknown; `config.Set` saves destination and model;
 a config without the block loads as before.
@@ -111,7 +111,8 @@ Verify: `go test ./internal/config`
 
 ARCH 009 *Privacy, approval and keys*. `internal/judge/store.go`: `~/.orch/judge.json`,
 0600, atomic, one key per destination, with the address rule; changing the address drops
-its key and every approval of `own`. `internal/approvals`: `File.Judge` by project key and
+its key and every approval of that destination. The file also keeps each project's
+choice (`on`, destination, model), which is what runs. `internal/approvals`: `File.Judge` by project key and
 destination (origin, model, URL), approve, revoke, check, reusing `Origin`,
 `Outside` and `Printable`. Add `.orch/judge.json` and `.orch/credentials` to the
 sandbox's `privateHome`.
@@ -235,12 +236,15 @@ Verify: `go test ./internal/engine ./internal/state ./internal/evidence ./intern
 
 ### F32.1.T7 — `orch judge` and `orch approve judge`
 
-`orch judge key <openrouter|typesafe|own|9router> [--url]` reads the key from a terminal without echo (or
+`orch judge use <destination> [--model] [--address]` saves the person's choice for the
+project and turns it on; `orch judge on|off` flips it (off keeps choice, key and
+approval). `orch judge key <openrouter|typesafe|own|9router>` reads the key from a terminal without echo (or
 stdin), `orch judge key --remove`, `orch judge test` (a built-in example: a ten-line diff
 that skips a test and two criteria; prints the answers; sends nothing of the project; works for every
 destination),
 `orch judge status [--json]` (never the key). `orch approve judge` shows
-`judge.consent` and waits for `yes`; `--revoke` removes it. Both refuse when
+`judge.consent` for the person's choice (or the project's suggestion) and waits for `yes`,
+which also turns it on; `--revoke` removes it. Both refuse when
 `ORCH_TASK_ID` is set. Rows in `docs/CLI.md`.
 
 Done when: these tests pass and were seen failing first, in `internal/cli/judge_test.go`
