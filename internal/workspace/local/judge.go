@@ -14,6 +14,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/judge"
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // judgeFolder is root's paths and what its config suggests.
@@ -185,9 +186,19 @@ func judgeWrite(ctx context.Context, root string, do func(store string) error) (
 	return JudgeRead(ctx, root)
 }
 
-// JudgeSetKey writes the key, which never comes back.
-func JudgeSetKey(ctx context.Context, root, destination, key string) (judge.WindowState, error) {
-	return judgeWrite(ctx, root, func(store string) error { return judge.SetKey(store, destination, key) })
+// addressChanged words the refusal of an address that is no longer the one
+// shown.
+func addressChanged(err error) error {
+	var changed *judge.AddressChanged
+	if errors.As(err, &changed) {
+		return workspace.NewCoded("judge.address_changed", changed.Error(), "address", changed.Address)
+	}
+	return err
+}
+
+// JudgeSetKey writes the key, which never comes back, for the address shown.
+func JudgeSetKey(ctx context.Context, root, destination, key, address string) (judge.WindowState, error) {
+	return judgeWrite(ctx, root, func(store string) error { return addressChanged(judge.SetKeyAt(store, destination, key, address)) })
 }
 
 // JudgeRemoveKey removes destination's key.
@@ -205,7 +216,7 @@ func JudgeSetAddress(ctx context.Context, root, destination, address string) (ju
 
 // JudgeTest asks the built-in example from this machine. It sends nothing of
 // the project.
-func JudgeTest(ctx context.Context, root, destination, model string) (judge.TestResult, error) {
+func JudgeTest(ctx context.Context, root, destination, model, address string) (judge.TestResult, error) {
 	none := judge.TestResult{Answers: []judge.TestAnswer{}}
 	if _, _, err := judgeAsPerson(root); err != nil {
 		return none, err
@@ -221,5 +232,10 @@ func JudgeTest(ctx context.Context, root, destination, model string) (judge.Test
 	if err != nil {
 		return none, err
 	}
-	return judge.Test(ctx, destination, model, person.Access(destination)), nil
+	// What is compared is what is asked: one read of the file.
+	access := person.Access(destination)
+	if access.URL != address {
+		return none, addressChanged(&judge.AddressChanged{Address: approvals.Printable(access.URL)})
+	}
+	return judge.Test(ctx, destination, model, access), nil
 }

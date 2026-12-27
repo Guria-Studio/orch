@@ -42,7 +42,7 @@ func TestJudgeSetsUpAServerFolder(t *testing.T) {
 
 	s := &Judge{projects: servers.projects, servers: servers}
 	ctx := context.Background()
-	st, err := s.SetKey(ctx, root, judge.OpenRouter, judgeSecret)
+	st, err := s.SetKey(ctx, root, judge.OpenRouter, judgeSecret, shownAt(judge.OpenRouter))
 	if err != nil || !st.Server || !st.Supported || !st.Keys[judge.OpenRouter] {
 		t.Fatalf("SetKey = %+v, %v", st, err)
 	}
@@ -65,7 +65,7 @@ func TestJudgeSetsUpAServerFolder(t *testing.T) {
 	if err == nil || strings.HasPrefix(err.Error(), "remote error") {
 		t.Errorf("the server's words: %v", err)
 	}
-	_, err = s.SetKey(ctx, root, judge.OpenRouter, judgeSecret+" two words")
+	_, err = s.SetKey(ctx, root, judge.OpenRouter, judgeSecret+" two words", shownAt(judge.OpenRouter))
 	if err == nil || strings.Contains(err.Error(), judgeSecret) {
 		t.Errorf("a key that is not one: %v", err)
 	}

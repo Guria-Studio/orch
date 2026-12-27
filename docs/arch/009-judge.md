@@ -68,6 +68,9 @@ four. The table lives in one place (`judge.Destinations()`), read by the CLI and
 - **The address** of `own` and `9router` is a base (`http://localhost:11434`, `…/v1`) to which
   `/v1/systemone` is joined without doubling; one that already ends in `/systemone` or
   `/decisions` is taken as it is.
+- **Plain http** only to a loopback or private-network IP address or to `localhost`, which is
+  dialled at loopback. A key is saved, and the example asked, only for the address the window
+  showed (`judge.address_changed` otherwise).
 - **9router** (read 2026-12-26: `src/app/api/v1/systemone/route.js`,
   `open-sse/handlers/systemoneCore.js`) takes model, state and questions, forwards the body
   with only `model` replaced to the provider its prefix names, and returns the provider's

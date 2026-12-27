@@ -8,10 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // maxReply is the most of an answer that is read.
@@ -75,6 +77,7 @@ func (f Failure) Error() string { return string(f) }
 const (
 	NotApproved  Failure = "not approved"
 	NoKey        Failure = "no key"
+	BadAddress   Failure = "address not allowed"
 	HoldsSecret  Failure = "the change holds a secret"
 	WroteTheTask Failure = "the judge model wrote this task"
 	TimedOut     Failure = "timed out"
@@ -106,12 +109,33 @@ func Verdict(p float64) string {
 	return Unsure
 }
 
+// loopbackOnly dials "localhost" at the loopback addresses, whatever DNS or
+// /etc/hosts says of the name: plain http and the key go there.
+//
+// dial is the network under it.
+var dial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+
+func loopbackOnly(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || !strings.EqualFold(host, "localhost") {
+		return dial(ctx, network, address)
+	}
+	conn, err := dial(ctx, network, net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		if six, errSix := dial(ctx, network, net.JoinHostPort("::1", port)); errSix == nil {
+			return six, nil
+		}
+	}
+	return conn, err
+}
+
 // client follows no redirect: what is sent goes to the address that was
 // approved and nowhere else. Plain http takes no proxy, which would read the
 // key.
 var client = &http.Client{
 	Transport: guarded{func() *http.Transport {
 		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.DialContext = loopbackOnly
 		t.Proxy = func(r *http.Request) (*url.URL, error) {
 			if r.URL.Scheme != "https" {
 				return nil, nil
@@ -134,6 +158,10 @@ type wireQuestion struct {
 // nothing the service said. A Reply that comes with an error has no answers,
 // only what it cost.
 func Ask(ctx context.Context, d Destination, state State, questions map[string]Question) (Reply, error) {
+	// An address saved before the rule, or written by hand.
+	if CheckAddress(d.URL) != nil {
+		return Reply{}, BadAddress
+	}
 	wire := make(map[string]wireQuestion, len(questions))
 	for id, q := range questions {
 		wire[id] = wireQuestion{Type: "noul", Instructions: q.Instructions, Criteria: map[string]string{"true": q.Yes, "false": q.No}}

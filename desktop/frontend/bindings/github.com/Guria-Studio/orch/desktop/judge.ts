@@ -75,10 +75,11 @@ export function SetAddress(root: string, destination: string, address: string): 
 }
 
 /**
- * SetKey is bound: the key goes in and never comes back.
+ * SetKey is bound: the key goes in and never comes back. address is the one
+ * shown beside the field: another one there now, and it is not saved.
  */
-export function SetKey(root: string, destination: string, key: string): $CancellablePromise<$models.JudgeState> {
-    return $Call.ByID(1440713846, root, destination, key);
+export function SetKey(root: string, destination: string, key: string, address: string): $CancellablePromise<$models.JudgeState> {
+    return $Call.ByID(1440713846, root, destination, key, address);
 }
 
 /**
@@ -91,8 +92,8 @@ export function SetOn(root: string, on: boolean): $CancellablePromise<$models.Ju
 
 /**
  * Test is bound: asks the built-in example, from the machine that holds the
- * folder. It sends nothing of the project.
+ * folder, at the address shown. It sends nothing of the project.
  */
-export function Test(root: string, destination: string, model: string): $CancellablePromise<judge$0.TestResult> {
-    return $Call.ByID(3607941489, root, destination, model);
+export function Test(root: string, destination: string, model: string, address: string): $CancellablePromise<judge$0.TestResult> {
+    return $Call.ByID(3607941489, root, destination, model, address);
 }

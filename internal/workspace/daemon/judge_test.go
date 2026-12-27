@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"github.com/Guria-Studio/orch/internal/workspace"
 	"log"
 	"log/slog"
 	"net/http"
@@ -66,13 +68,13 @@ func judgeCalls(root, address string) map[string]judgeParams {
 	return map[string]judgeParams{
 		wire.MethodJudgeRead:      {Root: root},
 		wire.MethodJudgeChoose:    {Root: root, Destination: judge.Own, Model: "m"},
-		wire.MethodJudgeKey:       {Root: root, Destination: judge.Own, Key: judgeMarker},
+		wire.MethodJudgeKey:       {Root: root, Destination: judge.Own, Key: judgeMarker, Address: address},
 		wire.MethodJudgeKeyRemove: {Root: root, Destination: judge.TypeSafe},
 		wire.MethodJudgeAddress:   {Root: root, Destination: judge.Own, Address: address},
 		wire.MethodJudgeOn:        {Root: root},
 		wire.MethodJudgeApprove:   {Root: root},
 		wire.MethodJudgeRevoke:    {Root: root},
-		wire.MethodJudgeTest:      {Root: root, Destination: judge.Own, Model: "m"},
+		wire.MethodJudgeTest:      {Root: root, Destination: judge.Own, Model: "m", Address: address},
 	}
 }
 
@@ -111,7 +113,7 @@ func TestJudgeOverTheWire(t *testing.T) {
 	must(wire.MethodJudgeAddress, judgeParams{Root: w.p, Destination: judge.Own, Address: server.URL}, nil)
 	must(wire.MethodJudgeChoose, judgeParams{Root: w.p, Destination: judge.Own, Model: "m"}, nil)
 	var st judge.WindowState
-	must(wire.MethodJudgeKey, judgeParams{Root: w.p, Destination: judge.Own, Key: judgeMarker}, &st)
+	must(wire.MethodJudgeKey, judgeParams{Root: w.p, Destination: judge.Own, Key: judgeMarker, Address: server.URL}, &st)
 	if !st.Keys[judge.Own] || st.Destination != judge.Own || st.Approved || st.On {
 		t.Fatalf("state = %+v", st)
 	}
@@ -119,7 +121,7 @@ func TestJudgeOverTheWire(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("judge.json: %v %v", info, err)
 	}
-	must(wire.MethodJudgeTest, judgeParams{Root: w.p, Destination: judge.Own, Model: "m"}, nil)
+	must(wire.MethodJudgeTest, judgeParams{Root: w.p, Destination: judge.Own, Model: "m", Address: server.URL}, nil)
 	if asked != "Bearer "+judgeMarker {
 		t.Fatalf("the test asked with %q", asked)
 	}
@@ -238,7 +240,7 @@ func TestJudgeWritesAtOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			var st judge.WindowState
-			if err := c.Call(ctxT(t), wire.MethodJudgeKey, judgeParams{Root: w.p, Destination: destination, Key: "k-" + destination}, &st); err != nil {
+			if err := c.Call(ctxT(t), wire.MethodJudgeKey, judgeParams{Root: w.p, Destination: destination, Key: "k-" + destination, Address: shownAddress(destination)}, &st); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -266,5 +268,48 @@ func TestJudgeParamsNeverPrint(t *testing.T) {
 	_, err := guardJudge(context.Background(), p, func(context.Context, judgeParams) (any, error) { panic(p.Key) })
 	if err == nil || strings.Contains(err.Error(), judgeMarker) {
 		t.Errorf("a panic answers %v", err)
+	}
+}
+
+// shownAddress is what a window shows for destination with nothing saved.
+func shownAddress(destination string) string {
+	info, _ := judge.Info(destination)
+	return info.Address
+}
+
+// Somebody else changes the address while a key is typed: the key is not saved
+// for the new one and nothing is sent to it.
+func TestJudgeKeyIsForTheAddressShown(t *testing.T) {
+	c, w, dir, logs := judgeFixture(t)
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		asked++
+		http.Error(rw, "no", http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(judge.AllowTestServer(server.URL))
+	store := filepath.Join(dir, "judge.json")
+	if err := judge.SetAddress(store, judge.Own, server.URL); err != nil {
+		t.Fatal(err)
+	}
+	for method, p := range map[string]judgeParams{
+		wire.MethodJudgeKey:  {Root: w.p, Destination: judge.Own, Key: judgeMarker, Address: "http://127.0.0.1:1"},
+		wire.MethodJudgeTest: {Root: w.p, Destination: judge.Own, Model: "m", Address: "http://127.0.0.1:1"},
+	} {
+		err := c.Call(ctxT(t), method, p, nil)
+		code, params := workspace.CodeOf(err)
+		if code != "judge.address_changed" || params["address"] != server.URL || strings.Contains(fmt.Sprint(err), judgeMarker) {
+			t.Errorf("%s = %s %v %v", method, code, params, err)
+		}
+	}
+	person, err := judge.Load(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if person.Access(judge.Own).Key != "" || asked != 0 {
+		t.Errorf("saved %v, sent %d", person.Access(judge.Own).Key != "", asked)
+	}
+	if strings.Contains(logs.String(), judgeMarker) {
+		t.Errorf("the key is in a log:\n%s", logs.String())
 	}
 }

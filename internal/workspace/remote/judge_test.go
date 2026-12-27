@@ -22,7 +22,7 @@ func judgeCalls(c *Client) map[string]func(context.Context) error {
 	return map[string]func(context.Context) error{
 		"read":   func(ctx context.Context) error { return state(c.JudgeRead(ctx, "/srv/app")) },
 		"choose": func(ctx context.Context) error { return state(c.JudgeChoose(ctx, "/srv/app", "own", "m")) },
-		"key":    func(ctx context.Context) error { return state(c.JudgeSetKey(ctx, "/srv/app", "own", judgeMarker)) },
+		"key":    func(ctx context.Context) error { return state(c.JudgeSetKey(ctx, "/srv/app", "own", judgeMarker, "http://127.0.0.1:1")) },
 		"remove": func(ctx context.Context) error { return state(c.JudgeRemoveKey(ctx, "/srv/app", "own")) },
 		"address": func(ctx context.Context) error {
 			return state(c.JudgeSetAddress(ctx, "/srv/app", "own", "http://127.0.0.1:1"))
@@ -34,7 +34,7 @@ func judgeCalls(c *Client) map[string]func(context.Context) error {
 			return err
 		},
 		"test": func(ctx context.Context) error {
-			_, err := c.JudgeTest(ctx, "/srv/app", "own", "m")
+			_, err := c.JudgeTest(ctx, "/srv/app", "own", "m", "http://127.0.0.1:1")
 			return err
 		},
 	}
@@ -52,8 +52,8 @@ func TestJudgeKeyOverTheWire(t *testing.T) {
 	daemon.Handle(wire.MethodJudgeAddress, func(context.Context, json.RawMessage) (any, error) {
 		return nil, &wire.Error{Code: wire.CodeInternal, Message: "the address of \"own\" is wrong"}
 	})
-	st, err := c.JudgeSetKey(ctxT(t), "/srv/app", "own", judgeMarker)
-	if err != nil || !st.Keys["own"] || sent["key"] != judgeMarker || sent["root"] != "/srv/app" {
+	st, err := c.JudgeSetKey(ctxT(t), "/srv/app", "own", judgeMarker, "http://127.0.0.1:1")
+	if err != nil || !st.Keys["own"] || sent["key"] != judgeMarker || sent["root"] != "/srv/app" || sent["address"] != "http://127.0.0.1:1" {
 		t.Fatalf("%+v %v %v", st, err, sent)
 	}
 	// The server's own words, as the Mac says them.

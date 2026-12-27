@@ -68,7 +68,7 @@ func (c *conn) judgeHandlers() map[string]wire.Handler {
 			return local.JudgeChoose(ctx, p.Root, p.Destination, p.Model)
 		}),
 		wire.MethodJudgeKey: call(func(ctx context.Context, p judgeParams) (any, error) {
-			return local.JudgeSetKey(ctx, p.Root, p.Destination, p.Key)
+			return local.JudgeSetKey(ctx, p.Root, p.Destination, p.Key, p.Address)
 		}),
 		wire.MethodJudgeKeyRemove: call(func(ctx context.Context, p judgeParams) (any, error) {
 			return local.JudgeRemoveKey(ctx, p.Root, p.Destination)
@@ -86,7 +86,7 @@ func (c *conn) judgeHandlers() map[string]wire.Handler {
 			return local.JudgeRevoke(ctx, p.Root)
 		}),
 		wire.MethodJudgeTest: call(func(ctx context.Context, p judgeParams) (any, error) {
-			return local.JudgeTest(ctx, p.Root, p.Destination, p.Model)
+			return local.JudgeTest(ctx, p.Root, p.Destination, p.Model, p.Address)
 		}),
 	}
 }

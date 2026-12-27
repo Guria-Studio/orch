@@ -201,7 +201,7 @@ func TestAskStatusWords(t *testing.T) {
 		t.Errorf("nothing listening: %v", err)
 	}
 	_, err = Ask(context.Background(), Destination{URL: "http://" + fakeKey + " bad", Key: fakeKey}, State{}, asked)
-	if err != error(Down) {
+	if err != error(BadAddress) {
 		t.Errorf("a bad address: %v", err)
 	}
 	clean(t, "a bad address", err, "")

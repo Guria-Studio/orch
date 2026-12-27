@@ -711,7 +711,7 @@ Un modelo de decisión pequeño contesta sí o no sobre cada tarea terminada: si
 **Encendelo** (app de escritorio, *Ajustes > Juez*; viene apagado, y la elección es tuya, por carpeta de proyecto):
 
 1. En *Configuración del proyecto*, dejá encendidos **Verificar antes del push** (`verify.enabled`) y **Un worktree por tarea** (`dispatch.worktree_mode`); sin los dos el juez no corre nunca, y *Ajustes > Juez* dice cuál falta. El segundo cambia cómo trabaja orch: cada tarea corre en su propia carpeta y rama.
-2. Elegí dónde usarlo: **OpenRouter** (pide tu clave de OpenRouter), **TypeSafe** (tu clave de TypeSafe), **Tu propio modelo** (la dirección de un servidor que hable el protocolo *System One*; un endpoint de chat común no sirve; clave opcional) o **9router** (su dirección, por defecto `http://localhost:20128`; clave opcional; necesita una versión que sirva `/v1/systemone`). La dirección es `https`, o `http` en tu computadora o en una red privada.
+2. Elegí dónde usarlo: **OpenRouter** (pide tu clave de OpenRouter), **TypeSafe** (tu clave de TypeSafe), **Tu propio modelo** (la dirección de un servidor que hable el protocolo *System One*; un endpoint de chat común no sirve; clave opcional) o **9router** (su dirección, por defecto `http://localhost:20128`; clave opcional; necesita una versión que sirva `/v1/systemone`). La dirección es `https`, o `http` en `localhost`, en tu computadora o en una red privada por su IP (un nombre como `x.localhost` pide `https`).
 3. Escribí un modelo o tocá una sugerencia, y poné la clave o la dirección. Cambiar una dirección borra su clave y sus aprobaciones.
 4. Tocá **Probar con un ejemplo**. No envía nada de tu proyecto, y puede costar algo.
 5. Encendé el interruptor, leé qué se va a enviar y tocá **Aprobar**.

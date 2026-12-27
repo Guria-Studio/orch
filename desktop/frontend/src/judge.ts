@@ -75,14 +75,14 @@ export const judgeWindow = {
   },
   /** Removes this project's approval; turning it on asks again. */
   revoke: async (root: string) => stateOf(await Judge.Revoke(root)),
-  /** The key goes in and never comes back. */
-  setKey: async (root: string, destination: string, key: string) => stateOf(await Judge.SetKey(root, destination, key)),
+  /** The key goes in and never comes back. `address` is the one shown: refused when another is there now. */
+  setKey: async (root: string, destination: string, key: string, address: string) => stateOf(await Judge.SetKey(root, destination, key, address)),
   removeKey: async (root: string, destination: string) => stateOf(await Judge.RemoveKey(root, destination)),
   /** A different address drops that destination's key and approvals. */
   setAddress: async (root: string, destination: string, address: string) => stateOf(await Judge.SetAddress(root, destination, address)),
-  /** Asks a built-in example; sends nothing of the project. */
-  test: async (root: string, destination: string, model: string): Promise<TestResult> => {
-    const result = await Judge.Test(root, destination, model);
+  /** Asks a built-in example at the address shown; sends nothing of the project. */
+  test: async (root: string, destination: string, model: string, address: string): Promise<TestResult> => {
+    const result = await Judge.Test(root, destination, model, address);
     return { answers: (result.answers ?? []) as TestResult["answers"], failure: result.failure };
   },
 };

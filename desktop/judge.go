@@ -95,10 +95,10 @@ type judgeHost interface {
 	JudgeSetOn(ctx context.Context, root string, on bool) (judge.WindowState, error)
 	JudgeApprove(ctx context.Context, root string, shown judge.WindowShown) (judge.WindowApproval, error)
 	JudgeRevoke(ctx context.Context, root string) (judge.WindowState, error)
-	JudgeSetKey(ctx context.Context, root, destination, key string) (judge.WindowState, error)
+	JudgeSetKey(ctx context.Context, root, destination, key, address string) (judge.WindowState, error)
 	JudgeRemoveKey(ctx context.Context, root, destination string) (judge.WindowState, error)
 	JudgeSetAddress(ctx context.Context, root, destination, address string) (judge.WindowState, error)
-	JudgeTest(ctx context.Context, root, destination, model string) (judge.TestResult, error)
+	JudgeTest(ctx context.Context, root, destination, model, address string) (judge.TestResult, error)
 }
 
 // server is the part that serves root, a folder on a server, and its path.
@@ -249,12 +249,13 @@ func (s *Judge) Revoke(ctx context.Context, root string) (JudgeState, error) {
 		func(h judgeHost, path string) (judge.WindowState, error) { return h.JudgeRevoke(ctx, path) })
 }
 
-// SetKey is bound: the key goes in and never comes back.
-func (s *Judge) SetKey(ctx context.Context, root, destination, key string) (JudgeState, error) {
+// SetKey is bound: the key goes in and never comes back. address is the one
+// shown beside the field: another one there now, and it is not saved.
+func (s *Judge) SetKey(ctx context.Context, root, destination, key, address string) (JudgeState, error) {
 	return s.state(root,
-		func() (judge.WindowState, error) { return local.JudgeSetKey(ctx, root, destination, key) },
+		func() (judge.WindowState, error) { return local.JudgeSetKey(ctx, root, destination, key, address) },
 		func(h judgeHost, path string) (judge.WindowState, error) {
-			return h.JudgeSetKey(ctx, path, destination, key)
+			return h.JudgeSetKey(ctx, path, destination, key, address)
 		})
 }
 
@@ -277,20 +278,20 @@ func (s *Judge) SetAddress(ctx context.Context, root, destination, address strin
 }
 
 // Test is bound: asks the built-in example, from the machine that holds the
-// folder. It sends nothing of the project.
-func (s *Judge) Test(ctx context.Context, root, destination, model string) (judge.TestResult, error) {
+// folder, at the address shown. It sends nothing of the project.
+func (s *Judge) Test(ctx context.Context, root, destination, model, address string) (judge.TestResult, error) {
 	none := judge.TestResult{Answers: []judge.TestAnswer{}}
 	if err := s.asPerson(root); err != nil {
 		return none, err
 	}
 	if !onServer(root) {
-		return local.JudgeTest(ctx, root, destination, model)
+		return local.JudgeTest(ctx, root, destination, model, address)
 	}
 	host, path, err := s.server(root)
 	if err != nil {
 		return none, err
 	}
-	got, err := host.JudgeTest(ctx, path, destination, model)
+	got, err := host.JudgeTest(ctx, path, destination, model, address)
 	if err != nil {
 		return none, err
 	}

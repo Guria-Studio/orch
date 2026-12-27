@@ -48,6 +48,9 @@ function reasonOf(err: unknown, server: string) {
 /** A write that may or may not have reached the server. */
 const unconfirmed = (err: unknown) => ["judge.unconfirmed", "remote.offline"].includes(causeOf(err)?.code ?? "");
 
+/** Another window or person set another address than the one shown. */
+const moved = (err: unknown) => causeOf(err)?.code === "judge.address_changed";
+
 export function JudgeSettings({ folders, root, servers = [], onOpenConfig }: { folders: Folder[]; root: string; servers?: readonly ServerInfo[]; onOpenConfig?: OpenConfig }) {
   const t = useT();
   const mine = folders.filter((f) => f.project);
@@ -216,6 +219,8 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
   const failure = (err: unknown) => {
     const old = causeOf(err)?.code === "judge.server_unsupported";
     if (server && (unconfirmed(err) || old)) void readRef.current(true);
+    // Read again to show the address there is now; the choice on screen stays.
+    else if (moved(err)) void readRef.current();
     return unconfirmed(err) ? t("judge.unconfirmed") : reasonOf(err, server);
   };
 
@@ -489,7 +494,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
                   <CodeGoes destination={info.id} model={choice.model} />
                   <Price info={info} model={choice.model} />
                 </div>
-                <Test key={`${info.id}:${choice.model}:${info.address}:${hasKey}`} folder={folder} server={server} destination={info.id} model={choice.model} disabled={!!missing} />
+                <Test key={`${info.id}:${choice.model}:${info.address}:${hasKey}`} folder={folder} server={server} destination={info.id} model={choice.model} address={info.address} disabled={!!missing} onMoved={(err) => setFailed(failure(err))} />
               </SettingsGroup>
             )}
             {server && <p className="text-xs text-muted-fg">{t("judge.server_shared")}</p>}
@@ -597,7 +602,7 @@ function Key({ folder, info, server, saved, editing, setEditing, onState, onFail
     if (!key) return;
     field.current!.value = "";
     setEditing(false);
-    void run(() => judgeWindow.setKey(folder, info.id, key), key);
+    void run(() => judgeWindow.setKey(folder, info.id, key, info.address), key);
   };
   const name = t(`judge.name_${info.id}` as "judge.name_own");
   return (
@@ -656,16 +661,21 @@ const TEST_FAILURES: Record<string, MessageKey> = {
   "no endpoint for this model": "judge.test_endpoint",
   "this model does not answer questions": "judge.test_questions",
   "answered nonsense": "judge.test_nonsense",
+  "address not allowed": "judge.test_address",
 };
 
-function Test({ folder, server, destination, model, disabled }: { folder: string; server: string; destination: string; model: string; disabled: boolean }) {
+type TestProps = { folder: string; server: string; destination: string; model: string; address: string; disabled: boolean; onMoved: (err: unknown) => void };
+
+function Test({ folder, server, destination, model, address, disabled, onMoved }: TestProps) {
   const t = useT();
   const [result, setResult] = useState<TestResult | { error: string } | "asking" | null>(null);
   const run = async () => {
     setResult("asking");
     try {
-      setResult(await judgeWindow.test(folder, destination, model));
+      setResult(await judgeWindow.test(folder, destination, model, address));
     } catch (err) {
+      // The read that follows draws this block anew: the section says it.
+      if (moved(err)) return onMoved(err);
       setResult({ error: reasonOf(err, server) });
     }
   };

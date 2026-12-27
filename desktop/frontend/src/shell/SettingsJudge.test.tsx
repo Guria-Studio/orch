@@ -207,7 +207,7 @@ describe("the key", () => {
     const view = await open();
     await type(KEY);
     await vi.waitFor(() => expect(screen.getByText("Saved")).toBeTruthy());
-    expect(win.setKey).toHaveBeenCalledWith("/work/app", "openrouter", KEY);
+    expect(win.setKey).toHaveBeenCalledWith("/work/app", "openrouter", KEY, "https://openrouter.ai/api/v1/decisions");
     expect(view.container.innerHTML).not.toContain(KEY);
     expect(screen.queryByLabelText("Key for OpenRouter")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Change key" }));
@@ -234,7 +234,7 @@ describe("test with an example", () => {
     await screen.findByRole("radiogroup");
     await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Probar con un ejemplo" }));
-    expect(win.test).toHaveBeenCalledWith("/work/app", "openrouter", "typesafe/jev-1.16");
+    expect(win.test).toHaveBeenCalledWith("/work/app", "openrouter", "typesafe/jev-1.16", destinations[0].address);
     const list = await screen.findByRole("list", { name: "Respuestas al ejemplo" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "¿El cambio hace que add devuelva la suma de a y b?sí · 94\u00a0% de certeza",

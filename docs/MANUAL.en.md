@@ -693,7 +693,7 @@ A small decision model answers yes or no about each finished task: was each writ
 **Turn it on** (desktop app, *Settings > Judge*; it is off, and the choice is yours, per project folder):
 
 1. In *Project settings*, have **Verify before the push** (`verify.enabled`) and **One worktree per task** (`dispatch.worktree_mode`) on; without both the judge never runs, and *Settings > Judge* says which is missing. The second changes how orch works: each task runs in its own folder and branch.
-2. Pick where to use it: **OpenRouter** (needs your OpenRouter key), **TypeSafe** (your TypeSafe key), **Your own model** (the address of a server that speaks the *System One* protocol; an ordinary chat endpoint does not work; key optional) or **9router** (its address, `http://localhost:20128` by default; key optional; it needs a version that serves `/v1/systemone`). An address is `https`, or `http` on your computer or a private network.
+2. Pick where to use it: **OpenRouter** (needs your OpenRouter key), **TypeSafe** (your TypeSafe key), **Your own model** (the address of a server that speaks the *System One* protocol; an ordinary chat endpoint does not work; key optional) or **9router** (its address, `http://localhost:20128` by default; key optional; it needs a version that serves `/v1/systemone`). An address is `https`, or `http` to `localhost`, or to your computer or a private network by IP address (a name such as `x.localhost` needs `https`).
 3. Write a model or press a suggestion, and add the key or address. Changing an address removes its key and approvals.
 4. Press **Test with an example**. It sends nothing of your project, and may cost a little.
 5. Turn the switch on, read what will be sent and press **Approve**.

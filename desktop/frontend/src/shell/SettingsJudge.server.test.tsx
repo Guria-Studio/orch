@@ -112,7 +112,7 @@ describe("the same screen, on the server", () => {
     if (error) win.setKey.mockRejectedValue(error);
     const field = await typeKey();
     expect(field.value).toBe("");
-    expect(win.setKey).toHaveBeenCalledWith(remote, "openrouter", KEY);
+    expect(win.setKey).toHaveBeenCalledWith(remote, "openrouter", KEY, destinations[0].address);
     expect(document.body.innerHTML).not.toContain(KEY);
   });
 });
@@ -245,6 +245,43 @@ describe("a write that could not be confirmed", () => {
     fireEvent.click(card(/9router/));
     await act(async () => {});
     expect(page()).toContain("orch on Lab is too old to be set up from here. Nothing was written.");
+  });
+});
+
+describe("an address changed elsewhere", () => {
+  const theirs = "http://10.0.0.9:8000";
+  const movedOn = () => {
+    now = { ...now, destinations: destinations.map((d) => (d.id === "own" ? { ...d, address: theirs } : d)) };
+    return Promise.reject(coded("judge.address_changed", "changed", { address: theirs }));
+  };
+  const said = `The address changed: it is now ${theirs}. Nothing was saved or sent.`;
+
+  beforeEach(() => void (now = state({ destination: "own", model: "kev-latest" })));
+
+  it("sends the address shown with the key, and shows the new one when refused", async () => {
+    win.setKey.mockImplementation(movedOn);
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Add key" }));
+    fireEvent.change(screen.getByLabelText(/Key for/), { target: { value: KEY } });
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+    await act(async () => {});
+    expect(win.setKey).toHaveBeenCalledWith(remote, "own", KEY, "http://localhost:8000");
+    expect((screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement).value).toBe(theirs);
+    expect(page()).toContain(said);
+    expect(document.body.innerHTML).not.toContain(KEY);
+    fireEvent.click(screen.getByRole("button", { name: "Add key" }));
+    expect((screen.getByLabelText(/Key for/) as HTMLInputElement).value).toBe("");
+  });
+
+  it("says it for a test too, on the Mac as on a server", async () => {
+    now = { ...now, server: false, folder: "/work/app" };
+    win.test.mockImplementation(movedOn);
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Test with an example" }));
+    await act(async () => {});
+    expect(win.test).toHaveBeenCalledWith(remote, "own", "kev-latest", "http://localhost:8000");
+    expect((screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement).value).toBe(theirs);
+    expect(page()).toContain(said);
   });
 });
 

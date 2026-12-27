@@ -74,8 +74,8 @@ func (c *Client) JudgeChoose(ctx context.Context, root, destination, model strin
 }
 
 // JudgeSetKey is local.JudgeSetKey by the server's part.
-func (c *Client) JudgeSetKey(ctx context.Context, root, destination, key string) (judge.WindowState, error) {
-	return c.judgeWrite(ctx, wire.MethodJudgeKey, judgeParams{Root: root, Destination: destination, Key: key})
+func (c *Client) JudgeSetKey(ctx context.Context, root, destination, key, address string) (judge.WindowState, error) {
+	return c.judgeWrite(ctx, wire.MethodJudgeKey, judgeParams{Root: root, Destination: destination, Key: key, Address: address})
 }
 
 // JudgeRemoveKey is local.JudgeRemoveKey by the server's part.
@@ -106,8 +106,8 @@ func (c *Client) JudgeRevoke(ctx context.Context, root string) (judge.WindowStat
 }
 
 // JudgeTest is local.JudgeTest by the server's part: the server asks.
-func (c *Client) JudgeTest(ctx context.Context, root, destination, model string) (judge.TestResult, error) {
+func (c *Client) JudgeTest(ctx context.Context, root, destination, model, address string) (judge.TestResult, error) {
 	var got judge.TestResult
-	err := c.judge(ctx, judgeTestDeadline, "judge.no_answer", wire.MethodJudgeTest, judgeParams{Root: root, Destination: destination, Model: model}, &got)
+	err := c.judge(ctx, judgeTestDeadline, "judge.no_answer", wire.MethodJudgeTest, judgeParams{Root: root, Destination: destination, Model: model, Address: address}, &got)
 	return got, err
 }
