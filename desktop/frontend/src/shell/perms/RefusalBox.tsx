@@ -3,7 +3,7 @@ import { visible } from "../../agentTrust";
 import { markBehind, useBehind, afterRetry, grant, putPermissions, readPermissions, reloadPermissions, retryAllowed, rulesKey, type Group, type Notice, type Problem, type RetryReply, type Rule } from "../../claudePerms";
 import { causeOf, errorText } from "../../coded";
 import { fmt, useT } from "../../i18n";
-import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction, useNote } from "./parts";
+import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction, useNames, useNote } from "./parts";
 import { RowList } from "./RowList";
 import { ident } from "./answered";
 import { useModal } from "./modal";
@@ -36,6 +36,8 @@ export function RefusalBox({
   const t = useT();
   const action = useAction();
   const say = useNote();
+  const named = useNames(notice.rules.map((r) => ({ ...r, kind: "rule" as const })));
+  const name = (r: Rule) => named({ ...r, kind: "rule" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
@@ -97,7 +99,7 @@ export function RefusalBox({
     const { next } = afterRetry(done.reply);
     return (
       <div role="status" className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
-        <p className="text-sky-300">{t("perms.notice.allowed", { what: done.rules.map(action).join(", ") })}</p>
+        <p className="text-sky-300">{t("perms.notice.allowed", { what: done.rules.map(name).join(", ") })}</p>
         <p className="text-muted-fg">{t(next.msg, next.ids ? { ids: next.ids } : undefined)}</p>
       </div>
     );
@@ -105,7 +107,9 @@ export function RefusalBox({
 
   // The program a command rule names; anything else in its plain words.
   const program = (r: Rule) => /^Bash\(([^ :)]+)/.exec(r.rule)?.[1] ?? action(r);
-  const what = rules.length ? [...new Set(rules.map((r) => visible(program(r))))] : notice.calls.map((c) => visible(c));
+  // On the board the line may be cut: what is risky is said first.
+  const said = compact ? [...rules].sort((a, b) => level(b.risk) - level(a.risk)) : rules;
+  const what = said.length ? [...new Set(said.map((r) => visible(program(r))))] : notice.calls.map((c) => visible(c));
   // A program orch does not know is explained by itself, not by its whole group.
   const unknown = (r: Rule) => (r.group === "other" ? /^Bash\(([^ :)]+)/.exec(r.rule)?.[1] : undefined);
   // With settings that cannot be written, no button could work: the line says what to do.
@@ -162,7 +166,7 @@ export function RefusalBox({
               <ul className="space-y-0.5">
                 {rules.map((r, i) => (
                   <li key={`${i} ${r.id}`} className="break-words">
-                    <span className="mr-1.5">{action(r)}</span>
+                    <span className="mr-1.5">{name(r)}</span>
                     {level(r.risk) === 2 && <RiskBadge risk={r.risk} />}
                     {unknown(r) && <span className="block text-muted-fg">{t("perms.explain.other", { program: visible(unknown(r)!) })}</span>}
                     {r.at && <span className="block text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(r.at) })}</span>}

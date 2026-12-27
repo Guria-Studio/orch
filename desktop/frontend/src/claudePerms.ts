@@ -85,12 +85,13 @@ export function actionMessage({ rule, action }: Pick<Rule, "rule" | "action">): 
   const say = (key: string, vars?: Record<string, string>) => ({ key: `perms.action.${key}` as MessageKey, ...(vars ? { vars } : {}) });
   if (Object.prototype.hasOwnProperty.call(FIXED, rule)) return say(FIXED[rule]);
   const edit = /^(?:Edit|Write|MultiEdit|NotebookEdit)\((.+)\)$/s.exec(rule);
-  if (edit) return say("edit_path", { path: edit[1] });
+  if (edit) return say("edit_path", { path: edit[1].replace(/(?<=.)\/\*\*$/, "") });
   const bash = /^Bash\((.*?)(?::\*| \*)?\)$/s.exec(rule);
   if (bash) {
     const program = bash[1];
     if (program === "git") return say("git_any");
     if (program === "git push") return say("git_push");
+    if (action.endsWith(" with other options")) return say("use_options", { program });
     return say(action.startsWith("delete files with ") ? "delete" : "use", { program });
   }
   if (rule.startsWith("mcp__")) {

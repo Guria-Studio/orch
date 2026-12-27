@@ -96,9 +96,14 @@ export function Tasks({
   if (!workspace) return <Empty title={t("tasks.no_folder.title")}>{t("tasks.no_folder.body")}</Empty>;
   const p = workspace.project;
   if (!p) {
+    // With its server gone nothing is known of the folder, orch or not.
+    const at = parseRoot(workspace.root).host;
+    const away = !canAct(workspace.root, { servers: [...servers] }).ok;
     return (
-      <Empty title={t("tasks.no_orch.title", { name: workspace.name })}>
-        {canInitOrch(workspace) ? (
+      <Empty title={away ? t("tasks.server_offline.title", { server: hostLabel(at, servers) }) : t("tasks.no_orch.title", { name: workspace.name })}>
+        {away ? (
+          <p>{t("remote.tasks.waiting", { name: workspace.name, server: hostLabel(at, servers) })}</p>
+        ) : canInitOrch(workspace) ? (
           <>
             <p>{t("tasks.no_orch.body")}</p>
             <button

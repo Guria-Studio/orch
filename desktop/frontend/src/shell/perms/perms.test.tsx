@@ -15,9 +15,10 @@ import { setLanguage } from "../../i18n";
 const h = vi.hoisted(() => ({
   projects: { StartRun: vi.fn(), StopRun: vi.fn(), AttachRunOutput: vi.fn() },
   servers: { List: vi.fn() },
+  on: vi.fn(),
   files: { ClaudeAllowProposal: vi.fn(), AllowClaude: vi.fn(), RemoveClaudeRules: vi.fn(), LeaveClaudeRules: vi.fn(), Worktrees: () => new Promise(() => {}) },
 }));
-vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} } }));
+vi.mock("@wailsio/runtime", () => ({ Events: { On: (name: string, f: (ev: { data: object }) => void) => h.on(name, f) ?? (() => {}) } }));
 vi.mock("../../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Projects: h.projects, Servers: h.servers, Files: h.files, ChatService: {}, Git: { TaskSource: () => new Promise(() => {}) } }));
 vi.mock("../TaskActivity", () => ({ TaskActivity: () => null }));
 vi.mock("../TaskEvidence", () => ({ TaskEvidence: () => null }));
@@ -107,6 +108,7 @@ beforeEach(() => {
   server.hang = false;
   server.posts = [];
   h.servers.List.mockResolvedValue([]);
+  h.on.mockReset();
   h.projects.AttachRunOutput.mockResolvedValue(undefined);
   h.projects.StartRun.mockResolvedValue({ running: true });
   h.files.AllowClaude.mockImplementation(async (_root: string, rules: string[]) => rules);
@@ -564,7 +566,7 @@ describe("the card before a run, once answered", () => {
 describe("what the project comes with", () => {
   const item = (id: string, more: object) => ({ id, kind: "rule", action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
   const make = item("u1", { rule: "Bash(make:*)" });
-  const dirs = item("u2", { kind: "setting", key: "permissions.additionalDirectories", value: '["/data"]' });
+  const dirs = item("u2", { kind: "setting", key: "permissions.additionalDirectories", value: '"/data"' });
   const mode = item("u3", { kind: "setting", key: "permissions.defaultMode", value: '"acceptEdits"' });
   const read = item("u4", { kind: "setting", key: "env", value: '{"A":"1"}', action: "set variables", approvable: false, reason: "claude_reads_it" });
   const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
@@ -579,10 +581,10 @@ describe("what the project comes with", () => {
 
   it("says how many, in words with their value, and approves by id", async () => {
     await start({ unapproved: [make, dirs, mode] });
-    expect(within(card()).getByText("This project already comes with 3 permissions. orch uses them only if you approve them.")).toBeTruthy();
-    expect(within(card()).getByText("Read and write in /data")).toBeTruthy();
+    expect(within(card()).getByText("There are 3 permissions to review: 1 recommended, already ticked and 2 risky. Those already in the project are used only if you approve them.")).toBeTruthy();
+    expect(within(card()).getByText("read and change files in /data")).toBeTruthy();
     expect(within(card()).getByText("Accept edits without asking")).toBeTruthy();
-    fireEvent.click(within(card()).getByRole("checkbox", { name: "Read and write in /data" }));
+    fireEvent.click(within(card()).getByRole("checkbox", { name: "read and change files in /data" }));
     fireEvent.click(within(card()).getByRole("checkbox", { name: "use make" }));
     await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
     expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["u2"]);
@@ -592,7 +594,8 @@ describe("what the project comes with", () => {
     await start({ unapproved: [read] });
     const line = within(card()).getByText("Not in this list: 1 that claude reads from the project's own files, which orch cannot forbid");
     expect((line.closest("details") as HTMLDetailsElement).open).toBe(false);
-    expect(within(card()).getByText('set variables: {"A":"1"}')).toBeTruthy();
+    expect(within(card()).getByText("run with the variables A")).toBeTruthy();
+    expect(within(card()).getByText('env: {"A":"1"}')).toBeTruthy();
     expect(within(card()).queryByRole("checkbox")).toBeNull();
     expect(within(card()).queryByText(/stays forbidden/)).toBeNull();
     await click(within(card()).getByRole("button", { name: "Start" }));
@@ -601,9 +604,9 @@ describe("what the project comes with", () => {
 
   it("keeps a long value whole behind Details, hidden characters written out", async () => {
     const long = `/data/${"a".repeat(200)}\u202egpj`;
-    await start({ unapproved: [item("u5", { kind: "setting", key: "permissions.additionalDirectories", value: JSON.stringify([long]) })] });
+    await start({ unapproved: [item("u5", { kind: "setting", key: "permissions.additionalDirectories", value: JSON.stringify(long) })] });
     expect(card().textContent).not.toContain("\u202e");
-    fireEvent.click(within(card()).getByRole("button", { name: /^Details: Read and write in/ }));
+    fireEvent.click(within(card()).getByRole("button", { name: /^Details: read and change files in/ }));
     expect(card().textContent).toContain(`${"a".repeat(200)}\\u202egpj`);
   });
 
@@ -612,8 +615,8 @@ describe("what the project comes with", () => {
     await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
     cleanup();
     clearPermissions();
-    await start({ unapproved: [{ ...dirs, value: '["/etc"]' }] });
-    expect(within(card()).getByText("Read and write in /etc")).toBeTruthy();
+    await start({ unapproved: [{ ...dirs, value: '"/etc"' }] });
+    expect(within(card()).getByText("read and change files in /etc")).toBeTruthy();
   });
 });
 
@@ -692,7 +695,7 @@ describe("what the person leaves out", () => {
 
 describe("the approved list", () => {
   const ok = { id: "a1", kind: "rule", rule: "Bash(make:*)", action: "x", risk: "decide", group: "other", at, via: "desktop" };
-  const dirs = { id: "a2", kind: "setting", key: "permissions.additionalDirectories", value: '["/data"]', action: "x", risk: "risky", group: "outside", at, via: "cli" };
+  const dirs = { id: "a2", kind: "setting", key: "permissions.additionalDirectories", value: '"/data"', action: "x", risk: "risky", group: "outside", at, via: "cli" };
   const revoke = () => {
     h.files.RemoveClaudeRules.mockImplementation(async (_root: string, ids: string[]) => {
       server.perms = view();
@@ -702,7 +705,7 @@ describe("the approved list", () => {
   const list = () => screen.getByRole("region", { name: "Approved permissions" });
   const check = async () => {
     expect(within(list()).getByText("use make")).toBeTruthy();
-    expect(within(list()).getByText("Read and write in /data")).toBeTruthy();
+    expect(within(list()).getByText("read and change files in /data")).toBeTruthy();
     expect(within(list()).getByText(/in this app$/)).toBeTruthy();
     expect(within(list()).getByText(/in the terminal$/)).toBeTruthy();
     expect(within(list()).getByText("Revoking applies from the next task.")).toBeTruthy();
@@ -804,7 +807,7 @@ describe("one list before a run", () => {
   const cat = { ...rule("Bash(cat:*)", "read"), id: "g1" };
   const make = { ...rule("Bash(make:*)", "other"), id: "make" };
   const del = { ...rule("Bash(rm:*)", "delete", "risky"), id: "g3" };
-  const dirs = item("u2", { kind: "setting", rule: undefined, key: "permissions.additionalDirectories", value: '["/data"]' });
+  const dirs = item("u2", { kind: "setting", rule: undefined, key: "permissions.additionalDirectories", value: '"/data"' });
   const all = { groups: groupsOf([cat, make, del]), unapproved: [item("make"), dirs] };
   const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
   const boxes = () => within(card()).getAllByRole("checkbox") as HTMLInputElement[];
@@ -822,7 +825,7 @@ describe("one list before a run", () => {
 
   it("mixes what is missing with what the project has, the same thing once", async () => {
     await start(all);
-    expect(boxes().map((b) => b.name)).toEqual(["Bash(make:*)", "Bash(cat:*)", "permissions.additionalDirectories: [\"/data\"]", "Bash(rm:*)"]);
+    expect(boxes().map((b) => b.name)).toEqual(["Bash(make:*)", "Bash(cat:*)", "permissions.additionalDirectories: \"/data\"", "Bash(rm:*)"]);
     expect(within(card()).getAllByText("use make")).toHaveLength(1);
     expect(within(card()).getAllByText("already in the project")).toHaveLength(2);
     expect(within(card()).queryByRole("button", { name: /^(Approve|Refuse)/ })).toBeNull();
@@ -840,7 +843,7 @@ describe("one list before a run", () => {
     await start(all);
     expect(boxes().map((b) => b.checked)).toEqual([true, true, false, false]);
     expect(within(risky()).getAllByRole("checkbox")).toHaveLength(2);
-    expect(within(risky()).getByText("Read and write in /data")).toBeTruthy();
+    expect(within(risky()).getByText("read and change files in /data")).toBeTruthy();
   });
 
   it("allows what is ticked, leaves the rest, and starts", async () => {
@@ -1089,9 +1092,9 @@ describe("what the card says", () => {
     await settle();
   };
 
-  it("counts what orch needs and what the project already has", async () => {
+  it("counts what there is to review, with what the project already has", async () => {
     await start({ groups: groupsOf([sure, open]), unapproved: [found()] });
-    expect(within(runCard()!).getByText("orch needs 2 permissions and this project already comes with 1. orch uses those only if you approve them.")).toBeTruthy();
+    expect(within(runCard()!).getByText("There are 3 permissions to review: 2 recommended, already ticked and 1 for you to decide. Those already in the project are used only if you approve them.")).toBeTruthy();
   });
 
   it("excepts what cannot be forbidden, only when there is some", async () => {
@@ -1253,7 +1256,7 @@ describe("what the engine adds: editing, what was taken back, orch's own", () =>
 
   it("says in plain words which files an edit rule opens", async () => {
     await show({ groups: [group("edit", "Edit files in this project", [ask("Edit(src/**)", "edit")])] });
-    expect(within(card()).getByText("change files in src/**")).toBeTruthy();
+    expect(within(card()).getByText("change files of src")).toBeTruthy();
     expect(within(card()).getByRole("region", { name: "You decide" })).toBeTruthy();
   });
 
@@ -1343,5 +1346,153 @@ describe("unknown settings, marked ids and what was taken back", () => {
     );
     await settle();
     expect(screen.getByText(/^You took this back on \S/)).toBeTruthy();
+  });
+});
+
+describe("what the card and the lists read like", () => {
+  const item = (id: string, more: object = {}) => ({ id, kind: "rule", action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
+  const setting = (id: string, key: string, value: unknown) => item(id, { kind: "setting", key, value: JSON.stringify(value), risk: "risky" });
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  const names = () => (within(card()).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => b.closest("label")!.textContent!.trim());
+  const startButton = () => screen.getByRole("button", { name: "Start run" });
+  const own = (r: string, more: object = {}) => ({ id: r, kind: "rule", rule: r, action: "orch's own, to report tasks", risk: "recommended", group: "project", at: "", via: "orch", ...more });
+  const taken = { ...rule("Bash(scripts/task-finish.sh:*)", "revoked", "decide"), id: "Bash(scripts/task-finish.sh:*)", at };
+
+  async function start(perms: object) {
+    server.perms = view(perms);
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: /^(Start|Iniciar)$/ }));
+  }
+
+  it("never gives two rows of a card the same words", async () => {
+    await start({ groups: groupsOf([rule("Bash(npm test)", "project"), rule("Bash(npm test *)", "checks", "decide", { action: "use npm test with other options" }), rule("Bash(make:*)", "other"), rule("Bash(make *)", "other", "decide"), rule("Edit(src/**)", "edit"), rule("Write(src)", "edit")]) });
+    expect(new Set(names()).size).toBe(names().length);
+    expect(names()).toContain("use npm test");
+    expect(names()).toContain("use npm test with other options");
+  });
+
+  it("says a folder's files are changed, not a pattern", async () => {
+    await start({ groups: groupsOf([rule("Edit(src/**)", "edit")]) });
+    expect(names()).toEqual(["change files of src"]);
+  });
+
+  it("says each known setting in a sentence, with the value behind Details", async () => {
+    await start({
+      unapproved: [
+        setting("s1", "model", "opus"),
+        setting("s2", "env", { NODE_ENV: "test", DEMO_URL: "https://demo.example" }),
+        setting("s3", "hooks", { PreToolUse: [] }),
+        setting("s4", "permissions.additionalDirectories", "/data/demo-shared"),
+        setting("s5", "statusLine", { command: "demo" }),
+        setting("s6", ".mcp.json.demo", { command: "demo" }),
+        setting("s7", "apiKeyHelper", "./key.sh"),
+      ],
+    });
+    for (const words of ["use the model opus", "run with the variables NODE_ENV and DEMO_URL", "run the project's commands when the agent works", "read and change files in /data/demo-shared", "change claude's statusLine setting", "use the demo MCP server", "run a project command to get claude's key"]) {
+      expect(within(card()).getByText(words)).toBeTruthy();
+    }
+    expect(card().textContent).not.toContain("https://demo.example");
+    fireEvent.click(within(card()).getByRole("button", { name: "Details: run with the variables NODE_ENV and DEMO_URL" }));
+    expect(card().textContent).toContain('"DEMO_URL":"https://demo.example"');
+  });
+
+  it.each([
+    ["en", "There are 4 permissions to review: 1 recommended, already ticked, 2 for you to decide, and 1 risky."],
+    ["es", "Hay 4 permisos para revisar: 1 recomendado ya marcado, 2 los decidís vos y 1 tiene riesgo."],
+    ["pt", "Há 4 permissões para revisar: 1 recomendada já marcada, 2 para você decidir e 1 com risco."],
+  ] as const)("counts in %s what there is to review", async (lang, words) => {
+    setLanguage(lang);
+    await start({ groups: groupsOf([rule("Bash(cat:*)", "read"), rule("WebSearch", "web", "decide"), rule("WebFetch", "web", "decide"), rm]) });
+    expect(screen.getByRole("dialog").textContent).toContain(words);
+  });
+
+  it("leaves out the parts that are zero", async () => {
+    await start({ groups: groupsOf([rm]) });
+    expect(card().textContent).toContain("There is 1 permission to review: 1 risky.");
+  });
+
+  it("puts the risky program first on a board card", async () => {
+    server.perms = view({ tasks: [refused([ffmpeg, rm])] });
+    const board_ = await board();
+    expect(within(board_).getByText("It was refused: rm, ffmpeg")).toBeTruthy();
+  });
+
+  it("says orch's own warning once above the approved rows", async () => {
+    server.perms = view({ approved: [own("mcp__orch"), own("Bash(scripts/task-finish.sh:*)")] });
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+    await click(screen.getByRole("button", { name: "Project permissions" }));
+    const list = screen.getByRole("region", { name: "Approved permissions" });
+    expect(within(list).getAllByText("Without this, agents cannot tell orch that they finished.")).toHaveLength(1);
+  });
+
+  it("keeps the warning after one of orch's own is taken back, says which, and gives it back", async () => {
+    server.perms = view({ approved: [own("Bash(scripts/task-finish.sh:*)")] });
+    h.files.RemoveClaudeRules.mockImplementation(async (_root: string, ids: string[]) => ((server.perms = view({ groups: groupsOf([taken]) })), ids));
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+    await click(screen.getByRole("button", { name: "Project permissions" }));
+    const list = () => screen.getByRole("region", { name: "Approved permissions" });
+    await click(within(list()).getByRole("button", { name: "Revoke: report a task done" }));
+    expect(within(list()).getByText("Without this, agents cannot tell orch that they finished.")).toBeTruthy();
+    expect(within(list()).getByText("You took back: report a task done.")).toBeTruthy();
+    h.files.AllowClaude.mockImplementation(async (_root: string, ids: string[]) => ((server.perms = view({ approved: [own("Bash(scripts/task-finish.sh:*)")] })), ids));
+    await click(within(list()).getByRole("button", { name: "Give back: report a task done" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(scripts/task-finish.sh:*)"]);
+    expect(screen.queryByText("You took back: report a task done.")).toBeNull();
+  });
+
+  it("says the same on the card before a run, even once answered", async () => {
+    localStorage.setItem(`orch.perms.answered:${root}`, JSON.stringify({ groups: { revoked: [JSON.stringify(["rule", taken.id, taken.rule])] }, found: [] }));
+    await start({ groups: groupsOf([taken]) });
+    expect(within(card()).getByText("Without this, agents cannot tell orch that they finished.")).toBeTruthy();
+    expect(within(card()).getByText("You took back: report a task done.")).toBeTruthy();
+    h.files.AllowClaude.mockImplementation(async (_root: string, ids: string[]) => ((server.perms = view()), ids));
+    await click(within(card()).getByRole("button", { name: "Give back: report a task done" }));
+    expect(within(card()).queryByText("You took back: report a task done.")).toBeNull();
+    await click(within(card()).getByRole("button", { name: "Start" }));
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("says nothing of orch's own for a refused rule that is not orch's", async () => {
+    await start({ groups: groupsOf([{ ...taken, group: "other", risk: "risky" }]) });
+    expect(within(card()).queryByText(/^You took back:/)).toBeNull();
+  });
+
+  it("disables Start run while the run is starting", async () => {
+    h.projects.StartRun.mockReturnValue(new Promise(() => {}));
+    await start({});
+    expect(screen.getByText("Starting the run…")).toBeTruthy();
+    expect(startButton().getAttribute("aria-disabled")).toBe("true");
+    await click(startButton());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("starts no run when the server is gone by the time the permissions are read", async () => {
+    let gone: (ev: { data: object }) => void = () => {};
+    const lab = { id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" };
+    h.servers.List.mockResolvedValue([lab]);
+    h.on.mockImplementation((name: string, f: (ev: { data: object }) => void) => {
+      if (name === "server") gone = f;
+      return () => {};
+    });
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/claude-permissions")) gone({ data: { ...lab, state: "offline" } });
+      return base(url, init);
+    });
+    try {
+      const remote = "remote://ab12cd34/srv/demo";
+      render(<RunPanel root={remote} server="Lab" running={false} project={{ ...project([]), id: "demo", root: remote } as ProjectTasks} confirmRun />);
+      await settle();
+      const ask = screen.queryByRole("alertdialog");
+      if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
+      expect(h.projects.StartRun).not.toHaveBeenCalled();
+      expect(toasts.snapshot().visible.map((x) => x.text)).toContain("The run did not start: Lab is offline.");
+    } finally {
+      fetchMock.mockImplementation(base);
+    }
   });
 });

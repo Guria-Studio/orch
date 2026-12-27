@@ -8,8 +8,8 @@ import { hostLabel, hostOf } from "../hosts";
 import { nextRun, type NextRun, type RunOptions } from "../nextRun";
 import { startRun } from "../runStart";
 import { adviceLines } from "../taskSize";
-import { codedToast, toasts } from "../toasts";
-import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
+import { codedToast, toasts, toastError } from "../toasts";
+import { fmt, t as tr, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
 import { boardMark, buildFeed, own, runEvents } from "../runFeed";
 import { hostOffset, macOffset, parseLog } from "../runLog";
@@ -127,9 +127,17 @@ export function RunPanel({
   const trust = useRunTrust(root);
   const startButton = useRef<HTMLButtonElement>(null); // the header's: focus returns to it
   const preRun = usePreRun(root, project ? projectBase(project) : undefined, { tasks: tasks?.filter((x) => x.status === "todo").length, back: () => startButton.current });
+  const serversNow = useRef(servers);
+  serversNow.current = servers;
   const launch = async (options: RunOptions, answered = false) => {
     const go = answered || preRun.gate();
     if (go !== true && !(await go)) return { running: panel.running };
+    // The server may have gone while the permissions were read or asked about.
+    const still = guardRun(root, serversNow.current);
+    if (!still.ok) {
+      toastError(new Error(), () => tr("perms.not_started_offline", { server: still.params.server }));
+      return { running: panel.running };
+    }
     const last = data.now?.run?.run_id;
     const st = await withRunTrust(() => startRun(root, options), { ask: trust.ask, trust: (hash) => Projects.TrustRunCommands(root, hash) });
     if (st.running && !st.error && !st.errorCode) dispatch({ type: "started", replaced: last });
@@ -254,7 +262,7 @@ export function RunPanel({
             <span className="@max-[560px]:sr-only">{t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}</span>
           </button>
           {buttons(panel).map((b) => (
-            <button key={b} ref={b === "start" ? startButton : undefined} type="button" className={btn} onClick={() => void on[b]()}>
+            <button key={b} ref={b === "start" ? startButton : undefined} type="button" aria-disabled={(b === "start" && pending) || undefined} className={`${btn} aria-disabled:opacity-50`} onClick={() => (b === "start" && pending ? undefined : void on[b]())}>
               {t(label[b])}
             </button>
           ))}

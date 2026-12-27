@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
-import { isOwn, putPermissions, readPermissions, removeRules, type Approved as Granted, type Item, type Perms } from "../../claudePerms";
+import { grant, isOwn, lostOwn, putPermissions, readPermissions, removeRules, type Approved as Granted, type Item, type Perms, type Rule } from "../../claudePerms";
+import { visible } from "../../agentTrust";
 import { errorText } from "../../coded";
 import { fmt, useT } from "../../i18n";
 import { textOf } from "./answered";
-import { button, Cut, Exact, ProblemLine, useWords } from "./parts";
+import { button, Cut, Exact, ProblemLine, useList, useNames, useWords } from "./parts";
 
 // What was approved of the project's permissions, to revoke.
 
@@ -37,15 +38,42 @@ function useChange(base: string, onRead?: (perms: Perms) => void) {
   return { busy, error, act };
 }
 
-type Props = { root: string; base: string; perms: Perms; onRead?: (perms: Perms) => void };
-
-export function Approved({ root, base, perms, onRead }: Props) {
+// orch's own: what goes without them, and those taken back, to give back.
+export function OwnNotice({ lost, busy, onGive }: { lost: readonly Rule[]; busy: boolean; onGive: (r: Rule) => void }) {
   const t = useT();
   const words = useWords();
+  const list = useList();
+  const name = (r: Rule) => visible(words({ kind: "rule", rule: r.rule, action: r.action }));
+  return (
+    <div className="space-y-1">
+      <p className="text-amber-300">{t("perms.own.warning")}</p>
+      {lost.length > 0 && <p>{t("perms.own.lost", { what: list(lost.map(name)) })}</p>}
+      {lost.map((r) => (
+        <button key={r.id} type="button" disabled={busy || !r.id} aria-label={t("perms.own.give_back_one", { what: name(r) })} onClick={() => onGive(r)} className={`mr-1 ${button}`}>
+          {lost.length > 1 ? t("perms.own.give_back_one", { what: name(r) }) : t("perms.own.give_back")}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// named words the items among all the card around the list shows.
+type Props = { root: string; base: string; perms: Perms; onRead?: (perms: Perms) => void; named?: (r: Item) => string };
+
+export function Approved({ root, base, perms, onRead, named }: Props) {
+  const t = useT();
+  const own = useNames(perms.approved);
+  const words = named ?? own;
   const { busy, error, act } = useChange(base, onRead);
   const [revoked, setRevoked] = useState(false);
   const { approved, problem } = perms;
-  if (!approved.length && !revoked) return null;
+  const lost = lostOwn(perms);
+  if (!approved.length && !revoked && !lost.length) return null;
+  const give = (r: Rule) =>
+    act(async () => {
+      setRevoked(false);
+      await grant(root, [{ id: r.id }]);
+    });
   const revoke = (item: Granted) =>
     act(async () => {
       setRevoked(false);
@@ -59,6 +87,7 @@ export function Approved({ root, base, perms, onRead }: Props) {
         {t("perms.approved.title")}
       </h4>
       {approved.length > 0 && <p className="text-muted-fg">{t("perms.approved.body")}</p>}
+      {(lost.length > 0 || approved.some(isOwn)) && <OwnNotice lost={lost} busy={busy || !!problem} onGive={(r) => void give(r)} />}
       <ul className="space-y-1.5">
         {approved.map((r, i) => (
           <li key={`${i} ${r.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -67,10 +96,7 @@ export function Approved({ root, base, perms, onRead }: Props) {
                 <Cut text={words(r)} />
               </span>
               {isOwn(r) ? (
-                <>
-                  <span className="block text-muted-fg">{t("perms.own.label")}</span>
-                  <span className="block text-amber-300">{t("perms.own.warning")}</span>
-                </>
+                <span className="block text-muted-fg">{t("perms.own.label")}</span>
               ) : (
                 <span className="block text-muted-fg">
                   <Cut text={[r.at && fmt.dateTime(r.at), from(r.via)].filter(Boolean).join(" · ")} />
