@@ -256,6 +256,12 @@ export interface DesktopUpdate {
      */
     "checkedAt"?: string;
     "checkFailed"?: boolean;
+
+    /**
+     * Pending is a newest release with no manifest yet: its app is still being
+     * built, so nothing says the running one is up to date.
+     */
+    "pending"?: boolean;
 }
 
 /**
@@ -738,8 +744,8 @@ export interface Prefs {
     "language"?: string;
 
     /**
-     * UpdateCheckOff stops the daily look at GitHub's releases for a newer
-     * app (updates.go); a file without the key checks.
+     * UpdateCheckOff stops the daily look for a newer app (updates.go); a
+     * file without the key checks.
      */
     "updateCheckOff"?: boolean;
 
