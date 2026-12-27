@@ -13,6 +13,8 @@ export const en = {
   "tasks.status.in_progress": "In progress",
   "tasks.status.blocked": "Blocked",
   "tasks.status.done": "Done",
+  "tasks.board.column": { one: "{name}, {count} task", other: "{name}, {count} tasks" },
+  "tasks.board.empty": "No tasks",
 
   "tasks.view.list": "List",
   "tasks.view.kanban": "Kanban",
@@ -224,6 +226,8 @@ export const es = {
   "tasks.status.in_progress": "En curso",
   "tasks.status.blocked": "Bloqueada",
   "tasks.status.done": "Hecha",
+  "tasks.board.column": { one: "{name}, {count} tarea", other: "{name}, {count} tareas" },
+  "tasks.board.empty": "Sin tareas",
 
   "tasks.view.list": "Lista",
   "tasks.view.kanban": "Kanban",
@@ -435,6 +439,8 @@ export const pt = {
   "tasks.status.in_progress": "Em andamento",
   "tasks.status.blocked": "Bloqueada",
   "tasks.status.done": "Concluída",
+  "tasks.board.column": { one: "{name}, {count} tarefa", other: "{name}, {count} tarefas" },
+  "tasks.board.empty": "Sem tarefas",
 
   "tasks.view.list": "Lista",
   "tasks.view.kanban": "Kanban",

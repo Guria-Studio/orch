@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Task, TaskStatus } from "./api";
-import { filterTasks, visibleColumns } from "./board";
+import { filterTasks } from "./board";
 import { setLanguage } from "./i18n";
 import { awaitingCI, blockedLine, delivery, denials } from "./taskCard";
 
@@ -69,10 +69,5 @@ describe("the list and the kanban", () => {
   it("keeps a done task waiting on CI in the list without Show done", () => {
     const ts = [task("a", "done"), task("b", "done", { pr_url: pr, ci_status: "pending" }), task("c", "todo")];
     expect(filterTasks(ts, "", false).map((t) => t.id).sort()).toEqual(["b", "c"]);
-  });
-
-  it("leaves the empty columns out, in the board's order", () => {
-    expect(visibleColumns([task("a", "done"), task("b", "todo"), task("c", "todo")]).map((c) => c.status)).toEqual(["todo", "done"]);
-    expect(visibleColumns([task("a", "blocked"), task("b", "backlog")]).map((c) => c.status)).toEqual(["backlog", "blocked"]);
   });
 });

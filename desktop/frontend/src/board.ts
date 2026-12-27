@@ -25,14 +25,6 @@ export function kanban(tasks: Task[]): Record<TaskStatus, Task[]> {
   return out;
 }
 
-// The kanban's columns that hold a task, in the board's order: an empty
-// column is left out, as the overview leaves out an empty group, so the
-// ones with work share the width.
-export function visibleColumns(tasks: Task[]): { status: TaskStatus }[] {
-  const cols = kanban(tasks);
-  return COLUMNS.filter((c) => cols[c.status].length > 0);
-}
-
 export type Phase = { phase: number; tasks: Task[]; done: number };
 
 // Tasks by phase, in phase order, each with how many are done.

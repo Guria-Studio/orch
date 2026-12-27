@@ -1,8 +1,8 @@
 import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { CircleCheck, CircleX, Columns3, GitFork, GitMerge, Hourglass, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles, TriangleAlert } from "lucide-react";
-import { ago, canInitOrch, type Task, type Workspace } from "../api";
+import { ago, canInitOrch, type Task, type TaskStatus, type Workspace } from "../api";
 import { onceLoader } from "../chunkLoad";
-import { filterTasks, kanban, phases, statusLabel, visibleColumns } from "../board";
+import { COLUMNS, filterTasks, kanban, phases, statusLabel } from "../board";
 import { errorText } from "../coded";
 import { hostLabel, parseRoot } from "../hosts";
 import { useT, type MessageKey } from "../i18n";
@@ -11,6 +11,7 @@ import { awaitingCI, blockedLine, delivery, denials, type Delivery } from "../ta
 import { adviceLines, isSmall } from "../taskSize";
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { refuseOffline, toast, toastError } from "../toasts";
+import { columnFolded, useFold } from "../viewFold";
 import { ModelName, StatusDot } from "./bits";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -165,7 +166,7 @@ export function Tasks({
         </div>
       </div>
       {/* A project's own: this view is kept when the project beside it changes, the panel (its output, state and questions) is not. */}
-      <RunArea key={root} root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} tasks={p.tasks} />
+      <RunArea key={root} root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} tasks={p.tasks} onBoardStale={onChanged} />
       <div className="min-h-0 flex-1">
         {p.tasks.length === 0 ? (
           <Empty title={t("tasks.empty.title")}>
@@ -285,10 +286,11 @@ function StateChips({ task }: { task: Task }) {
   );
 }
 
-// A kanban card: the task, its state beyond the column, why it is blocked
-// in one line (all of it on hover), and the actions that fix what it shows —
-// Unblock for a blocked task, Allow… for calls claude refused. A done task
-// still waiting on its PR's CI keeps a border that does not read as done.
+// A kanban card, compact: id and model on one line, the title in two at
+// most, why it is blocked in one (all of it on hover), then the chips and the
+// actions that fix what they show — Unblock for a blocked task, Allow… for
+// calls claude refused. A done task still waiting on its PR's CI keeps a
+// border that does not read as done.
 function TaskCard({ task, selected, onSelect, actions }: { task: Task; selected: boolean; onSelect: (id: string) => void; actions: CardActions }) {
   const t = useT();
   const blocked = blockedLine(task);
@@ -300,37 +302,37 @@ function TaskCard({ task, selected, onSelect, actions }: { task: Task; selected:
     await actions.unblock(task);
     setBusy(false);
   };
-  const btn = "h-6 rounded border border-line-strong px-2 text-2xs hover:bg-muted disabled:opacity-40";
+  const btn = "h-5 rounded border border-line-strong px-1.5 text-3xs hover:bg-muted disabled:opacity-40";
+  const chips = delivery(task) || den || isSmall(task) || adviceLines(task).length > 0;
   return (
     <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border}`}>
-      <button type="button" onClick={() => onSelect(task.id)} className="block w-full p-2.5 text-left">
-        <div className="mb-1 flex items-center gap-2 font-mono text-3xs text-muted-fg">
-          {task.id}
-          <span className="ml-auto">{ago(task.last_updated)}</span>
+      <button type="button" onClick={() => onSelect(task.id)} className="block w-full px-2 py-1.5 text-left">
+        <div className="flex items-center gap-2 font-mono text-3xs text-muted-fg">
+          <span className="shrink-0">{task.id}</span>
+          {task.model && <ModelName task={task} />}
+          <span className="ml-auto shrink-0">{ago(task.last_updated)}</span>
         </div>
-        <div className="text-[13px] leading-snug">{task.title}</div>
-        {task.model && <ModelName task={task} className="mt-1.5 font-mono text-3xs text-muted-fg" />}
+        <div title={task.title} className="mt-0.5 line-clamp-2 text-xs leading-snug">
+          {task.title}
+        </div>
         {blocked && (
-          <div title={blocked.full} className="mt-1.5 truncate text-2xs text-red-300/90">
+          <div title={blocked.full} className="mt-1 truncate text-2xs text-red-300/90">
             {blocked.line}
           </div>
         )}
-        {(delivery(task) || den || isSmall(task) || adviceLines(task).length > 0) && (
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            <StateChips task={task} />
-          </div>
-        )}
       </button>
-      {(task.status === "blocked" || den?.canAllow) && (
-        <div className="flex gap-1.5 px-2.5 pb-2">
-          {task.status === "blocked" && (
-            <button type="button" disabled={busy} onClick={() => void unblock()} className={btn}>
-              {t("tasks.steer.unblock")}
-            </button>
-          )}
+      {(chips || task.status === "blocked") && (
+        // A click beside the buttons opens the task, as the card above does.
+        <div className="flex flex-wrap items-center gap-1 px-2 pb-1.5" onClick={(e) => (e.target as Element).closest("button") || onSelect(task.id)}>
+          <StateChips task={task} />
           {den?.canAllow && (
             <button type="button" onClick={() => actions.allow(task)} className={`${btn} border-amber-500/40 text-amber-300`}>
               {t("tasks.card.allow")}
+            </button>
+          )}
+          {task.status === "blocked" && (
+            <button type="button" disabled={busy} onClick={() => void unblock()} className={`${btn} ml-auto`}>
+              {t("tasks.steer.unblock")}
             </button>
           )}
         </div>
@@ -416,29 +418,51 @@ function BlockedHint({ task }: { task: Task }) {
   ) : null;
 }
 
+// All five columns, always, sharing the width: a folded one is a narrow
+// strip, and the board scrolls sideways only when the open ones do not fit.
 function Kanban({ tasks, selected, onSelect, actions }: ViewProps & { actions: CardActions }) {
-  useT();
   const cols = kanban(tasks);
   return (
-    <div className="flex h-full gap-3 overflow-x-auto p-4">
-      {visibleColumns(tasks).map((c) => (
-        // The columns that hold a task share the width (flex-1 basis-0);
-        // min-w-52 keeps them readable, and the board scrolls sideways when
-        // they do not fit. An empty column is left out.
-        <section key={c.status} className="flex min-w-52 flex-1 basis-0 flex-col rounded-lg bg-card/60">
-          <header className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-muted-fg">
-            <StatusDot status={c.status} />
-            {statusLabel(c.status)}
-            <span className="ml-auto tabular-nums text-muted-fg/70">{cols[c.status].length}</span>
-          </header>
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
-            {cols[c.status].map((x) => (
-              <TaskCard key={x.id} task={x} selected={selected === x.id} onSelect={onSelect} actions={actions} />
-            ))}
-          </div>
-        </section>
+    <div className="flex h-full gap-2 overflow-x-auto p-3">
+      {COLUMNS.map(({ status }) => (
+        <Column key={status} status={status} count={cols[status].length}>
+          {cols[status].map((x) => (
+            <TaskCard key={x.id} task={x} selected={selected === x.id} onSelect={onSelect} actions={actions} />
+          ))}
+        </Column>
       ))}
     </div>
+  );
+}
+
+// One column, its header the button that folds and unfolds it. Untouched it
+// is folded while empty; the person's choice wins and is remembered.
+function Column({ status, count, children }: { status: TaskStatus; count: number; children: ReactNode }) {
+  const t = useT();
+  const [choice, choose] = useFold(`column:${status}`);
+  const folded = columnFolded(choice, count);
+  const name = statusLabel(status);
+  return (
+    <section data-column={status} className={`flex flex-col rounded-lg bg-card/60 ${folded ? "w-[38px] shrink-0" : "min-w-52 flex-1 basis-0"}`}>
+      <h3 className={folded ? "flex min-h-0 flex-1" : "shrink-0"}>
+        <button
+          type="button"
+          aria-expanded={!folded}
+          aria-label={t("tasks.board.column", { name, count })}
+          onClick={() => choose(folded ? "open" : "folded")}
+          className={`flex rounded-lg text-xs font-semibold text-muted-fg hover:bg-white/5 hover:text-fg ${folded ? "w-full flex-col items-center gap-2 py-2" : "w-full items-center gap-2 px-3 py-2"}`}
+        >
+          <StatusDot status={status} />
+          <span className={folded ? "[writing-mode:vertical-rl]" : "truncate"}>{name}</span>
+          <span className={`tabular-nums text-muted-fg/70 ${folded ? "" : "ml-auto"}`}>{count}</span>
+        </button>
+      </h3>
+      {!folded && (
+        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-1.5 pb-1.5">
+          {count === 0 ? <p className="px-1.5 py-2 text-2xs text-muted-fg">{t("tasks.board.empty")}</p> : children}
+        </div>
+      )}
+    </section>
   );
 }
 

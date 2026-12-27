@@ -50,6 +50,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   setLanguage("en");
   toasts.clear();
+  localStorage.clear();
 });
 
 describe("a card after its agent exits", () => {
@@ -136,14 +137,52 @@ describe("a card whose CLI refused tool calls", () => {
   });
 });
 
+const column = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}, \\d+ task`) });
+const folded = (name: string) => column(name).getAttribute("aria-expanded") === "false";
+const NAMES = ["Backlog", "To do", "In progress", "Blocked", "Done"];
+
 describe("the board", () => {
-  it("leaves the empty columns out", async () => {
+  it("shows all five columns in order, the empty ones folded", async () => {
     await mount([task("A", "todo"), task("B", "done")], "Kanban");
-    const column = screen.getByText("Title of A").closest("section");
-    const headers = Array.from(column?.parentElement?.children ?? []).map((c) => c.querySelector("header")?.textContent ?? "");
-    expect(headers.length).toBe(2);
-    expect(headers[0]).toContain("To do");
-    expect(headers[1]).toContain("Done");
+    const headers = screen.getAllByRole("button", { expanded: false }).concat(screen.getAllByRole("button", { expanded: true }));
+    expect(headers.filter((b) => b.closest("[data-column]")).length).toBe(5);
+    expect(Array.from(document.querySelectorAll("[data-column]")).map((c) => c.getAttribute("data-column"))).toEqual(["backlog", "todo", "in-progress", "blocked", "done"]);
+    expect(NAMES.map(folded)).toEqual([true, false, true, true, false]);
+    expect(column("To do").getAttribute("aria-label")).toBe("To do, 1 task");
+    expect(column("Backlog").getAttribute("aria-label")).toBe("Backlog, 0 tasks");
+  });
+
+  it("a folded column has no cards, and opening an empty one says so", async () => {
+    await mount([task("A", "todo")], "Kanban");
+    fireEvent.click(column("To do"));
+    expect(folded("To do")).toBe(true);
+    expect(screen.queryByText("Title of A")).toBeNull();
+    fireEvent.click(column("Blocked"));
+    expect(within(column("Blocked").closest("section") as HTMLElement).getByText("No tasks")).toBeTruthy();
+  });
+
+  it("opens an untouched column when its first task arrives, and keeps the person's choice", async () => {
+    const view = (tasks: Task[]) => <Tasks workspace={{ root, name: "app", project: project(tasks) }} selected="" onSelect={() => {}} onInit={() => {}} />;
+    const { rerender } = render(view([task("A", "todo")]));
+    await lazyChunks();
+    fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
+    fireEvent.click(column("To do")); // folded by the person
+    fireEvent.click(column("Done")); // opened by the person while empty
+    rerender(view([task("A", "todo"), task("B", "blocked"), task("C", "todo")]));
+    expect(NAMES.map(folded)).toEqual([true, true, true, false, false]);
+  });
+
+  it("remembers the choice across restarts", async () => {
+    await mount([task("A", "todo")], "Kanban");
+    fireEvent.click(column("To do"));
+    cleanup();
+    await mount([task("A", "todo")], "Kanban");
+    expect(folded("To do")).toBe(true);
+  });
+
+  it("keeps the title to two lines", async () => {
+    await mount([task("A", "todo")], "Kanban");
+    expect(screen.getByText("Title of A").className).toContain("line-clamp-2");
   });
 
   it("says one blocked task in the singular", async () => {

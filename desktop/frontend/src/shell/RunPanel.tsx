@@ -11,7 +11,7 @@ import { adviceLines } from "../taskSize";
 import { codedToast, toasts } from "../toasts";
 import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
-import { buildFeed, own, runEvents } from "../runFeed";
+import { boardMark, buildFeed, own, runEvents } from "../runFeed";
 import { hostOffset, macOffset, parseLog } from "../runLog";
 import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "../runs";
 import { summarize, type RunSummary } from "../runSummary";
@@ -69,6 +69,7 @@ export function RunPanel({
   project,
   onOpenTask,
   tasks,
+  onBoardStale,
 }: {
   root: string;
   server: string;
@@ -78,6 +79,7 @@ export function RunPanel({
   project?: ProjectRef; // whose dashboard API the feed and the header read
   onOpenTask?: (taskId: string) => void;
   tasks?: readonly Task[]; // the project's, for the line before a run
+  onBoardStale?: () => void; // the run moved a task: read the tasks again now, not at the next poll
 }) {
   const t = useT();
   const lang = useLanguage();
@@ -164,6 +166,14 @@ export function RunPanel({
   const run = data.now?.run ?? null;
   useEffect(() => dispatch({ type: "server", runId: run?.run_id, live: run?.status ? run.status === "live" : null }), [run?.run_id, run?.status]);
   const events = useMemo(() => runEvents(data.events, run), [data.events, run?.run_id, run?.started_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The tasks are polled more slowly than the run: one read for each move it shows.
+  const mark = useMemo(() => boardMark(events), [events]);
+  const seen = useRef("");
+  useEffect(() => {
+    if (!mark || mark === seen.current) return;
+    seen.current = mark;
+    onBoardStale?.();
+  }, [mark]); // eslint-disable-line react-hooks/exhaustive-deps
   const startedAt = run?.started_at ? Date.parse(run.started_at) : undefined;
   const offset = useMemo(() => {
     const walls = lines.flatMap((l) => (l.kind === "slog" ? [l.wall] : []));
@@ -258,7 +268,7 @@ export function RunPanel({
       )}
       {trust.question && <RunTrustPrompt question={trust.question} where={whereIs(trust.question.folder)} onAnswer={trust.answer} />}
       {data.now && <Summary s={summary} />}
-      <RunFeed rows={rows} onOpenTask={onOpenTask} />
+      <RunFeed rows={rows} onOpenTask={onOpenTask} logShown={showLog} />
       {showLog && (
         <pre role="log" className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap rounded border border-line bg-sidebar p-1.5 font-mono text-2xs">
           {text || t("remote.run.output.empty")}
