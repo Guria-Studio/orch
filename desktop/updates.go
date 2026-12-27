@@ -16,8 +16,9 @@ import (
 
 // The new-release notice (README *Network calls*): the app reads the newest
 // release's desktop.json from github.com (update.ManifestURL), about once a
-// day. Nothing about the person or their projects is sent. A newer version
-// shows a notice with a link to its page: nothing is downloaded or installed.
+// day. Nothing about the person or their projects is sent. A newer version is
+// downloaded and verified by itself (updateservice.go), installed when the app
+// quits, and otherwise shown with a link to its page.
 // ORCH_NO_UPDATE_CHECK and Settings > General > Updates turn it off, and a
 // development build never asks. The schedule is here, not in the page: the
 // window stays hidden in the tray for days.
@@ -91,6 +92,9 @@ type updateChecker struct {
 	now       func() time.Time
 	// dev is a build without the production tag.
 	dev bool
+	// after takes each manifest read, when set (main() sets it before the
+	// first check).
+	after func(ctx context.Context, m update.Manifest)
 
 	// asking is held for a whole request, so two never run at once.
 	asking    sync.Mutex
@@ -172,6 +176,9 @@ func (u *updateChecker) ask(ctx context.Context) {
 			log.Printf("orch-desktop: update check: %v", err)
 		}
 	})
+	if err == nil && u.after != nil {
+		u.after(ctx, m)
+	}
 }
 
 // scheduled is one wake of the schedule; off is the person's setting.
@@ -231,16 +238,4 @@ func (u *updateChecker) checkNow(ctx context.Context, current string) DesktopUpd
 		u.ask(ctx)
 	}
 	return u.answer(current, false)
-}
-
-// CheckForUpdate is bound: whether a newer app is out (DesktopUpdate), as the
-// last check left it.
-func (p *Projects) CheckForUpdate() DesktopUpdate {
-	return desktopUpdates.answer(version, p.Prefs().UpdateCheckOff)
-}
-
-// CheckForUpdateNow is bound: Settings' Check now, which asks even when the
-// daily check is off (the person pressed it).
-func (p *Projects) CheckForUpdateNow() DesktopUpdate {
-	return desktopUpdates.checkNow(callCtx(), version)
 }

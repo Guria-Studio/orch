@@ -137,7 +137,7 @@ func Download(ctx context.Context, client *http.Client, a update.Archive, dst st
 
 // Inspect refuses, before anything is unpacked, an archive that is not one
 // plain orch.app of at most limit bytes: a path that leaves it, any link or
-// special file (the app has none), a name twice, a mode that would keep its
+// special file (the app has none), an AppleDouble file, a name twice, a mode that would keep its
 // owner from reading or removing it or that lets anyone else write it, or a
 // program (CFBundleExecutable) that is not there for its owner to run.
 func Inspect(archive string, limit int64) error {
@@ -169,6 +169,12 @@ func Inspect(archive string, limit int64) error {
 			return refuse("holds %q twice", name)
 		} else {
 			seen[key] = true
+		}
+		// Neither is part of what was signed: codesign would refuse the app.
+		for _, part := range strings.Split(name, "/") {
+			if part == "__MACOSX" || strings.HasPrefix(part, "._") {
+				return refuse("holds %q, an AppleDouble file", name)
+			}
 		}
 		mode := f.Mode()
 		need := os.FileMode(0o400)

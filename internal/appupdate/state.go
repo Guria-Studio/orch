@@ -31,8 +31,14 @@ type State struct {
 	// appear under its own download: the only one it may ever delete.
 	Staging string       `json:"staging,omitempty"`
 	Ready   *ReadyUpdate `json:"ready,omitempty"`
+	// InstallAtQuit is the version the person said to install at quit, which
+	// counts when nothing installs by itself (the download switch off).
+	InstallAtQuit string `json:"installAtQuit,omitempty"`
 	// InstallError is why the ready update was not installed, for Settings.
 	InstallError *InstallError `json:"installError,omitempty"`
+	// Ran is the version of the app that last started, to say once that it
+	// was updated.
+	Ran string `json:"ran,omitempty"`
 	// Builds is what came of each archive, by its sha256.
 	Builds map[string]Build `json:"builds,omitempty"`
 }
@@ -55,6 +61,8 @@ type InstallError struct {
 	// Reason is install, disk, a check or an eligibility code.
 	Reason string    `json:"reason"`
 	At     time.Time `json:"at"`
+	// Needs is the macOS version wanted, for CheckSystem.
+	Needs string `json:"needs,omitempty"`
 }
 
 // Build is the history of one archive.
@@ -64,12 +72,22 @@ type Build struct {
 	RetryAfter time.Time `json:"retryAfter,omitzero"`
 	// Refused is the check that refused it; final.
 	Refused string `json:"refused,omitempty"`
+	// NeedsSystem is the oldest macOS it runs on, when this one is older: no
+	// ban, Policy compares it with the system's.
+	NeedsSystem string `json:"needsSystem,omitempty"`
 	// Unanswered is the check that gave no answer last time: tried again at
 	// the next daily check, UnansweredTries times at most.
 	Unanswered      string `json:"unanswered,omitempty"`
 	UnansweredTries int    `json:"unansweredTries,omitempty"`
 	Cancelled       bool   `json:"cancelled,omitempty"`
 	InstallFailures int    `json:"installFailures,omitempty"`
+	// InstallUnanswered counts the days on which installing it got no answer
+	// (a tool or the new version killed or over its time), the last one
+	// counted at InstallUnansweredAt. No ban: the person asking starts again.
+	InstallUnanswered   int       `json:"installUnanswered,omitempty"`
+	InstallUnansweredAt time.Time `json:"installUnansweredAt,omitzero"`
+	// SelfCheckSilent says the last of them was the new version not answering.
+	SelfCheckSilent bool `json:"selfCheckSilent,omitempty"`
 }
 
 // Store is the one way to state.json: every writer changes it through Update,

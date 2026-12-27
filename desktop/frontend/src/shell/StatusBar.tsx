@@ -6,7 +6,7 @@ import type { ServerInfo } from "../servers";
 import { usageStore, type UsageStore } from "../usageStore";
 import type { Section } from "./prefs";
 import { PortsButton } from "./ProjectPanels";
-import { UpdateNotice } from "./UpdateNotice";
+import { UpdateNotice, UpdateReady } from "./UpdateNotice";
 import { AgentsItem } from "./statusbar/AgentsItem";
 import { useFooterData } from "./statusbar/data";
 import { BranchItem } from "./statusbar/BranchItem";
@@ -28,7 +28,7 @@ export type FooterActions = {
 };
 
 // The bottom strip, after Orca's: one line of what is going on, the quota of
-// each agent CLI, a newer app's notice (UpdateNotice), and the active folder's
+// each agent CLI, a newer app's notice (UpdateNotice; UpdateReady once it is downloaded), and the active folder's
 // local servers (Ports). Ports read this Mac's sockets, so a folder on a
 // server gets, in their place, the name of its server and what runs there.
 // It reads once (useFooterData) and hands the items what they show.
@@ -89,6 +89,8 @@ export function StatusBar({
           projects: on("projects") && <span>{t("shell.status.projects", { count: projects.length })}</span>,
         }}
       />
+      {/* Outside FitRow: a ready update never folds into More. */}
+      <UpdateReady />
     </footer>
   );
 }

@@ -64,13 +64,19 @@ type swapRig struct {
 
 	cloneErr, dittoErr, exchangeErr, verifyErr error
 	ended                                      bool
+	// selfSays and selfErr are the new program's answer to the self-check;
+	// selfHangs makes it give none. ran is the program that was asked.
+	selfSays  string
+	selfErr   error
+	selfHangs bool
+	ran       []string
 }
 
 const sha = "aa"
 
 func newSwapRig(t *testing.T) *swapRig {
 	t.Helper()
-	r := &swapRig{t: t, root: t.TempDir(), ended: true}
+	r := &swapRig{t: t, root: t.TempDir(), ended: true, selfSays: "v0.31.0\n"}
 	r.target = bundle(t, filepath.Join(r.root, "Applications", AppName), "0.30.0")
 	store := testStore(filepath.Join(r.root, "updates"))
 	bundle(t, filepath.Join(r.root, "updates", "v0.31.0", AppName), "0.31.0")
@@ -81,10 +87,21 @@ func newSwapRig(t *testing.T) *swapRig {
 		Store: store, Target: r.target, Current: "v0.30.0",
 		ParentEnded: func() bool { return r.ended },
 		Wait:        50 * time.Millisecond,
-		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			switch filepath.Base(name) {
 			case "plutil":
+				if args[1] == "CFBundleExecutable" {
+					return []byte("orch\n"), nil
+				}
 				return os.ReadFile(args[len(args)-1])
+			case "orch":
+				r.calls = append(r.calls, "self-check")
+				r.ran = append(r.ran, name+" "+strings.Join(args, " "))
+				if r.selfHangs {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return []byte(r.selfSays), r.selfErr
 			case "ditto":
 				r.calls = append(r.calls, "ditto")
 				if r.dittoErr != nil {
@@ -185,12 +202,16 @@ func TestSwapReplaces(t *testing.T) {
 		if len(r.verified) != 1 || !strings.HasPrefix(r.verified[0], copied) || !strings.HasSuffix(r.verified[0], " v0.31.0 v0.30.0") {
 			t.Errorf("verified %q", r.verified)
 		}
-		want := []string{"clone", "verify", "exchange"}
+		want := []string{"clone", "verify", "self-check", "exchange"}
 		if relaunch {
 			want = append(want, "open")
 		}
 		if !slices.Equal(r.calls, want) {
 			t.Errorf("did %q, want %q", r.calls, want)
+		}
+		// The program asked is the verified copy's own.
+		if len(r.ran) != 1 || !strings.HasPrefix(r.ran[0], copied) || !strings.HasSuffix(r.ran[0], "/Contents/MacOS/orch --self-check") {
+			t.Errorf("self-checked %q", r.ran)
 		}
 		if relaunch && (len(r.opened) != 1 || !slices.Equal(r.opened[0], []string{"-n", r.target})) {
 			t.Errorf("opened %q", r.opened)
@@ -247,6 +268,18 @@ func TestSwapChangesNothing(t *testing.T) {
 		"cannot replace itself": {set: func(_ *testing.T, r *swapRig) {
 			r.s.Eligible = func(string) string { return NotWritable }
 		}, reason: "not-writable"},
+		"the new version does not load": {set: func(_ *testing.T, r *swapRig) { r.selfErr = exit(134) }, failures: 1, reason: "self-check"},
+		"the new version says another":  {set: func(_ *testing.T, r *swapRig) { r.selfSays = "v0.30.0\n" }, failures: 1, reason: "self-check"},
+		"the new version says nothing":  {set: func(_ *testing.T, r *swapRig) { r.selfSays = "" }, failures: 1, reason: "self-check"},
+		"the new version never answers": {set: func(t *testing.T, r *swapRig) {
+			was := selfCheckTimeout
+			selfCheckTimeout = 50 * time.Millisecond
+			t.Cleanup(func() { selfCheckTimeout = was })
+			r.selfHangs = true
+		}, reason: "self-check"},
+		"the self-check is killed":       {set: func(_ *testing.T, r *swapRig) { r.selfErr = exit(-1) }, reason: "self-check"},
+		"the copy is killed":             {set: func(_ *testing.T, r *swapRig) { r.cloneErr, r.dittoErr = boom, exit(-1) }, reason: "install"},
+		"the copy takes too long":        {set: func(_ *testing.T, r *swapRig) { r.cloneErr, r.dittoErr = boom, context.DeadlineExceeded }, reason: "install"},
 		"the app was replaced meanwhile": {set: func(_ *testing.T, r *swapRig) { r.s.Current = "v0.29.0" }, reason: "version"},
 	}
 	for name, c := range cases {
@@ -259,6 +292,45 @@ func TestSwapChangesNothing(t *testing.T) {
 			}
 			r.untouched(c.failures, c.reason)
 		})
+	}
+}
+
+// No answer bans nothing. It is counted once a day, and after three the
+// update is let go until the person asks for it.
+func TestSwapNoAnswerBansNothing(t *testing.T) {
+	r := newSwapRig(t)
+	now := checked
+	r.s.Now = func() time.Time { return now }
+	r.selfErr = exit(-1)
+	try := func(want int) {
+		t.Helper()
+		if err := r.s.Swap(context.Background(), false); err == nil {
+			t.Error("no word of why nothing was installed")
+		}
+		if b := r.s.Store.Read().Builds[sha]; b.InstallUnanswered != want || b.InstallFailures != 0 || b.Refused != "" {
+			t.Errorf("build = %+v, want %d without an answer", b, want)
+		}
+	}
+	try(1)
+	now = now.Add(time.Hour) // another quit the same day
+	try(1)
+	now = now.Add(24 * time.Hour)
+	try(2)
+	now = now.Add(24 * time.Hour)
+	try(3)
+	st := r.s.Store.Read()
+	if st.Ready != nil || exists(filepath.Join(r.root, "updates", "v0.31.0")) {
+		t.Error("still kept after three days without an answer")
+	}
+	// Given up: it is said that it did not answer, not that replacing failed.
+	if st.InstallError == nil || st.InstallError.Reason != "no-answer" {
+		t.Errorf("told %+v", st.InstallError)
+	}
+	if got := decide(nil, release("v0.31.0", sha), st, now); got.Action != ActionNone || got.Reason != "no-answer" {
+		t.Errorf("by itself: %+v", got)
+	}
+	if got := decide(func(p *Policy) { p.Asked = true }, release("v0.31.0", sha), st, now); got.Action != ActionDownload {
+		t.Errorf("asked by the person: %+v", got)
 	}
 }
 
@@ -357,6 +429,102 @@ func TestSwapRedoesAPartialCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.installed("0.31.0")
+}
+
+// What a library prints on the way does not hide the version.
+func TestSwapSelfCheckReadsTheVersionAmongOtherLines(t *testing.T) {
+	r := newSwapRig(t)
+	r.selfSays = "objc: a warning\nv0.31.0\n"
+	if err := r.s.Swap(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	r.installed("0.31.0")
+}
+
+// The app may change between the first look and the exchange: it is looked at
+// again under the running lock.
+func TestSwapLooksAgainUnderTheRunningLock(t *testing.T) {
+	r := newSwapRig(t)
+	r.s.Verify = func(context.Context, string, string, string) error {
+		bundle(t, r.target, "0.32.0") // installed by hand meanwhile
+		return nil
+	}
+	if err := r.s.Swap(context.Background(), false); err == nil {
+		t.Error("no word of why nothing was installed")
+	}
+	r.installed("0.32.0")
+	if slices.Contains(r.calls, "exchange") || len(r.leftovers()) != 0 {
+		t.Errorf("did %q, left %v", r.calls, r.leftovers())
+	}
+}
+
+// A copy that cannot be written to the disk is not checked, let alone
+// exchanged.
+func TestSwapSyncsTheCopyFirst(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	r := newSwapRig(t)
+	r.s.Clone = func(from, to string) error {
+		if err := copyDir(from, to); err != nil {
+			return err
+		}
+		return os.Chmod(filepath.Join(to, "Contents", "Resources", "x"), 0)
+	}
+	if err := r.s.Swap(context.Background(), false); err == nil {
+		t.Error("no word of why nothing was installed")
+	}
+	if len(r.verified) != 0 {
+		t.Errorf("verified %q", r.verified)
+	}
+	r.untouched(1, ReasonInstall)
+}
+
+// A check the closing Mac cut short says nothing about the new version.
+func TestSwapSelfCheckCancelledIsNoFailure(t *testing.T) {
+	r := newSwapRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	r.s.Verify = func(context.Context, string, string, string) error { cancel(); return nil }
+	r.selfErr = errors.New("killed")
+	if err := r.s.Swap(ctx, false); !errors.Is(err, context.Canceled) {
+		t.Errorf("Swap = %v", err)
+	}
+	r.untouched(0, "")
+}
+
+// A version this Mac is too old for is let go, without counting against it,
+// and Settings can say which macOS it needs.
+func TestSwapDropsAnUpdateTheSystemIsTooOldFor(t *testing.T) {
+	r := newSwapRig(t)
+	r.verifyErr = &VerifyError{Check: CheckSystem, Needs: "14.0", Err: errors.New("too old")}
+	if err := r.s.Swap(context.Background(), false); err == nil {
+		t.Error("no error")
+	}
+	r.installed("0.30.0")
+	st := r.s.Store.Read()
+	if st.Ready != nil || exists(filepath.Join(r.root, "updates", "v0.31.0")) {
+		t.Error("an update that cannot be installed here is still kept")
+	}
+	if b := st.Builds[sha]; b.NeedsSystem != "14.0" || b.InstallFailures != 0 || b.Refused != "" {
+		t.Errorf("build = %+v", b)
+	}
+	if st.InstallError == nil || st.InstallError.Reason != CheckSystem || st.InstallError.Needs != "14.0" {
+		t.Errorf("told %+v", st.InstallError)
+	}
+}
+
+// An app that runs from a helper's copy removes no copy: it would remove
+// itself.
+func TestCleanStartFromACopyRemovesNothing(t *testing.T) {
+	r := newSwapRig(t)
+	self := bundle(t, r.s.copyPath("v0.31.0"), "0.31.0")
+	keep := &Keep{Store: r.s.Store, Beside: filepath.Dir(self), Current: "v0.31.0"}
+	if err := CleanStart(keep, self); err != nil {
+		t.Fatal(err)
+	}
+	if got := complete(self); got != "0.31.0" {
+		t.Errorf("the running app is %q", got)
+	}
 }
 
 func TestCleanStart(t *testing.T) {
@@ -562,6 +730,33 @@ func TestSwapWritesOnlyItsOwn(t *testing.T) {
 // The desktop module's main() has no test that runs here: its order is read.
 // The helper comes before anything that opens a window, a service or the
 // settings, and the running lock right after the askpass hook.
+// selfChecked, main's first call, is the contract's answer and nothing else.
+func TestDesktopAnswersTheSelfCheck(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "../../desktop/updateswap.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "selfChecked" {
+			if len(fn.Body.List) != 1 {
+				t.Errorf("selfChecked has %d statements", len(fn.Body.List))
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok {
+					if s, ok := c.Fun.(*ast.SelectorExpr); ok {
+						calls = append(calls, s.Sel.Name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if !slices.Equal(calls, []string{"AnswerSelfCheck"}) {
+		t.Errorf("selfChecked calls %q", calls)
+	}
+}
+
 func TestMainStartsWithTheHelper(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "../../desktop/main.go", nil, 0)
 	if err != nil {
@@ -570,7 +765,7 @@ func TestMainStartsWithTheHelper(t *testing.T) {
 	var first []string
 	for _, d := range f.Decls {
 		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "main" {
-			for _, s := range fn.Body.List[:min(3, len(fn.Body.List))] {
+			for _, s := range fn.Body.List[:min(4, len(fn.Body.List))] {
 				ast.Inspect(s, func(n ast.Node) bool {
 					if c, ok := n.(*ast.CallExpr); ok {
 						if id, ok := c.Fun.(*ast.Ident); ok {
@@ -582,7 +777,9 @@ func TestMainStartsWithTheHelper(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"runUpdateHelperIfRequested", "runAskpassIfRequested", "holdUpdateLock"}
+	// The self-check comes before everything: the helper that asks has its own
+	// variables set, which a new app must not act on.
+	want := []string{"selfChecked", "runUpdateHelperIfRequested", "runAskpassIfRequested", "holdUpdateLock"}
 	if !slices.Equal(first, want) {
 		t.Errorf("main() starts with %q, want %q", first, want)
 	}

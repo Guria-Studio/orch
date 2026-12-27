@@ -8,11 +8,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 
@@ -31,13 +29,8 @@ type (
 	verifyError   = appupdate.VerifyError
 )
 
-// runTool is the real commandRunner.
-func runTool(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- the system's own tools, on paths this app made
-	// A child that keeps the pipe does not outlive the deadline.
-	cmd.WaitDelay = 5 * time.Second
-	return cmd.CombinedOutput()
-}
+// runTool runs the system's tools (appupdate.RunTool: bounded output).
+var runTool commandRunner = appupdate.RunTool
 
 type stager struct {
 	// store is the checker's: state.json has one way in.

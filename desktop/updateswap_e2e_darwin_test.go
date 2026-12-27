@@ -125,11 +125,18 @@ func e2eNewProgram(t *testing.T) string {
 	e2eWrite(t, src, []byte(`package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 )
 
 func main() {
+	for _, a := range os.Args[1:] {
+		if a == "--self-check" {
+			fmt.Println("v0.0.2")
+			return
+		}
+	}
 	exe, _ := os.Executable()
 	beside := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(exe))))
 	_ = os.WriteFile(filepath.Join(beside, "started"), []byte("0.0.2"), 0o600)
@@ -326,6 +333,13 @@ func TestUpdateE2E(t *testing.T) {
 		_ = r.helper(gonePID(t), true)
 		r.unchanged(appupdate.CheckSignature)
 		r.started("0.0.1")
+	})
+
+	// Signed and whole, yet it cannot run: the old app stays.
+	t.Run("does not run", func(t *testing.T) {
+		r := newE2ERig(t, "", "/usr/bin/false")
+		_ = r.helper(gonePID(t), false)
+		r.unchanged(appupdate.ReasonSelfCheck)
 	})
 
 	t.Run("read-only folder", func(t *testing.T) {
