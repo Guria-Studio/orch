@@ -150,6 +150,15 @@ export function Import(root: string, rel: string, srcPaths: string[] | null): $C
 }
 
 /**
+ * LeaveClaudeRules is bound: a person was shown these ids and approved none of
+ * them, so the rules among them are denied to claude dispatches until approved.
+ * A server's folder as AllowClaude.
+ */
+export function LeaveClaudeRules(root: string, ids: string[] | null): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3296794817, root, ids);
+}
+
+/**
  * List is bound: the entries of rel ("" is the folder itself) in root,
  * folders first; .git is left out.
  */
