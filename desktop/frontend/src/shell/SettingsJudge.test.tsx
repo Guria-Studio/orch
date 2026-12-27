@@ -413,12 +413,12 @@ describe("turning it on and off", () => {
 });
 
 describe("a project on a server", () => {
-  const remote = "remote://ab12/srv/ar-play";
+  const remote = "remote://ab12/srv/demo";
   const onIt = { destination: "openrouter", model: "typesafe/jev-1.16", url: "https://openrouter.ai/api/v1/decisions", on: true, approved: true, key_set: true };
   const openServer = async (configured: object) => {
-    now = state({ server: true, folder: "/srv/ar-play" });
+    now = state({ server: true, folder: "/srv/demo" });
     status = { configured, agreement: { compared: 0, agreed: 0, problems: 0, warned: 0, min: 20 }, tasks: {} };
-    render(<JudgeSettings folders={[{ root: remote, name: "ar-play", project: { ...project, root: remote, server: "ab12" } }]} root={remote} servers={[{ id: "ab12", name: "Lab" } as ServerInfo]} />);
+    render(<JudgeSettings folders={[{ root: remote, name: "demo", project: { ...project, root: remote, server: "ab12" } }]} root={remote} servers={[{ id: "ab12", name: "Lab" } as ServerInfo]} />);
     await screen.findByRole("switch", { name: "Judge" });
     await act(async () => {});
   };
@@ -436,7 +436,7 @@ describe("a project on a server", () => {
 
   it("shows the state read-only, under the server's name", async () => {
     await openServer(onIt);
-    expect(screen.getByText("Lab · /srv/ar-play")).toBeTruthy();
+    expect(screen.getByText("Lab · /srv/demo")).toBeTruthy();
     expect(screen.queryByText(/remote:/)).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
