@@ -253,7 +253,8 @@ function Review({ project, task, canAccept, check, onChanged }: { project: Proje
 
   const url = taskBase(project, task.id);
   const needsNote = pending === "send_back" || pending === "block";
-  const send = (kind: DecisionKind, path: string, body: object) => decide(url, task, kind, note, () => postJSON(`${url}/${path}`, { ...body, client: "desktop" }));
+  const send = (kind: DecisionKind, path: string, body: object) =>
+    decide(url, task, kind, note, () => postJSON(`${url}/${path}`, { ...body, client: "desktop" }), (reply) => (replyMessage(reply, "").includes("queued to merge") ? "merge_queued" : kind));
   const confirm = async () => {
     if (!pending || (needsNote && !note.trim())) return;
     setBusy(true);

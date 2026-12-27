@@ -142,7 +142,8 @@ export function Tasks({
   const recordAllowed = (url: string, task: Task, rules: string[]) =>
     decide(url, task, "allowed", rules.join("\n"), () =>
       postJSON(`${url}/allowed`, { rules, client: "desktop" }).catch((err) => {
-        if (!/^not found\s*$/i.test(errorText(err))) toastError(err, (error) => t("tasks.allow.unrecorded", { error }));
+        const { status } = err as { status?: number };
+        if (status !== 404 && status !== 405) toastError(err, (error) => t("tasks.allow.unrecorded", { error }));
       }),
     ).then(() => onChanged?.());
   return (

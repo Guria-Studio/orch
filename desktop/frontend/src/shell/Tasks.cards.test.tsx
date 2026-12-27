@@ -132,6 +132,21 @@ describe("a card whose CLI refused tool calls", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("says nothing when an older orch has no route to note the rules in", async () => {
+    h.files.ClaudeAllowProposal.mockResolvedValue(["Bash(cat:*)"]);
+    h.files.AllowClaude.mockResolvedValue(["Bash(cat:*)"]);
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? new Response(JSON.stringify({ error: "not found" }), { status: 404 }) : new Response("{}", { status: 404 }),
+    );
+    await mount([task("F1.3.T1", "todo", { permission_denials: { backend: "claude", calls, at: "" } })], "Kanban");
+    fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
+    await lazyChunks();
+    fireEvent.click(await within(screen.getByRole("dialog")).findByRole("button", { name: "Allow 1 rule" }));
+    await act(async () => {});
+    expect(toasts.snapshot().visible.filter((x) => x.kind === "error")).toEqual([]);
+    expect(screen.getByText(/^You allowed: cat/)).toBeTruthy();
+  });
+
   it("another backend's refusals are marked, with no Allow…", async () => {
     await mount([task("T9", "done", { permission_denials: { backend: "agy", calls: ["run_command"], at: "" } })], "Kanban");
     expect(screen.getByText("Permissions denied")).toBeTruthy();

@@ -469,6 +469,27 @@ describe("RunPanel's activity feed and summary", () => {
     expect(screen.getByRole("list", { name: "Run activity" })).toBeTruthy();
   });
 
+  it("opening the feed closes the log, and never claims to be open behind it", async () => {
+    vi.stubGlobal("fetch", api([success]));
+    await mountFeed();
+    fireEvent.click(toggle());
+    fireEvent.click(screen.getByRole("button", { name: "View log" }));
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle());
+    expect(screen.queryByRole("log")).toBeNull();
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("list", { name: "Run activity" })).toBeTruthy();
+  });
+
+  it("keeps a failed task in the folded line after later events, until it succeeds", async () => {
+    const later = { ...success, task_id: "F9.T9", event_type: "dispatch", ts: "2026-12-22T16:00:00Z" };
+    vi.stubGlobal("fetch", api([rejected, denied, later]));
+    await mountFeed();
+    const line = toggle().textContent ?? "";
+    expect(line).toContain("1 task failed");
+    expect(line.indexOf("1 task failed")).toBeLessThan(line.indexOf("denied permissions"));
+  });
+
   it("shows the log instead of the open feed: one scroll at a time", async () => {
     vi.stubGlobal("fetch", api([success]));
     await mountFeed();
