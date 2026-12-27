@@ -39,6 +39,7 @@ export {
 };
 
 export type {
+    ACPAnswer,
     About,
     AgentInfo,
     AgentSkills,

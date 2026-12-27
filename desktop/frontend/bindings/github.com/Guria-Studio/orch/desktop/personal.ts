@@ -19,6 +19,14 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * ApproveACP is bound: approves the agent for root only if it is still what
+ * the window showed, which pin names.
+ */
+export function ApproveACP(root: string, agent: string, pin: string): $CancellablePromise<$models.ACPAnswer> {
+    return $Call.ByID(4030872295, root, agent, pin);
+}
+
+/**
  * ApproveHook is bound: approves the one hook with this hash, if a hook still
  * has it.
  */
@@ -48,4 +56,11 @@ export function OCRTool(): $CancellablePromise<$models.PersonalOCRTool> {
  */
 export function Read(root: string): $CancellablePromise<$models.PersonalState> {
     return $Call.ByID(909399608, root);
+}
+
+/**
+ * RevokeACP is bound: takes the agent's approval of root back.
+ */
+export function RevokeACP(root: string, agent: string): $CancellablePromise<$models.ACPAnswer> {
+    return $Call.ByID(345677058, root, agent);
 }
