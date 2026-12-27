@@ -3,6 +3,7 @@ package appupdate
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"syscall"
 )
 
@@ -52,5 +53,6 @@ func Reason(err error) string {
 // DiskError reports whether err came from the file system.
 func DiskError(err error) bool {
 	var p *fs.PathError
-	return errors.As(err, &p) || errors.Is(err, syscall.ENOSPC)
+	var l *os.LinkError // a rename or a link
+	return errors.As(err, &p) || errors.As(err, &l) || errors.Is(err, syscall.ENOSPC)
 }
