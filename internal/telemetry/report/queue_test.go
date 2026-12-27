@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func TestSentRequest(t *testing.T) {
 	r, _ := newReporter(t)
 	c := newCollector(t)
 	r.Queue(true, failureOf("F"))
-	if n := r.Flush(context.Background(), true, c.dsn()); n != 1 {
+	if n := r.Flush(context.Background(), allow, c.dsn()); n != 1 {
 		t.Fatalf("sent %d", n)
 	}
 	h := c.heads[0]
@@ -51,7 +52,7 @@ func TestModes(t *testing.T) {
 	r, _ := newReporter(t)
 	r.Queue(true, failureOf("F"))
 	c := newCollector(t)
-	r.Flush(context.Background(), true, c.dsn())
+	r.Flush(context.Background(), allow, c.dsn())
 	r.Queue(true, failureOf("G"))
 	root := filepath.Join(r.Dir, "telemetry")
 	seen := 0
@@ -86,10 +87,10 @@ func TestNoPermission(t *testing.T) {
 	if !r.Queue(true, failureOf("F")) {
 		t.Fatal("not queued")
 	}
-	if r.Flush(context.Background(), false, c.dsn()) != 0 || c.count() != 0 || len(queued(t, r)) != 1 {
+	if r.Flush(context.Background(), deny, c.dsn()) != 0 || c.count() != 0 || len(queued(t, r)) != 1 {
 		t.Error("sent or lost without permission")
 	}
-	if r.Flush(context.Background(), true, c.dsn()) != 1 {
+	if r.Flush(context.Background(), allow, c.dsn()) != 1 {
 		t.Error("not sent once permitted")
 	}
 }
@@ -103,16 +104,16 @@ func TestBadDSNOrInstallID(t *testing.T) {
 		"http://k@example.com/1", "ftp://k@127.0.0.1/1", "https://k%0a@example.com/1", "https://k@example.com/1?a=b",
 		"http://k@127.0.0.1.example.com/1",
 	} {
-		if r.Flush(context.Background(), true, dsn) != 0 {
+		if r.Flush(context.Background(), allow, dsn) != 0 {
 			t.Errorf("%q: sent", dsn)
 		}
 	}
 	bad := r
 	bad.InstallID = "jdoe"
-	if bad.Flush(context.Background(), true, c.dsn()) != 0 || c.count() != 0 {
+	if bad.Flush(context.Background(), allow, c.dsn()) != 0 || c.count() != 0 {
 		t.Error("sent with a free-text install id")
 	}
-	if len(queued(t, r)) != 1 || r.Flush(context.Background(), true, c.dsn()) != 1 {
+	if len(queued(t, r)) != 1 || r.Flush(context.Background(), allow, c.dsn()) != 1 {
 		t.Error("the report was lost")
 	}
 }
@@ -130,7 +131,7 @@ func TestCollectorAnswers(t *testing.T) {
 			c.header = map[string]string{"Location": "/elsewhere"}
 			r.Queue(true, failureOf("F"))
 			r.Queue(true, failureOf("G"))
-			if n := r.Flush(context.Background(), true, c.dsn()); n != 0 {
+			if n := r.Flush(context.Background(), allow, c.dsn()); n != 0 {
 				t.Errorf("sent %d", n)
 			}
 			want, calls := 0, 2
@@ -145,7 +146,7 @@ func TestCollectorAnswers(t *testing.T) {
 			}
 			for range 30 {
 				clk.t = clk.t.Add(2 * time.Hour)
-				r.Flush(context.Background(), true, c.dsn())
+				r.Flush(context.Background(), allow, c.dsn())
 			}
 			if len(queued(t, r)) != 0 || c.count() > 2*maxAttempts {
 				t.Errorf("after 30 tries: %d queued, %d requests", len(queued(t, r)), c.count())
@@ -159,14 +160,14 @@ func TestRetryAfter(t *testing.T) {
 	c := newCollector(t)
 	c.status, c.header = 429, map[string]string{"Retry-After": "600"}
 	r.Queue(true, failureOf("F"))
-	r.Flush(context.Background(), true, c.dsn())
+	r.Flush(context.Background(), allow, c.dsn())
 	c.status = 200
 	clk.t = clk.t.Add(9 * time.Minute)
-	if r.Flush(context.Background(), true, c.dsn()) != 0 || c.count() != 1 {
+	if r.Flush(context.Background(), allow, c.dsn()) != 0 || c.count() != 1 {
 		t.Error("sent before Retry-After")
 	}
 	clk.t = clk.t.Add(2 * time.Minute)
-	if r.Flush(context.Background(), true, c.dsn()) != 1 {
+	if r.Flush(context.Background(), allow, c.dsn()) != 1 {
 		t.Error("not sent after Retry-After")
 	}
 }
@@ -190,7 +191,7 @@ func TestDownSlowAndBadTLS(t *testing.T) {
 			r.Queue(true, failureOf("F"))
 			r.Queue(true, failureOf("G"))
 			start := time.Now()
-			n := r.Flush(context.Background(), true, strings.Replace(url, "://", "://k@", 1)+"/1")
+			n := r.Flush(context.Background(), allow, strings.Replace(url, "://", "://k@", 1)+"/1")
 			if n != 0 || len(queued(t, r)) != 2 || time.Since(start) > time.Second {
 				t.Errorf("sent %d, %d queued, %v", n, len(queued(t, r)), time.Since(start))
 			}
@@ -203,7 +204,7 @@ func TestDownSlowAndBadTLS(t *testing.T) {
 	r, _ := newReporter(t)
 	r.Transport = tlsServer.Client().Transport
 	r.Queue(true, failureOf("F"))
-	if r.Flush(context.Background(), true, strings.Replace(tlsServer.URL, "://", "://k@", 1)+"/1") != 1 {
+	if r.Flush(context.Background(), allow, strings.Replace(tlsServer.URL, "://", "://k@", 1)+"/1") != 1 {
 		t.Error("https: not sent")
 	}
 }
@@ -214,14 +215,14 @@ func TestDailyLimits(t *testing.T) {
 	if !r.Queue(true, failureOf("F")) || r.Queue(true, failureOf("F")) {
 		t.Error("the same error: want once")
 	}
-	r.Flush(context.Background(), true, c.dsn())
+	r.Flush(context.Background(), allow, c.dsn())
 	clk.t = clk.t.Add(23 * time.Hour)
 	if r.Queue(true, failureOf("F")) {
 		t.Error("again within the day")
 	}
 	for i := range 30 {
 		r.Queue(true, failureOf(fmt.Sprintf("G%d", i)))
-		r.Flush(context.Background(), true, c.dsn())
+		r.Flush(context.Background(), allow, c.dsn())
 	}
 	if c.count() != maxPerDay {
 		t.Errorf("%d sent in a day, want %d", c.count(), maxPerDay)
@@ -243,7 +244,7 @@ func TestQueueSizeAndExpiry(t *testing.T) {
 	}
 	clk.t = clk.t.Add(8 * 24 * time.Hour)
 	c := newCollector(t)
-	if r.Flush(context.Background(), true, c.dsn()) != 0 || len(queued(t, r)) != 0 {
+	if r.Flush(context.Background(), allow, c.dsn()) != 0 || len(queued(t, r)) != 0 {
 		t.Errorf("expired reports: %d requests, %d queued", c.count(), len(queued(t, r)))
 	}
 }
@@ -253,7 +254,7 @@ func TestClockGoesBackwards(t *testing.T) {
 	c := newCollector(t)
 	c.status, c.header = 429, map[string]string{"Retry-After": "600"}
 	r.Queue(true, failureOf("F"))
-	r.Flush(context.Background(), true, c.dsn())
+	r.Flush(context.Background(), allow, c.dsn())
 	clk.t = clk.t.Add(-time.Hour)
 	c.status = 200
 	if r.Queue(true, failureOf("F")) {
@@ -263,7 +264,7 @@ func TestClockGoesBackwards(t *testing.T) {
 	if !r.Queue(true, failureOf("F")) {
 		t.Error("a year back: blocked")
 	}
-	if r.Flush(context.Background(), true, c.dsn()) != 1 {
+	if r.Flush(context.Background(), allow, c.dsn()) != 1 {
 		t.Error("a year back: held off, or the report from the future was sent")
 	}
 }
@@ -305,7 +306,7 @@ func TestCorruptFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.Dir, "telemetry", "state.json"), []byte("{{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if n := r.Flush(context.Background(), true, c.dsn()); n != 1 || c.count() != 1 {
+	if n := r.Flush(context.Background(), allow, c.dsn()); n != 1 || c.count() != 1 {
 		t.Errorf("sent %d, %d requests", n, c.count())
 	}
 	for _, b := range c.bodies {
@@ -320,7 +321,7 @@ func TestReadOnlyOrUnwritable(t *testing.T) {
 	r, _ := newReporter(t)
 	c := newCollector(t)
 	r.Queue(true, failureOf("E"))
-	r.Flush(context.Background(), true, c.dsn()) // leaves the lock files
+	r.Flush(context.Background(), allow, c.dsn()) // leaves the lock files
 	if !r.Queue(true, failureOf("F")) || c.count() != 1 {
 		t.Fatal("not set up")
 	}
@@ -335,8 +336,8 @@ func TestReadOnlyOrUnwritable(t *testing.T) {
 		t.Skip("root writes anyway")
 	}
 	r.Queue(true, failureOf("G"))
-	r.Flush(context.Background(), true, c.dsn())
-	r.Flush(context.Background(), true, c.dsn())
+	r.Flush(context.Background(), allow, c.dsn())
+	r.Flush(context.Background(), allow, c.dsn())
 	if c.count() != 1 {
 		t.Errorf("%d requests: a report that cannot be marked would be sent again and again", c.count())
 	}
@@ -345,7 +346,7 @@ func TestReadOnlyOrUnwritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Dir = file
-	if r.Queue(true, failureOf("H")) || r.Flush(context.Background(), true, c.dsn()) != 0 {
+	if r.Queue(true, failureOf("H")) || r.Flush(context.Background(), allow, c.dsn()) != 0 {
 		t.Error("wrote under a file")
 	}
 }
@@ -374,7 +375,7 @@ func TestTwoProcesses(t *testing.T) {
 	c := newCollector(t)
 	done := make(chan int)
 	for range 2 {
-		go func() { done <- r.Flush(context.Background(), true, c.dsn()) }()
+		go func() { done <- r.Flush(context.Background(), allow, c.dsn()) }()
 	}
 	if n := <-done + <-done; n != maxQueued || c.count() != maxQueued {
 		t.Errorf("sent %d, %d requests, want %d", n, c.count(), maxQueued)
@@ -389,7 +390,7 @@ func TestDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Queue(true, failureOf("F"))
-	r.Flush(context.Background(), true, c.dsn())
+	r.Flush(context.Background(), allow, c.dsn())
 	r.Queue(true, failureOf("G"))
 	if err := Delete(r.Dir); err != nil {
 		t.Fatal(err)
@@ -415,7 +416,7 @@ func TestDeleteDuringSend(t *testing.T) {
 	}))
 	defer s.Close()
 	r.Queue(true, failureOf("F"))
-	if r.Flush(context.Background(), true, strings.Replace(s.URL, "://", "://k@", 1)+"/1") != 1 {
+	if r.Flush(context.Background(), allow, strings.Replace(s.URL, "://", "://k@", 1)+"/1") != 1 {
 		t.Error("not sent")
 	}
 	if _, err := os.Stat(filepath.Join(r.Dir, "telemetry")); !os.IsNotExist(err) {
@@ -434,8 +435,68 @@ func TestOffAndOnDuringSend(t *testing.T) {
 	}))
 	defer s.Close()
 	r.Queue(true, failureOf("F"))
-	r.Flush(context.Background(), true, strings.Replace(s.URL, "://", "://k@", 1)+"/1")
+	r.Flush(context.Background(), allow, strings.Replace(s.URL, "://", "://k@", 1)+"/1")
 	if _, err := LastSent(r.Dir); !os.IsNotExist(err) {
 		t.Errorf("the report from before is kept: %v", err)
+	}
+}
+
+func allow([]string) Permission { return true }
+func deny([]string) Permission  { return false }
+
+// Each report is asked about with the projects it happened in, which stay on
+// this computer.
+func TestPermissionPerProject(t *testing.T) {
+	r, _ := newReporter(t)
+	c := newCollector(t)
+	r.Projects = []string{"/work/acme-secret-project"}
+	r.Queue(true, failureOf("F"))
+	r.Projects = []string{"/work/other"}
+	r.Queue(true, failureOf("G"))
+	var asked []string
+	n := r.Flush(context.Background(), func(projects []string) Permission {
+		asked = append(asked, projects...)
+		return Permission(!slices.Contains(projects, "/work/acme-secret-project"))
+	}, c.dsn())
+	if n != 1 || len(queued(t, r)) != 1 || !slices.Contains(asked, "/work/acme-secret-project") {
+		t.Errorf("sent %d, %d queued, asked %q", n, len(queued(t, r)), asked)
+	}
+	for _, b := range c.bodies {
+		clean(t, b)
+		if strings.Contains(string(b), "/work") {
+			t.Errorf("a project's folder left: %s", b)
+		}
+	}
+}
+
+func TestEvery(t *testing.T) {
+	r, clk := newReporter(t)
+	r.Every = time.Hour
+	c := newCollector(t)
+	flush := func() int { return r.Flush(context.Background(), allow, c.dsn()) }
+	if flush() != 0 {
+		t.Fatal("sent nothing queued")
+	}
+	r.Queue(true, failureOf("F"))
+	r.Queue(true, failureOf("G"))
+	if n := flush(); n != 2 {
+		t.Fatalf("sent %d", n)
+	}
+	clk.t = clk.t.Add(2 * time.Hour)
+	if flush() != 0 {
+		t.Fatal("sent nothing queued")
+	}
+	r.Queue(true, failureOf("H"))
+	if flush() != 1 {
+		t.Fatal("a Flush with nothing to send used up the hour")
+	}
+	r.Queue(true, failureOf("I"))
+	clk.t = clk.t.Add(59 * time.Minute)
+	if flush() != 0 {
+		t.Error("twice within the hour")
+	}
+	clk.t = clk.t.Add(2 * time.Minute)
+	if flush() != 1 {
+		t.Error("not after the hour")
 	}
 }

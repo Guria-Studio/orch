@@ -1,0 +1,46 @@
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture/capturetest"
+	"github.com/Guria-Studio/orch/internal/telemetry/report"
+)
+
+func reportingDaemon(t *testing.T) string {
+	t.Helper()
+	home := capturetest.Permit(t)
+	capture.Start(capture.Options{Version: "v1.2.3", Component: report.Server, Root: t.TempDir()})
+	t.Cleanup(func() { capture.End(false) })
+	return home
+}
+
+//go:noinline
+func boomOpening() { panic("hunter2") }
+
+//go:noinline
+func boomInJudge() { panic("hunter2") }
+
+func TestRecoveredPanicsAreReported(t *testing.T) {
+	home := reportingDaemon(t)
+	p := &portfolio{logf: func(string, ...any) {}, open: func(context.Context, []string, func(string, ...any)) (http.Handler, func(), error) {
+		boomOpening()
+		return nil, nil, nil
+	}}
+	if _, _, err := p.openSafely(context.Background(), nil); err == nil {
+		t.Fatal("no error")
+	}
+	_, _ = guardJudge(context.Background(), judgeParams{}, func(context.Context, judgeParams) (any, error) {
+		boomInJudge()
+		return nil, nil
+	})
+	got := capturetest.Queued(t, home)
+	want := []string{"server panic other workspace/daemon.boomInJudge", "server panic other workspace/daemon.boomOpening"}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+}

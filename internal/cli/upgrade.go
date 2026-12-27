@@ -17,6 +17,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
+	"github.com/Guria-Studio/orch/internal/telemetry/report"
 	"github.com/Guria-Studio/orch/internal/update"
 )
 
@@ -241,6 +242,7 @@ func newUpgradeCmd(version string) *cobra.Command {
 
 			releases, err := updateClient.Releases(ctx)
 			if err != nil {
+				upgradeFailed(report.UpdateCheck, err)
 				return releasesFailed(err, check)
 			}
 			if len(releases) == 0 {
@@ -300,9 +302,11 @@ func newUpgradeCmd(version string) *cobra.Command {
 
 			binary, err := updateDownloader.Binary(cmd.Context(), latest.Tag, runtime.GOOS, runtime.GOARCH)
 			if err != nil {
+				upgradeFailed(report.UpdateDownload, err)
 				return err
 			}
 			if err := update.Replace(target, binary); err != nil {
+				upgradeFailed(report.UpdateReplace, err)
 				if errors.Is(err, fs.ErrPermission) {
 					return fmt.Errorf("%w\nRun orch upgrade as a user who can write %s, or reinstall with:\n  %s",
 						err, filepath.Dir(target), installScript)

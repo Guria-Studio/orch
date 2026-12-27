@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 )
 
 // Side says which end of the connection a Conn is. It only splits the
@@ -733,6 +735,7 @@ func (c *Conn) serve(id uint64, method string, params json.RawMessage) error {
 func runHandler(ctx context.Context, h Handler, params json.RawMessage) (result any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
+			capture.Panic(r)
 			err = &Error{Code: CodeInternal, Message: fmt.Sprintf("handler panicked: %v", r)}
 		}
 	}()

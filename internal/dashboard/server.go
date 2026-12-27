@@ -21,6 +21,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/publish/snapshot"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/tunnel"
 	"github.com/Guria-Studio/orch/internal/update"
 )
@@ -277,7 +278,7 @@ func New(cfg Config, opts Options) (*Server, error) {
 	s.registerRoutes()
 	s.http = &http.Server{
 		Addr:    cfg.Addr(),
-		Handler: s.mux,
+		Handler: capture.HTTP(s.mux),
 		// A dashboard reads a SQLite file and answers; nothing here should
 		// take ten seconds. The write timeout is the one that matters when
 		// the read endpoints land: a slow query holding a connection is the

@@ -10,17 +10,16 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/telemetry"
 )
 
-// What is kept under the caller's directory (~/.orch).
-// The same names as task 1's constants in internal/telemetry; unify them there.
+// What is kept under the caller's directory, beside the names in
+// internal/telemetry.
 const (
-	dataDir      = "telemetry"
-	queueDir     = "queue"
-	lastSentFile = "last.envelope"
-	stateFile    = "state.json"
-	queueLock    = "lock"      // held while the files are read or written
-	sendLock     = "send.lock" // held while one process sends
+	stateFile = "state.json"
+	queueLock = "lock"      // held while the files are read or written
+	sendLock  = "send.lock" // held while one process sends
 )
 
 const (
@@ -38,6 +37,11 @@ type Reporter struct {
 	Dir       string // ~/.orch
 	InstallID string // telemetry.InstallID(); Flush sends nothing without one
 	Version   string // the running orch's
+	// Projects are the folders a queued failure happened in. They are kept
+	// only to ask about them again before sending, and never sent.
+	Projects []string
+	// Every is the least time between two Flushes that send; zero is none.
+	Every time.Duration
 	// Timeout bounds a whole Flush; 2s when zero.
 	Timeout time.Duration
 	// Now and Transport are for tests; nil is the clock and the default.
@@ -48,11 +52,13 @@ type Reporter struct {
 type record struct {
 	Queued   time.Time `json:"queued"`
 	Attempts int       `json:"attempts"`
+	Projects []string  `json:"projects,omitempty"`
 	Event    event     `json:"event"`
 }
 
 type state struct {
 	NotBefore time.Time `json:"notBefore"` // no sending until then
+	Flushed   time.Time `json:"flushed"`   // when a Flush last tried
 	Recent    []seen    `json:"recent"`    // queued in the last day
 }
 
@@ -69,7 +75,7 @@ func (r Reporter) now() time.Time {
 }
 
 func (r Reporter) path(elem ...string) string {
-	return filepath.Join(append([]string{r.Dir, dataDir}, elem...)...)
+	return filepath.Join(append([]string{r.Dir, telemetry.DataDir}, elem...)...)
 }
 
 // Queue keeps a report of f to be sent, and says whether it did. It does not
@@ -87,7 +93,7 @@ func (r Reporter) Queue(may Permission, f Failure) bool {
 	if _, ok := e.envelope(); !ok {
 		return false
 	}
-	if os.MkdirAll(r.path(queueDir), 0o700) != nil {
+	if os.MkdirAll(r.path(telemetry.QueueDir), 0o700) != nil {
 		return false
 	}
 	unlock, err := lock(r.path(queueLock), lockWait)
@@ -110,11 +116,13 @@ func (r Reporter) Queue(may Permission, f Failure) bool {
 	for q := r.pending(); len(q) >= maxQueued; q = q[1:] {
 		_ = os.Remove(r.file(q[0]))
 	}
-	rec := record{Queued: now, Event: e}
+	rec := record{Queued: now, Projects: r.Projects, Event: e}
 	return r.writeJSON(r.file(rec), rec) == nil
 }
 
-func (r Reporter) file(rec record) string { return r.path(queueDir, rec.Event.EventID+".json") }
+func (r Reporter) file(rec record) string {
+	return r.path(telemetry.QueueDir, rec.Event.EventID+".json")
+}
 
 // state reads the limits; a file that cannot be read starts them again.
 func (r Reporter) state() state {
@@ -128,7 +136,7 @@ func (r Reporter) state() state {
 // pending is the queue, oldest first. It removes everything else there is in
 // the folder: what expired, failed too often, or is not a report of ours.
 func (r Reporter) pending() []record {
-	entries, err := os.ReadDir(r.path(queueDir))
+	entries, err := os.ReadDir(r.path(telemetry.QueueDir))
 	if err != nil {
 		return nil
 	}
@@ -136,7 +144,7 @@ func (r Reporter) pending() []record {
 	var out []record
 	for _, entry := range entries {
 		var rec record
-		file := r.path(queueDir, entry.Name())
+		file := r.path(telemetry.QueueDir, entry.Name())
 		age := time.Duration(0)
 		err := readJSON(file, &rec)
 		if err == nil {
@@ -203,7 +211,7 @@ func writeFile(file string, b []byte) error {
 
 // LastSent is the exact bytes of the last report that left this computer.
 func LastSent(dir string) ([]byte, error) {
-	return os.ReadFile(filepath.Join(dir, dataDir, lastSentFile)) // #nosec G304 -- fixed names under the caller's folder
+	return os.ReadFile(filepath.Join(dir, telemetry.DataDir, telemetry.LastSentFile)) // #nosec G304 -- fixed names under the caller's folder
 }
 
 // Delete removes everything this package keeps under dir: the queue, the last
@@ -212,7 +220,7 @@ func Delete(dir string) error {
 	if dir == "" {
 		return nil
 	}
-	root := filepath.Join(dir, dataDir)
+	root := filepath.Join(dir, telemetry.DataDir)
 	// Without the lock it still deletes: turning reports off comes first.
 	if unlock, err := lock(filepath.Join(root, queueLock), lockWait); err == nil {
 		defer unlock()

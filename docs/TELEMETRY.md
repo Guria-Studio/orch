@@ -62,8 +62,10 @@ never turns on the other:
 
 - **The usage ping**, described below. It is off unless you write `usage: true`
   and a `usageEndpoint` yourself.
-- **Error reports.** This version has the switch and the commands for them, but
-  it builds and sends none.
+- **Error reports**, about orch's own failures: a crash or a recovered panic, a
+  `run` that cannot start and an `upgrade` that fails. The desktop app reports
+  none yet. None leaves until the conditions under `orch telemetry` hold, and
+  one of them is a notice this version does not show.
 
 Your choice is per computer, in `~/.orch/telemetry.json`, and covers every
 project you run orch on here. To get the usage ping at your own collector:
@@ -106,6 +108,19 @@ An error report may leave only when all of this holds: there is a collector
 or test build, `CI` is not set, `DO_NOT_TRACK` is not set, `enabled` is not
 `false`, you have been shown the current notice, and no project here says
 `enabled: false`.
+
+What a report carries is the kind of failure, a code, orch's own function names
+with their file and line, the version, the system, and the install number.
+Never a message, a path, an argument or anything of a project. A mistake orch
+explains to you is not reported: a bad flag, no project or no tasks yet,
+another run holding the project.
+
+Nothing is queued while reports may not leave. A crash is written by the Go
+runtime to `~/.orch/telemetry/crash/`, a file per process that exists only when
+a report could leave; it holds paths, is never sent, and the next command turns
+it into a report and deletes it. Reports are sent after a command you are
+reading at a terminal (and by a running dashboard or daemon after a recovered
+panic), at most once an hour, waiting at most 2 seconds.
 
 **A project can only turn telemetry off**, for itself, in its `config.yaml`:
 
@@ -198,4 +213,6 @@ the usage ping, the project is not off, no `DO_NOT_TRACK`, and an endpoint set)
 already resolved. Milestones need a project; a command run outside one reports only
 itself. Whether an
 error report may leave is `telemetry.MaySend`, over what
-`internal/telemetry/choice` reads.
+`internal/telemetry/choice` reads. Failures reach
+`internal/telemetry/report`, which builds, queues and sends the reports, only
+through `internal/telemetry/capture`, which asks that question first.
