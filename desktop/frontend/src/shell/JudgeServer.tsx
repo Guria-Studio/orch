@@ -91,7 +91,8 @@ function Commands({ title, text, copy }: { title: string; text: string; copy?: b
           i % 2 ? (
             word
           ) : (
-            <span key={i} className="inline-block max-w-full [overflow-wrap:anywhere]">
+            // A flag stays whole; only a long value may break inside.
+            <span key={i} className={`inline-block max-w-full ${word.startsWith("-") ? "whitespace-nowrap" : "[overflow-wrap:anywhere]"}`}>
               {word}
             </span>
           ),

@@ -65,7 +65,7 @@ describe("the same screen, on the server", () => {
     expect(screen.getByRole("radiogroup", { name: "Where to use it" })).toBeTruthy();
     expect(page()).toContain("Saved on Lab, for your user on that server; it works for all its projects there.");
     expect(page()).toContain("Lab tests the connection.");
-    expect(page()).toContain("People who use the same server user share this.");
+    expect(page()).toContain("People who sign in to Lab with your same user share this key and this configuration.");
     expect(page()).not.toContain("localhost is Lab");
     expect(win.commands).not.toHaveBeenCalled();
     fireEvent.click(card(/9router/));
@@ -130,7 +130,7 @@ describe("a new address", () => {
   it("asks first, and Cancel puts the old one back", async () => {
     await open();
     await change("http://10.0.0.2:8000");
-    expect(page()).toContain("A new address drops that destination's key and every project's approval of it.");
+    expect(page()).toContain("The address becomes http://10.0.0.2:8000. This removes this destination's key");
     expect(win.setAddress).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect((screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement).value).toBe("http://localhost:8000");
@@ -208,7 +208,7 @@ describe("a write that could not be confirmed", () => {
     win.choose.mockRejectedValue(coded(code));
     fireEvent.click(card(/9router/));
     await act(async () => {});
-    expect(page()).toContain("It could not be confirmed.");
+    expect(page()).toContain("The connection to Lab dropped and we do not know whether it was saved.");
     expect(win.read.mock.calls.length).toBe(reads + 1);
     expect(win.choose).toHaveBeenCalledTimes(1);
     // What the server says is on screen.
@@ -224,7 +224,7 @@ describe("a write that could not be confirmed", () => {
     fireEvent.change(screen.getByLabelText("Key for OpenRouter"), { target: { value: KEY } });
     fireEvent.click(screen.getByRole("button", { name: "Save key" }));
     await act(async () => {});
-    expect(page()).toContain("It could not be confirmed.");
+    expect(page()).toContain("The connection to Lab dropped and we do not know whether it was saved.");
     expect(win.read.mock.calls.length).toBe(reads + 1);
     expect(win.setKey).toHaveBeenCalledTimes(1);
     expect(document.body.innerHTML).not.toContain(KEY);
@@ -245,6 +245,72 @@ describe("a write that could not be confirmed", () => {
     fireEvent.click(card(/9router/));
     await act(async () => {});
     expect(page()).toContain("orch on Lab is too old to be set up from here. Nothing was written.");
+  });
+});
+
+describe("what the server screen says", () => {
+  const configured = { destination: "openrouter", model: "typesafe/jev-1.16", keys: { openrouter: true } };
+
+  it("says once that the server is offline, and since when", async () => {
+    now = state({ ...configured, approved: true, on: true });
+    await open();
+    win.read.mockRejectedValue(coded("remote.offline", "remote: not connected", { server: "Lab", state: "offline", since: new Date(2026, 0, 5, 14, 5).toISOString() }));
+    await focusWindow();
+    expect(page()).toMatch(/Lab is offline since (14:05|02:05 PM)\. Reconnect it from the servers list\./);
+    expect(page()).not.toContain("cannot be reached");
+    expect(page()).not.toContain("terminals");
+    expect(page()).toContain("On, as last read");
+  });
+
+  const unsure = async (readFails: boolean) => {
+    now = state(configured);
+    await open();
+    win.choose.mockImplementation(() => {
+      if (readFails) win.read.mockRejectedValue(coded("judge.no_answer"));
+      return Promise.reject(coded("judge.unconfirmed"));
+    });
+    fireEvent.click(card(/9router/));
+    await act(async () => {});
+  };
+
+  it("says a write may not be saved, and that this is what is there now", async () => {
+    await unsure(false);
+    expect(page()).toContain("The connection to Lab dropped and we do not know whether it was saved. This is what is there now");
+    expect(page()).not.toContain("Could not save that");
+  });
+
+  it("does not say what is there now when the read fails too", async () => {
+    await unsure(true);
+    expect(page()).toContain("we do not know whether it was saved.");
+    expect(page()).not.toContain("This is what is there now");
+  });
+
+  it("says what changed, before and now, and that nothing was approved", async () => {
+    now = state(configured);
+    win.approve.mockImplementation(() => Promise.resolve({ state: (now = { ...now, model: "other/model", origin: "git@host:moved" }), changed: true }));
+    await open();
+    vi.useFakeTimers();
+    fireEvent.click(toggle());
+    await act(async () => void vi.advanceTimersByTime(1000));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await act(async () => {});
+    expect(page()).toContain("This changed on Lab, and nothing was approved:");
+    expect(page()).toContain("Model: was typesafe/jev-1.16, now other/model");
+    expect(page()).toContain("Origin: was git@host:demo, now git@host:moved");
+    expect(page()).not.toContain("Folder: was");
+  });
+
+  it("shows the whole new address and what it removes before changing it", async () => {
+    now = state({ destination: "own", model: "kev-latest" });
+    await open();
+    const address = screen.getByRole("textbox", { name: "Address" });
+    address.focus();
+    fireEvent.change(address, { target: { value: "https://a-rather-long-host.example.internal:8443/v1/systemone" } });
+    await act(async () => void address.blur());
+    const box = screen.getByRole("group", { name: "Change address" });
+    expect(box.textContent).toContain("The address becomes https://a-rather-long-host.example.internal:8443/v1/systemone.");
+    expect(box.textContent).toContain("the approvals of every project on Lab that uses it");
+    expect(win.setAddress).not.toHaveBeenCalled();
   });
 });
 

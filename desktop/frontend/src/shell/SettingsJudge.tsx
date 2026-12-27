@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent 
 import type { ProjectTasks } from "../api";
 import { hostLabel, parseRoot } from "../hosts";
 import type { ServerInfo } from "../servers";
-import { useT, type MessageKey } from "../i18n";
+import { getLocale, useT, type MessageKey } from "../i18n";
 import "../i18n/judge";
 import { answerText, noAnswer } from "../i18n/judge";
 import { judgeWindow, readRunConditions, readStatus, type DestinationInfo, type JudgeState, type JudgeStatus, type RunConditions, type Shown, type TestResult } from "../judge";
@@ -39,9 +39,20 @@ const bySegments = (path: string) =>
     </Fragment>
   ));
 
+type Translate = ReturnType<typeof useT>;
+
+const offline = (err: unknown) => causeOf(err)?.code === "remote.offline";
+
 // A coded error in the person's language; the judge's own also name the server.
-function reasonOf(err: unknown, server: string) {
+// A server that is offline is said here, once: `since` is its last contact, for
+// an error that brings none.
+function reasonOf(err: unknown, server: string, t: Translate, since?: string) {
   const c = causeOf(err);
+  if (server && offline(err)) {
+    const at = new Date(c?.params?.since || since || "");
+    // Go's zero time is a server never heard from.
+    return at.getFullYear() > 1970 ? t("judge.server_offline_since", { server, time: at.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" }) }) : t("judge.server_offline", { server });
+  }
   return c ? codedText(c.code, { ...c.params, server }, errorText(err)) : errorText(err);
 }
 
@@ -50,6 +61,21 @@ const unconfirmed = (err: unknown) => ["judge.unconfirmed", "remote.offline"].in
 
 /** Another window or person set another address than the one shown. */
 const moved = (err: unknown) => causeOf(err)?.code === "judge.address_changed";
+
+type Difference = { field: "folder" | "origin" | "destination" | "model" | "address"; before: string; now: string };
+
+/** What of `shown` is no longer so. */
+function differences(shown: Shown, state: JudgeState): Difference[] {
+  const destination = state.destination || shown.destination;
+  const all: Difference[] = [
+    { field: "folder", before: shown.folder, now: state.folder },
+    { field: "origin", before: shown.origin, now: state.origin },
+    { field: "destination", before: shown.destination, now: destination },
+    { field: "model", before: shown.model, now: state.model || shown.model },
+    { field: "address", before: shown.address, now: state.destinations.find((d) => d.id === destination)?.address ?? "" },
+  ];
+  return all.filter((d) => d.before !== d.now);
+}
 
 export function JudgeSettings({ folders, root, servers = [], onOpenConfig }: { folders: Folder[]; root: string; servers?: readonly ServerInfo[]; onOpenConfig?: OpenConfig }) {
   const t = useT();
@@ -67,7 +93,7 @@ export function JudgeSettings({ folders, root, servers = [], onOpenConfig }: { f
     <section className="space-y-6">
       {folder?.project ? (
         <>
-          <Judge key={folder.root} folder={folder.root} project={folder.project} server={server} connection={info?.state} onOpenConfig={onOpenConfig}>
+          <Judge key={folder.root} folder={folder.root} project={folder.project} server={server} connection={info?.state} lastContact={info?.lastContact} onOpenConfig={onOpenConfig}>
             <SettingsGroup>
               <SettingsRow title={t("judge.project")} hint={<span className="font-mono break-words select-text">{bySegments(where(folder.root))}</span>}>
                 <Select value={folder.root} options={mine.map((f) => ({ value: f.root, label: f.name }))} onChange={setPicked} />
@@ -131,16 +157,19 @@ const NEEDS = [
   { condition: "worktree", key: "dispatch.worktree_mode", does: "judge.does_worktree" },
 ] as const;
 
-type JudgeProps = { folder: string; project: ProjectTasks; server: string; connection?: string; onOpenConfig?: OpenConfig; children: React.ReactNode };
+type JudgeProps = { folder: string; project: ProjectTasks; server: string; connection?: string; lastContact?: string; onOpenConfig?: OpenConfig; children: React.ReactNode };
 
-function Judge({ folder, project, server, connection, onOpenConfig, children }: JudgeProps) {
+function Judge({ folder, project, server, connection, lastContact, onOpenConfig, children }: JudgeProps) {
   const t = useT();
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState("");
   const [choice, setChoice] = useState<Choice>({ destination: "openrouter", model: "" });
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [changed, setChanged] = useState(false);
+  // An approval refused because what was shown is no longer there.
+  const [changed, setChanged] = useState<Difference[] | null>(null);
+  // A server's write that may or may not be done; `seen`: read again since.
+  const [unsure, setUnsure] = useState<{ seen: boolean } | null>(null);
   const [failed, setFailed] = useState("");
   const [keyOpen, setKeyOpen] = useState(false);
   // A server's address is only written into its commands.
@@ -157,7 +186,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
 
   // Why a server's state could not be read again: what is shown stays, and
   // nothing is pressed until it answers.
-  const [gone, setGone] = useState("");
+  const [gone, setGone] = useState<{ text: string; alone: boolean } | null>(null);
   // An address a server's person has yet to confirm.
   const [newAddress, setNewAddress] = useState<{ id: string; address: string } | null>(null);
   // Counts the answers, so a field takes again what was saved or kept.
@@ -187,7 +216,8 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
       setData(next);
       setAnswers((n) => n + 1);
       setError("");
-      setGone("");
+      setGone(null);
+      setUnsure((u) => u && { seen: true });
       const moved = !!before && (before.destination !== next.state.destination || before.model !== next.state.model);
       const typing = keyRef.current || (document.activeElement instanceof HTMLInputElement && !!section.current?.contains(document.activeElement));
       if (!before || force || (moved && next.state.destination && !typing)) {
@@ -196,8 +226,9 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
       }
     } catch (err) {
       if (mine !== turn.current) return;
-      if (shownRef.current) setGone(reasonOf(err, server));
-      else setError(reasonOf(err, server));
+      const text = reasonOf(err, server, t, lastContact);
+      if (shownRef.current) setGone({ text, alone: !!server && offline(err) });
+      else setError(server && offline(err) ? text : t("judge.error", { error: text }));
     }
   };
   const readRef = useRef(read);
@@ -221,7 +252,12 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
     if (server && (unconfirmed(err) || old)) void readRef.current(true);
     // Read again to show the address there is now; the choice on screen stays.
     else if (moved(err)) void readRef.current();
-    return unconfirmed(err) ? t("judge.unconfirmed") : reasonOf(err, server);
+    if (server && unconfirmed(err)) {
+      // The section says it, once, with what the read finds.
+      setUnsure({ seen: false });
+      return "";
+    }
+    return reasonOf(err, server, t, lastContact);
   };
 
   const failureRef = useRef(failure);
@@ -230,7 +266,8 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
   const act = useCallback(async (work: () => Promise<void>) => {
     setBusy(true);
     setFailed("");
-    setChanged(false);
+    setUnsure(null);
+    setChanged(null);
     turn.current++;
     try {
       await work();
@@ -250,7 +287,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
         {error ? (
           <div className="space-y-2">
             <p role="alert" className="text-sm break-words text-red-300 select-text">
-              {t("judge.error", { error })}
+              {error}
             </p>
             {server && (
               <button type="button" onClick={() => void read()} className={button}>
@@ -269,6 +306,8 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
   // An older server's state is only read: commands run there set it up.
   const readOnly = state.server && !state.supported;
   const off = busy || !!gone;
+  const where = (id: string) => (id ? t(`judge.name_${id}` as "judge.name_own") : "");
+  const valueOf = (field: Difference["field"], value: string) => (field === "destination" ? where(value) : value || (field === "origin" ? t("judge.no_origin") : "—"));
   if (readOnly && !status) {
     return (
       <>
@@ -295,7 +334,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
   const choose = (next: Choice) => {
     setChoice(next);
     setAsking(false);
-    setChanged(false);
+    setChanged(null);
     setKeyOpen(false);
     setNewAddress(null);
     // An older server's choice is only written into its commands.
@@ -320,7 +359,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
       const answer = await judgeWindow.approve(folder, shown);
       setAsking(false);
       show(answer.state);
-      setChanged(answer.changed);
+      setChanged(answer.changed ? differences(shown, answer.state) : null);
     });
 
   const counted = status?.configured.destination === state.destination && status?.configured.model === state.model;
@@ -329,7 +368,8 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
     <div ref={section} className="space-y-6">
       <Header>
         <span className="shrink-0 whitespace-nowrap">
-          <StatusBadge tone={missing || blocked ? "warn" : on ? "ok" : waiting ? "warn" : "muted"}>{t(status1)}</StatusBadge>
+          {/* With the server gone, this is what it was, not what it is. */}
+          <StatusBadge tone={gone ? "muted" : missing || blocked ? "warn" : on ? "ok" : waiting ? "warn" : "muted"}>{gone ? t("judge.as_last_read", { state: t(status1) }) : t(status1)}</StatusBadge>
         </span>
         {waiting && !readOnly && !asking && (
           <button type="button" disabled={off} onClick={() => setAsking(true)} className={button}>
@@ -340,7 +380,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
       </Header>
       {gone && (
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-          <p className="min-w-0 flex-1 basis-48 break-words select-text">{t("judge.server_gone", { server, reason: gone })}</p>
+          <p className="min-w-0 flex-1 basis-48 break-words select-text">{gone.alone ? gone.text : t("judge.server_gone", { server, reason: gone.text })}</p>
           <button type="button" onClick={() => void read()} className={button}>
             {t("judge.try_again")}
           </button>
@@ -388,15 +428,31 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
           <p className="text-xs text-muted-fg">{t(`judge.need_${missing}`)}</p>
           {missing === "key" && !keyOpen && (
             <button type="button" disabled={off} onClick={() => setKeyOpen(true)} className={button}>
-              {t("judge.key_add")}
+              {t(server ? "judge.key_go" : "judge.key_add")}
             </button>
           )}
         </div>
       )}
       {asking && info && <Consent shown={{ folder: state.folder, origin: state.origin, destination: choice.destination, model: choice.model, address: info.address }} busy={off} server={server} onApprove={approve} onCancel={() => setAsking(false)} />}
       {changed && (
+        <div role="alert" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
+          {server && changed.length > 0 ? (
+            <>
+              <p>{t("judge.changed_server", { server })}</p>
+              <ul className="list-disc pl-4 [overflow-wrap:anywhere] select-text">
+                {changed.map((d) => (
+                  <li key={d.field}>{t(`judge.changed_${d.field}` as "judge.changed_model", { before: valueOf(d.field, d.before), now: valueOf(d.field, d.now) })}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p>{t("judge.changed")}</p>
+          )}
+        </div>
+      )}
+      {unsure && (
         <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-          {t("judge.changed")}
+          {unsure.seen && !gone ? t("judge.unconfirmed", { server }) : t("code.judge.unconfirmed", { server })}
         </p>
       )}
       {failed && (
@@ -410,14 +466,19 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
         <>
           <p className="text-sm text-amber-300">{t("judge.server_upgrade")}</p>
           {state.destination ? (
-            <ServerState state={state} />
+            <>
+              <ServerState state={state} />
+              <ServerCommands folder={folder} destination={choice.destination} model={choice.model} address={info?.editable ? info.address : ""} on={on} configured />
+            </>
           ) : (
             <>
+              <p className="text-sm text-muted-fg">{t("judge.pick_for_commands")}</p>
               <Cards destinations={state.destinations} value={choice.destination} onChange={(destination) => choose({ destination, model: modelOf(state, destination) })} />
+              <ServerCommands folder={folder} destination={choice.destination} model={choice.model} address={info?.editable ? info.address : ""} on={on} configured={false} />
               {info && (
                 <SettingsGroup>
                   {info.editable && (
-                    <SettingsRow key={`address:${info.id}`} title={t("judge.address")}>
+                    <SettingsRow key={`address:${info.id}`} title={t("judge.address")} stacked>
                       <TextInput value={info.address} mono onSave={(address) => setServerAddress((a) => ({ ...a, [info.id]: address }))} />
                     </SettingsRow>
                   )}
@@ -428,7 +489,6 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
               )}
             </>
           )}
-          <ServerCommands folder={folder} destination={choice.destination} model={choice.model} address={info?.editable ? info.address : ""} on={on} configured={!!state.destination} />
         </>
       ) : (
         <>
@@ -440,6 +500,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
                   <SettingsRow
                     key={`address:${info.id}`}
                     title={t("judge.address")}
+                    stacked
                     hint={server ? t("judge.server_localhost", { server }) : undefined}
                   >
                     <TextInput
@@ -455,24 +516,23 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
                   </SettingsRow>
                 )}
                 {newAddress?.id === info.id && (
-                  <div role="group" aria-label={t("judge.address_change")} className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-amber-300">
-                    <p className="min-w-0 flex-1 basis-48">{t("judge.address_confirm")}</p>
-                    <Press
-                      disabled={off}
-                      onPress={() => {
-                        setNewAddress(null);
-                        void act(async () => show(await judgeWindow.setAddress(folder, newAddress.id, newAddress.address)));
-                      }}
-                    >
-                      {t("judge.address_change")}
-                    </Press>
-                    <button
-                      type="button"
-                      className={button}
-                      onClick={() => setNewAddress(null)}
-                    >
-                      {t("judge.cancel")}
-                    </button>
+                  <div role="group" aria-label={t("judge.address_change")} className="space-y-2 px-4 py-3 text-[13px]">
+                    <p className="text-amber-300 [overflow-wrap:anywhere] select-text">{t("judge.address_confirm", { address: newAddress.address, server })}</p>
+                    <div className="flex flex-wrap gap-2 @max-[28rem]/settings:flex-col">
+                      <Press
+                        tone="primary"
+                        disabled={off}
+                        onPress={() => {
+                          setNewAddress(null);
+                          void act(async () => show(await judgeWindow.setAddress(folder, newAddress.id, newAddress.address)));
+                        }}
+                      >
+                        {t("judge.address_change")}
+                      </Press>
+                      <button type="button" className={button} onClick={() => setNewAddress(null)}>
+                        {t("judge.cancel")}
+                      </button>
+                    </div>
                   </div>
                 )}
                 <Model key={`model:${info.id}`} info={info} model={choice.model} revision={answers} onChange={(model) => choose({ destination: info.id, model })} />
@@ -486,6 +546,7 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
                   setEditing={setKeyOpen}
                   onState={(next) => {
                     turn.current++;
+                    setUnsure(null);
                     show(next);
                   }}
                   onFail={failure}
@@ -497,7 +558,6 @@ function Judge({ folder, project, server, connection, onOpenConfig, children }: 
                 <Test key={`${info.id}:${choice.model}:${info.address}:${hasKey}`} folder={folder} server={server} destination={info.id} model={choice.model} address={info.address} disabled={!!missing} onMoved={(err) => setFailed(failure(err))} />
               </SettingsGroup>
             )}
-            {server && <p className="text-xs text-muted-fg">{t("judge.server_shared")}</p>}
           </fieldset>
         </>
       )}
@@ -568,7 +628,7 @@ function Model({ info, model, revision, onChange }: { info: DestinationInfo; mod
         <TextInput value={model} revision={revision} mono onSave={onChange} />
       </SettingsRow>
       {info.models.length > 0 && (
-        <div role="group" aria-label={t("judge.suggestions")} className="flex flex-wrap justify-end gap-1.5 px-4 pb-3">
+        <div role="group" aria-label={t("judge.suggestions")} className="flex flex-wrap justify-end gap-1.5 px-4 pb-3 @max-[28rem]/settings:justify-start">
           {info.models.map((m) => (
             <button key={m.id} type="button" aria-pressed={m.id === model} onClick={() => m.id !== model && onChange(m.id)} className="max-w-full rounded-full border border-line-strong px-2 py-0.5 font-mono text-2xs break-all hover:bg-white/8 aria-pressed:border-accent/70">
               {m.id}
@@ -617,21 +677,24 @@ function Key({ folder, info, server, saved, editing, setEditing, onState, onFail
           <Press tone="quiet" onPress={() => void run(() => judgeWindow.removeKey(folder, info.id))}>{t("judge.key_remove")}</Press>
         )}
       </SettingsRow>
+      {server && <p className="px-4 pb-3 text-xs text-muted-fg">{t("judge.server_shared", { server })}</p>}
       {editing && (
         <form
-          className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3"
+          className="flex flex-wrap items-center gap-2 px-4 pb-3"
           onSubmit={(e) => {
             e.preventDefault();
             save();
           }}
         >
           <input ref={field} type="password" autoFocus autoComplete="off" spellCheck={false} aria-label={t("judge.key_field", { name })} className="h-8 w-64 max-w-full rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none focus:border-accent/60" />
-          <button type="submit" className={button}>
-            {t("judge.key_save")}
-          </button>
-          <button type="button" onClick={() => setEditing(false)} className={button}>
-            {t("judge.cancel")}
-          </button>
+          <div className="flex gap-2">
+            <button type="submit" className={button}>
+              {t("judge.key_save")}
+            </button>
+            <button type="button" onClick={() => setEditing(false)} className={button}>
+              {t("judge.cancel")}
+            </button>
+          </div>
         </form>
       )}
       {error && (
@@ -676,7 +739,7 @@ function Test({ folder, server, destination, model, address, disabled, onMoved }
     } catch (err) {
       // The read that follows draws this block anew: the section says it.
       if (moved(err)) return onMoved(err);
-      setResult({ error: reasonOf(err, server) });
+      setResult({ error: reasonOf(err, server, t) });
     }
   };
   return (

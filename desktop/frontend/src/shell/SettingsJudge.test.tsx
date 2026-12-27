@@ -464,7 +464,8 @@ describe("a project on a server", () => {
     expect(code.className).not.toMatch(/break-/);
     const words = [...code.querySelectorAll("span")];
     expect(words.map((w) => w.textContent)).toContain("--project-root");
-    expect(words.every((w) => w.className === "inline-block max-w-full [overflow-wrap:anywhere]")).toBe(true);
+    // A word is a box of its own, and a flag never breaks inside.
+    expect(words.every((w) => w.className === `inline-block max-w-full ${w.textContent?.startsWith("-") ? "whitespace-nowrap" : "[overflow-wrap:anywhere]"}`)).toBe(true);
     expect(within(block).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(within(block).getByRole("button", { name: "Copy command" }));
     expect(copied).toHaveBeenCalledWith(lines.join("\n"));
