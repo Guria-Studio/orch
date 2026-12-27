@@ -212,16 +212,8 @@ type ToolchainCoverage struct {
 // nothing and, as a deny or an ask, refuses every command its text before
 // the `*` starts.
 func ToolchainGaps(root string, cfg config.Config) ToolchainCoverage {
-	files := claudePermissions(root)
-	if f, ok := readClaudePermissions(userClaudeSettings()); ok {
-		files = append(files, f)
-	}
-	var allow, ask, deny []string
-	for _, f := range files {
-		allow = append(allow, f.Allow...)
-		ask = append(ask, f.Ask...)
-		deny = append(deny, f.Deny...)
-	}
+	// What an agent would get: the project's allow rules only once approved.
+	allow, ask, deny := claudeRules(root)
 	var out ToolchainCoverage
 	seen := map[string]bool{}
 	for _, c := range toolchainCommands(root, cfg) {

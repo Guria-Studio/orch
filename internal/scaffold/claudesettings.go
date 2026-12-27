@@ -23,7 +23,7 @@ import (
 // checks out, and the engine passes its permissions to every claude dispatch
 // (#361).
 func AllowOrchTools(root string) ([]string, error) {
-	return addAllowRules(filepath.Join(root, ".claude", "settings.json"), root, doctor.MissingOrchRules(root))
+	return addAllowRules(filepath.Join(root, ".claude", "settings.json"), root, doctor.UnwrittenOrchRules(root))
 }
 
 // AllowClaudeRules adds rules the caller found missing to the project's

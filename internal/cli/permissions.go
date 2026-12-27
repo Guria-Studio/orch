@@ -87,7 +87,7 @@ func routeBackend(rtr router.Router, key string) string {
 func grantPermissions(ask func(question string) (bool, error), consented bool, out io.Writer, root string, used []string, skip bool) error {
 	for _, b := range used {
 		cmd, ok := permissionCommands[b]
-		if !ok || !router.OnPath(model.Backend(b)) || !missingPermissions(b, root) {
+		if !ok || !router.OnPath(model.Backend(b)) || !missingPermissions(b, root, doctor.UnwrittenOrchRules) {
 			continue
 		}
 		_, _ = fmt.Fprintln(out)
@@ -125,9 +125,12 @@ func grantPermissions(ask func(question string) (bool, error), consented bool, o
 	return nil
 }
 
-func missingPermissions(backend, root string) bool {
+// claude says which of orch's rules a claude agent lacks: what its settings
+// file does not have, for a command that writes them, or what it would not be
+// given, for a warning.
+func missingPermissions(backend, root string, claude func(string) []string) bool {
 	if backend == "claude" {
-		return len(doctor.MissingOrchRules(root)) > 0
+		return len(claude(root)) > 0
 	}
 	path := agySettingsPath()
 	return path != "" && len(doctor.MissingAgyRules(path, doctor.AgyToolRules)) > 0
@@ -138,7 +141,7 @@ func missingPermissions(backend, root string) bool {
 // after the attempt fails.
 func warnMissingPermissions(w io.Writer, root string, used []string) {
 	for _, b := range used {
-		if cmd, ok := permissionCommands[b]; ok && router.OnPath(model.Backend(b)) && missingPermissions(b, root) {
+		if cmd, ok := permissionCommands[b]; ok && router.OnPath(model.Backend(b)) && missingPermissions(b, root, doctor.MissingOrchRules) {
 			_, _ = fmt.Fprintf(w, "note: %s agents cannot report a task done or blocked: orch's rules are missing; `%s` adds them.\n", b, cmd)
 		}
 	}

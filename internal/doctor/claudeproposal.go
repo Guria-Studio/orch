@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -43,6 +44,8 @@ type PermissionRule struct {
 	Examples []string `json:"examples,omitempty"`
 	// BlockedBy is the deny or ask rule that refuses it even once allowed.
 	BlockedBy string `json:"blocked_by,omitempty"`
+	// At is when the person refused or took the rule back.
+	At string `json:"at,omitempty"`
 	// Granted says the next attempt already has it.
 	Granted bool   `json:"granted"`
 	Group   string `json:"group"`
@@ -67,9 +70,9 @@ var permissionGroups = []PermissionGroup{
 	{ID: "project", Risk: RiskRecommended, Title: "Use this project's tools",
 		Detail: "Run the commands orch already runs to check each task, exactly as written, save work with git on this machine (not push), and report the task to orch. " +
 			"These run programs as you: the project's own scripts and what git is configured to start. " +
-			"An agent allowed them can change any file you can."},
+			"They run whatever the project's files say, files the agent can edit: an agent allowed them can change any file you can."},
 	{ID: "checks", Risk: RiskDecide, Title: "Run the project's checks in other forms",
-		Detail:  "Run the commands the project's checks run, in forms orch does not run by itself. They run the project's own code as you.",
+		Detail:  "Run the commands the project's checks run, in forms orch does not run by itself. They run whatever the project's files say, files the agent can edit.",
 		Warning: "Options and arguments can change what such a command runs."},
 	{ID: "web", Risk: RiskDecide, Title: "Read web pages",
 		Detail:  "Search the web and open pages. What a page says reaches the agent, and an address can carry data out.",
@@ -119,6 +122,9 @@ var fileTools = words("Read Grep Glob Edit Write MultiEdit NotebookEdit")
 // known to do no more than it says is put in a group below risky; a program
 // or tool orch does not know is risky.
 func groupOf(rule string) (group string, risk Risk) {
+	if !canonical(rule) {
+		return "other", RiskRisky
+	}
 	switch rule {
 	case "WebFetch", "WebSearch":
 		return "web", RiskDecide
@@ -179,6 +185,24 @@ func groupOf(rule string) (group string, risk Risk) {
 	return "other", RiskRisky
 }
 
+// ruleForm is a rule as claude's own are written: a tool's name, and at most
+// one specifier in parentheses.
+var ruleForm = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(\([^\n]*\))?$`)
+
+// canonical reports whether rule is written that way, with no space around its
+// specifier and none doubled. Only such a rule is judged by what it says.
+func canonical(rule string) bool {
+	if !ruleForm.MatchString(rule) {
+		return false
+	}
+	_, spec, has := strings.Cut(rule, "(")
+	if !has {
+		return true
+	}
+	spec = strings.TrimSuffix(spec, ")")
+	return spec == strings.TrimSpace(spec) && !strings.Contains(spec, "  ") && !strings.Contains(spec, "\t")
+}
+
 // widePath reports whether a file rule's path reaches outside the folder it is
 // read in, or takes in all of it from an anchor.
 func widePath(spec string) bool {
@@ -199,6 +223,8 @@ type checkRule struct {
 	group        string
 	risk         Risk
 	action, note string
+	// at is when the person took the rule back.
+	at string
 }
 
 // The notes of a check's rules.
@@ -259,8 +285,14 @@ func classify(root string, cfg config.Config) (order []string, rules map[string]
 		}
 	}
 	st, _ := claudeState(root)
+	// Taking a rule back never lowers what it risks.
 	for _, rule := range st.Refused {
-		rules[rule] = checkRule{group: "revoked", risk: RiskDecide}
+		own := ruleInfo(rule, rules)
+		c := checkRule{group: own.Group, risk: own.Risk, action: rules[rule].action, note: own.Note, at: st.RefusedAt[rule]}
+		if c.risk != RiskRisky {
+			c.group, c.risk = "revoked", RiskDecide
+		}
+		rules[rule] = c
 	}
 	return order, rules
 }
@@ -568,7 +600,7 @@ func asked(denied []string) (order []string, count map[string]int, examples map[
 func ruleInfo(rule string, checks map[string]checkRule) PermissionRule {
 	out := PermissionRule{Rule: rule, Action: actionOf(rule)}
 	if c, ok := checks[rule]; ok {
-		out.Group, out.Risk, out.Note = c.group, c.risk, c.note
+		out.Group, out.Risk, out.Note, out.At = c.group, c.risk, c.note, c.at
 		if c.action != "" {
 			out.Action = c.action
 		}

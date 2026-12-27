@@ -91,3 +91,28 @@ func TestApproveAllLeavesWhatToDecide(t *testing.T) {
 		t.Errorf("approved = %q\n%s", got, out)
 	}
 }
+
+// --yes and --recommended approve what is recommended of what the project
+// already has, and nothing else of it.
+func TestYesAndRecommendedApproveWhatIsAlreadyThere(t *testing.T) {
+	for _, flag := range []string{"--yes", "--recommended"} {
+		t.Run(flag, func(t *testing.T) {
+			outsideAnAgent(t)
+			dir := bareProject(t)
+			if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.local.json"),
+				[]byte(`{"permissions":{"allow":["Bash(cat:*)","WebFetch","Bash(curl:*)"]}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := runOrch(t, "", "claude-permissions", "--project-root", dir, flag)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if got := approvedRules(t, dir); !slices.Contains(got, "Bash(cat:*)") || slices.Contains(got, "WebFetch") || slices.Contains(got, "Bash(curl:*)") {
+				t.Errorf("approved = %q\n%s", got, out)
+			}
+		})
+	}
+}

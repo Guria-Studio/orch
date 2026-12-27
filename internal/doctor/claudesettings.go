@@ -46,9 +46,22 @@ var OrchToolRules = grants.OwnRules
 // ClaudePermissionsCommand adds OrchToolRules to the project's settings.
 const ClaudePermissionsCommand = "orch claude-permissions"
 
-// MissingOrchRules is the part of OrchToolRules no project settings file
-// allows, in OrchToolRules' order.
+// MissingOrchRules is the part of OrchToolRules a claude agent of the project
+// would not get: neither orch's own, nor approved, nor the user's.
 func MissingOrchRules(root string) []string {
+	allow, _, _ := claudeRules(root)
+	var missing []string
+	for _, rule := range OrchToolRules {
+		if !ruleAllowed(allow, rule) {
+			missing = append(missing, rule)
+		}
+	}
+	return missing
+}
+
+// UnwrittenOrchRules is the part of OrchToolRules no project settings file
+// allows, in OrchToolRules' order: what a person's command writes there.
+func UnwrittenOrchRules(root string) []string {
 	allowed := map[string]bool{}
 	for _, f := range claudePermissions(root) {
 		for _, rule := range f.Allow {
@@ -82,7 +95,7 @@ func CheckClaudePermissions(root string, usesClaude bool) Check {
 	}
 	return Check{
 		Name: name, Status: StatusWarn,
-		Detail:      "claude agents will be refused orch's tools — not in .claude/settings.json: " + strings.Join(missing, ", "),
+		Detail:      "claude agents will be refused orch's tools — not approved, nor orch's own: " + strings.Join(missing, ", "),
 		Remediation: "Run `" + ClaudePermissionsCommand + "` (it shows the rules and asks before writing), or add them to permissions.allow by hand.",
 	}
 }

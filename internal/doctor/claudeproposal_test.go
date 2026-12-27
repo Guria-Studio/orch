@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -351,5 +352,74 @@ func TestProposalRecommendsOnlyRecommended(t *testing.T) {
 		if risk[rule] != want {
 			t.Errorf("%s: %q, want %q", rule, risk[rule], want)
 		}
+	}
+}
+
+// A rule that is not written the one way claude's own are is risky.
+func TestARuleNotInItsExactFormIsRisky(t *testing.T) {
+	for _, rule := range []string{
+		"Read( /etc/**)", "Read(src/** )", " Read(src/**)", "Read(src/**) ", "mcp__orch__*x", "mcp__orch__a b", "Bash(cat:*) ", "Bash( cat:*)",
+		"Bash(git  status:*)", "Bash(cat\t:*)", "Read()x",
+	} {
+		if _, risk := groupOf(rule); risk != RiskRisky {
+			t.Errorf("%q: %s", rule, risk)
+		}
+	}
+}
+
+// The checks say orch's rules and the programs are missing while nothing
+// approved them, whatever the settings say.
+func TestMissingIsWhatWouldNotBePassed(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	put(t, root, ".claude/settings.json", `{"permissions":{"allow":["mcp__orch","Bash(scripts/task-finish.sh:*)","Bash(scripts/task-block.sh:*)","Bash(go test:*)"]}}`)
+	cfg := config.Config{Verify: config.Verify{Commands: []string{"go test ./..."}}}
+	if got := MissingOrchRules(root); len(got) != 3 {
+		t.Errorf("orch = %q", got)
+	}
+	if got := ToolchainGaps(root, cfg).Missing; !slices.Equal(got, []string{"Bash(go test ./...)"}) {
+		t.Errorf("toolchain = %q", got)
+	}
+	if got := UnwrittenOrchRules(root); len(got) != 0 {
+		t.Errorf("unwritten = %q", got)
+	}
+	approveProject(t, root)
+	if got := MissingOrchRules(root); len(got) != 0 {
+		t.Errorf("orch = %q", got)
+	}
+	if got := ToolchainGaps(root, cfg).Missing; len(got) != 0 {
+		t.Errorf("toolchain = %q", got)
+	}
+}
+
+// Taking a rule back never lowers what it risks: it is the rule's own, and at
+// least the person's to decide. It says when it was taken back.
+func TestATakenBackRuleKeepsItsRisk(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Risk{
+		"Bash(rm:*)": RiskRisky, "Bash(bash:*)": RiskRisky, "Read(//**)": RiskRisky, "Bash(cat:*)": RiskDecide, "WebFetch": RiskDecide,
+	}
+	rules := slices.Sorted(maps.Keys(want))
+	if err := grants.Refuse(path, root, rules, "cli", testNow); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := DeniedPermissions(root, config.Config{}, []string{"Bash(rm x)", "Bash(bash -c x)", "Bash(cat a)", "WebFetch"})
+	for _, g := range Proposal(root, config.Config{}, []string{"Bash(rm x)", "Bash(bash -c x)", "Read(//**)", "WebFetch"}) {
+		got = append(got, g.Rules...)
+	}
+	for _, r := range got {
+		if w, ok := want[r.Rule]; ok && (r.Risk != w || r.Group != "revoked" && w == RiskDecide || r.At == "") {
+			t.Errorf("%s: %s in %s at %q, want %s", r.Rule, r.Risk, r.Group, r.At, w)
+		}
+	}
+	if len(got) == 0 {
+		t.Fatal("nothing proposed")
 	}
 }

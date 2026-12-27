@@ -44,7 +44,7 @@ func TestClaudePermissionsAsksBeforeWriting(t *testing.T) {
 	if out, err = runOrch(t, "\n", cmd...); err != nil || !fileExists(settings) {
 		t.Fatalf("answered yes (default): err=%v\n%s", err, out)
 	}
-	if m := doctor.MissingOrchRules(dir); len(m) != 0 {
+	if m := doctor.UnwrittenOrchRules(dir); len(m) != 0 {
 		t.Errorf("still missing %v", m)
 	}
 	if out, _ = runOrch(t, "", cmd...); !strings.Contains(out, "already allow") {
@@ -61,7 +61,7 @@ func TestClaudePermissionsYesDoesNotAsk(t *testing.T) {
 	if out, err := runOrch(t, "", "claude-permissions", "--project-root", dir, "--yes"); err != nil || strings.Contains(out, "[Y/n]") {
 		t.Fatalf("--yes: err=%v\n%s", err, out)
 	}
-	if m := doctor.MissingOrchRules(dir); len(m) != 0 {
+	if m := doctor.UnwrittenOrchRules(dir); len(m) != 0 {
 		t.Errorf("still missing %v", m)
 	}
 }
@@ -89,13 +89,13 @@ func TestInitWizardOffersClaudePermissions(t *testing.T) {
 	if strings.Contains(out, "orch claude-permissions --project-root") {
 		t.Errorf("the wizard both lists the command and asks:\n%s", out)
 	}
-	if m := doctor.MissingOrchRules(dir); len(m) != 0 {
+	if m := doctor.UnwrittenOrchRules(dir); len(m) != 0 {
 		t.Errorf("still missing %v after accepting:\n%s", m, out)
 	}
 
 	batch := filepath.Join(t.TempDir(), "batch")
 	out, _ = runOrch(t, "", "init", batch)
-	if strings.Contains(out, "Add them?") || len(doctor.MissingOrchRules(batch)) != 0 {
+	if strings.Contains(out, "Add them?") || len(doctor.UnwrittenOrchRules(batch)) != 0 {
 		t.Errorf("batch init should write the rules without asking:\n%s", out)
 	}
 }

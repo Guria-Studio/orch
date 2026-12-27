@@ -53,7 +53,7 @@ func TestClaudePermissionsAsksAboutUnapprovedRules(t *testing.T) {
 	}
 
 	add("Bash(cat:*)", "Bash(rm:*)", "Bash(*)")
-	for _, flag := range []string{"--dry-run", "--yes", "--recommended"} {
+	for _, flag := range []string{"--dry-run"} {
 		out, err := runOrch(t, "", append(cmd, flag)...)
 		if err != nil || !strings.Contains(out, "nobody here approved") || !strings.Contains(out, "Bash(rm:*)") {
 			t.Fatalf("%s: %v\n%s", flag, err, out)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ func TestInitBatchGrantsThePermissionsOfTheRoutedCLIs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
 	}
-	if m := doctor.MissingOrchRules(dir); len(m) != 0 {
+	if m := doctor.UnwrittenOrchRules(dir); len(m) != 0 {
 		t.Errorf("claude still lacks %v:\n%s", m, out)
 	}
 	if !strings.Contains(out, filepath.Join(dir, ".claude", "settings.json")) || strings.Contains(out, "Add them?") {
@@ -106,7 +107,14 @@ func TestWarnMissingPermissions(t *testing.T) {
 // nothing once they are allowed or no task routes to claude.
 func TestWarnMissingToolchain(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	// Approving reads the repository's origin with git.
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
 	fakeCLIs(t, "claude")
+	t.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(git))
 	root := t.TempDir()
 	cfg := config.Config{Verify: config.Verify{Commands: []string{"pnpm build"}}}
 
@@ -119,7 +127,7 @@ func TestWarnMissingToolchain(t *testing.T) {
 	if !strings.Contains(out.String(), "Bash(pnpm build)") || !strings.Contains(out.String(), doctor.ClaudePermissionsCommand) {
 		t.Errorf("out = %q, want the rule and the command named", out.String())
 	}
-	if _, err := scaffold.AllowClaudeRules(root, []string{"Bash(pnpm:*)"}); err != nil {
+	if _, err := scaffold.GrantClaudeRules(root, []string{"Bash(pnpm:*)"}, "cli"); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/grants"
 )
 
 // noUserClaudeSettings points claude's user settings at an empty directory,
@@ -110,7 +111,7 @@ func TestToolchainGaps(t *testing.T) {
 		},
 		"all of Bash": {
 			commands: three,
-			project:  `{"permissions":{"allow":["Bash"]}}`,
+			user:     `{"permissions":{"allow":["Bash"]}}`,
 		},
 		// #626 review: a subcommand's rule is not the whole program's.
 		"a subcommand rule does not allow another subcommand": {
@@ -129,7 +130,8 @@ func TestToolchainGaps(t *testing.T) {
 		},
 		"deny wins over allow": {
 			commands: []string{"docker run --rm imagen", "pnpm test"},
-			project:  `{"permissions":{"allow":["Bash(*)"],"deny":["Bash(docker:*)"]}}`,
+			user:     `{"permissions":{"allow":["Bash(*)"]}}`,
+			project:  `{"permissions":{"deny":["Bash(docker:*)"]}}`,
 			refused:  1,
 		},
 		"a deny in the user's settings counts": {
@@ -183,6 +185,7 @@ func TestToolchainGaps(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			userDir := noUserClaudeSettings(t)
+			t.Setenv("HOME", t.TempDir())
 			root := t.TempDir()
 			if tc.project != "" {
 				writeClaudeSettings(t, root, "settings.json", tc.project)
@@ -190,6 +193,7 @@ func TestToolchainGaps(t *testing.T) {
 			if tc.user != "" {
 				writeFile(t, userDir, "settings.json", tc.user)
 			}
+			approveApprovable(t, root)
 			got := ToolchainGaps(root, config.Config{Verify: config.Verify{Commands: tc.commands}})
 			if !slices.Equal(got.Missing, tc.missing) || len(got.Refused) != tc.refused || len(got.Unread) != tc.unread {
 				t.Errorf("got %+v, want missing %q, %d refused, %d unread", got, tc.missing, tc.refused, tc.unread)
@@ -198,8 +202,30 @@ func TestToolchainGaps(t *testing.T) {
 	}
 }
 
+// approveApprovable approves every rule of the project's that can be.
+func approveApprovable(t *testing.T, root string) {
+	t.Helper()
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, it := range grants.Items(root, false) {
+		if it.Kind == grants.KindRule && it.Reason == "" {
+			ids = append(ids, it.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if err := grants.Approve(path, root, ids, false, "cli", testNow); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCheckClaudeToolchain(t *testing.T) {
 	noUserClaudeSettings(t)
+	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	cfg := config.Config{Verify: config.Verify{Commands: []string{"pnpm build"}}}
 
@@ -214,6 +240,7 @@ func TestCheckClaudeToolchain(t *testing.T) {
 		t.Errorf("missing rule: %+v, want warn naming Bash(pnpm build) and %s", c, ClaudePermissionsCommand)
 	}
 	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(pnpm:*)"]}}`)
+	approveApprovable(t, root)
 	if c := CheckClaudeToolchain(root, cfg, true); c.Status != StatusOK {
 		t.Errorf("rule present: %+v, want ok", c)
 	}

@@ -105,7 +105,7 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			for _, r := range unapproved {
 				pending = append(pending, r.ID)
 			}
-			if err := offerUnapproved(in, out, unapproved, dryRun || yes || recommended,
+			if err := offerUnapproved(in, out, unapproved, dryRun, yes || recommended,
 				func(ids []string) error { _, err := write(paths.Root, ids); return err },
 				remove,
 				func(ids []string) error { return scaffold.LeaveClaudeRules(paths.Root, ids, "cli") }); err != nil {
@@ -135,7 +135,7 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 				}
 				toolchain = append(toolchain, rule)
 			}
-			orch := slices.DeleteFunc(doctor.MissingOrchRules(paths.Root), func(rule string) bool {
+			orch := slices.DeleteFunc(doctor.UnwrittenOrchRules(paths.Root), func(rule string) bool {
 				return doctor.RuleRisk(paths.Root, cfg, rule) != doctor.RiskRecommended
 			})
 			shown := slices.Concat(orch, toolchain)
@@ -179,6 +179,7 @@ var reasonText = map[string]string{
 	grants.ReasonSkips:       "It skips permission prompts, so it cannot be approved.",
 	grants.ReasonNoProgram:   "It names no single program, so it cannot be approved.",
 	grants.ReasonHidden:      "It holds characters that do not show, so it cannot be approved.",
+	grants.ReasonUnknownKey:  "Its key is not one claude reads this way, so it cannot be approved.",
 }
 
 func printApproved(out io.Writer, items []doctor.ApprovedItem) {
@@ -200,7 +201,7 @@ func printApproved(out io.Writer, items []doctor.ApprovedItem) {
 // and, unless showOnly, asks: all that is recommended at once, then each of the
 // rest, to approve it, else remove it, else leave it. Enter approves and
 // removes nothing. What was asked and left is recorded with leave.
-func offerUnapproved(in *bufio.Reader, out io.Writer, items []doctor.UnapprovedRule, showOnly bool,
+func offerUnapproved(in *bufio.Reader, out io.Writer, items []doctor.UnapprovedRule, dryRun, recommendedOnly bool,
 	approve func(ids []string) error, remove func(ids []string) error, leave func(ids []string) error) error {
 	if len(items) == 0 {
 		return nil
@@ -214,8 +215,15 @@ func offerUnapproved(in *bufio.Reader, out io.Writer, items []doctor.UnapprovedR
 			safe = append(safe, r.ID)
 		}
 	}
-	if showOnly {
-		say("`%s` asks about them.", doctor.ClaudePermissionsCommand)
+	// --yes and --recommended take what is recommended and ask nothing.
+	if recommendedOnly && !dryRun && len(safe) > 0 {
+		if err := approve(safe); err != nil {
+			return err
+		}
+		say("Approved the recommended ones: %d.", len(safe))
+	}
+	if dryRun || recommendedOnly {
+		say("`%s` asks about the rest.", doctor.ClaudePermissionsCommand)
 		return nil
 	}
 	done := map[string]bool{}
@@ -395,7 +403,7 @@ func offerClaudePermissions(ask func(question string) (bool, error), out io.Writ
 	write func(root string, rules []string) ([]string, error)) (declined bool, err error) {
 	say := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format+"\n", a...) }
 	// Only what is recommended is taken here; the rest is asked about by name.
-	orch := slices.DeleteFunc(doctor.MissingOrchRules(root), func(rule string) bool {
+	orch := slices.DeleteFunc(doctor.UnwrittenOrchRules(root), func(rule string) bool {
 		return doctor.RuleRisk(root, config.Config{}, rule) != doctor.RiskRecommended
 	})
 	if len(orch) == 0 && len(toolchain) == 0 {
