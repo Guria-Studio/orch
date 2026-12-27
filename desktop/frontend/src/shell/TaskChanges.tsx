@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { decide, type DecisionKind } from "../decision";
 import type { ThemedToken } from "shiki";
 import { ChevronDown, ChevronRight, LoaderCircle, MessageSquareWarning, RefreshCw } from "lucide-react";
 import type { GitLine } from "../models";
@@ -252,6 +253,8 @@ function Review({ project, task, canAccept, check, onChanged }: { project: Proje
 
   const url = taskBase(project, task.id);
   const needsNote = pending === "send_back" || pending === "block";
+  const send = (kind: DecisionKind, path: string, body: object) =>
+    decide(url, task, kind, note, () => postJSON(`${url}/${path}`, { ...body, client: "desktop" }), (reply) => (replyMessage(reply, "").includes("queued to merge") ? "merge_queued" : kind));
   const confirm = async () => {
     if (!pending || (needsNote && !note.trim())) return;
     setBusy(true);
@@ -259,12 +262,12 @@ function Review({ project, task, canAccept, check, onChanged }: { project: Proje
       const reply =
         pending === "accept" && check.length > 0
           ? // Our words, not the server's: they are in the person's language.
-            (await postJSON(`${url}/accept`, {}), t("shell.changes.accept_checks_done"))
+            (await send("approved_tests", "accept", {}), t("shell.changes.accept_checks_done"))
           : pending === "accept"
-          ? replyMessage(await postJSON(`${url}/accept`, {}), t("shell.changes.accepted"))
+          ? replyMessage(await send("approved", "accept", {}), t("shell.changes.accepted"))
           : pending === "send_back"
-            ? replyMessage(await postJSON(`${url}/note`, { note: note.trim(), retry: true }), t("shell.changes.sent_back"))
-            : replyMessage(await postJSON(`${url}/status`, { status: "blocked", note: note.trim() }), t("shell.changes.blocked"));
+            ? replyMessage(await send("sent_back", "note", { note: note.trim(), retry: true }), t("shell.changes.sent_back"))
+            : replyMessage(await send("blocked", "status", { status: "blocked", note: note.trim() }), t("shell.changes.blocked"));
       toast("success", reply);
       setPending(null);
       setNote("");

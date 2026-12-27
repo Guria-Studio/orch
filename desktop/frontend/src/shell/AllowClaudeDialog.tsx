@@ -13,7 +13,7 @@ const SETTINGS = ".claude/settings.json";
 // in the folder's .claude/settings.json — on its server, for a server's
 // folder — keeping everything else. Cancel, Escape or a click outside writes
 // nothing; Cancel has the focus, so Enter writes nothing either.
-export function AllowClaudeDialog({ root, taskId, calls, onClose }: { root: string; taskId: string; calls: string[]; onClose: () => void }) {
+export function AllowClaudeDialog({ root, taskId, calls, onAllowed, onClose }: { root: string; taskId: string; calls: string[]; onAllowed?: (rules: string[]) => void; onClose: () => void }) {
   const t = useT();
   const [rules, setRules] = useState<string[] | null>(null);
   const [off, setOff] = useState<Set<string>>(new Set());
@@ -53,6 +53,7 @@ export function AllowClaudeDialog({ root, taskId, calls, onClose }: { root: stri
     try {
       const added = (await Files.AllowClaude(root, chosen)) ?? [];
       toast("success", added.length ? t("tasks.allow.added", { count: added.length, file: SETTINGS }) : t("tasks.allow.already", { file: SETTINGS }));
+      onAllowed?.(chosen);
       onClose();
     } catch (err) {
       toastError(err, t("tasks.allow.failed"));

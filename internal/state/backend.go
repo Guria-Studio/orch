@@ -579,6 +579,12 @@ func appendComment(existing string, note Note, to model.Status, at string) (stri
 	if len(note.Options) > 0 {
 		fields["options"] = note.Options
 	}
+	if note.Decision != "" {
+		fields["decision"] = note.Decision
+	}
+	if note.Via != "" {
+		fields["via"] = note.Via
+	}
 	if len(note.Review) > 0 {
 		fields["review"] = note.Review
 	}

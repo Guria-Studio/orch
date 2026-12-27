@@ -79,7 +79,8 @@ export type Task = {
 };
 
 // A task's comment as orch stores it: free-form, usually these keys.
-export type TaskComment = { author?: string; body?: string; at?: string; kind?: string };
+// decision and via are what a person decided with it and who asked (decision.ts).
+export type TaskComment = { author?: string; body?: string; at?: string; kind?: string; decision?: string; via?: string };
 
 export type ProjectTasks = Project & { tasks: Task[] };
 

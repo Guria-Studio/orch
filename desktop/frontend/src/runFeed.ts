@@ -33,6 +33,8 @@ export type FeedRow = {
   text: FeedText;
   /** A second line: a reason, the denied calls, cost and time, the attributes. */
   detail?: string;
+  /** A "denied" row's calls, shown only on request. */
+  calls?: string[];
   /** The log line(s) it came from, for the row's tooltip. */
   raw?: string;
   /** How many events or lines it stands for. */
@@ -292,7 +294,8 @@ function eventRows(e: RunEvent): FeedRow[] {
   }
   const refused = OUTCOMES.has(e.event_type) ? x.permission_denials : undefined;
   const denied = Array.isArray(refused) ? refused.filter((d): d is string => typeof d === "string") : [];
-  if (denied.length > 0) out.push({ ...base, severity: "warn", kind: "denied", text: { key: "runfeed.denied" }, detail: denied.join(", ") });
+  if (denied.length > 0)
+    out.push({ ...base, severity: "warn", kind: "denied", text: { key: "runfeed.denied_calls", vars: { count: denied.length } }, detail: denied.join(", "), calls: denied });
   return out;
 }
 
@@ -402,7 +405,9 @@ function logRow(l: LogLine, at: number | null): FeedRow | null {
   const tasks = a.task ? [a.task] : [];
   const w = LOG.find((x) => (x.prefix ? l.msg.startsWith(x.msg) : l.msg === x.msg) && (!x.when || x.when(a)));
   if (w) {
-    return { at, severity: w.severity, kind: w.kind, tasks, text: w.words?.(a, at) ?? { key: w.key, vars: w.vars?.(a), groupKey: w.groupKey }, detail: w.detail?.(a, l), raw: l.raw, count: 1, source: "log" };
+    const detail = w.detail?.(a, l);
+    const calls = w.kind === "denied" && detail ? [detail] : undefined;
+    return { at, severity: w.severity, kind: w.kind, tasks, text: w.words?.(a, at) ?? { key: w.key, vars: w.vars?.(a), groupKey: w.groupKey }, detail, calls, raw: l.raw, count: 1, source: "log" };
   }
   return {
     at,
@@ -420,7 +425,9 @@ function logRow(l: LogLine, at: number | null): FeedRow | null {
 // ---- the feed ------------------------------------------------------------------
 
 const sameText = (a: FeedText, b: FeedText) => JSON.stringify(a) === JSON.stringify(b);
-const sameRow = (a: FeedRow, b: FeedRow) => a.kind === b.kind && a.severity === b.severity && a.detail === b.detail && sameText(a.text, b.text);
+// A denial is one task's own: its row says how many of its calls were refused.
+const sameRow = (a: FeedRow, b: FeedRow) =>
+  a.kind === b.kind && a.severity === b.severity && a.detail === b.detail && sameText(a.text, b.text) && (a.kind !== "denied" || a.tasks.join() === b.tasks.join());
 
 /** Rows next to each other that say the same thing, one row naming every task. */
 export function groupRows(rows: readonly FeedRow[]): FeedRow[] {
@@ -458,6 +465,35 @@ export function buildFeed({ events, lines, offsetMin }: { events: readonly RunEv
   const all = [...fromLog, ...fromEvents].map((r, i) => [r, i] as const);
   all.sort((a, b) => (a[0].at ?? -Infinity) - (b[0].at ?? -Infinity) || a[1] - b[1]);
   return groupRows(all.map(([r]) => r));
+}
+
+/** How many tasks of the feed had calls refused. */
+export const deniedTasks = (rows: readonly FeedRow[]): number => new Set(rows.flatMap((r) => (r.kind === "denied" ? r.tasks : []))).size;
+
+// What says a task got past an earlier failure.
+const RECOVERED = new Set(["success", "ci_success", "pr_merged", "merged_locally", "verify_passed", "salvage_accepted"]);
+
+/** How many tasks of the feed failed and have not succeeded since. */
+export function failedTasks(rows: readonly FeedRow[]): number {
+  const failed = new Set<string>();
+  for (const r of rows) {
+    const bad = r.severity === "err" || r.kind === "verify_failed";
+    for (const id of r.tasks) {
+      if (bad) failed.add(id);
+      else if (RECOVERED.has(r.kind)) failed.delete(id);
+    }
+  }
+  return failed.size;
+}
+
+// The events after which a task is not where it was: a dispatch and an outcome.
+const MOVES = new Set([...OUTCOMES, "dispatch", "block", "verify_failed", "ci_blocked", "ci_success", "pr_merged", "pr_auto_merged", "queue_merged", "merged_locally"]);
+
+/** The run's latest move as one string ("" with none): when it changes, the board is behind. */
+export function boardMark(events: readonly RunEvent[]): string {
+  const moves = events.filter((e) => MOVES.has(e.event_type));
+  const last = moves[moves.length - 1];
+  return last ? `${moves.length}|${last.ts}|${last.task_id ?? ""}|${last.event_type}` : "";
 }
 
 /** A row in words, in the current language. */
