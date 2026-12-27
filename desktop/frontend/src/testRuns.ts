@@ -157,12 +157,16 @@ export interface JudgeOpinion {
         answer: string;
         /** A yes on a part of the change. */
         partial?: boolean;
+        /** A finding not asked about: it holds what looks like a secret. */
+        held?: boolean;
       }[]
     | null;
   /** It saw only a part of the change. */
   partial?: boolean;
   /** orch's own words for why there is no answer. */
   unavailable?: string;
+  /** Where it saw what looks like a secret: "title", "diff", …; never the value. */
+  secret_in?: string[] | null;
 }
 
 /** An E2E test tagged @evidence: its steps, in the client's language, and its video. */

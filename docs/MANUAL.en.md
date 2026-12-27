@@ -677,7 +677,7 @@ A small decision model answers yes or no about each finished task: was each writ
 4. Press **Test with an example**. It sends nothing of your project, and may cost a little.
 5. Turn the switch on, read what will be sent and press **Approve**.
 
-**What is sent.** The task's title, the change (all of it, or the part that fits) with its file names, the task's written criteria (the *Done when* or *Acceptance criteria* list of its spec section or description) and the title and file of each blocking finding. It goes to the service you chose: through OpenRouter also to the model's maker, through 9router to the provider you connected there.
+**What is sent.** The task's title, the change (all of it, or the part that fits) with its file names, the task's written criteria (the *Done when* or *Acceptance criteria* list of its spec section or description) and the title and file of each blocking finding. It goes to the service you chose: through OpenRouter also to the model's maker, through 9router to the provider you connected there. By default a request holds about 11,000 tokens (30,000 only on TypeSafe) for Jev, so a large change may be judged only in part.
 
 **What stops it.** The switch off, or no approval for that project, address and model; no key or address where one is needed; a change that touches a secret-looking or `guard.protected_paths` file, or holds a known secret (nothing is sent; detection cannot catch every secret); a judge model that wrote the task; a `judge` budget over its cap. `.env*`, `.gitignore`, `.gitattributes`, `.opencodereview/` and files with binary content are left out.
 

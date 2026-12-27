@@ -494,7 +494,9 @@ function Key({ folder, info, saved, editing, setEditing, onState }: { folder: st
 function Price({ info, model }: { info: DestinationInfo; model: string }) {
   const t = useT();
   const price = info.models.find((m) => m.id === model)?.price;
-  return <p className="text-xs text-muted-fg">{t(price === "jev" ? "judge.price_jev" : price === "free" ? "judge.price_free" : "judge.price_unknown")}</p>;
+  // Jev's price is told only where it is known: your own model and 9router charge what they charge.
+  const jev = price === "jev" && (info.id === "openrouter" || info.id === "typesafe") ? (`judge.price_jev_${info.id}` as const) : null;
+  return <p className="text-xs text-muted-fg">{t(jev ?? (price === "free" ? "judge.price_free" : "judge.price_unknown"))}</p>;
 }
 
 // orch's words for a failed test, each with what to do about it.

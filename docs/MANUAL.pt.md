@@ -698,7 +698,7 @@ Um modelo de decisão pequeno responde sim ou não sobre cada tarefa concluída:
 4. Toque em **Testar com um exemplo**. Não envia nada do seu projeto, e pode custar algo.
 5. Ligue o interruptor, leia o que será enviado e toque em **Aprovar**.
 
-**O que é enviado.** O título da tarefa, a mudança (inteira, ou a parte que couber) com os nomes dos arquivos, os critérios escritos da tarefa (a lista *Done when* ou *Critérios de aceitação* da seção da spec ou da descrição) e o título e o arquivo de cada apontamento bloqueante. Vai para o serviço escolhido: pelo OpenRouter também para a empresa do modelo, pelo 9router para o provedor que você conectou lá.
+**O que é enviado.** O título da tarefa, a mudança (inteira, ou a parte que couber) com os nomes dos arquivos, os critérios escritos da tarefa (a lista *Done when* ou *Critérios de aceitação* da seção da spec ou da descrição) e o título e o arquivo de cada apontamento bloqueante. Vai para o serviço escolhido: pelo OpenRouter também para a empresa do modelo, pelo 9router para o provedor que você conectou lá. Por padrão, para o Jev cada pedido leva cerca de 11.000 tokens (30.000 só na TypeSafe), então uma mudança grande pode ser julgada só em parte.
 
 **O que o impede.** O interruptor desligado, ou falta de aprovação para aquele projeto, endereço e modelo; falta de chave ou endereço quando é preciso; uma mudança que toca um arquivo que parece secreto ou de `guard.protected_paths`, ou que contém um segredo conhecido (nada é enviado; a detecção não pega todos os segredos); um modelo juiz que escreveu a tarefa; um orçamento `judge` acima do teto. Ficam de fora `.env*`, `.gitignore`, `.gitattributes`, `.opencodereview/` e os arquivos com conteúdo binário.
 

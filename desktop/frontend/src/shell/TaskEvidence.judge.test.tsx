@@ -115,3 +115,47 @@ describe("the judge's opinion", () => {
     expect(within(await screen.findByRole("group", { name: title })).getByText(notSeen)).toBeTruthy();
   });
 });
+
+describe("what kept it from running", () => {
+  const secret = { unavailable: "the change holds a secret", answers: null };
+  const sentence = (where: string) => `The judge did not run: something in ${where} looks like a key or a password. Nothing was sent.`;
+
+  it.each([
+    ["title", "the title"],
+    ["description", "the description"],
+    ["spec section", "the spec section"],
+    ["criteria", "the criteria"],
+    ["file names", "the file names"],
+    ["diff", "the changes"],
+    ["a secret or protected file", "a secret or protected file"],
+    ["a review finding", "a review finding"],
+  ])("says where it looked like one: %s", async (where, words) => {
+    show({ ...secret, secret_in: [where] });
+    expect(within(await block()).getByText(sentence(words))).toBeTruthy();
+  });
+
+  it("names every place, and a new one as it comes, as text", async () => {
+    const view = show({ ...secret, secret_in: ["title", "<img src=x>"] });
+    expect(within(await block()).getByText(sentence("the title, <img src=x>"))).toBeTruthy();
+    expect(view.container.querySelector("img")).toBeNull();
+  });
+
+  it("says it in Spanish", async () => {
+    setLanguage("es");
+    show({ ...secret, secret_in: ["diff"] });
+    expect(await screen.findByText("El juez no corrió: algo en los cambios parece una clave o una contraseña. No se envió nada.")).toBeTruthy();
+  });
+
+  it("keeps the old words when the place is not told", async () => {
+    show(secret);
+    expect(within(await block()).getByText("no answer: the change holds a secret, so nothing was sent")).toBeTruthy();
+  });
+});
+
+describe("a finding held back", () => {
+  it("is a row that was not asked, with the reason and no answer", async () => {
+    show({ answers: [{ id: "f2", kind: "finding", text: "not asked: it holds what looks like a secret", answer: "not_seen", held: true }] });
+    const el = await block();
+    expect(rows(el)).toEqual(["Not askedA reviewer's pointit holds what looks like a secret"]);
+  });
+});

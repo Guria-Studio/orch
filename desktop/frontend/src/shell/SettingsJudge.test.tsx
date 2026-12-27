@@ -155,10 +155,10 @@ describe("choosing", () => {
   });
 
   it.each([
-    [/OpenRouter/, "", "Your code goes to OpenRouter and TypeSafe.", "About US$0.001 per task or less."],
+    [/OpenRouter/, "", "Your code goes to OpenRouter and TypeSafe.", "At most about US$0.002 per attempt, usually far less."],
     [/OpenRouter/, "perplexity/pplx-decider-v1.3:free", "Your code goes to OpenRouter and Perplexity.", "Free, up to 50 requests a day (1,000 after buying 10 credits)."],
     [/OpenRouter/, "acme/judge", "Your code goes to OpenRouter and acme.", "Price: depends on the model."],
-    [/TypeSafe/, "", "Your code goes to TypeSafe.", "About US$0.001 per task or less."],
+    [/TypeSafe/, "", "Your code goes to TypeSafe.", "At most about US$0.005 per attempt, usually far less."],
     [/Your own model/, "", "Your code goes to the address above, and nowhere else.", "Price: depends on the model."],
     [/9router/, "", "Your code goes to your 9router, which passes it to OpenRouter and TypeSafe.", "Price: depends on the model."],
     [/9router/, "oc/jev-1.13-free", "Your code goes to your 9router, which passes it to OpenCode.", "Price: depends on the model."],

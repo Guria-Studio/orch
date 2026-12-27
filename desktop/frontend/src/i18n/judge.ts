@@ -25,6 +25,24 @@ const FAILURES: Record<string, keyof typeof judge.en> = {
 
 export const noAnswer = (failure: string) => t("judge.no_answer", { reason: FAILURES[failure] ? t(FAILURES[failure]) : failure });
 
+// Where the engine says it saw what looks like a secret (contract's secret_in).
+const PLACES: Record<string, keyof typeof judge.en> = {
+  title: "judge.in_title",
+  description: "judge.in_description",
+  "spec section": "judge.in_spec",
+  criteria: "judge.in_criteria",
+  "file names": "judge.in_file_names",
+  diff: "judge.in_diff",
+  "a secret or protected file": "judge.in_protected",
+  "a review finding": "judge.in_finding",
+};
+
+/** Why there is no answer, naming where the secret was when the engine told. */
+export function whyNotRun(failure: string, secretIn?: string[] | null) {
+  if (failure !== "the change holds a secret" || !secretIn?.length) return noAnswer(failure);
+  return t("judge.secret_in", { where: secretIn.map((w) => (PLACES[w] ? t(PLACES[w]) : w)).join(", ") });
+}
+
 /** "yes", "not sure", …, and how sure it is of a yes or a no: p is the probability of yes. */
 export function answerText(answer: JudgeAnswer, p?: number) {
   const word = t(answer === "yes" || answer === "no" || answer === "not_seen" ? `judge.answer_${answer}` : "judge.answer_unsure");
