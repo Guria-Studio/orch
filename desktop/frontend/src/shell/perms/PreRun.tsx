@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { readPermissions, reloadPermissions, usePermissions } from "../../claudePerms";
+import { isOwn, readPermissions, reloadPermissions, usePermissions } from "../../claudePerms";
 import { t as tr, useT } from "../../i18n";
 import { toastError } from "../../toasts";
 import { informs, readAnswered, skippedCount, usableAnswered } from "./answered";
@@ -69,7 +69,8 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
   const answered = project?.uses_claude ? readAnswered(root) : null;
   const skipped = project && answered ? skippedCount(project, answered) : 0;
 
-  const approved = project?.uses_claude ? project.approved.length : 0;
+  // orch's own were nobody's to approve.
+  const approved = project?.uses_claude ? project.approved.filter((r) => !isOwn(r)).length : 0;
 
   // The line stays under its card, to take the focus back.
   const card = (

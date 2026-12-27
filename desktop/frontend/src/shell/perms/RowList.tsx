@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { visible } from "../../agentTrust";
-import { hasKey, useT, type MessageKey } from "../../i18n";
+import { fmt, hasKey, useT, type MessageKey } from "../../i18n";
 import { textOf } from "./answered";
 import { RiskBadge, useNote, useWords } from "./parts";
 import type { Row } from "./rows";
@@ -48,6 +48,8 @@ function Line({ row, ticked, onToggle, disabled, commands }: { row: Row; ticked:
           {t("perms.row.details")}
         </button>
       </div>
+      {row.item.group === "checks" && <p className="ml-6 text-muted-fg">{t("perms.checks.edits")}</p>}
+      {row.at && <p className="ml-6 text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(row.at) })}</p>}
       {commands?.map((c, i) => (
         <p key={i} className="ml-6 font-mono text-2xs break-all select-text">
           {visible(c)}

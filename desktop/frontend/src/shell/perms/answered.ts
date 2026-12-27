@@ -1,11 +1,11 @@
-import { isOwn, type Group, type Item, type Perms, type Rule, type Unapproved } from "../../claudePerms";
+import { type Group, type Item, type Perms, type Rule, type Unapproved } from "../../claudePerms";
 
 /** An item's own text: the rule, or the setting with its value. */
 export const textOf = (r: Pick<Item, "rule" | "key" | "value">) => r.rule ?? `${r.key ?? ""}: ${r.value ?? ""}`;
 /** What tells one item from another: its id, with its kind and text for ids that are missing or shared. */
 export const ident = (r: { id: string; kind?: string; rule?: string; key?: string; value?: string }) => JSON.stringify([r.kind ?? "rule", r.id, textOf(r)]);
 /** What orch cannot stop: said, never asked for. */
-export const informs = (r: Unapproved) => !isOwn(r) && !r.approvable && r.reason === "claude_reads_it";
+export const informs = (r: Unapproved) => !r.approvable && r.reason === "claude_reads_it";
 
 // What the person has already answered on the card before a run, by allowing or
 // by starting without: a personal preference of this window, per project
@@ -62,7 +62,7 @@ export function unanswered(perms: Perms, a: Answered): Perms {
 
 /** How many of the answered ones are still not allowed. */
 export function skippedCount(perms: Perms, a: Answered): number {
-  const rules = new Set(perms.groups.flatMap((g) => g.rules.filter((r) => !isOwn(r) && answeredIn(a, g, r)).map(ident)));
-  for (const r of perms.unapproved) if (!informs(r) && !isOwn(r) && a.found.includes(ident(r))) rules.add(ident(r));
+  const rules = new Set(perms.groups.flatMap((g) => g.rules.filter((r) => answeredIn(a, g, r)).map(ident)));
+  for (const r of perms.unapproved) if (!informs(r) && a.found.includes(ident(r))) rules.add(ident(r));
   return rules.size;
 }

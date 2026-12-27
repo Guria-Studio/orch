@@ -1,4 +1,4 @@
-import { isOwn, type Item, type Perms, type Risk, type Rule } from "../../claudePerms";
+import { type Item, type Perms, type Risk, type Rule } from "../../claudePerms";
 import { ident, informs, textOf } from "./answered";
 
 // The one list a person ticks: what the project's files already ask for, then
@@ -19,12 +19,16 @@ export type Row = {
   examples?: string[];
   blocked_by?: string;
   note?: string;
+  at?: string; // when it was taken back
 };
 
 export function ruleRow(r: Rule): Row {
   const item: Item = { id: r.id, kind: "rule", rule: r.rule, action: r.action, risk: r.risk, group: r.group };
-  return { key: ident(item), id: r.id, item, found: false, approvable: true, level: level(r.risk), examples: r.examples, blocked_by: r.blocked_by, note: r.note };
+  return { key: ident(item), id: r.id, item, found: false, approvable: true, level: levelOf(r), at: r.at, examples: r.examples, blocked_by: r.blocked_by, note: r.note };
 }
+
+// What was taken back is never pre-ticked, whatever its risk.
+const levelOf = (r: { risk: Risk; group: string }) => (r.group === "revoked" && level(r.risk) === 0 ? 1 : level(r.risk));
 
 // The ids that name more than one thing: a decision could not say which.
 function sharedIds(perms: Perms): Set<string> {
@@ -42,11 +46,11 @@ function sharedIds(perms: Perms): Set<string> {
 export function rowsOf(perms: Perms, all: Perms = perms): Row[] {
   const rows: Row[] = [];
   for (const r of perms.unapproved) {
-    if (informs(r) || isOwn(r)) continue;
-    rows.push({ key: ident(r), id: r.id, item: r, found: true, approvable: r.approvable, level: !r.approvable || r.kind === "setting" ? 2 : level(r.risk), reason: r.reason, unblockable: r.unblockable });
+    if (informs(r)) continue;
+    rows.push({ key: ident(r), id: r.id, item: r, found: true, approvable: r.approvable, level: !r.approvable || r.kind === "setting" ? 2 : levelOf(r), reason: r.reason, unblockable: r.unblockable });
   }
   // What is missing is often what the files already ask for: one line then.
-  for (const r of perms.groups.flatMap((g) => g.rules).filter((r) => !isOwn(r))) {
+  for (const r of perms.groups.flatMap((g) => g.rules)) {
     const add = ruleRow(r);
     const there = rows.find((x) => x.found && x.key === add.key);
     if (!there) rows.push(add);
@@ -54,6 +58,7 @@ export function rowsOf(perms: Perms, all: Perms = perms): Row[] {
       there.level = Math.max(there.level, add.level) as Row["level"];
       there.blocked_by ??= r.blocked_by;
       there.note ??= r.note;
+      there.at ??= r.at;
     }
   }
   const shared = sharedIds(all);
@@ -73,10 +78,4 @@ export function commandsOf(rule: string, examples: readonly string[] | undefined
   if (examples?.length) return examples;
   const program = /^Bash\((.*?)(?::\*| \*)?\)$/s.exec(rule)?.[1];
   return calls.filter((c) => (program ? c === `Bash(${program})` || c.startsWith(`Bash(${program} `) : c === rule || c.startsWith(`${rule}(`)));
-}
-
-/** orch's own among what was read, each once: said, never counted or sent. */
-export function ownOf(perms: Perms): { key: string; rule: string; action: string }[] {
-  const all = [...perms.unapproved, ...perms.groups.flatMap((g) => g.rules)].filter(isOwn);
-  return [...new Map(all.map((r) => [ident(r), { key: ident(r), rule: r.rule ?? "", action: r.action }])).values()];
 }

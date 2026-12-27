@@ -66,14 +66,15 @@ export function Approved({ root, base, perms, onRead }: Props) {
               <span className="block">
                 <Cut text={words(r)} />
               </span>
-              <span className="block text-muted-fg">
-                <Cut text={[r.at && fmt.dateTime(r.at), from(r.via)].filter(Boolean).join(" · ")} />
-              </span>
-              {isOwn(r) && (
+              {isOwn(r) ? (
                 <>
                   <span className="block text-muted-fg">{t("perms.own.label")}</span>
                   <span className="block text-amber-300">{t("perms.own.warning")}</span>
                 </>
+              ) : (
+                <span className="block text-muted-fg">
+                  <Cut text={[r.at && fmt.dateTime(r.at), from(r.via)].filter(Boolean).join(" · ")} />
+                </span>
               )}
             </span>
             <button type="button" disabled={busy || !!problem || !r.id} aria-label={t("perms.approved.revoke_one", { what: words(r) })} onClick={() => void revoke(r)} className={button}>

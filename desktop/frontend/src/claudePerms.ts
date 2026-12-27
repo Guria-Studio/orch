@@ -84,6 +84,8 @@ const FIXED: Record<string, string> = {
 export function actionMessage({ rule, action }: Pick<Rule, "rule" | "action">): { key: MessageKey; vars?: Record<string, string> } {
   const say = (key: string, vars?: Record<string, string>) => ({ key: `perms.action.${key}` as MessageKey, ...(vars ? { vars } : {}) });
   if (Object.prototype.hasOwnProperty.call(FIXED, rule)) return say(FIXED[rule]);
+  const edit = /^(?:Edit|Write|MultiEdit|NotebookEdit)\((.+)\)$/s.exec(rule);
+  if (edit) return say("edit_path", { path: edit[1] });
   const bash = /^Bash\((.*?)(?::\*| \*)?\)$/s.exec(rule);
   if (bash) {
     const program = bash[1];

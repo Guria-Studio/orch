@@ -1151,9 +1151,7 @@ describe("a refusal box and its button", () => {
 });
 
 describe("the project's checks, notes and orch's own rules", () => {
-  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
   const note = "orch already runs this command to check each task";
-  const own = { id: "o1", kind: "rule", rule: "mcp__orch", action: "report on its task to orch", risk: "recommended", group: "project", source: "project", approvable: false, reason: "orch_own" };
   const checks = { id: "checks", title: "Engine words", detail: "Engine detail.", risk: "decide", checked: false, rules: [{ ...rule("Bash(pnpm test *)", "checks", "decide"), id: "c1", note: "something new \u202e" }] };
   const es = async (perms: object) => {
     setLanguage("es");
@@ -1178,33 +1176,11 @@ describe("the project's checks, notes and orch's own rules", () => {
     expect(within(box).getByText("something new \\u202e")).toBeTruthy();
   });
 
-  it("says orch's own rules as information: not counted, not ticked, not left", async () => {
-    server.perms = view({ groups: groupsOf([sure, { ...rule("Bash(scripts/task-finish.sh:*)", "project"), id: "o2", reason: "orch_own" } as Rule]), unapproved: [own] });
-    render(asked());
-    await settle();
-    expect(within(card()).getAllByRole("checkbox")).toHaveLength(1);
-    expect(within(card()).getByText("orch's own, to report tasks: 2")).toBeTruthy();
-    await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
-    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["g1"]);
-  });
 
-  it("does not ask when orch's own is all there is", async () => {
-    server.perms = view({ unapproved: [own] });
-    render(asked());
-    await settle();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
 
-  it("revokes one of orch's own with a plain warning", async () => {
-    server.perms = view({ approved: [{ ...own, at, via: "desktop" }] });
-    const base = fetchMock.getMockImplementation()!;
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (url.endsWith("/api/config/effective") ? answer({ path: `${root}/config.yaml`, values: {}, config: {} }) : base(url, init)));
-    render(<ProjectSettings project={project([])} onOpenFile={() => {}} />);
-    await settle();
-    expect(screen.getByText("Without this, agents cannot tell orch that they finished.")).toBeTruthy();
-    await click(screen.getByRole("button", { name: /^Revoke: / }));
-    expect(h.files.RemoveClaudeRules).toHaveBeenCalledWith(root, ["o1"]);
-  });
+
+
+
 });
 
 describe("orch's own is the engine's word, and an id is what tells things apart", () => {
@@ -1222,10 +1198,7 @@ describe("orch's own is the engine's word, and an id is what tells things apart"
   const boxes = () => within(card()).getAllByRole("checkbox") as HTMLInputElement[];
   const details = () => within(card()).getAllByRole("button", { name: /^Details/ });
 
-  it.each(["mcp__orch", "Bash(scripts/task-finish.sh:*)"])("takes %s as any other rule when the engine does not call it orch's own", async (text) => {
-    await show({ unapproved: [found({ id: text, rule: text })] });
-    expect(boxes().map((b) => [b.name, b.checked])).toEqual([[text, true]]);
-  });
+
 
   it("shows every setting, and approving one sends only its id", async () => {
     await show({ unapproved: [model, env, hooks, mimic] });
@@ -1264,5 +1237,59 @@ describe("orch's own is the engine's word, and an id is what tells things apart"
     await settle();
     await click(screen.getByRole("button", { name: "2 permissions approved" }));
     expect(screen.getAllByRole("button", { name: /^Revoke: / })).toHaveLength(2);
+  });
+});
+
+// Field by field as internal/doctor sends them (claudeproposal.go).
+describe("what the engine adds: editing, what was taken back, orch's own", () => {
+  const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
+  const group = (id: string, title: string, rules: object[]) => ({ id, title, detail: "Engine detail.", risk: "decide", checked: false, rules });
+  const ask = (r: string, id: string, action = "x", risk = "decide") => ({ rule: r, action, asked: 0, granted: false, group: id, risk });
+  const own = { id: "mcp__orch", kind: "rule", rule: "mcp__orch", action: "orch's own, to report tasks", risk: "recommended", group: "project", at: "", via: "orch" };
+  const show = async (perms: object) => {
+    server.perms = view(perms);
+    render(asked());
+    await settle();
+  };
+  const settings = async (perms: object) => {
+    server.perms = view(perms);
+    const base = fetchMock.getMockImplementation()!;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (url.endsWith("/api/config/effective") ? answer({ path: `${root}/config.yaml`, values: {}, config: {} }) : base(url, init)));
+    render(<ProjectSettings project={project([])} onOpenFile={() => {}} />);
+    await settle();
+  };
+
+  it("says in plain words which files an edit rule opens", async () => {
+    await show({ groups: [group("edit", "Edit files in this project", [ask("Edit(src/**)", "edit")])] });
+    expect(within(card()).getByText("change files in src/**")).toBeTruthy();
+    expect(within(card()).getByRole("region", { name: "You decide" })).toBeTruthy();
+  });
+
+  it("says on a check that the agent can edit what it runs", async () => {
+    await show({ groups: [group("checks", "Run the project's checks in other forms", [ask("Bash(pnpm test *)", "checks")])] });
+    expect(within(card()).getByText("The agent can edit the files that these checks run.")).toBeTruthy();
+  });
+
+  it("never ticks what was taken back, and says when if the date comes", async () => {
+    await show({ groups: [group("revoked", "Permissions you took back", [{ ...ask("Bash(cat:*)", "revoked", "x", "recommended"), at: "2020-01-02T12:00:00Z" }, ask("Bash(make:*)", "revoked")])] });
+    expect((within(card()).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => b.checked)).toEqual([false, false]);
+    expect(within(card()).getByText(/^You took this back on \S/)).toBeTruthy();
+    expect(within(card()).getAllByText(/^You took this back/)).toHaveLength(1);
+  });
+
+  it("lists orch's own with no date, and warns before it is taken back", async () => {
+    await settings({ approved: [own] });
+    expect(screen.getByText("orch's own, to report tasks")).toBeTruthy();
+    expect(screen.getByText("Without this, agents cannot tell orch that they finished.")).toBeTruthy();
+    expect(screen.queryByText(/· orch|Invalid Date/)).toBeNull();
+    await click(screen.getByRole("button", { name: /^Revoke: / }));
+    expect(h.files.RemoveClaudeRules).toHaveBeenCalledWith(root, ["mcp__orch"]);
+  });
+
+  it("does not count orch's own as approved by the person", async () => {
+    server.perms = view({ approved: [own] });
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+    expect(screen.queryByRole("button", { name: /approved$/ })).toBeNull();
   });
 });

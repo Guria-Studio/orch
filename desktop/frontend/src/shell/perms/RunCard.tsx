@@ -8,7 +8,7 @@ import { Approved } from "./Approved";
 import { useModal } from "./modal";
 import { button, Cut, primary, ProblemLine, useWords } from "./parts";
 import { RowList } from "./RowList";
-import { ownOf, rowsOf, type Row } from "./rows";
+import { rowsOf, type Row } from "./rows";
 
 // The card before a run, also opened from the run panel's quiet line: one list
 // of checkboxes and one button that says what it does. What is not ticked when
@@ -54,7 +54,6 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
     { id: "risky", title: "perms.run.apart", tone: "text-amber-300" },
   ].map((s, level) => ({ ...s, rows: rows.filter((r) => r.level === level) }));
   const read = perms.unapproved.filter(informs);
-  const own = ownOf(perms);
   const ticked = (r: Row) => !blocked && r.approvable && (r.level === 0) !== flipped.has(r.key);
   const chosen = rows.filter(ticked);
   const toggle = (r: Row) =>
@@ -163,18 +162,6 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
                 {read.map((r, i) => (
                   <li key={i}>
                     <Cut text={words(r)} />
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {own.length > 0 && (
-            <details>
-              <summary className="cursor-pointer text-muted-fg hover:text-fg">{t("perms.own.summary", { count: own.length })}</summary>
-              <ul className="mt-1 space-y-0.5 [overflow-wrap:anywhere]">
-                {own.map((r) => (
-                  <li key={r.key}>
-                    <Cut text={words({ ...r, id: r.key, kind: "rule", risk: "recommended", group: "" })} />
                   </li>
                 ))}
               </ul>
