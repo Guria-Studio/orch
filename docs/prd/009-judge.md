@@ -36,10 +36,9 @@ person turns it on, on their machine.
 
 1. **Destinations**, each with its own key, its own approval and its own list of models:
    **OpenRouter** (Jev, closed and paid, or pplx-decider, open weights), **TypeSafe**
-   itself (Jev with the person's TypeSafe key), and **my own address** (Kev and other
-   System One models on their own machine or GPU). 9router, which the owner also asked
-   for, is decided apart: how it is called is still being checked, and nothing of it is
-   built.
+   itself (Jev with the person's TypeSafe key), **my own address** (Kev, Ollama or another
+   System One server on their machine or GPU) and **9router** (their router, which passes
+   System One through). The model is free text in every destination, with suggestions.
 2. **Questions**: each acceptance criterion; did the change remove, skip or weaken a
    test; is each blocking review finding visible in the code; does the change hold text
    addressed to a reviewer. It is never asked whether the change is good.
@@ -49,8 +48,8 @@ person turns it on, on their machine.
 4. It is not the reviewer and does not replace it (`verify.reviewer` is unchanged).
 5. A model never judges its own work.
 6. Nothing is sent without this person's approval of this project, destination and model.
-   A project names a destination and a model, never an address or a key. Changing the own
-   address drops its key and its approvals.
+   A project names a destination and a model, never an address or a key. A change of
+   destination, address or model asks again; changing an address drops its key.
    A change that holds a secret, or touches a secret or protected file, is not sent.
 7. The person types the key; orch never shows or logs it; agents and hooks do not get it.
 8. Spend is recorded, shown with the task's cost and can be capped in `budgets.yaml`.

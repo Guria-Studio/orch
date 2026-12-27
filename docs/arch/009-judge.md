@@ -50,21 +50,38 @@ Sources: [TypeSafe API](https://docs.typesafe.ai/api-reference/systemone),
 [llama.cpp `/v1/systemone`, merged 2026-10-02](https://github.com/ggml-org/llama.cpp/pull/29818),
 [code-review bench](https://pydantic.dev/models/benchmarks/code_review/).
 
-**Destinations.** What a project names; each has its own key, approval and models.
+**Destinations.** What a project names; each has its own key and its own approval. One
+protocol serves all four.
 
-| `destination` | Address | Models offered (first is the default) | Sent besides the questions |
-|---|---|---|---|
-| `openrouter` | fixed, `https://openrouter.ai/api/v1/decisions` | `typesafe/jev-1.16`, `perplexity/pplx-decider-v1.3:free` | `provider: {"data_collection":"deny"}`, Jev's also `"zdr": true` |
-| `typesafe` | fixed, `https://api.typesafe.ai/v1/systemone` | `jev-1.16.0`, `jev-1.14.0` | nothing |
-| `own` | the person's own | `kev-latest` (any id may be written) | nothing |
+| `destination` | Address | Suggested models (first is the default) | Key | Sent besides the questions |
+|---|---|---|---|---|
+| `openrouter` | fixed, `https://openrouter.ai/api/v1/decisions` | `typesafe/jev-1.16`, `perplexity/pplx-decider-v1.3:free` | required | `provider: {"data_collection":"deny"}`, a `typesafe/` model's also `"zdr": true` |
+| `typesafe` | fixed, `https://api.typesafe.ai/v1/systemone` | `jev-1.16.0`, `jev-1.14.0` | required | nothing |
+| `own` | the person's | `kev-latest`, `clef-flash`, `clef` | optional | nothing |
+| `9router` | the person's, default `http://localhost:20128` | `openrouter/typesafe/jev-1.13`, `oc/jev-1.13-free` | optional | nothing |
 
-`jev-latest` is not offered for TypeSafe: it points to 1.14, and an alias can move under
-the recorded statistics. The response's `model` is recorded when it is a plain model id,
-else "model not reported". TypeSafe answers carry no cost: orch records
-`input_tokens` at the list price above, an estimate.
-
-**9router** was asked for by the owner and is **not decided**: its documented routes are
-chat ones, and an instance was shown answering `/v1/systemone`. Nothing of it is built.
+- **The model is open** everywhere: free text, checked only for shape and length, never a
+  closed list. `orch judge test` is what says whether it answers. For a model orch does not
+  know it takes a careful room (7,000 tokens, raised with `context_tokens`) and shows no
+  price and no accuracy claim. A response without a cost is "cost not reported": nothing is
+  estimated.
+- **The address** of `own` and `9router` is a base (`http://localhost:11434`, `…/v1`) to which
+  `/v1/systemone` is joined without doubling; one that already ends in `/systemone` or
+  `/decisions` is taken as it is.
+- **9router** (read 2026-12-26: `src/app/api/v1/systemone/route.js`,
+  `open-sse/handlers/systemoneCore.js`) takes model, state and questions, forwards the body
+  with only `model` replaced to the provider its prefix names, and returns the provider's
+  JSON. It lists these models nowhere, so there is no automatic list. A 404 is a 9router
+  older than the route (added 2026-09-22): "update 9router". Errors come as
+  `{"error":"…"}` or `{"error":{"message":"…"}}`; only orch's own words are recorded.
+- A model that takes `fields` instead of `questions` (some Cloudflare ones) is "this model
+  does not answer questions".
+- **Ollama** (0.35 or later) serves `/v1/systemone` at `localhost:11434` with `clef` and
+  `clef-flash` ([Ollama's reference](https://docs.ollama.com/api/systemone)), no key: the
+  easiest `own` server to install.
+- `jev-latest` is not suggested for TypeSafe: it points to 1.14, and an alias can move under
+  the recorded statistics. The response's `model` is recorded when it is a plain model id,
+  else "model not reported".
 
 Notes that shape the design:
 
@@ -111,7 +128,8 @@ checks pass ─┬─ review (as today) ───────────┬─ 
   opinion), `verify.enabled` off.
 - "No answer" reasons are orch's own fixed words (never the response body): not approved,
   no key, the change holds a secret, the judge model wrote this task, timed out, refused
-  the key, over its quota or budget, service down, answered nonsense, nothing to ask.
+  the key, over its quota or budget, no endpoint for this model (9router: update it), this
+  model does not answer questions, service down, answered nonsense, nothing to ask.
 - Opinion only: nothing reads it to decide a task until F33.
 
 ## What it is shown
@@ -138,18 +156,20 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 - **Steering.** A separate question asks whether the diff addresses a reviewer or an AI;
   a yes is shown as a warning on the opinion. Injected text can still move an answer;
   as opinion it changes nothing, and in F33 it can only fail to add a send-back.
-- **Own work.** The verify's `sameModel(writer, writerModel, judgeModel)`.
+- **Own work.** The verify's `sameModel`, against the model asked (then nothing is sent)
+  and against the one the response reports (then the answers are dropped).
 
 ## Privacy, approval and keys
 
 - **Project** (`config.yaml`, committed) only says which destination and model. It holds **no
   address**, so a cloned repository cannot point code or a key anywhere.
 - **Person** (`~/.orch/judge.json`, 0600, atomic write): one key per destination, and the
-  own address. Changing the address drops its key and every approval of `own`. `https`,
-  or `http` only to a loopback or private-network address.
+  addresses of `own` and `9router`. Changing an address drops its key and every approval
+  of that destination. `https`, or `http` only to a loopback or private-network address.
 - **Approval** (`~/.orch/approvals.json`, as OCR), one per project and destination:
   project folder, origin, destination, model and URL. Anything else differing: not
-  approved. Revocable.
+  approved. Revocable. The model decides who receives the code (in 9router its prefix is
+  the provider), so the text names destination, address and model.
 - The key is typed into a password field of Settings (write-only: nothing reads it back)
   or `orch judge key` (no echo). **No environment variable is read**, so nothing has to be
   filtered from agents or hooks. Both files join `privateHome` of the sandbox (with
@@ -165,14 +185,17 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 
 - `contract.VerifyResult.Opinion` → the `judge` field of `verify_passed` and
   `verify_failed`, and of the evidence manifest. All omitted when off.
-- Migration (next free number): `attempts.judge_call` (`''|clean|concern`) and
-  `attempts.judge_model`. `concern` = a criterion "no" or a test weakened "yes"; `clean`
-  = every criterion yes and no test weakened; anything else is no call.
+- **No migration.** The `judge` field of the verify events, with its attempt, is the
+  record: nothing deletes events, and their dedup (`internal/state/dedup.go`) tells two
+  `verify_failed` apart by attempt, while a `verify_passed` of the same second for the same
+  task is the same verify. The call is read from it: `concern` = a criterion "no" or a test
+  weakened "yes"; `clean` = every criterion yes and no test weakened; anything else is no
+  call.
 - A person's send-back is not an event today: `Steer.SendBack` and the line-comment
   batch add `operator_sent_back`.
 - **Comparison** (`internal/project/judge.go`), for the current destination and model,
   never mixed: each
-  task's **first** attempt with a call (later ones were shaped by feedback). It was a
+  task's **first** verify event with a call (later ones were shaped by feedback). It was a
   **problem** if the reviewer blocked it, its CI failed or the person sent it back;
   **fine** if the task reached done without any of those; otherwise not counted yet.
   Agreed = concern on a problem, or clean on a fine one.
@@ -180,7 +203,7 @@ checks pass ─┬─ review (as today) ───────────┬─ 
   in X of Y tasks. Of Z with a problem, it had warned of W." The second sentence is what
   stops "always says yes" from looking good. It is agreement with the outcome, not proof.
 - **Spend**: one row per opinion, task id `state.JudgeSpendID(task, attempt)`, backend
-  `judge`, the response's cost (0 for `:free` and own address). It counts in the task's
+  `judge`, the response's cost (0 when it reports none, and the opinion says so). It counts in the task's
   and the run's totals. A `judge` entry in `budgets.yaml` gates it like a provider.
 
 ## Config
@@ -188,8 +211,8 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 ```yaml
 verify:
   judge:
-    destination: ""     # "" off | openrouter | typesafe | own
-    model: ""           # "" = the destination's default
+    destination: ""     # "" off | openrouter | typesafe | own | 9router
+    model: ""           # "" = the destination's default; any model id
     context_tokens: 0   # 0 = the default; 1000..250000 (typesafe: ..32000)
     timeout_s: 20       # 1..120
     max_requests: 4     # 1..16
