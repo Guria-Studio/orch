@@ -1,7 +1,9 @@
 package doctor
 
 import (
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -23,12 +25,10 @@ var toolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 // permission_denials, as providers.claudeDenials writes them: a Bash call as
 // `Bash(<command line>)`, any other tool by its name). It is conservative:
 //
-//   - a command line gives one `Bash(<program>:*)` per program it runs, read
-//     the way the toolchain check reads the project's checks (every command
-//     of a chain, pipes split, assignments and redirections dropped); shell
-//     builtins such as cd are not programs and give none;
-//   - a program that runs other commands (sudo, xargs, env, bash...) or a
-//     word the shell expands gives none: its rule would allow anything;
+//   - a command line gives one rule per program it runs, claude matching each
+//     subcommand on its own (deniedCommands); git gives one per subcommand;
+//   - a program that runs other commands (sudo, xargs, env, bash, orch...) or
+//     a word the shell expands gives none: its rule would allow anything;
 //   - a bare `Bash`, with no command to read, gives none — the only rule
 //     that would cover it is `Bash(*)`, which is never proposed;
 //   - another tool gives its own name (WebFetch, mcp__github__create_issue).
@@ -38,43 +38,47 @@ var toolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 func DeniedCallRules(denied []string) []string {
 	var out []string
 	seen := map[string]bool{}
-	add := func(rule string) {
-		if !seen[rule] && !IsBlanketRule(rule) {
-			seen[rule] = true
-			out = append(out, rule)
-		}
-	}
 	for _, call := range denied {
-		call = strings.TrimSpace(call)
-		if line, ok := strings.CutPrefix(call, "Bash("); ok && strings.HasSuffix(line, ")") {
-			for _, program := range commandPrograms(strings.TrimSuffix(line, ")")) {
-				add("Bash(" + program + ":*)")
+		for _, rule := range callRules(call) {
+			if !seen[rule] {
+				seen[rule] = true
+				out = append(out, rule)
 			}
-			continue
-		}
-		if call != "Bash" && toolName.MatchString(call) {
-			add(call)
 		}
 	}
 	return out
 }
 
-// commandPrograms are the programs a shell line runs, in order, the ones a
-// rule can name: not builtins, not runners, not words the shell expands.
-func commandPrograms(line string) []string {
+// callRules are the rules one denied call asks for, each once.
+func callRules(call string) []string {
+	call = strings.TrimSpace(call)
 	var out []string
-	for _, segment := range splitCommands(line) {
-		words := commandWords(shellWords(segment))
-		if len(words) == 0 {
-			continue
+	add := func(rule string) {
+		if !slices.Contains(out, rule) && !IsBlanketRule(rule) {
+			out = append(out, rule)
 		}
-		p := words[0]
-		if shellBuiltins[p] || commandRunners[p] || !programWord.MatchString(p) || !strings.ContainsFunc(p, isLetter) {
-			continue
+	}
+	if line, ok := strings.CutPrefix(call, "Bash("); ok && strings.HasSuffix(line, ")") {
+		for _, words := range deniedCommands(strings.TrimSuffix(line, ")")) {
+			add(ruleFor(words))
 		}
-		out = append(out, p)
+		return out
+	}
+	if call != "Bash" && toolName.MatchString(call) {
+		add(call)
 	}
 	return out
+}
+
+var subcommand = regexp.MustCompile(`^[a-z][a-z-]*$`)
+
+// ruleFor is the rule that allows one command: its program, and for git its
+// subcommand too, since `git` alone takes in push and discarding changes.
+func ruleFor(words []string) string {
+	if words[0] == "git" && len(words) > 1 && subcommand.MatchString(words[1]) {
+		return "Bash(git " + words[1] + ":*)"
+	}
+	return "Bash(" + words[0] + ":*)"
 }
 
 // IsBlanketRule reports whether an allow rule would let an agent run more
@@ -104,5 +108,6 @@ func IsBlanketRule(rule string) bool {
 		return true
 	}
 	program, _, _ := strings.Cut(prefix, " ")
-	return commandRunners[program]
+	// An agent that may run orch may grant itself rules with it.
+	return commandRunners[program] || path.Base(program) == "orch"
 }
