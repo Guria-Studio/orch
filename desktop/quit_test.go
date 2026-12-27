@@ -625,3 +625,57 @@ func TestQuitInstallsOnlyWhatTheQuestionNamed(t *testing.T) {
 		t.Error("asked about an update that ends no session")
 	}
 }
+
+// The update's own ways into quitting: without one of them Restart now quits
+// by the quit question, a ready update is never installed, a new release is
+// never downloaded or a switch changes nothing until the next launch.
+func TestMainWiresTheUpdates(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// wired[name] is what the func main() gives name calls, in order.
+	wired, plain := map[string][]string{}, map[string]string{}
+	calls := func(n ast.Node) (out []string) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				out = append(out, types.ExprString(c))
+			}
+			return true
+		})
+		return out
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			if len(n.Lhs) == 1 {
+				name := types.ExprString(n.Lhs[0])
+				plain[name] = types.ExprString(n.Rhs[0])
+				if f, ok := n.Rhs[0].(*ast.FuncLit); ok {
+					wired[name] = calls(f.Body)
+				}
+			}
+		case *ast.CallExpr:
+			if types.ExprString(n.Fun) == "app.OnShutdown" {
+				if f, ok := n.Args[0].(*ast.FuncLit); ok {
+					wired["app.OnShutdown"] = append(wired["app.OnShutdown"], calls(f.Body)...)
+				}
+			}
+		}
+		return true
+	})
+	for name, want := range map[string][]string{
+		"updates.restart":     {"quitting.approve()", "app.Quit()"},
+		"app.OnShutdown":      {"updates.shutdown(quitting.sessionWasEnding())"},
+		"projects.prefsSaved": {"updates.manager.Reconsider(updatesCtx)"},
+	} {
+		for _, call := range want {
+			if !slices.Contains(wired[name], call) {
+				t.Errorf("main() gives %s %q, want it to call %s", name, wired[name], call)
+			}
+		}
+	}
+	if got := plain["desktopUpdates.after"]; got != "updates.manager.Checked" {
+		t.Errorf("main() has desktopUpdates.after = %q", got)
+	}
+}
