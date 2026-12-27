@@ -48,8 +48,8 @@ type Prefs struct {
 	// old file) follows the system's. Prefs reads it as "system" then.
 	// SetLanguage owns it; SetPrefs keeps what is saved.
 	Language string `json:"language,omitempty"`
-	// UpdateCheckOff stops the daily look at GitHub's releases for a newer
-	// app (updates.go); a file without the key checks.
+	// UpdateCheckOff stops the daily look for a newer app (updates.go); a
+	// file without the key checks.
 	UpdateCheckOff bool `json:"updateCheckOff,omitempty"`
 	// KeepAwake is "run" to keep the Mac from idle sleep while an `orch run`
 	// goes (keepawake.go, macOS only); "" (and every old file) is Off.

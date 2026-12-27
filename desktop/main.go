@@ -8,6 +8,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"io/fs"
 	"log"
@@ -203,6 +204,13 @@ func main() {
 		label: func(label string) { tray.SetLabel(label) }, findings: findings.check,
 	}
 	go watching.run(ticker.C)
+	// The daily look for a newer app (updates.go), until the app ends.
+	updatesCtx, stopUpdates := context.WithCancel(context.Background())
+	app.OnShutdown(stopUpdates)
+	updateTicker := time.NewTicker(updateWake)
+	defer updateTicker.Stop()
+	go desktopUpdates.run(updatesCtx, time.After(updateFirstCheck), updateTicker.C, version,
+		func() bool { return projects.Prefs().UpdateCheckOff })
 	// Keep awake: a run started outside the app is held at the next tick.
 	awakeTicker := time.NewTicker(watchInterval)
 	defer awakeTicker.Stop()

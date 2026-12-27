@@ -238,17 +238,24 @@ export interface DesktopUpdate {
     "current": string;
 
     /**
-     * Latest and URL are the newest release that carries the app and its
-     * page; "" when the app is up to date, offline, or the check is off.
+     * Latest and URL are a newer version and its release page; "" when the
+     * app is up to date, nothing was read yet, or the check is off.
      */
     "latest"?: string;
     "url"?: string;
 
     /**
-     * Off says why no check ran: "env" (ORCH_NO_UPDATE_CHECK), "setting" or
+     * Off says why no check runs: "env" (ORCH_NO_UPDATE_CHECK), "setting" or
      * "dev" (a build that is not a release has nothing to compare).
      */
     "off"?: string;
+
+    /**
+     * CheckedAt is when a release was last read (RFC 3339), and CheckFailed
+     * whether the latest check failed.
+     */
+    "checkedAt"?: string;
+    "checkFailed"?: boolean;
 }
 
 /**
