@@ -366,14 +366,16 @@ A task's dispatch and the plan `orch welcome` starts get these settings. The
 reviewer, `orch verify` and the report summary run claude with no tools. A
 session you sit at (`orch start`, a chat, a terminal) is claude's own: claude
 asks you there. Agents on an `acp` route do not use these permissions: orch
-(`orch acp run`) passes them no settings and allows each request once.
+(`orch acp run`) passes them no settings and allows each request once;
+`orch run`, `orch doctor` and `orch claude-permissions` say so.
 
 **Approvals.** What only restricts (deny, ask) passes as it is. Everything else
 in `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` needs
 your approval: each allow rule, and each other key (`hooks`, `env`,
 `apiKeyHelper`, an MCP server, each `additionalDirectories` entry, any key
 orch does not know), with its exact value, so a change asks again. The `orch`
-server `orch init` writes is not asked about. A mode that skips permission
+server `orch init` writes is not asked about, read from the folder the agent
+works in; nor are orch's two report scripts there, while they are orch's. A mode that skips permission
 prompts is never approved, nor is a rule that names no program (`Bash(*)`,
 `Bash(npx:*)`), one with characters that do not show, or a key with a dot in it,
 which is never read as the nested key it spells. A directory is approved as the
@@ -387,9 +389,12 @@ includes a project from before this record existed, and a folder you moved. A
 run with nobody to ask goes on without what was not approved, says so in its
 output and records a `claude_unapproved` event. Once you have answered anything
 for a folder, every allow rule you have not approved is denied to claude
-dispatches, one that arrived later too, unless denying it would also shut
-something you approved; claude then reads it from the project's own file, and
-`orch claude-permissions` says so. A damaged record approves nothing and denies
+dispatches, one that arrived later too. Two kinds are not denied, and claude
+then reads them from the project's own file, which `orch claude-permissions`
+says: a rule whose denial would shut something you approved, one of orch's own
+or something your own claude settings allow; and, so that an agent keeps its
+tools, a glob of tool names or a bare `Read`, `Grep`, `Glob`, `Edit`, `Write` or
+`Bash`. What you took back stays denied over your own settings too. A damaged record approves nothing and denies
 the project's rules, and so does an origin that became another repository (the
 same one through ssh or https is not another).
 
@@ -397,7 +402,8 @@ same one through ssh or https is not another).
 `--recommended` take what is recommended and nothing else. `--approved` lists
 what you approved and `--revoke <rule or id>` takes it back, from the record
 and from the settings file. orch also denies the agent editing the project
-root's settings files and that record, running the permission commands, and the
+root's settings files and that record (a pattern character in the path is
+matched as any one character), running the permission commands, and the
 options that make `git log`/`diff`/`show` and `rg` write files or run programs.
 
 **What claude reads by itself.** claude loads the project's own settings files

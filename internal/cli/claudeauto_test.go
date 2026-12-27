@@ -135,3 +135,16 @@ func TestClaudePermissionsSaysACPDoesNotUseThem(t *testing.T) {
 		t.Errorf("acp route: %v\n%s", err, out)
 	}
 }
+
+// `orch run` says once that an acp route's tasks do not use the permissions.
+func TestRunWarnsThatACPDoesNotUseThem(t *testing.T) {
+	var out strings.Builder
+	warnACPPermissions(&out, []string{"claude"})
+	if out.Len() != 0 {
+		t.Errorf("no acp route: %q", out.String())
+	}
+	warnACPPermissions(&out, []string{"acp", "claude"})
+	if got := out.String(); strings.Count(got, doctor.ACPPermissionsNote) != 1 {
+		t.Errorf("out = %q", got)
+	}
+}

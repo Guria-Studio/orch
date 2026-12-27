@@ -444,3 +444,60 @@ func TestEveryProposedRuleHasItsID(t *testing.T) {
 		t.Errorf("marked id = %q", last.ID)
 	}
 }
+
+// Only the tools orch's server has are recommended under its name.
+func TestOnlyOrchsToolsAreRecommended(t *testing.T) {
+	for rule, want := range map[string]Risk{
+		"mcp__orch__orch_block": RiskRecommended, "mcp__orch__evil__run": RiskRisky, "mcp__orch__run": RiskRisky, "mcp__orch__*": RiskRisky,
+	} {
+		if _, risk := groupOf(rule); risk != want {
+			t.Errorf("%s: %s", rule, risk)
+		}
+	}
+}
+
+// What the run denies is not counted as there, though the user's own settings
+// have it; and only the exact keys claude reads are read.
+func TestToolchainAgreesWithTheDispatch(t *testing.T) {
+	user := noUserClaudeSettings(t)
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, user, "settings.json", `{"permissions":{"allow":["Bash(pnpm build)"]}}`)
+	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(pnpm build)"]},"Permissions":{"allow":["Bash(pnpm test)"]}}`)
+	approveNothing(t, root)
+	cfg := config.Config{Verify: config.Verify{Commands: []string{"pnpm build", "pnpm test"}}}
+	got := ToolchainGaps(root, cfg)
+	if !slices.Equal(got.Missing, []string{"Bash(pnpm test)"}) || len(got.Refused) != 0 {
+		t.Errorf("gaps = %+v", got)
+	}
+	_, _, deny := claudeRules(root)
+	if slices.Contains(deny, "Bash(pnpm build)") {
+		t.Errorf("deny = %q", deny)
+	}
+	if got := UnwrittenOrchRules(root); len(got) != len(OrchToolRules) {
+		t.Errorf("unwritten = %q", got)
+	}
+	// Taken back, it is denied whatever the user's own settings allow.
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Refuse(path, root, []string{"Bash(pnpm build)"}, "cli", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := ToolchainGaps(root, cfg); !slices.Contains(got.Refused, "pnpm build") && !slices.Contains(got.Refused, "Bash(pnpm build)") {
+		t.Errorf("gaps = %+v", got)
+	}
+}
+
+// approveNothing is the person answering and approving nothing.
+func approveNothing(t *testing.T, root string) {
+	t.Helper()
+	path, err := grants.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := grants.Left(path, root, grants.ProjectRules(root), "cli", testNow); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -136,6 +136,14 @@ func missingPermissions(backend, root string, claude func(string) []string) bool
 	return path != "" && len(doctor.MissingAgyRules(path, doctor.AgyToolRules)) > 0
 }
 
+// warnACPPermissions says, once a run, that an acp route's agents are not
+// bound by the permissions.
+func warnACPPermissions(w io.Writer, used []string) {
+	if slices.Contains(used, "acp") {
+		_, _ = fmt.Fprintf(w, "note: %s.\n", doctor.ACPPermissionsNote)
+	}
+}
+
 // warnMissingPermissions is `orch run`'s guard (#400): a used CLI on PATH
 // whose rules are missing is named before the first dispatch, not found out
 // after the attempt fails.

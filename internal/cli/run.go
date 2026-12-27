@@ -243,6 +243,7 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		notePreflight(ctx, os.Stderr, p, run, opts)
 	}
 	used := usedBackends(run.Tasks, run.Router, paths.TasksJSON())
+	warnACPPermissions(os.Stderr, used)
 	warnMissingPermissions(os.Stderr, paths.Root, used)
 	warnMissingToolchain(os.Stderr, paths.Root, cfg, used)
 	noteReviewer(ctx, os.Stderr, paths.Root, cfg, used)

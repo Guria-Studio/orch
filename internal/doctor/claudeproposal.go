@@ -135,7 +135,7 @@ func groupOf(rule string) (group string, risk Risk) {
 	case "mcp__orch":
 		return "project", RiskRecommended
 	}
-	if slices.Contains(OrchToolRules, rule) || strings.HasPrefix(rule, "mcp__orch__") && rule != "mcp__orch__*" {
+	if tool, isOrch := strings.CutPrefix(rule, "mcp__orch__"); slices.Contains(OrchToolRules, rule) || isOrch && slices.Contains(grants.OrchTools, tool) {
 		return "project", RiskRecommended
 	}
 	prefix, ok := rulePrefix(rule)
@@ -360,12 +360,9 @@ func claudeRules(root string) (allow, ask, deny []string) {
 			deny = append(deny, working.Deny...)
 		}
 		if raw, tracked := committedFile(root, ".claude/"+file); tracked {
-			var doc struct {
-				Permissions struct{ Allow, Ask, Deny []string }
-			}
-			if json.Unmarshal(raw, &doc) == nil {
-				ask = append(ask, doc.Permissions.Ask...)
-				deny = append(deny, doc.Permissions.Deny...)
+			if _, a, d, ok := grants.PermissionLists(raw); ok {
+				ask = append(ask, a...)
+				deny = append(deny, d...)
 			}
 		}
 	}
@@ -377,6 +374,8 @@ func claudeRules(root string) (allow, ask, deny []string) {
 		}
 	}
 	allow = append(allow, st.Own...)
+	// What the dispatch denies is refused, whatever else allows it.
+	deny = append(deny, st.Deny...)
 	if f, ok := readClaudePermissions(userClaudeSettings()); ok {
 		allow, ask, deny = append(allow, f.Allow...), append(ask, f.Ask...), append(deny, f.Deny...)
 	}
@@ -722,10 +721,11 @@ func ClaudeFileProblem(root string) (code, reason string) {
 		if st, err := os.Stat(file); err == nil && st.Mode().Perm()&0o200 == 0 {
 			return "claude.settings_readonly", rel + " is read-only"
 		}
-		var doc struct {
-			Permissions struct{ Allow, Ask, Deny []string }
+		var ok = true
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			_, _, _, ok = grants.PermissionLists(raw)
 		}
-		if len(strings.TrimSpace(string(raw))) > 0 && json.Unmarshal(raw, &doc) != nil {
+		if !ok {
 			return "claude.settings_invalid", rel + " is not a settings object orch can read"
 		}
 	}

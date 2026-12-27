@@ -1,13 +1,12 @@
 package doctor
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/grants"
 )
 
 // toolchainCommand is one simple command a check runs: Program its first
@@ -306,16 +305,7 @@ func bashRuleMatches(rule, line string) (match, known bool) {
 
 // userClaudeSettings is claude's user settings file: it applies in every
 // project, so its rules count here too.
-func userClaudeSettings() string {
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return filepath.Join(dir, "settings.json")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", "settings.json")
-}
+func userClaudeSettings() string { return grants.UserSettings() }
 
 // CheckClaudeToolchain warns when a project whose tasks route to claude does
 // not let claude run the commands its checks run (#618), and does not say ok

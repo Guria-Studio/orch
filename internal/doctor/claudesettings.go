@@ -1,7 +1,6 @@
 package doctor
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,17 +124,11 @@ func readClaudePermissions(path string) (claudePermissionFile, bool) {
 	if err != nil {
 		return claudePermissionFile{}, false
 	}
-	var doc struct {
-		Permissions struct {
-			Allow []string `json:"allow"`
-			Ask   []string `json:"ask"`
-			Deny  []string `json:"deny"`
-		} `json:"permissions"`
-	}
-	if json.Unmarshal(raw, &doc) != nil {
+	allow, ask, deny, ok := grants.PermissionLists(raw)
+	if !ok {
 		return claudePermissionFile{}, false
 	}
-	return claudePermissionFile{File: path, Allow: doc.Permissions.Allow, Ask: doc.Permissions.Ask, Deny: doc.Permissions.Deny}, true
+	return claudePermissionFile{File: path, Allow: allow, Ask: ask, Deny: deny}, true
 }
 
 // deniesDoneChannel reports whether a claude deny rule covers
