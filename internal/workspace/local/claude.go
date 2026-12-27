@@ -31,6 +31,12 @@ func RemoveClaude(record, root string, rules []string) ([]string, error) {
 	return claudeAnswer(removed, err)
 }
 
+// LeaveClaude records that the person was shown the rules and approved none of
+// them; it returns nothing.
+func LeaveClaude(record, root string, ids []string) ([]string, error) {
+	return claudeAnswer(nil, scaffold.LeaveClaudeRulesAt(record, root, ids, "desktop"))
+}
+
 // claudeAnswer gives a refusal the code the window translates.
 func claudeAnswer(rules []string, err error) ([]string, error) {
 	if rules == nil {

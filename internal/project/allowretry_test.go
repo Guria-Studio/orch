@@ -55,7 +55,7 @@ func TestAllowedRetry(t *testing.T) {
 			if tc.running {
 				holdRunLock(t, s.StateDir)
 			}
-			res, err := s.AllowedRetry(ctx, "T-1", rules, tc.denied)
+			res, err := s.AllowedRetry(ctx, "T-1", rules, tc.denied, marks(t, s))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +87,7 @@ func TestAllowedRetrySaysWhatItWaitsFor(t *testing.T) {
 	if err := b.Bootstrap(ctx, []model.Task{{ID: "T-0", Title: "a", Model: "claude/opus", Status: model.StatusTodo}}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := s.AllowedRetry(ctx, "T-1", []string{"WebFetch"}, true)
+	res, err := s.AllowedRetry(ctx, "T-1", []string{"WebFetch"}, true, marks(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestAllowedRetrySaysWhatItWaitsFor(t *testing.T) {
 // A refused record moves nothing.
 func TestAllowedRetryRefusesWhatIsNotARule(t *testing.T) {
 	b, s := askBackend(t, model.StatusBlocked)
-	if _, err := s.AllowedRetry(context.Background(), "T-1", nil, true); err == nil {
+	if _, err := s.AllowedRetry(context.Background(), "T-1", nil, true, 0); err == nil {
 		t.Error("no rules was accepted")
 	}
 	if got := taskOf(t, b); got.Status != model.StatusBlocked {
@@ -125,11 +125,45 @@ func TestAllowedRetryKeepsATaskHeldWhileRunning(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	res, err := s.AllowedRetry(ctx, "T-1", []string{"WebFetch"}, true)
+	res, err := s.AllowedRetry(ctx, "T-1", []string{"WebFetch"}, true, marks(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := taskOf(t, b); res.Next != "held" || got.Status != model.StatusBlocked {
 		t.Errorf("next %q status %s; want held, still blocked", res.Next, got.Status)
+	}
+}
+
+// marks is what a caller reads before it reads the task's refusals.
+func marks(t *testing.T, s project.Steer) int {
+	t.Helper()
+	task, err := s.Backend.Task(context.Background(), "T-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return project.Marks(task.Comments)
+}
+
+// A task that was blocked again after its refusals were read is left as it is.
+func TestAllowedRetryLeavesATaskThatMovedSince(t *testing.T) {
+	ctx := context.Background()
+	b, s := askBackend(t, model.StatusTodo)
+	block := func() {
+		t.Helper()
+		for _, to := range []model.Status{model.StatusInProgress, model.StatusBlocked} {
+			if err := b.Transition(ctx, "T-1", to, state.Note{Author: "claude", Body: "refused"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	block()
+	seen := marks(t, s)
+	if err := b.Transition(ctx, "T-1", model.StatusTodo, state.Note{Author: project.OperatorAuthor, Body: "again"}); err != nil {
+		t.Fatal(err)
+	}
+	block()
+	res, err := s.AllowedRetry(ctx, "T-1", []string{"WebFetch"}, true, seen)
+	if err != nil || res.Next != "blocked" || taskOf(t, b).Status != model.StatusBlocked {
+		t.Errorf("next %q, %v", res.Next, err)
 	}
 }

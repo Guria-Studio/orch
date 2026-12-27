@@ -46,10 +46,18 @@ func (f *Files) RemoveClaudeRules(root string, rules []string) ([]string, error)
 	return f.decideClaude(root, rules, claudeDecider.RemoveClaude, local.RemoveClaude)
 }
 
+// LeaveClaudeRules is bound: a person was shown these ids and approved none of
+// them, so the rules among them are denied to claude dispatches until approved.
+// A server's folder as AllowClaude.
+func (f *Files) LeaveClaudeRules(root string, ids []string) ([]string, error) {
+	return f.decideClaude(root, ids, claudeDecider.LeaveClaude, local.LeaveClaude)
+}
+
 // claudeDecider is a server's part of a decision (internal/workspace/remote).
 type claudeDecider interface {
 	GrantClaude(ctx context.Context, root string, rules []string) ([]string, error)
 	RemoveClaude(ctx context.Context, root string, rules []string) ([]string, error)
+	LeaveClaude(ctx context.Context, root string, ids []string) ([]string, error)
 }
 
 func (f *Files) decideClaude(root string, rules []string,

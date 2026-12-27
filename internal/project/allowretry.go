@@ -38,8 +38,10 @@ type RetryResult struct {
 // is blocked because of what it was refused (denied: its latest attempt was
 // refused calls), puts it back in the queue. A running attempt is not
 // interrupted, and a task a person or a question holds stays as it is. It
-// grants nothing: the caller has checked the rules are granted.
-func (s Steer) AllowedRetry(ctx context.Context, taskID string, rules []string, denied bool) (RetryResult, error) {
+// grants nothing: the caller has checked the rules are granted. seen is Marks
+// of the task's comments, taken before the refusals were read: a task that
+// moved since is left as it is.
+func (s Steer) AllowedRetry(ctx context.Context, taskID string, rules []string, denied bool, seen int) (RetryResult, error) {
 	if err := s.Allowed(ctx, taskID, rules); err != nil {
 		return RetryResult{}, err
 	}
@@ -70,7 +72,7 @@ func (s Steer) AllowedRetry(ctx context.Context, taskID string, rules []string, 
 		// The operator's plain move, so its attempts start over. Checked in the
 		// move's own transaction: only the block read there is taken back.
 		err := s.Backend.TransitionWith(ctx, taskID, model.StatusTodo, func(from model.Status, comments []json.RawMessage) ([]state.Note, error) {
-			if from != model.StatusBlocked || !blockedByItsAgent(comments) {
+			if from != model.StatusBlocked || !blockedByItsAgent(comments) || Marks(comments) != seen {
 				return nil, errOtherBlock
 			}
 			return []state.Note{{Author: OperatorAuthor, Body: "queued again with the permissions allowed", Via: s.via()}}, nil
@@ -98,6 +100,17 @@ func (s Steer) AllowedRetry(ctx context.Context, taskID string, rules []string, 
 }
 
 var errOtherBlock = errors.New("not blocked by its agent")
+
+// Marks counts the comments of a task that say something happened to it: all
+// but the records of allowed rules.
+func Marks(comments []json.RawMessage) (n int) {
+	for _, c := range comments {
+		if !isAllowedRecord(c) {
+			n++
+		}
+	}
+	return n
+}
 
 // blockedByItsAgent reports whether the block is the task's own agent's: the
 // newest comment past the records of allowed rules and the notes for the agent

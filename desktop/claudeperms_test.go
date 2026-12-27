@@ -164,7 +164,7 @@ func wantApproved(t *testing.T, dir string, rules ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := grants.Check(record, dir)
+	st, err := grants.Check(record, dir, false)
 	if err != nil || !slices.Equal(st.Approved, rules) || len(st.Pending) != 0 {
 		t.Errorf("%s: state = %+v, %v; want %q approved", dir, st, err, rules)
 	}

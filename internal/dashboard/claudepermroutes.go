@@ -27,9 +27,10 @@ type claudePermissionsPayload struct {
 	Problem *settingsProblem         `json:"problem,omitempty"`
 	Groups  []doctor.PermissionGroup `json:"groups"`
 	Tasks   []refusedNotice          `json:"tasks"`
-	// Unapproved are the project's allow rules no dispatch gets until the
-	// person approves them.
+	// Unapproved are the items of the project's settings no dispatch gets
+	// until the person approves them; Approved those the person did.
 	Unapproved []doctor.UnapprovedRule `json:"unapproved"`
+	Approved   []doctor.ApprovedItem   `json:"approved"`
 	// SettingsTracked says git tracks .claude/settings.json, so a change to it
 	// shows in the project's diff.
 	SettingsTracked bool `json:"settings_tracked"`
@@ -90,13 +91,14 @@ func (s *Server) handleClaudePermissions(w http.ResponseWriter, r *http.Request)
 	denied := project.ClaudeDenials(events)
 	out := claudePermissionsPayload{Version: 1, UsesClaude: len(denied) > 0 || s.usesClaude(view.Tasks),
 		Groups: []doctor.PermissionGroup{}, Tasks: []refusedNotice{},
-		Unapproved: []doctor.UnapprovedRule{}, SettingsTracked: doctor.ClaudeSettingsTracked(root)}
+		Unapproved: []doctor.UnapprovedRule{}, Approved: []doctor.ApprovedItem{}, SettingsTracked: doctor.ClaudeSettingsTracked(root)}
 	if code, reason := doctor.ClaudeSettingsProblem(root); code != "" {
 		out.Problem = &settingsProblem{Code: code, Reason: reason}
 	}
 	if out.UsesClaude {
 		out.Groups = append(out.Groups, doctor.Proposal(root, cfg.Config, denied)...)
 		out.Unapproved = append(out.Unapproved, doctor.Unapproved(root, cfg.Config)...)
+		out.Approved = append(out.Approved, doctor.Approved(root, cfg.Config)...)
 	}
 	latest := project.LatestDenials(events)
 	for _, t := range view.Tasks {
@@ -138,6 +140,18 @@ func (s *Server) handleRetryAllowed(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, errorPayload{Detail: "not granted, so nothing changed: " + strings.Join(missing, ", ")})
 		return
 	}
+	// Read before the refusals: a task that moves after this is left alone.
+	view, err := s.loadTasks(r.Context())
+	if err != nil {
+		s.failRead(w, "retry allowed", err)
+		return
+	}
+	seen := 0
+	for _, t := range view.Tasks {
+		if t.ID == id {
+			seen = project.Marks(t.Comments)
+		}
+	}
 	events, err := s.state.AllEvents(r.Context(), 0)
 	if err != nil {
 		s.failRead(w, "retry allowed", err)
@@ -162,7 +176,7 @@ func (s *Server) handleRetryAllowed(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, errorPayload{Detail: id + " also asked for " + strings.Join(uncovered, ", ") + ", so nothing changed"})
 		return
 	}
-	res, err := s.steerFor(body.Client).AllowedRetry(r.Context(), id, body.Rules, denied)
+	res, err := s.steerFor(body.Client).AllowedRetry(r.Context(), id, body.Rules, denied, seen)
 	if err != nil {
 		s.steerFailed(w, err)
 		return

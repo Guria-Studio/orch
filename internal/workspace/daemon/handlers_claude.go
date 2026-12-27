@@ -10,7 +10,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
-// claude.grant and claude.remove: the app's window deciding a folder's claude
+// claude.grant, claude.remove and claude.leave: the app's window deciding a folder's claude
 // allow rules. The folder is admitted as for every file write, and the one
 // file written outside it, the record in this user's ~/.orch, is chosen here.
 
@@ -48,5 +48,6 @@ func (c *conn) claudeHandlers() map[string]wire.Handler {
 	return map[string]wire.Handler{
 		wire.MethodClaudeGrant:  call(local.GrantClaude),
 		wire.MethodClaudeRemove: call(local.RemoveClaude),
+		wire.MethodClaudeLeave:  call(local.LeaveClaude),
 	}
 }

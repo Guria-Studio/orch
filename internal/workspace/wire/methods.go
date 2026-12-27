@@ -136,6 +136,7 @@ const (
 	// them answers -32601.
 	MethodClaudeGrant  = "claude.grant"  // {root, rules[]} → {rules[]} added
 	MethodClaudeRemove = "claude.remove" // {root, rules[]} → {rules[]} removed
+	MethodClaudeLeave  = "claude.leave"  // {root, rules[]} → {rules[]} empty
 
 	MethodCancel = "$/cancel" // notification {id}: cancels a call's context on the far side
 )

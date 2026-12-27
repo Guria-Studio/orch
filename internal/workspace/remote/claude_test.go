@@ -37,7 +37,7 @@ func TestClaudeGrantOverTheWire(t *testing.T) {
 // An older server's part has neither request.
 func TestClaudeGrantOfAnOlderServer(t *testing.T) {
 	c, _ := wireClient(t)
-	for name, call := range map[string]func(context.Context, string, []string) ([]string, error){"grant": c.GrantClaude, "remove": c.RemoveClaude} {
+	for name, call := range map[string]func(context.Context, string, []string) ([]string, error){"grant": c.GrantClaude, "remove": c.RemoveClaude, "leave": c.LeaveClaude} {
 		_, err := call(ctxT(t), "/srv/app", []string{"Bash(ls:*)"})
 		if code, params := workspace.CodeOf(err); code != "claude.server_unsupported" || len(params) != 0 {
 			t.Errorf("%s: %v", name, err)

@@ -1,16 +1,20 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/grants"
+	"github.com/Guria-Studio/orch/internal/model"
 )
 
 // committedRoot is a git project whose HEAD has settings as its
@@ -228,4 +232,35 @@ func TestDispatchSettingsDenyGranting(t *testing.T) {
 			t.Errorf("deny lacks %s: %q", want, p.Deny)
 		}
 	}
+}
+
+// A run says once what it leaves out, as one event for it, and nothing for an
+// agent that is not claude.
+func TestClaudeSettingsSayOnceWhatTheyLeaveOut(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := committedRoot(t, `{"permissions":{"allow":["Bash(git status:*)"]}}`)
+	b := &eventBackend{fakeBackend: newFakeBackend()}
+	s := &Scheduler{Backend: b, Opts: SchedulerOptions{Cwd: root, RunID: "r1"}}
+	ctx := context.Background()
+	if got := s.claudeSettings(ctx, "T-1", root, model.BackendCodex); got != "" {
+		t.Errorf("codex got %q", got)
+	}
+	for _, task := range []string{"T-1", "T-2"} {
+		if got := s.claudeSettings(ctx, task, root, model.BackendClaude); strings.Contains(got, "null") || strings.Contains(got, `"allow"`) {
+			t.Errorf("settings = %s", got)
+		}
+	}
+	if len(b.events) != 1 || b.events[0] != EventClaudeUnapproved+" T-1 1" {
+		t.Errorf("events = %q", b.events)
+	}
+}
+
+type eventBackend struct {
+	*fakeBackend
+	events []string
+}
+
+func (b *eventBackend) AppendEngineEvent(_ context.Context, _, eventType, taskID, _ string, extra map[string]any) error {
+	b.events = append(b.events, fmt.Sprintf("%s %s %v", eventType, taskID, extra["count"]))
+	return nil
 }

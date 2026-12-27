@@ -31,7 +31,7 @@ func TestAllowedRetryLeavesOtherBlocks(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			res, err := s.AllowedRetry(ctx, "T-1", []string{"WebFetch"}, true)
+			res, err := s.AllowedRetry(ctx, "T-1", []string{"WebFetch"}, true, marks(t, s))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -31,7 +31,7 @@ func TestClaudeGrantAndRemove(t *testing.T) {
 		"a path that climbs": w.p + "/../outside",
 		"the home folder":    home,
 	} {
-		for _, method := range []string{wire.MethodClaudeGrant, wire.MethodClaudeRemove} {
+		for _, method := range []string{wire.MethodClaudeGrant, wire.MethodClaudeRemove, wire.MethodClaudeLeave} {
 			out, err := raw(t, c, method, claudeParams{Root: root, Rules: []string{"Bash(ls:*)"}})
 			if err == nil {
 				t.Errorf("%s %s = %s, want a refusal", method, what, out)
@@ -65,7 +65,7 @@ func TestClaudeGrantAndRemove(t *testing.T) {
 	if info, err := os.Stat(record); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("record: %v %v", info, err)
 	}
-	st, err := grants.Check(record, w.p)
+	st, err := grants.Check(record, w.p, false)
 	if err != nil || !slices.Equal(st.Approved, []string{"Bash(ls:*)"}) {
 		t.Errorf("state = %+v, %v", st, err)
 	}
@@ -82,7 +82,7 @@ func TestClaudeGrantAndRemove(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if st, err := grants.Check(record, w.p); err != nil || len(st.Approved) != 9 || len(st.Pending) != 0 {
+	if st, err := grants.Check(record, w.p, false); err != nil || len(st.Approved) != 9 || len(st.Pending) != 0 {
 		t.Errorf("after writes at once: %+v, %v", st, err)
 	}
 
@@ -92,5 +92,19 @@ func TestClaudeGrantAndRemove(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(w.p, ".claude", "settings.json")) // #nosec G304 -- under the test's folder
 	if err != nil || strings.Contains(string(b), "Bash(ls:*)") || !slices.Equal(got.Rules, []string{"Bash(ls:*)"}) {
 		t.Errorf("removed %q: %s %v", got.Rules, b, err)
+	}
+
+	// What the person leaves is recorded as asked, so it is denied.
+	if err := c.Call(ctxT(t), wire.MethodClaudeRemove, claudeParams{Root: w.p, Rules: []string{"Bash(p0:*)"}}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.p, ".claude", "settings.local.json"), []byte(`{"permissions":{"allow":["Bash(curl:*)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Call(ctxT(t), wire.MethodClaudeLeave, claudeParams{Root: w.p, Rules: []string{"Bash(curl:*)"}}, &got); err != nil || len(got.Rules) != 0 {
+		t.Fatalf("leave: %q %v", got.Rules, err)
+	}
+	if st, err := grants.Check(record, w.p, false); err != nil || !slices.Contains(st.Deny, "Bash(curl:*)") {
+		t.Errorf("deny = %q, %v", st.Deny, err)
 	}
 }

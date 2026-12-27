@@ -18,6 +18,11 @@ func (c *Client) RemoveClaude(ctx context.Context, root string, rules []string) 
 	return c.claude(ctx, wire.MethodClaudeRemove, root, rules)
 }
 
+// LeaveClaude is local.LeaveClaude by the server's part (claude.leave).
+func (c *Client) LeaveClaude(ctx context.Context, root string, ids []string) ([]string, error) {
+	return c.claude(ctx, wire.MethodClaudeLeave, root, ids)
+}
+
 // claude sends one decision. A server's part from before the request writes
 // nothing and is claude.server_unsupported.
 func (c *Client) claude(ctx context.Context, method, root string, rules []string) ([]string, error) {
