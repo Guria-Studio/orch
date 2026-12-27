@@ -226,7 +226,7 @@ function UpdateResult({ update, asked }: { update: DesktopUpdate; asked: boolean
   if (update.off === "dev") return <StatusBadge>{t("settings.updates.off_dev")}</StatusBadge>;
   const url = update.url;
   // With nothing read and nobody asking, there is no saying it is up to date.
-  const current = !update.off && !update.checkFailed && (asked || !!update.checkedAt);
+  const current = !update.off && !update.checkFailed && !update.pending && (asked || !!update.checkedAt);
   return (
     <>
       {update.latest && url ? (
@@ -236,6 +236,7 @@ function UpdateResult({ update, asked }: { update: DesktopUpdate; asked: boolean
       ) : (
         current && <StatusBadge tone="ok">{t("settings.updates.up_to_date")}</StatusBadge>
       )}
+      {update.pending && <StatusBadge>{t("settings.updates.pending")}</StatusBadge>}
       {update.checkFailed && <StatusBadge tone="warn">{t("settings.updates.check_failed")}</StatusBadge>}
       {update.checkedAt && <span className="text-xs text-muted-fg">{t("settings.updates.last_check", { when: fmt.dateTime(update.checkedAt) })}</span>}
     </>

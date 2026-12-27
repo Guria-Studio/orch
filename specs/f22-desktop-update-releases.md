@@ -174,7 +174,8 @@ error ignored, scheduled by the page):
   folder. *Update check* off stops the schedule's requests; `CheckForUpdateNow`
   still asks.
 - `CheckForUpdate` answers from what is kept, without a request. Keep the
-  `DesktopUpdate` shape and add `checkedAt` and `checkFailed`; `latest` is set
+  `DesktopUpdate` shape and add `checkedAt`, `checkFailed` and `pending` (the
+  newest release answered 404: Settings says so, never *Up to date*); `latest` is set
   only when the manifest's version is newer than `version`.
 - Delete `DesktopReleases`, `CheckDesktop`, `DesktopCachePath`,
   `IsDesktopAsset` and `DesktopAssetPrefix` with their tests from

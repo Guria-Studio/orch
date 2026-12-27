@@ -51,6 +51,9 @@ type DesktopUpdate struct {
 	// whether the latest check failed.
 	CheckedAt   string `json:"checkedAt,omitempty"`
 	CheckFailed bool   `json:"checkFailed,omitempty"`
+	// Pending is a newest release with no manifest yet: its app is still being
+	// built, so nothing says the running one is up to date.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // updateState is updates/state.json: what the checks found and when.
@@ -266,6 +269,7 @@ func (u *updateChecker) answer(current string, off bool) DesktopUpdate {
 	u.mu.Lock()
 	out.CheckFailed = s.CheckError != "" || u.saveErr != nil
 	u.mu.Unlock()
+	out.Pending = !off && s.Round != nil && s.CheckError == ""
 	if m := s.Manifest; !off && m != nil && update.Less(current, m.Version) {
 		out.Latest, out.URL = m.Version, m.URL
 	}
