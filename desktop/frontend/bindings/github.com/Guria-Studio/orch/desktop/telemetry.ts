@@ -4,7 +4,8 @@
 /**
  * Telemetry is bound: the notice about error reports and their setting. It
  * reads and writes the files `orch telemetry` does, so both always agree. It
- * is the person's choice on this computer; a server's orch keeps its own.
+ * is the person's choice on this computer, which the servers the app connects
+ * to are told (Servers.shareChoice).
  * @module
  */
 

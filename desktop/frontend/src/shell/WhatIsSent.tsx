@@ -14,6 +14,7 @@ export function WhatIsSent() {
       </ul>
       <p className="font-medium text-fg/90">{t("telemetry.never.title")}</p>
       <p>{t("telemetry.never.body")}</p>
+      <p>{t("telemetry.servers")}</p>
     </div>
   );
 }

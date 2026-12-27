@@ -62,6 +62,8 @@ func main() {
 	// The system ssh and the server binaries next to the app (servers.go).
 	servers := newServers(projects, nil, productionServers())
 	bridge := newBridge(servers)
+	tel := newTelemetry()
+	tel.changed = servers.shareChoice
 	terminals.servers = servers
 	chat.projects, chat.servers = projects, servers
 	// A remote root's files, git and search calls go to its server (router.go).
@@ -106,7 +108,7 @@ func main() {
 			application.NewService(search),
 			application.NewService(servers),
 			application.NewService(findings),
-			application.NewService(newTelemetry()),
+			application.NewService(tel),
 			application.NewService(drafts),
 			application.NewService(&Quit{quitter: quitting}),
 			application.NewService(updates),
@@ -229,6 +231,7 @@ func main() {
 		local: projects, bridge: bridge, servers: servers.List, folders: projects.remoteFolderPaths,
 		notice: notices.send, ask: notices.ask, lang: projects.noticeLanguage,
 		label: func(label string) { tray.SetLabel(label) }, findings: findings.check,
+		share: servers.shareChoice,
 	}
 	go watching.run(ticker.C)
 	// The daily look for a newer app (updates.go), until the app ends. Then a

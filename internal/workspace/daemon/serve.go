@@ -348,6 +348,7 @@ func (d *Daemon) serveListener(ctx context.Context, l *Listener, ready func()) e
 	if err := writeToken(TokenPath(d.home), d.token); err != nil {
 		return errors.Join(fmt.Errorf("daemon: the clients' token: %w", err), d.Close(), l.Close())
 	}
+	d.startTelemetry()
 	ready()
 	err := d.serve(ctx, admitting{Listener: acceptOnly{l}, uid: os.Getuid(), peerUID: peerUID, logf: d.logf})
 	return errors.Join(err, d.Close(), l.Close())
@@ -449,7 +450,7 @@ func (d *Daemon) ServeConn(ctx context.Context, nc net.Conn) error {
 	// The reader starts in NewConn; the gate holds it until the method table
 	// is in place, so the client's first request never finds it empty.
 	g := &gate{Conn: nc, open: make(chan struct{})}
-	c := &conn{d: d, w: wire.NewConn(g, wire.Daemon), attached: map[string]*attachment{}}
+	c := &conn{d: d, w: wire.NewConn(g, wire.Daemon), client: ch.Client, attached: map[string]*attachment{}}
 	c.search = newConnSearch(c)
 	table := c.handlers()
 	if ch.Build != d.opts.Build {
@@ -477,6 +478,7 @@ func (d *Daemon) ServeConn(ctx context.Context, nc net.Conn) error {
 	}
 	c.stopAll()
 	c.search.end()
+	d.leave(c.client, c.w)
 	if err := c.w.Err(); err != nil && !wire.IsOffline(err) {
 		return fmt.Errorf("daemon: connection: %w", err)
 	}

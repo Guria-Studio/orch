@@ -48,6 +48,10 @@ type Client struct {
 	// stalled call ends when the test says, not on the wall clock.
 	deadline func(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc)
 
+	// choiceMu orders ShareChoice's sends; choiceTold is what the last one said.
+	choiceMu   sync.Mutex
+	choiceTold wire.Consent
+
 	mu     sync.Mutex
 	failed error // why the client closed the connection itself (fail), if it did
 }

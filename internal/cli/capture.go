@@ -65,6 +65,11 @@ func startCapture(root *cobra.Command, version string, args []string) func(match
 	f.StringVar(&o.Root, "project-root", "", "")
 	f.StringVar(&o.Config, "config", "", "")
 	_ = f.Parse(args) // cobra says what is wrong with them
+	// On a server the computers connected to its daemon have a say. The daemon
+	// holds their answers itself (daemon.New).
+	if o.Component != report.Server {
+		o.Connected = withConnected
+	}
 	capture.Start(o)
 	return func(matched *cobra.Command) {
 		capture.End(sendNow(matched, isTerminal(os.Stderr)))

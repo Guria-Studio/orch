@@ -545,3 +545,73 @@ func TestAServersCrashWaitsForTheFirstAnswer(t *testing.T) {
 		})
 	}
 }
+
+// A server's crash file is a day's: past it, not even a yes sends it.
+func TestAServersOldCrashIsNeverSent(t *testing.T) {
+	r := newRig(t)
+	cmd := r.command("goroutine")
+	cmd.Env = append(cmd.Env, "CAPTURE_TEST_SERVER=1")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("did not crash")
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(r.files("crash")[0], old, old); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	End(true)
+	if got := r.sent(); len(got) != 0 || len(r.files("crash")) != 0 || len(r.files("queue")) != 0 {
+		t.Errorf("sent %q, left %q %q", got, r.files("crash"), r.files("queue"))
+	}
+}
+
+// A process that goes on for weeks has no command's end: it asks to send.
+func TestSendSendsWhatWaits(t *testing.T) {
+	r := newRig(t)
+	r.start()
+	Fail(report.StartFailed, report.Database)
+	Send()
+	sending.Wait()
+	if got := r.sent(); len(got) != 1 {
+		t.Errorf("sent %q", got)
+	}
+}
+
+// One decision asks the daemon once, whatever the projects; a command's start
+// asks once in all, and briefly.
+func TestAsksTheDaemonOnce(t *testing.T) {
+	r := newRig(t)
+	for range 2 { // two dead processes' files to decide about
+		r.crash("goroutine")
+	}
+	var waits []time.Duration
+	Start(Options{Version: r.version, Component: report.CLI, Root: r.root,
+		Connected: func(c telemetry.Conditions, wait time.Duration) telemetry.Conditions {
+			waits = append(waits, wait)
+			return c
+		}})
+	if !slices.Equal(waits, []time.Duration{startWait}) {
+		t.Fatalf("at the start: %v, want one of %v", waits, startWait)
+	}
+	Serves(t.TempDir(), t.TempDir())
+	waits = nil
+	Fail(report.StartFailed, report.Database)
+	if !slices.Equal(waits, []time.Duration{askWait}) {
+		t.Errorf("after a failure: %v, want one of %v", waits, askWait)
+	}
+}
+
+// With nothing waiting, a command's end asks nothing.
+func TestNothingWaitingAsksNothingAtTheEnd(t *testing.T) {
+	r := newRig(t)
+	asked := 0
+	Start(Options{Version: r.version, Component: report.CLI, Root: r.root,
+		Connected: func(c telemetry.Conditions, _ time.Duration) telemetry.Conditions {
+			asked++
+			return c
+		}})
+	End(true)
+	if asked != 1 {
+		t.Errorf("asked %d times, want the start's once", asked)
+	}
+}
