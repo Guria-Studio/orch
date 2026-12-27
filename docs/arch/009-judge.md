@@ -120,6 +120,9 @@ checks pass ─┬─ review (as today) ───────────┬─ 
 ```
 
 - The judge starts in its own goroutine before the review and is joined after it.
+- **Requests.** `max_requests` is the most one attempt sends, findings included, and no
+  request is retried. The finding question takes a place left by the change's requests;
+  with none left, the findings are recorded as not seen.
 - **Wait bound.** With a review, at most `judgeGrace` (3 s) after it returns, the finding
   question included; without one, `verify.judge.timeout_s` (20 s). This is the only time
   it can add to a task. Late means cancelled and "no answer".
@@ -220,7 +223,7 @@ verify:
     model: ""           # suggestion
     context_tokens: 0   # 0 = the model's default; 1000..250000 (typesafe: ..32000)
     timeout_s: 20       # 1..120
-    max_requests: 4     # 1..16
+    max_requests: 4     # 1..16; the most an attempt sends, findings included
     block: false        # F33
 ```
 

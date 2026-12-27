@@ -487,6 +487,14 @@ func (p judgePlan) answers(replies []map[string]float64) (out []contract.JudgeAn
 	return out, partial
 }
 
+// unaskedFindings records the findings there was no request left for.
+func unaskedFindings(findings []string) (out []contract.JudgeAnswer) {
+	for n, text := range findings[:min(len(findings), maxFindings)] {
+		out = append(out, contract.JudgeAnswer{ID: fmt.Sprintf("f%d", n+1), Kind: contract.JudgeFinding, Text: cutTo(text, maxAsked), Answer: judge.NotSeen})
+	}
+	return out
+}
+
 // findingAnswers is answers for planFindings' plan.
 func (p judgePlan) findingAnswers(findings []string, replies []map[string]float64) (out []contract.JudgeAnswer) {
 	for i, r := range p.Requests {

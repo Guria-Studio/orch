@@ -139,6 +139,9 @@ type VerifyResult struct {
 	E2E *E2ESummary
 	// Commands are the checks that ran, in order, with how long each took.
 	Commands []VerifyCommand
+	// Opinion is the judge's, nil when it is off or was not asked. Nothing
+	// reads it to decide anything.
+	Opinion *JudgeOpinion
 	// Reviewer and ReviewModel name who reviewed the diff; empty when no
 	// review completed.
 	Reviewer, ReviewModel string
