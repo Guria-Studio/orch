@@ -4,9 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ check: vi.fn(), open: vi.fn() }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Updates: { Status: h.check } }));
-vi.mock("@wailsio/runtime", () => ({ Browser: { OpenURL: h.open } }));
+vi.mock("@wailsio/runtime", () => ({ Browser: { OpenURL: h.open }, Events: { On: () => () => {} } }));
 
-import { UpdateNotice } from "./UpdateNotice";
+import { UpdateNotice, UpdateReady } from "./UpdateNotice";
+import { updateStore } from "../updates";
 
 afterEach(() => {
   cleanup();
@@ -62,5 +63,40 @@ describe("UpdateNotice", () => {
     const { container } = render(<UpdateNotice />);
     await vi.waitFor(() => expect(h.check).toHaveBeenCalled());
     expect(container.textContent).toBe("");
+  });
+});
+
+describe("UpdateReady", () => {
+  const ready = { current: "v0.30.0", latest: "v0.31.0", url, phase: "ready", version: "v0.31.0" };
+
+  it("says a ready version installs when you quit, and asks before restarting, with no dismiss", async () => {
+    h.check.mockResolvedValue(ready);
+    render(<UpdateReady />);
+    const button = await screen.findByRole("button", { name: "v0.31.0 is ready · Restart now" });
+    expect(button.getAttribute("title")).toBe("It installs when you quit orch");
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    fireEvent.click(button);
+    expect(updateStore.snapshot().confirm).toBe(true);
+  });
+
+  it("shows nothing before there is a ready version", async () => {
+    h.check.mockResolvedValue({ ...ready, phase: "downloading" });
+    const { container } = render(<UpdateReady />);
+    await vi.waitFor(() => expect(h.check).toHaveBeenCalled());
+    expect(container.textContent).toBe("");
+  });
+
+  it("takes the place of the release link, and reads the answer once for both", async () => {
+    h.check.mockResolvedValue(ready);
+    render(
+      <>
+        <UpdateNotice />
+        <UpdateNotice />
+        <UpdateReady />
+      </>,
+    );
+    await screen.findByRole("button", { name: /Restart now/ });
+    expect(screen.queryByRole("button", { name: /is available/ })).toBeNull();
+    expect(h.check).toHaveBeenCalledTimes(1);
   });
 });

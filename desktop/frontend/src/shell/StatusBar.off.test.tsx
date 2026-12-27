@@ -11,7 +11,7 @@ vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
   Projects: { CLIUsage: () => Promise.resolve([]), UsageSpend: () => Promise.resolve([]) },
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} } }));
-vi.mock("./UpdateNotice", () => ({ UpdateNotice: () => <span>update notice</span> }));
+vi.mock("./UpdateNotice", () => ({ UpdateNotice: () => <span>update notice</span>, UpdateReady: () => null }));
 
 import { createUsageStore } from "../usageStore";
 import { StatusBar } from "./StatusBar";

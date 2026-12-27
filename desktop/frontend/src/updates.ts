@@ -1,12 +1,17 @@
+import { useSyncExternalStore } from "react";
+import { Events } from "@wailsio/runtime";
+import { Updates } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import type { UpdateStatus } from "./models";
+import { toastError } from "./toasts";
 
 /** What the notice reads of an UpdateStatus. */
 export type ReleaseFacts = Pick<UpdateStatus, "off" | "latest" | "url"> & { current?: string };
 
-// The new-release notice (updates.go, updateservice.go): the Go side asks
-// GitHub about once a day and keeps the answer; the page shows a newer app in the status bar
-// until the person dismisses that version. Only a release page on
-// github.com is ever opened from it.
+// The window's side of updates (updates.go, updateservice.go): the Go side asks
+// GitHub about once a day, downloads and verifies a newer app, and says where
+// that stands in the "update" event; the page only shows it and passes on what
+// the person presses. One store for every place that reads it. Only a release
+// page on github.com is ever opened from it.
 
 /** Where the dismissed version is kept (this window's storage). */
 export const UPDATE_DISMISSED_KEY = "orch.desktopUpdate.dismissed";
@@ -22,3 +27,140 @@ export function updateNotice(u: ReleaseFacts | null | undefined, dismissed: stri
   if (!u.url.startsWith("https://github.com/")) return null;
   return { latest: u.latest, url: u.url };
 }
+
+export type UpdatesApi = {
+  Status: () => PromiseLike<UpdateStatus>;
+  CheckNow: () => PromiseLike<UpdateStatus>;
+  Download: () => PromiseLike<void>;
+  Cancel: () => PromiseLike<void>;
+  RestartNow: () => PromiseLike<void>;
+};
+
+export type UpdateState = {
+  status: UpdateStatus | null;
+  /** The question before restarting is on screen. */
+  confirm: boolean;
+};
+
+export type UpdateStore = {
+  subscribe: (listener: () => void) => () => void;
+  snapshot: () => UpdateState;
+  refresh: () => Promise<void>;
+  /** Settings' Check now; rejects when the call does. */
+  check: () => Promise<UpdateStatus>;
+  /** Downloads the release the person pressed for, and asks to restart when it is ready. */
+  install: () => Promise<void>;
+  cancel: () => void;
+  ask: () => void;
+  later: () => void;
+  /** The person said yes: orch quits, installs and opens again. */
+  restart: () => Promise<void>;
+};
+
+const EMPTY: UpdateState = { status: null, confirm: false };
+
+export function createUpdateStore({ api, listen, fail }: { api: UpdatesApi; listen: (fn: (s: UpdateStatus) => void) => () => void; fail: (err: unknown) => void }): UpdateStore {
+  const listeners = new Set<() => void>();
+  let state = EMPTY;
+  let stop: (() => void) | null = null;
+  let heard = 0; // answers taken: one asked for before the latest is old
+  let wanted = false; // the person pressed for a download
+
+  const put = (next: UpdateState) => {
+    state = next;
+    listeners.forEach((l) => l());
+  };
+  const take = (status: UpdateStatus) => {
+    if (!status) return;
+    heard++;
+    let confirm = state.confirm && (status.phase === "ready" || status.phase === "restarting");
+    if (status.phase === "ready" && wanted) {
+      wanted = false;
+      confirm = true;
+    } else if (status.phase === "error" || status.phase === "unavailable") wanted = false;
+    put({ status, confirm });
+  };
+  const refresh = async () => {
+    const at = heard;
+    try {
+      const status = await api.Status();
+      if (at === heard && listeners.size) take(status);
+    } catch (err) {
+      console.warn("orch: the update status could not be read", err);
+    }
+  };
+  const start = () => {
+    let off = () => {};
+    try {
+      off = listen(take);
+    } catch (err) {
+      console.warn("orch: updates are not heard", err);
+    }
+    const id = setInterval(() => void refresh(), UPDATE_CHECK_MS);
+    void refresh();
+    return () => {
+      off();
+      clearInterval(id);
+    };
+  };
+
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      stop ??= start();
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size) return;
+        stop?.();
+        stop = null;
+        state = EMPTY;
+        wanted = false;
+      };
+    },
+    snapshot: () => state,
+    refresh,
+    check: async () => {
+      const status = await api.CheckNow();
+      take(status);
+      return status;
+    },
+    install: async () => {
+      wanted = true;
+      try {
+        await api.Download();
+      } catch (err) {
+        wanted = false;
+        fail(err);
+      }
+      await refresh();
+    },
+    cancel: () => {
+      wanted = false;
+      void Promise.resolve(api.Cancel()).catch(fail);
+    },
+    ask: () => put({ ...state, confirm: true }),
+    later: () => put({ ...state, confirm: false }),
+    restart: async () => {
+      try {
+        await api.RestartNow();
+      } catch (err) {
+        fail(err);
+      }
+    },
+  };
+}
+
+/** The window's updates. Each call reads the binding when it is made. */
+export const updateStore = createUpdateStore({
+  api: {
+    Status: () => Updates.Status(),
+    CheckNow: () => Updates.CheckNow(),
+    Download: () => Updates.Download(),
+    Cancel: () => Updates.Cancel(),
+    RestartNow: () => Updates.RestartNow(),
+  },
+  listen: (fn) => Events.On("update", (e) => fn(e.data)),
+  fail: toastError,
+});
+
+export const useUpdates = (): UpdateState => useSyncExternalStore(updateStore.subscribe, updateStore.snapshot);

@@ -1,32 +1,22 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { X } from "lucide-react";
 import { Browser } from "@wailsio/runtime";
-import { Updates } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { UpdateStatus } from "../models";
 import { useT } from "../i18n";
-import { UPDATE_CHECK_MS, UPDATE_DISMISSED_KEY, UPDATE_TOLD_KEY, updateNotice } from "../updates";
+import { UPDATE_DISMISSED_KEY, UPDATE_TOLD_KEY, updateNotice, updateStore, useUpdates } from "../updates";
 
-// The status bar's new-release notice: a link to the release page of a newer
-// app (opened in the system browser) and an × that hides that version; after
-// an update, which version orch is now. Settings > General > Updates turns
-// the check off.
+// The status bar's update notices. UpdateNotice: a link to the release page of
+// a newer app (opened in the system browser) and an × that hides that version;
+// after an update, which version orch is now. UpdateReady: a version already
+// downloaded and verified, which quitting installs; it is not dismissed.
+
 export function UpdateNotice() {
   const t = useT();
-  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const { status: update } = useUpdates();
   const [dismissed, setDismissed] = useState<string | null>(() => localStorage.getItem(UPDATE_DISMISSED_KEY));
   const [told, setTold] = useState<string | null>(() => localStorage.getItem(UPDATE_TOLD_KEY));
-  useEffect(() => {
-    let live = true;
-    const check = () => void Updates.Status().then((u) => live && setUpdate(u), () => {});
-    check();
-    const id = window.setInterval(check, UPDATE_CHECK_MS);
-    return () => {
-      live = false;
-      window.clearInterval(id);
-    };
-  }, []);
   const updated = update?.updatedTo && update.updatedTo !== told ? update.updatedTo : null;
-  const notice = updateNotice(update, dismissed);
+  // UpdateReady says it once the newer app is downloaded.
+  const notice = update?.phase === "ready" || update?.phase === "restarting" ? null : updateNotice(update, dismissed);
   const dismiss = (key: string, version: string, set: (v: string) => void) => {
     localStorage.setItem(key, version);
     set(version);
@@ -54,5 +44,17 @@ export function UpdateNotice() {
         </>
       )}
     </span>
+  );
+}
+
+export function UpdateReady() {
+  const t = useT();
+  const { status } = useUpdates();
+  if (status?.phase === "restarting") return <span className="shrink-0 whitespace-nowrap">{t("shell.update.restarting")}</span>;
+  if (status?.phase !== "ready") return null;
+  return (
+    <button type="button" title={t("shell.update.ready_title")} className="shrink-0 whitespace-nowrap font-medium text-accent hover:underline" onClick={updateStore.ask}>
+      {t("shell.update.ready", { version: status.version ?? "" })}
+    </button>
   );
 }
