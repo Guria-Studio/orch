@@ -1,0 +1,457 @@
+---
+type: spec
+project_id: orch
+phase: 32
+version: 0.1
+depends_on:
+  - docs/prd/009-judge.md
+  - docs/arch/009-judge.md
+  - docs/CONFIG.md
+  - docs/CLI.md
+  - specs/f30-review-e2e-hooks.md
+consumed_by:
+  - orch-atomizer
+generated_by: orch-spec
+generated_at: 2026-12-26
+title: The optional judge
+---
+
+# F32 — The optional judge
+
+A small decision model answers closed questions about a task's finished change. Opinion
+only, off by default. `docs/arch/009-judge.md` is the contract: read the section a task
+names before writing code.
+
+## Words on screen
+
+The Settings section says exactly this.
+
+| Key | en | es | pt |
+|---|---|---|---|
+| `judge.what` | A small, fast model answers yes or no questions about each finished task. It is a second opinion: it blocks nothing. Off by default. | Un modelo pequeño y rápido contesta preguntas de sí o no sobre cada tarea terminada. Es una segunda opinión: no bloquea nada. Viene apagado. | Um modelo pequeno e rápido responde perguntas de sim ou não sobre cada tarefa concluída. É uma segunda opinião: não bloqueia nada. Vem desligado. |
+| `judge.good_1` | Tells you, criterion by criterion, whether the change shows it was met, so you know where to look first. | Te dice, criterio por criterio, si el cambio muestra que se cumplió, para que sepas dónde mirar primero. | Diz, critério por critério, se a mudança mostra que foi cumprido, para você saber onde olhar primeiro. |
+| `judge.good_2` | Warns you when the change seems to have removed, skipped or weakened a test. | Te avisa cuando el cambio parece haber borrado, saltado o debilitado una prueba. | Avisa quando a mudança parece ter apagado, pulado ou enfraquecido um teste. |
+| `judge.good_3` | Gives a second look at what the reviewer asks to fix: whether that problem is visible in the code. | Da una segunda mirada a lo que el revisor pide corregir: si ese problema se ve en el código. | Dá um segundo olhar ao que o revisor pede para corrigir: se o problema aparece no código. |
+| `judge.good_4` | Keeps score against what really happened, so you decide how far to believe it. | Lleva la cuenta frente a lo que de verdad pasó, para que decidas cuánto creerle. | Faz a conta contra o que de fato aconteceu, para você decidir quanto acreditar. |
+| `judge.not` | It does not replace the reviewer, approve or send back tasks, or run your code or tests. It sees only the change, sometimes only part of it, and it can be wrong. | No reemplaza al revisor, no aprueba ni devuelve tareas, y no ejecuta tu código ni tus pruebas. Ve solo el cambio, a veces solo una parte, y puede equivocarse. | Não substitui o revisor, não aprova nem devolve tarefas e não executa seu código nem seus testes. Vê só a mudança, às vezes só parte dela, e pode errar. |
+| `judge.opt_jev` | Jev. Closed, paid: about US$0.001 per task or less. Your code goes to OpenRouter and TypeSafe, on an endpoint that keeps nothing. | Jev. Cerrado, de pago: unos US$0,001 por tarea o menos. Tu código va a OpenRouter y TypeSafe, por un acceso que no guarda nada. | Jev. Fechado, pago: cerca de US$0,001 por tarefa ou menos. Seu código vai para OpenRouter e TypeSafe, por um acesso que não guarda nada. |
+| `judge.opt_decider` | pplx-decider. Open weights, free on OpenRouter today, with a limit of 50 requests a day (1,000 after buying 10 credits). Your code goes to OpenRouter and Perplexity; we could not find what the free access keeps. | pplx-decider. Pesos abiertos, hoy gratis en OpenRouter, con tope de 50 pedidos por día (1.000 tras comprar 10 créditos). Tu código va a OpenRouter y Perplexity; no encontramos qué guarda el acceso gratuito. | pplx-decider. Pesos abertos, hoje grátis no OpenRouter, com limite de 50 pedidos por dia (1.000 após comprar 10 créditos). Seu código vai para OpenRouter e Perplexity; não encontramos o que o acesso grátis guarda. |
+| `judge.opt_own` | My own address. Kev or another decision model on your machine or GPU: the code stays where you point. The small ones are clearly less accurate. An ordinary chat model will not work. | Mi propia dirección. Kev u otro modelo de decisión en tu equipo o GPU: el código se queda donde apuntes. Los pequeños aciertan bastante menos. Un modelo de chat común no sirve. | Meu próprio endereço. Kev ou outro modelo de decisão no seu computador ou GPU: o código fica onde você apontar. Os pequenos acertam bem menos. Um modelo de chat comum não serve. |
+| `judge.consent` | The judge will send parts of this project's changes to {destination} (model {model}). | El juez enviará partes de los cambios de este proyecto a {destination} (modelo {model}). | O juiz enviará partes das mudanças deste projeto para {destination} (modelo {model}). |
+| `judge.few` | Not enough tasks to compare yet ({n} of {min}). | Todavía no hay tareas suficientes para comparar ({n} de {min}). | Ainda não há tarefas suficientes para comparar ({n} de {min}). |
+| `judge.agreed` | Agreed in {agreed} of {compared} tasks. Of {problems} with a problem, it had warned of {warned}. | Coincidió en {agreed} de {compared} tareas. De {problems} con problema, había avisado de {warned}. | Coincidiu em {agreed} de {compared} tarefas. Das {problems} com problema, avisou de {warned}. |
+
+Prices and limits are dated 2026-12-26 (ARCH 009): the implementer checks them again and
+says so if they moved.
+
+## Rules every task here follows
+
+- Tests first, seen failing (checklist rule 24). No `time.Sleep`, no wall clock.
+- Tests never reach a network: an `httptest` server on loopback.
+- No key in a test, fixture, log, event, error text or screen.
+- With `verify.judge.provider` empty, runs, files, events and screens are as before.
+- Words on screen in `en`, `es`, `pt`. No new dependency. Never open the app.
+
+## F32.1 — Package: the judge
+
+### F32.1.T1 — Speak System One
+
+New leaf package `internal/judge`: the request and response of ARCH 009 *Providers*,
+`Ask(ctx, Destination, state, questions) (Reply, error)`, the yes/no/unsure thresholds
+and the fixed failure words. `Destination` is URL, model, key and OpenRouter's `provider`
+preferences. No redirects, one try, 1 MiB cap, no response body in any error. Fixtures in
+`testdata/` are written from the public docs; its README says so and links them.
+
+Done when: these tests pass and were seen failing first, in `internal/judge/client_test.go`
+— the request body and `Authorization` sent; `provider` only when set; noul parsed, with
+and without `confidence`, and OpenRouter's `usage.cost`; a `refusal`, a missing answer, a
+wrong type, `p` outside 0..1, non-JSON and an oversized body are "nonsense"; 401, 402/429,
+404 and 500 each give their word; a redirect is not followed and the key reaches no second
+host; a cancelled context returns at once; no error text holds the key or the body.
+
+Verify: `go test ./internal/judge`
+
+- **Model**: claude/sonnet
+- **Estimate**: 3h
+- **Reason**: One small HTTP client with every failure named.
+- **Dependencies**:
+- **Files**:
+  - `internal/judge/client.go`
+  - `internal/judge/client_test.go`
+  - `internal/judge/testdata/README.md`
+
+### F32.1.T2 — Config keys
+
+`verify.judge.*` as ARCH 009 *Config*, with the per-choice defaults and validation
+(`block: true` is refused until F33: "not available yet"). There is no address key. Add
+the section to `docs/CONFIG.md`, with the limits and data terms of ARCH 009 and their date.
+
+Done when: these tests pass and were seen failing first, in `internal/config/config_test.go`
+— defaults per provider; each bound; an unknown provider; a model id with a space; a
+`url` key under `verify.judge` warns as unknown; `config.Set` saves provider and model;
+a config without the block loads as before.
+
+Verify: `go test ./internal/config`
+
+- **Model**: claude/sonnet
+- **Estimate**: 2h
+- **Reason**: Keys and their validation.
+- **Dependencies**:
+- **Files**:
+  - `internal/config/config.go`
+  - `internal/config/load.go`
+  - `internal/config/config_test.go`
+  - `docs/CONFIG.md`
+
+### F32.1.T3 — Keys, address and approval
+
+ARCH 009 *Privacy, approval and keys*. `internal/judge/store.go`: `~/.orch/judge.json`,
+0600, atomic, with the address rule. `internal/approvals`: `File.Judge` by project key
+(origin, provider, model, destination), approve, revoke, check, reusing `Origin`,
+`Outside` and `Printable`. Add `.orch/judge.json` and `.orch/credentials` to the
+sandbox's `privateHome`.
+
+Done when: these tests pass and were seen failing first —
+in `internal/judge/store_test.go`: mode 0600 in a 0700 folder; unknown fields kept;
+changing the address drops its key; `http` accepted for loopback and private addresses
+and refused for a public one; a relative HOME refused;
+in `internal/approvals/approvals_test.go`: another model, destination or origin is not
+approved; revoke; OCR and hooks entries survive;
+in `internal/sandbox/sandbox_test.go`: no rule reaches either file.
+
+Verify: `go test ./internal/judge ./internal/approvals ./internal/sandbox`
+
+- **Model**: claude/sonnet
+- **Estimate**: 3h
+- **Reason**: Secrets and consent; the pattern exists in approvals.
+- **Dependencies**: F32.1.T1
+- **Files**:
+  - `internal/judge/store.go`
+  - `internal/judge/store_test.go`
+  - `internal/approvals/approvals.go`
+  - `internal/approvals/approvals_test.go`
+  - `internal/sandbox/sandbox.go`
+  - `internal/sandbox/sandbox_test.go`
+
+### F32.1.T4 — What is asked
+
+ARCH 009 *What it is shown*, as pure functions in `internal/verify/judgeask.go`: criteria
+from the spec section or the description; the requests (state and questions) from the
+per-file diffs, the room and `max_requests`; merging the answers, with `partial` and
+`not_seen`.
+
+Done when: these tests pass and were seen failing first, in
+`internal/verify/judgeask_test.go` — criteria in the four headings, bulleted and split by
+`;`, over a real task of `specs/f30-review-e2e-hooks.md`, more than 10, none; a diff that
+fits is one request; a large one is split per criterion by shared words; no request
+exceeds the room; a "no" over an incomplete view is `not_seen` and a "yes" is partial; a
+test hunk left out makes "not weakened" `not_seen`; one window's "yes" wins; a single
+file over the room is cut and counts as omitted; text in the diff never reaches
+`instructions`.
+
+Verify: `go test ./internal/verify`
+
+- **Model**: claude/sonnet
+- **Estimate**: 4h
+- **Reason**: The part that decides whether the answers mean anything.
+- **Dependencies**: F32.1.T1
+- **Files**:
+  - `internal/verify/judgeask.go`
+  - `internal/verify/judgeask_test.go`
+
+### F32.1.T5 — Ask it beside the review
+
+ARCH 009 *Where it runs*. `contract.JudgeOpinion` (provider, model, answers with id, kind,
+text, `p`, answer; partial, unavailable, duration, input tokens, cost) and
+`VerifyResult.Opinion`. `Verifier` gains a `Judge` value (destination, approved, allowed
+by budget, grace), nil when off. `internal/verify/judge.go` applies the OCR rule for
+secrets (`change`, `secretPath`, `keptFromOCR`, `guard.MaySend`) and `sameModel`. `check`
+is restructured so the judge also runs with `verify.review: false`; then asks about
+blocking findings.
+
+Done when: these tests pass and were seen failing first, in
+`internal/verify/judge_test.go`, against a loopback server and a fake reviewer — off: the
+result is as today and nothing is requested; **not approved requests nothing**; a secret
+on a removed line, in the description, or a changed `.env` requests nothing; a `.env`
+kept from the copy is in no body; the server sees the request while the reviewer is still
+running; a server that never answers leaves the review's result and failure unchanged and
+ends at the grace, with no sleeping; 500, 429 and nonsense give an opinion with its word
+and an empty `Failure`; failed commands and `SkipReview` ask nothing; review off still
+asks; the writer's own model is not asked; blocking findings are asked about.
+
+Verify: `go test ./internal/verify ./internal/contract`
+
+- **Model**: claude/sonnet
+- **Estimate**: 5h
+- **Reason**: Concurrency inside the gate, where a mistake would delay or fail tasks.
+- **Dependencies**: F32.1.T2, F32.1.T3, F32.1.T4
+- **Files**:
+  - `internal/contract/contract.go`
+  - `internal/verify/verify.go`
+  - `internal/verify/judge.go`
+  - `internal/verify/judge_test.go`
+
+### F32.1.T6 — Record it
+
+ARCH 009 *Data*. The engine builds `Verifier.Judge` from config, personal file, approvals
+and the budget gate (backend `judge`); records `judge` in the verify events and the
+evidence, `judge_call` and `judge_model` on the attempt (next free migration), and a spend
+row under `state.JudgeSpendID`, which is synthetic and counts for its task like a
+review's. A re-verify keeps the first opinion. `orch run` prints one line: who is asked,
+or how to approve.
+
+Done when: these tests pass and were seen failing first —
+in `internal/engine/verifygate_test.go`: the event, the attempt's columns and the spend
+row; an unavailable opinion changes no status, attempt count or retry; the re-verify keeps
+it; off writes none of it;
+in `internal/state`: the migration on a copy of an old database; `JudgeSpendID` is
+synthetic;
+in `internal/evidence/evidence_test.go`: kept, and absent when off;
+in `internal/project/metrics_test.go` and `internal/usage`: the cost is the task's and
+it is nobody's attempt.
+
+Verify: `go test ./internal/engine ./internal/state ./internal/evidence ./internal/project ./internal/usage ./internal/cli`
+
+- **Model**: claude/sonnet
+- **Estimate**: 5h
+- **Reason**: Additive records across the engine and state.
+- **Dependencies**: F32.1.T5
+- **Files**:
+  - `internal/engine/fromproject.go`
+  - `internal/engine/verifygate.go`
+  - `internal/engine/verifygate_test.go`
+  - `internal/state/migrations/019_judge.sql`
+  - `internal/state/attempts.go`
+  - `internal/state/syntheticspend.go`
+  - `internal/state/eventfields.go`
+  - `internal/evidence/evidence.go`
+  - `internal/evidence/evidence_test.go`
+  - `internal/project/metrics.go`
+  - `internal/project/metrics_test.go`
+  - `internal/usage/usage.go`
+  - `internal/cli/run.go`
+
+### F32.1.T7 — `orch judge` and `orch approve judge`
+
+`orch judge key <openrouter|own> [--url]` reads the key from a terminal without echo (or
+stdin), `orch judge key --remove`, `orch judge test` (a built-in example: a ten-line diff
+that skips a test and two criteria; prints the answers; sends nothing of the project),
+`orch judge status [--json]` (never the key). `orch approve judge` shows
+`judge.consent` and waits for `yes`; `--revoke` removes it. Both refuse when
+`ORCH_TASK_ID` is set. Rows in `docs/CLI.md`.
+
+Done when: these tests pass and were seen failing first, in `internal/cli/judge_test.go`
+— the key is in no output, with and without `--json`; a task's agent is refused; no
+terminal, no approval; `test` asks only the built-in example and reports each failure
+word; `status` with nothing set.
+
+Verify: `go test ./internal/cli`
+
+- **Model**: claude/sonnet
+- **Estimate**: 3h
+- **Reason**: Commands over the store and the client.
+- **Dependencies**: F32.1.T2, F32.1.T3
+- **Files**:
+  - `internal/cli/judge.go`
+  - `internal/cli/judge_test.go`
+  - `internal/cli/approve.go`
+  - `internal/cli/root.go`
+  - `docs/CLI.md`
+
+### F32.1.T8 — Doctor
+
+One check, `verify.judge`: skip when off; warn when `verify.enabled` is off, not approved,
+no key or no address, or the `:free` daily limit applies; say the destination and model.
+It makes no request (that is `orch judge test`, which spends).
+
+Done when: these tests pass and were seen failing first, in
+`internal/doctor/judge_test.go` — each state, no request made, no key in the text.
+
+Verify: `go test ./internal/doctor ./internal/cli`
+
+- **Model**: claude/sonnet
+- **Estimate**: 1h
+- **Reason**: One informing check.
+- **Dependencies**: F32.1.T7
+- **Files**:
+  - `internal/doctor/judge.go`
+  - `internal/doctor/judge_test.go`
+  - `internal/cli/doctor.go`
+
+### F32.1.T9 — Compare and serve
+
+ARCH 009 *Data*: `internal/project/judge.go` computes the comparison; `Steer.SendBack`
+and the line-comment batch record `operator_sent_back`; `GET /api/judge` (operator only)
+answers `{configured:{provider, model, destination, approved, key_set},
+tasks:{id:{concern, attempt}}, agreement:{compared, agreed, problems, warned, warnings,
+min:20, block_offer}}`. `block_offer` follows ARCH 009 *Allow it to block*. The
+stakeholder snapshot and portal carry nothing of the judge.
+
+Done when: these tests pass and were seen failing first —
+in `internal/project/judge_test.go`: first attempt only; reviewer, CI and send-back are
+problems; unfinished and no-call are not counted; another model is apart; the four
+conditions of `block_offer` at their edges;
+in `internal/project/review_test.go`: the event;
+in `internal/dashboard/judgeroute_test.go`: the shape, no key, a stakeholder is refused;
+in `internal/publish/snapshot`: a project with opinions publishes none.
+
+Verify: `make web && go test ./internal/project ./internal/dashboard ./internal/publish/...`
+
+- **Model**: claude/sonnet
+- **Estimate**: 4h
+- **Reason**: The number people will believe; it has to be exact.
+- **Dependencies**: F32.1.T6
+- **Files**:
+  - `internal/project/judge.go`
+  - `internal/project/judge_test.go`
+  - `internal/project/review.go`
+  - `internal/project/review_test.go`
+  - `internal/project/comments.go`
+  - `internal/dashboard/judgeroute.go`
+  - `internal/dashboard/judgeroute_test.go`
+  - `internal/dashboard/routes.go`
+  - `internal/publish/snapshot/evidence_test.go`
+
+## F32.2 — Package: the desktop app
+
+### F32.2.T1 — What the window may do
+
+`desktop/judge.go`, bound to the window only, as `desktop/personal.go`: read (never the
+key), set a key or own address, remove, approve what was shown, revoke, and test. Refused
+for a server folder (its commands are returned instead) and for a task's agent.
+Regenerate the bindings.
+
+Done when: these tests pass and were seen failing first, in `desktop/judge_test.go` — no
+returned value holds the key; approve refuses when what was shown changed; a server folder
+returns the two commands, path quoted; `ORCH_TASK_ID` refused; no HTTP route and no MCP
+tool reaches it.
+
+Verify: `cd desktop && go test ./...`
+
+- **Model**: claude/sonnet
+- **Estimate**: 3h
+- **Reason**: The window side of secrets and consent.
+- **Dependencies**: F32.1.T7, F32.1.T9
+- **Files**:
+  - `desktop/judge.go`
+  - `desktop/judge_test.go`
+  - `desktop/main.go`
+  - `desktop/frontend/bindings/github.com/Guria-Studio/orch/desktop/judge.ts`
+  - `desktop/frontend/bindings/github.com/Guria-Studio/orch/desktop/models.ts`
+  - `desktop/frontend/bindings/github.com/Guria-Studio/orch/desktop/index.ts`
+
+### F32.2.T2 — Settings › Judge
+
+A section of its own, lazy like the others: project picker, `judge.what`, the four
+benefits, `judge.not`, the three choices with their words, key field (password, write
+only, "a key is set"), own address, consent and Approve (same settle delay as
+`SettingsPersonal`), **Test** with its answers or failure word, the state (off, waiting
+for approval, on), the agreement line, Turn off. Choosing saves `verify.judge.provider`
+and `model` by `PATCH /api/config`, as `SettingsOCR`. A server project shows the commands
+to run there and the state from its `/api/judge`; a server with an older orch says to
+update it. Add the section to `prefs.ts`.
+
+Done when: these tests pass and were seen failing first, in
+`desktop/frontend/src/shell/SettingsJudge.test.tsx` and `judge.test.ts` — nothing is saved
+or sent by opening it; the key field is empty on reread and its value is in no other text;
+consent names destination and model; a server folder offers no key field; few and agreed
+lines; the three languages have every key.
+
+Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
+
+- **Model**: claude/sonnet
+- **Estimate**: 5h
+- **Reason**: The screen the owner asked for, with its consent.
+- **Dependencies**: F32.2.T1
+- **Files**:
+  - `desktop/frontend/src/shell/SettingsJudge.tsx`
+  - `desktop/frontend/src/shell/SettingsJudge.test.tsx`
+  - `desktop/frontend/src/shell/Settings.tsx`
+  - `desktop/frontend/src/shell/prefs.ts`
+  - `desktop/frontend/src/judge.ts`
+  - `desktop/frontend/src/judge.test.ts`
+  - `desktop/frontend/src/i18n/judge.ts`
+  - `desktop/frontend/src/i18n/parts/judge.ts`
+  - `desktop/frontend/src/i18n/index.ts`
+
+### F32.2.T3 — Its opinion on the task page
+
+In the evidence block, under the reviewer's line: "Judge (opinion): …", one row per
+question with yes, no, unsure, did not see enough; "partial" and the steering warning when
+so; "no answer: reason" in the muted tone, never red. Model text is plain text. Nothing
+when the evidence has none.
+
+Done when: these tests pass and were seen failing first, in
+`desktop/frontend/src/shell/TaskEvidence.judge.test.tsx` — each answer; unavailable;
+partial; steering; no judge, no block; three languages.
+
+Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
+
+- **Model**: claude/sonnet
+- **Estimate**: 2h
+- **Reason**: One block on an existing card.
+- **Dependencies**: F32.2.T2
+- **Files**:
+  - `desktop/frontend/src/shell/TaskEvidence.tsx`
+  - `desktop/frontend/src/shell/TaskEvidence.judge.test.tsx`
+  - `desktop/frontend/src/testRuns.ts`
+  - `desktop/frontend/src/i18n/parts/judge.ts`
+  - `desktop/frontend/src/i18n/judge.ts`
+
+### F32.2.T4 — One mark on the card
+
+A task card shows a small chip "Judge: look" only when `/api/judge` says `concern`, with
+the reason on hover. Nothing for clean, unsure, no answer, off, or an older server.
+
+Done when: these tests pass and were seen failing first, in
+`desktop/frontend/src/shell/Tasks.judge.test.tsx` — concern shows it; every other case
+shows nothing; a failed read changes no card; three languages.
+
+Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
+
+- **Model**: claude/sonnet
+- **Estimate**: 2h
+- **Reason**: One chip from one read.
+- **Dependencies**: F32.2.T3
+- **Files**:
+  - `desktop/frontend/src/shell/Tasks.tsx`
+  - `desktop/frontend/src/shell/Tasks.judge.test.tsx`
+  - `desktop/frontend/src/judge.ts`
+  - `desktop/frontend/src/i18n/parts/judge.ts`
+
+## F32.3 — Package: the manuals
+
+### F32.3.T1 — Say how to turn it on
+
+A short section in the three manuals and in `desktop/README.md`: what it gives and does
+not, the three choices with their dated prices and data terms (ARCH 009), how to serve Kev
+with `kev.serve` or llama.cpp (and that pplx-decider-flash does not work on stock
+llama.cpp), server projects, and `budgets.yaml`'s `judge` entry.
+
+Done when: every command written here exists in `docs/CLI.md` and
+`go test ./internal/cli` passes.
+
+Verify: `go test ./internal/cli`
+
+- **Model**: claude/sonnet
+- **Estimate**: 2h
+- **Reason**: Words from a written source.
+- **Dependencies**: F32.1.T8, F32.2.T4
+- **Files**:
+  - `docs/MANUAL.en.md`
+  - `docs/MANUAL.es.md`
+  - `docs/MANUAL.pt.md`
+  - `desktop/README.md`
+
+## Manual check
+
+For the maintainer, on a Mac, with their own keys (steps 2 and 3 spend money or quota).
+Agents never open the app.
+
+1. Turned off: a run and every screen are as before.
+2. Test each choice from Settings. Confirm that OpenRouter accepts both with data
+   collection denied (and Jev with zero retention); if it refuses pplx-decider's free
+   endpoint, take decision 2 of ARCH 009 before release. Save the three real answers
+   (no key) over `internal/judge/testdata/`.
+3. Run a task that skips a test: the reviewer acts as before, the judge's answers appear.
+4. Stop the local server and run a task: it ends as usual and says "no answer".

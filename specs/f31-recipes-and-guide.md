@@ -100,7 +100,7 @@ Checked in branch `stage4/spec` at 0f87cec6. Paths are under `internal/` unless 
 
 | Item | Why |
 |---|---|
-| The judge, even as a script that only records | Optional; put off until there are tasks to compare it with |
+| The judge | Not in this stage: it is F32 (`specs/f32-judge.md`) |
 | Measurement that picks a model per task type; batches | Put off, and batches discarded: `--small` and a normal run do it |
 | Push and pull from the IDE, auto-update, extensions, light theme | Put off in the agreement |
 | A badly written task goes back to the planner by itself | A proposal with no decision |
