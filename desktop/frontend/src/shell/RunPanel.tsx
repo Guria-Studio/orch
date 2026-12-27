@@ -125,9 +125,10 @@ export function RunPanel({
   };
 
   const trust = useRunTrust(root);
-  const preRun = usePreRun(root, project ? projectBase(project) : undefined);
-  const launch = async (options: RunOptions) => {
-    const go = preRun.gate();
+  const startButton = useRef<HTMLButtonElement>(null); // the header's: focus returns to it
+  const preRun = usePreRun(root, project ? projectBase(project) : undefined, { tasks: tasks?.filter((x) => x.status === "todo").length, back: () => startButton.current });
+  const launch = async (options: RunOptions, answered = false) => {
+    const go = answered || preRun.gate();
     if (go !== true && !(await go)) return { running: panel.running };
     const last = data.now?.run?.run_id;
     const st = await withRunTrust(() => startRun(root, options), { ask: trust.ask, trust: (hash) => Projects.TrustRunCommands(root, hash) });
@@ -135,10 +136,15 @@ export function RunPanel({
     return st;
   };
   const starting = useRef(new Set<string>()); // the roots whose start has not ended, its question included
-  const start = async (options: RunOptions = { small: false, stop_after_s: 0 }) => {
+  const [pending, setPending] = useState(false); // from the press until the run answers
+  const start = async (options: RunOptions = { small: false, stop_after_s: 0 }, answered = false) => {
     if (starting.current.has(root)) return;
     starting.current.add(root);
-    await act(() => launch(options)).finally(() => starting.current.delete(root));
+    setPending(true);
+    await act(() => launch(options, answered)).finally(() => {
+      starting.current.delete(root);
+      setPending(false);
+    });
     await Projects.AttachRunOutput(root, 0).catch(() => {});
   };
   const stop = () => {
@@ -153,8 +159,25 @@ export function RunPanel({
   }, [confirmRun]);
   const startRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (asking) startRef.current?.focus();
+    if (asking) startRef.current?.focus({ preventScroll: true });
   }, [asking]);
+  // With something to ask about permissions, their card takes the confirmation's
+  // place: one press, not two. Cancel there cancels the run.
+  useEffect(() => {
+    if (!asking) return;
+    let live = true;
+    void preRun.look().then(async (what) => {
+      if (!live || !what) return;
+      live = false;
+      setAsking(false);
+      const go = await preRun.ask(what);
+      onConfirmHandled?.();
+      if (go) void start(undefined, true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [asking, root, !!project]); // eslint-disable-line react-hooks/exhaustive-deps
   const answer = (go: boolean) => {
     setAsking(false);
     onConfirmHandled?.();
@@ -231,7 +254,7 @@ export function RunPanel({
             <span className="@max-[560px]:sr-only">{t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}</span>
           </button>
           {buttons(panel).map((b) => (
-            <button key={b} type="button" className={btn} onClick={() => void on[b]()}>
+            <button key={b} ref={b === "start" ? startButton : undefined} type="button" className={btn} onClick={() => void on[b]()}>
               {t(label[b])}
             </button>
           ))}
@@ -278,6 +301,11 @@ export function RunPanel({
             </button>
           </span>
         </div>
+      )}
+      {pending && !live && (
+        <p role="status" className="mt-1 text-muted-fg">
+          {t("perms.starting")}
+        </p>
       )}
       {preRun.card}
       {trust.question && <RunTrustPrompt question={trust.question} where={whereIs(trust.question.folder)} onAnswer={trust.answer} />}

@@ -3,7 +3,7 @@ import { visible } from "../../agentTrust";
 import { hasKey, useT, type MessageKey } from "../../i18n";
 import { textOf } from "./answered";
 import { RiskBadge, useWords } from "./parts";
-import { level, type Row } from "./rows";
+import type { Row } from "./rows";
 
 // One line per thing: a checkbox with its plain name, what tells it apart, and
 // the rest behind Details.
@@ -13,17 +13,19 @@ export const reasonKey = (reason = ""): MessageKey => {
   return hasKey(key) ? (key as MessageKey) : "perms.reason.other";
 };
 
-export function RowList({ rows, ticked, onToggle, disabled }: { rows: readonly Row[]; ticked: (r: Row) => boolean; onToggle: (r: Row) => void; disabled?: boolean }) {
+type Props = { rows: readonly Row[]; ticked: (r: Row) => boolean; onToggle: (r: Row) => void; disabled?: boolean; commands?: (r: Row) => readonly string[] };
+
+export function RowList({ rows, ticked, onToggle, disabled, commands }: Props) {
   return (
     <ul className="space-y-1">
       {rows.map((r) => (
-        <Line key={r.key} row={r} ticked={ticked(r)} onToggle={() => onToggle(r)} disabled={disabled} />
+        <Line key={r.key} row={r} ticked={ticked(r)} onToggle={() => onToggle(r)} disabled={disabled} commands={commands?.(r)} />
       ))}
     </ul>
   );
 }
 
-function Line({ row, ticked, onToggle, disabled }: { row: Row; ticked: boolean; onToggle: () => void; disabled?: boolean }) {
+function Line({ row, ticked, onToggle, disabled, commands }: { row: Row; ticked: boolean; onToggle: () => void; disabled?: boolean; commands?: readonly string[] }) {
   const t = useT();
   const words = useWords();
   const [open, setOpen] = useState(false);
@@ -34,16 +36,22 @@ function Line({ row, ticked, onToggle, disabled }: { row: Row; ticked: boolean; 
       <div className="flex min-w-0 items-center gap-2">
         <label className="flex min-w-0 flex-1 items-center gap-2">
           <input type="checkbox" name={row.key} checked={ticked} disabled={disabled || !row.approvable} onChange={onToggle} />
-          <span className="truncate">{name}</span>
+          {/* A risky one is read whole: what makes it risky may be at its end. */}
+          <span className={row.level === 2 ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"}>{name}</span>
         </label>
         {!row.approvable && <span className="shrink-0 text-3xs text-amber-300">{t("perms.row.never")}</span>}
         {row.unblockable && <span className="shrink-0 text-3xs text-amber-300">{t("perms.row.unblockable")}</span>}
         {row.found && <span className={note}>{t("perms.row.found")}</span>}
-        {level(row.item.risk) === 2 && <RiskBadge risk="risky" />}
+        {row.level === 2 && <RiskBadge risk="risky" />}
         <button type="button" aria-expanded={open} aria-label={t("perms.row.details_of", { what: name })} onClick={() => setOpen(!open)} className={`${note} underline underline-offset-2 hover:text-fg`}>
           {t("perms.row.details")}
         </button>
       </div>
+      {commands?.map((c, i) => (
+        <p key={i} className="ml-6 font-mono text-2xs break-all select-text">
+          {visible(c)}
+        </p>
+      ))}
       {open && (
         <div className="ml-6 space-y-0.5 text-muted-fg [overflow-wrap:anywhere]">
           <p>{name}</p>

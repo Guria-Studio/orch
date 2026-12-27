@@ -338,7 +338,8 @@ describe("the card before a run", () => {
   async function start() {
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
-    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
   }
   const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
 
@@ -468,7 +469,8 @@ describe("the card before a run, once answered", () => {
     h.projects.StartRun.mockClear();
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
-    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
   }
   const skipFirst = async (perms: object) => {
     server.perms = view(perms);
@@ -571,7 +573,8 @@ describe("what the project comes with", () => {
     server.perms = view(perms);
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
-    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
   }
 
   it("says how many, in words with their value, and approves by id", async () => {
@@ -606,7 +609,7 @@ describe("what the project comes with", () => {
 
   it("asks again when a value changed", async () => {
     await start({ unapproved: [dirs] });
-    await click(within(card()).getByRole("button", { name: "Start" }));
+    await click(within(card()).getByRole("button", { name: "Start without allowing any" }));
     cleanup();
     clearPermissions();
     await start({ unapproved: [{ ...dirs, value: '["/etc"]' }] });
@@ -625,7 +628,8 @@ describe("what the person leaves out", () => {
     server.perms = view(perms);
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
-    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
   }
   const all = { groups: groupsOf([cat, web]), unapproved: [item("u1"), item("u2", { approvable: false, reason: "claude_reads_it" })] };
 
@@ -749,7 +753,7 @@ describe("a server whose part of the app is old", () => {
     ["en", "Update orch on the server", /^Allow and try again/],
     ["es", "Actualizá orch en el servidor", /^Permitir y/],
     ["pt", "Atualize o orch no servidor", /^Permitir e/],
-  ] as const)("says in %s to update it, and leaves the notice to click again", async (lang, words, button) => {
+  ] as const)("says in %s to update it, and takes the button away", async (lang, words, button) => {
     setLanguage(lang);
     h.files.AllowClaude.mockRejectedValueOnce(Object.assign(new Error("old"), { cause: { code: "claude.server_unsupported" } }));
     render(<Tasks workspace={{ root, name: "app", project: project([task()]) }} selected="" onSelect={() => {}} onInit={() => {}} />);
@@ -760,8 +764,7 @@ describe("a server whose part of the app is old", () => {
     await click(within(card).getByRole("button", { name: button }));
     expect(within(card).getByRole("alert").textContent).toContain(words);
     expect(server.posts).toHaveLength(0);
-    await click(within(card).getByRole("button", { name: button }));
-    expect(server.posts).toHaveLength(1);
+    expect(within(card).queryByRole("button", { name: button })).toBeNull();
   });
 });
 
@@ -771,7 +774,8 @@ describe("a settings file under git", () => {
     server.perms = view({ groups: groupsOf([rule("Bash(cat:*)", "read")]), settings_tracked: tracked });
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
-    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
     expect(screen.queryAllByText(line)).toHaveLength(n);
   });
 });
@@ -812,7 +816,8 @@ describe("one list before a run", () => {
     server.perms = view(perms);
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
-    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
   }
 
   it("mixes what is missing with what the project has, the same thing once", async () => {
@@ -941,7 +946,8 @@ describe("only what orch recommends comes ticked", () => {
     server.perms = view(perms);
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
-    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
   }
 
   it("leaves a web rule the project already has for the person to decide", async () => {
@@ -973,5 +979,173 @@ describe("only what orch recommends comes ticked", () => {
     expect((screen.getAllByRole("checkbox") as HTMLInputElement[]).map((b) => b.checked)).toEqual([true, false, false]);
     await click(screen.getByRole("button", { name: "Allow" }));
     expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["g5"]);
+  });
+});
+
+const sure = { ...rule("Bash(cat:*)", "read"), id: "g1" };
+const danger = { ...rule("Bash(rm:*)", "delete", "risky"), id: "g3" };
+const open = { ...rule("WebFetch", "web", "decide"), id: "g2" };
+const found = (more: object = {}) => ({ id: "u1", kind: "rule", rule: "Bash(make:*)", action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
+const runCard = () => screen.queryByRole("dialog", { name: "Before the agents start" });
+const todo = () => task({ status: "todo", permission_denials: undefined });
+const asked = (tasks = [todo()]) => <Tasks workspace={{ root, name: "app", project: project(tasks) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />;
+const buttonsOf = (el: HTMLElement) => within(el).getAllByRole("button").map((b) => b.textContent).filter((x) => x !== "Details");
+
+describe("starting a run that has something to ask", () => {
+  it("shows the card in place of the confirmation, saying how many tasks", async () => {
+    server.perms = view({ groups: groupsOf([sure]) });
+    render(asked([todo(), { ...todo(), id: "T2" }]));
+    await settle();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(within(runCard()!).getByText("2 tasks to run.")).toBeTruthy();
+    await click(within(runCard()!).getByRole("button", { name: "Allow the ticked one and start" }));
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("keeps the confirmation with nothing to ask", async () => {
+    server.perms = view();
+    render(asked());
+    await settle();
+    expect(runCard()).toBeNull();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+  });
+
+  it("says it is starting from the press until the run answers", async () => {
+    server.perms = view();
+    let done = (_: unknown) => {};
+    h.projects.StartRun.mockReturnValue(new Promise((r) => (done = r)));
+    render(asked());
+    await settle();
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    expect(screen.getByText("Starting the run…")).toBeTruthy();
+    await act(async () => done({ running: true }));
+    expect(screen.queryByText("Starting the run…")).toBeNull();
+  });
+
+  it("says the run was not started when the view goes away under a press", async () => {
+    let reply = (_: Response) => {};
+    vi.stubGlobal("fetch", (url: string) => (url.endsWith("/api/claude-permissions") ? new Promise<Response>((r) => (reply = r)) : Promise.resolve(answer({}, 404))));
+    const shown = render(asked());
+    await settle();
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Start" }));
+    expect(screen.getByText("Starting the run…")).toBeTruthy();
+    shown.rerender(<Tasks workspace={{ root, name: "app", project: null }} selected="" onSelect={() => {}} onInit={() => {}} />);
+    await act(async () => reply(answer(view({ groups: groupsOf([sure]) }))));
+    await settle();
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(toasts.snapshot().visible.map((t) => t.text)).toContain("The run was not started: the view changed while it was starting. Start it again.");
+  });
+});
+
+describe("the card keeps the keyboard", () => {
+  const shown = async () => {
+    server.perms = view({ groups: groupsOf([sure]) });
+    render(asked());
+    await settle();
+    return runCard()!;
+  };
+  const stops = (card: HTMLElement) => [...card.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), [tabindex='0']")];
+
+  it("goes round inside it with Tab", async () => {
+    const card = await shown();
+    const all = stops(card);
+    all[all.length - 1].focus();
+    fireEvent.keyDown(all[all.length - 1], { key: "Tab" });
+    expect(document.activeElement).toBe(all[0]);
+    fireEvent.keyDown(all[0], { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(all[all.length - 1]);
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    expect(document.activeElement).toBe(all[0]);
+  });
+
+  it("takes Escape as Cancel, and gives focus back to Start run", async () => {
+    await shown();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await settle();
+    expect(runCard()).toBeNull();
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Start run" }));
+  });
+
+  it("gives focus back to the line that opened it", async () => {
+    server.perms = view({ groups: groupsOf([sure]) });
+    localStorage.setItem(`orch.perms.answered:${root}`, JSON.stringify({ groups: { read: ["Bash(cat:*)"] }, found: [] }));
+    render(<RunPanel root={root} server="" running={false} project={project([])} />);
+    await settle();
+    const line = screen.getByRole("button", { name: "1 optional permission not allowed" });
+    line.focus();
+    await click(line);
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "1 optional permission not allowed" }));
+  });
+});
+
+describe("what the card says", () => {
+  const start = async (perms: object) => {
+    server.perms = view(perms);
+    render(asked());
+    await settle();
+  };
+
+  it("counts what orch needs and what the project already has", async () => {
+    await start({ groups: groupsOf([sure, open]), unapproved: [found()] });
+    expect(within(runCard()!).getByText("orch needs 2 permissions and this project already comes with 1. orch uses those only if you approve them.")).toBeTruthy();
+  });
+
+  it("excepts what cannot be forbidden, only when there is some", async () => {
+    await start({ unapproved: [found({ unblockable: true })] });
+    expect(within(runCard()!).getByText("What you leave unticked stays forbidden to the agents, except what is marked “cannot be forbidden”. You can change it later in the project's permissions.")).toBeTruthy();
+  });
+
+  it("marks everything under Risky, and shows a long risky rule whole", async () => {
+    const long = `Bash(npm run ${"build-".repeat(20)}deploy:*)`;
+    await start({ unapproved: [found({ id: "s", kind: "setting", rule: undefined, key: "permissions.defaultMode", value: '"acceptEdits"' }), found({ id: "l", rule: long, risk: "risky" })] });
+    const risky = within(runCard()!).getByRole("region", { name: "Risky: tick only what you need" });
+    expect(within(risky).getAllByText("Risky")).toHaveLength(2);
+    expect(within(risky).getByText(/build-deploy/).className).not.toMatch(/truncate/);
+  });
+
+  it("has one way to start when only risky things are unticked", async () => {
+    await start({ groups: groupsOf([danger]) });
+    expect(buttonsOf(runCard()!)).toEqual(["Cancel", "Start without allowing any"]);
+    await click(within(runCard()!).getByRole("button", { name: "Start without allowing any" }));
+    expect(h.files.LeaveClaudeRules).toHaveBeenCalledWith(root, ["g3"]);
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a refusal box and its button", () => {
+  it("shows each command under its own item", async () => {
+    server.perms = view({ tasks: [refused([rm, rule("Bash(make:*)", "other", "decide")], { calls: ["Bash(rm -rf ./build)", "Bash(make all)", "Bash(cd x && odd)"] })] });
+    const card = await board();
+    await click(within(card).getByRole("button", { name: "Review and allow" }));
+    const items = within(screen.getByRole("dialog")).getAllByRole("listitem").filter((li) => within(li).queryByRole("checkbox"));
+    expect(items[0].textContent).toContain("Bash(rm -rf ./build)");
+    expect(items[0].textContent).not.toContain("make all");
+    expect(items[1].textContent).toContain("Bash(make all)");
+    expect(within(screen.getByRole("dialog")).getByText("Bash(cd x && odd)")).toBeTruthy();
+  });
+
+  it("offers nothing that cannot work on a server that is behind", async () => {
+    h.files.AllowClaude.mockRejectedValue(Object.assign(new Error("old"), { cause: { code: "claude.server_unsupported" } }));
+    const card = await board();
+    await click(within(card).getByRole("button", { name: "Allow and try again" }));
+    expect(within(card).queryByRole("button", { name: "Allow and try again" })).toBeNull();
+    cleanup();
+    await refusedPage();
+    expect(screen.queryByRole("button", { name: /Allow and try again|Try again/ })).toBeNull();
+    expect(screen.getByText(/Update orch on the server/)).toBeTruthy();
+  });
+
+  it("has a short label on the board's card, the full one as its name", async () => {
+    setLanguage("es");
+    await act(async () => {});
+    render(<Tasks workspace={{ root, name: "app", project: project([task()]) }} selected="" onSelect={() => {}} onInit={() => {}} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
+    await settle();
+    expect(screen.getByRole("button", { name: "Permitir y reintentar" }).textContent).toBe("Permitir");
   });
 });

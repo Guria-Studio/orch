@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readPermissions, reloadPermissions, usePermissions } from "../../claudePerms";
-import { useT } from "../../i18n";
+import { t as tr, useT } from "../../i18n";
+import { toastError } from "../../toasts";
 import { readAnswered, skippedCount, usableAnswered } from "./answered";
 import { rowsOf } from "./rows";
 import { RunCard, shownBy, WAIT_MS, type Open } from "./RunCard";
@@ -10,8 +11,16 @@ import { RunCard, shownBy, WAIT_MS, type Open } from "./RunCard";
 // skipped stays behind one quiet line that opens the same card. A run is never
 // held back by a read, or a preference, that fails or takes more than a moment.
 
-/** gate answers whether to start the run: true at once with no project to read; card is what to draw meanwhile. */
-export function usePreRun(root: string, base: string | undefined) {
+// A press that ends with no run is never silent.
+const notStarted = () => toastError(new Error(), () => tr("perms.not_started"));
+
+type Opts = { tasks?: number; back?: () => HTMLElement | null };
+
+/**
+ * gate answers whether to start the run: true at once with no project to read;
+ * look is what there is to ask, and ask shows it; card is what to draw.
+ */
+export function usePreRun(root: string, base: string | undefined, { tasks, back }: Opts = {}) {
   const t = useT();
   const [open, setOpen] = useState<Open | null>(null);
   const resolve = useRef<((go: boolean) => void) | null>(null);
@@ -26,23 +35,32 @@ export function usePreRun(root: string, base: string | undefined) {
     shown.current = root;
     return () => {
       shown.current = null;
+      if (resolve.current) notStarted();
       answer(false);
     };
   }, [root, answer]);
-  const gate = useCallback((): true | Promise<boolean> => {
-    if (!base) return true;
-    return readPermissions(base, WAIT_MS).then((read) => {
-      // With nothing to ask, the run starts even if the panel is gone by now.
-      const seen = read?.uses_claude ? usableAnswered(root) : null;
-      const news = read && seen ? shownBy(read, seen) : null;
-      if (!read || !news || !(rowsOf(news).length || news.unapproved.length)) return true;
-      if (shown.current !== root) return false;
+  const look = useCallback(async (): Promise<Open | null> => {
+    if (!base) return null;
+    const read = await readPermissions(base, WAIT_MS);
+    const seen = read?.uses_claude ? usableAnswered(root) : null;
+    const news = read && seen ? shownBy(read, seen) : null;
+    return read && news && (rowsOf(news).length || news.unapproved.length) ? { perms: read, seen, run: true } : null;
+  }, [root, base]);
+  const ask = useCallback(
+    (what: Open): Promise<boolean> => {
+      if (shown.current !== root) {
+        notStarted();
+        return Promise.resolve(false);
+      }
       return new Promise<boolean>((r) => {
         resolve.current = r;
-        setOpen({ perms: read, seen, run: true });
+        setOpen(what);
       });
-    });
-  }, [root, base]);
+    },
+    [root],
+  );
+  // With nothing to ask, the run starts even if the panel is gone by now.
+  const gate = useCallback((): true | Promise<boolean> => (base ? look().then((what) => (what ? ask(what) : true)) : true), [base, look, ask]);
 
   const project = usePermissions(base ?? "", "");
   useEffect(() => {
@@ -53,14 +71,17 @@ export function usePreRun(root: string, base: string | undefined) {
 
   const approved = project?.uses_claude ? project.approved.length : 0;
 
-  const card =
-    open && base ? (
-      <RunCard root={root} base={base} open={open} onChange={(perms) => setOpen((o) => o && { ...o, perms })} onAnswer={answer} />
-    ) : project && (skipped || approved) ? (
-      <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 max-w-full cursor-pointer text-left [overflow-wrap:anywhere] text-sky-300 underline underline-offset-2 hover:text-sky-200">
-        {skipped ? t("perms.skipped", { count: skipped }) : t("perms.approved.line", { count: approved })}
-        <span aria-hidden="true"> ›</span>
-      </button>
-    ) : null;
-  return { gate, card };
+  // The line stays under its card, to take the focus back.
+  const card = (
+    <>
+      {project && (skipped || approved) && !open?.run ? (
+        <button type="button" onClick={() => setOpen({ perms: project, seen: null, run: false })} className="mt-1 max-w-full cursor-pointer text-left [overflow-wrap:anywhere] text-sky-300 underline underline-offset-2 hover:text-sky-200">
+          {skipped ? t("perms.skipped", { count: skipped }) : t("perms.approved.line", { count: approved })}
+          <span aria-hidden="true"> ›</span>
+        </button>
+      ) : null}
+      {open && base ? <RunCard root={root} base={base} open={open} tasks={tasks} back={back} onChange={(perms) => setOpen((o) => o && { ...o, perms })} onAnswer={answer} /> : null}
+    </>
+  );
+  return { gate, look, ask, card };
 }

@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState } from "react";
 import { grant, leave, readPermissions, reloadPermissions, type Perms } from "../../claudePerms";
 import { causeOf, errorText } from "../../coded";
 import { t as tr, useT, type MessageKey } from "../../i18n";
 import { toastError } from "../../toasts";
 import { informs, recordAnswered, textOf, unanswered, type Answered } from "./answered";
 import { Approved } from "./Approved";
+import { useModal } from "./modal";
 import { button, Cut, primary, ProblemLine, useWords } from "./parts";
 import { RowList } from "./RowList";
 import { rowsOf, type Row } from "./rows";
@@ -21,7 +22,17 @@ export const shownBy = (perms: Perms, seen: Answered | null) => (seen ? unanswer
 
 const key = (p: Perms) => [...rowsOf(p).map((r) => `${r.ids.join()} ${r.key} ${r.item.risk}`), ...p.unapproved.filter(informs).map(textOf)].join("\n");
 
-export function RunCard({ root, base, open, onChange, onAnswer }: { root: string; base: string; open: Open; onChange: (p: Perms) => void; onAnswer: (go: boolean) => void }) {
+type Props = {
+  root: string;
+  base: string;
+  open: Open;
+  tasks?: number; // that the run would take
+  back?: () => HTMLElement | null;
+  onChange: (p: Perms) => void;
+  onAnswer: (go: boolean) => void;
+};
+
+export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: Props) {
   const t = useT();
   const words = useWords();
   const { seen, run } = open;
@@ -32,11 +43,10 @@ export function RunCard({ root, base, open, onChange, onAnswer }: { root: string
   const [old, setOld] = useState(false); // the server's part cannot record
   const [stale, setStale] = useState(false);
   const running = useRef(false);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => cancel.current?.focus({ preventScroll: true }), []); // Enter allows nothing
 
   const { problem } = perms;
-  const blocked = old || !!problem;
+  const behind = old || problem?.code === "claude.server_unsupported";
+  const blocked = behind || !!problem;
   const rows = rowsOf(perms);
   const sections = [
     { id: "recommended" },
@@ -108,22 +118,28 @@ export function RunCard({ root, base, open, onChange, onAnswer }: { root: string
   const start = () => answering(() => done([]));
   // Opened from the quiet line, there is no run to cancel: closing is enough.
   const close = () => (run ? onAnswer(false) : void done([]));
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && !running.current) {
-      e.preventDefault();
-      close();
-    }
-  };
+  // Focus starts on Cancel: Enter allows nothing.
+  const { box, first } = useModal(() => !running.current && close(), back);
   const found = rows.filter((r) => r.found).length;
+  const need = rows.length - found;
+  const about =
+    found && need
+      ? `${t("perms.found.both", { need: t("perms.count", { count: need }), found })} ${t("perms.found.both_body")}`
+      : found
+        ? `${t("perms.found.title", { count: found })} ${t("perms.found.body")}`
+        : t(run ? "perms.run.body" : "perms.optional.body");
+  // With only risky things and none ticked, starting without them is the answer.
+  const onlyRisky = rows.length > 0 && rows.every((r) => r.level === 2);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
-      <div role="dialog" aria-modal="true" aria-labelledby="perms-run-title" onKeyDown={onKeyDown} className="flex max-h-[min(90vh,100%)] w-[560px] max-w-full flex-col gap-3 rounded-xl border border-line-strong bg-card p-4 text-left text-xs text-fg shadow-2xl">
+      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="perms-run-title" className="flex max-h-[min(90vh,100%)] w-[560px] max-w-full flex-col gap-3 rounded-xl border border-line-strong bg-card p-4 text-left text-xs text-fg shadow-2xl">
         <header className="shrink-0 space-y-1">
           <h2 id="perms-run-title" className="text-sm font-semibold">
             {t(run ? "perms.run.title" : "perms.optional.title")}
           </h2>
-          <p className="text-muted-fg">{found ? `${t("perms.found.title", { count: found })} ${t("perms.found.body")}` : t(run ? "perms.run.body" : "perms.optional.body")}</p>
+          {run && !!tasks && <p>{t("perms.run.tasks", { count: tasks })}</p>}
+          <p className="text-muted-fg">{about}</p>
         </header>
         <div tabIndex={0} className="min-h-0 flex-1 space-y-3 overflow-auto">
           {sections.map(({ id, title, tone, rows }) => {
@@ -155,7 +171,7 @@ export function RunCard({ root, base, open, onChange, onAnswer }: { root: string
           {!run && <Approved root={root} base={base} perms={open.perms} onRead={onChange} />}
         </div>
         <footer className="shrink-0 space-y-2">
-          {rows.length > 0 && <p className="text-muted-fg">{t("perms.run.left")}</p>}
+          {rows.length > 0 && <p className="text-muted-fg">{t(rows.some((r) => r.unblockable) ? "perms.run.left_except" : "perms.run.left")}</p>}
           {perms.settings_tracked && <p className="text-muted-fg">{t("perms.tracked")}</p>}
           {problem && <ProblemLine problem={problem} />}
           {stale && <p role="status">{t("perms.changed")}</p>}
@@ -165,7 +181,7 @@ export function RunCard({ root, base, open, onChange, onAnswer }: { root: string
             </p>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <button ref={cancel} type="button" disabled={busy} onClick={close} className="mr-auto rounded px-1.5 py-1 text-muted-fg hover:text-fg disabled:opacity-50">
+            <button ref={first} type="button" disabled={busy} onClick={close} className="mr-auto rounded px-1.5 py-1 text-muted-fg hover:text-fg disabled:opacity-50">
               {t(run ? "perms.run.cancel" : "perms.optional.close")}
             </button>
             {run && chosen.length > 0 && (
@@ -180,7 +196,7 @@ export function RunCard({ root, base, open, onChange, onAnswer }: { root: string
             ) : (
               run && (
                 <button type="button" disabled={busy} onClick={() => void start()} className={primary}>
-                  {t("perms.run.start")}
+                  {t(onlyRisky ? "perms.run.skip" : "perms.run.start")}
                 </button>
               )
             )}

@@ -26,7 +26,12 @@ const changed = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 let seq = 0;
 
-export const clearPermissions = () => (store.clear(), answered.clear(), changed());
+// The projects whose server cannot record permissions yet: nothing to press there.
+const behind = new Set<string>();
+export const markBehind = (base: string) => (behind.add(base), changed());
+export const useBehind = (base: string) => useSyncExternalStore(subscribe, () => behind.has(base));
+
+export const clearPermissions = () => (store.clear(), answered.clear(), behind.clear(), changed());
 
 export function putPermissions(base: string, perms: Perms | null) {
   store.set(base, { sig: store.get(base)?.sig ?? "", perms, seq: ++seq });

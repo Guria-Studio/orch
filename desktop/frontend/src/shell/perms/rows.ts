@@ -43,3 +43,10 @@ export function rowsOf(perms: Perms): Row[] {
   }
   return [...rows.values()].sort((a, b) => a.level - b.level);
 }
+
+/** The refused calls a rule is for: the engine's examples, else those that name its program. */
+export function commandsOf(rule: string, examples: readonly string[] | undefined, calls: readonly string[]): readonly string[] {
+  if (examples?.length) return examples;
+  const program = /^Bash\((.*?)(?::\*| \*)?\)$/s.exec(rule)?.[1];
+  return calls.filter((c) => (program ? c === `Bash(${program})` || c.startsWith(`Bash(${program} `) : c === rule || c.startsWith(`${rule}(`)));
+}
