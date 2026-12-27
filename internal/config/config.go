@@ -699,21 +699,16 @@ type Tunnel struct {
 	URLParseTimeoutS int `yaml:"url_parse_timeout_s"`
 }
 
-// Telemetry controls the anonymous, opt-in usage ping G8.6 (F4.9) adds —
-// see internal/telemetry's own package doc for exactly what one event
-// carries (never a path, a prompt, a task id, or a project id/name) and
-// docs/TELEMETRY.md for the field list as shipped documentation.
-//
-// Off by default (Enabled's zero value). The standard `DO_NOT_TRACK`
-// environment variable always overrides Enabled — see
-// internal/telemetry.DoNotTrack — so there is no config knob for it: an
-// environment variable a project's own config.yaml cannot see is the
-// point.
+// Telemetry is a project's say over the anonymous usage ping (see
+// internal/telemetry's package doc and docs/TELEMETRY.md): it can turn it off
+// for the project, and nothing else. Whether it is sent at all, and where, is
+// the person's choice on their computer (telemetry.Choice).
 type Telemetry struct {
-	Enabled bool `yaml:"enabled"`
-	// Endpoint overrides internal/telemetry's own default (empty until a
-	// real collector exists — see that package's defaultEndpoint). Most
-	// projects never set this; it exists for a self-hosted collector or a
-	// future default once one is chosen.
+	// Enabled and Endpoint are what the file says. true and an endpoint
+	// turn nothing on; they are still read so an old config loads and can be
+	// told so.
+	Enabled  bool   `yaml:"enabled"`
 	Endpoint string `yaml:"endpoint"`
+	// Off is a project that wrote enabled: false, which an absent key is not.
+	Off bool `yaml:"-"`
 }

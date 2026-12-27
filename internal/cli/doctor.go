@@ -175,6 +175,10 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 			if c, ok := doctor.CheckACPApproval(cmd.Context(), paths.Root, paths.ConfigYAML, acpUses); ok {
 				checks = append(checks, c)
 			}
+			_, choiceErr := telemetryChoice()
+			if c, ok := doctor.CheckTelemetry(cfg.Telemetry, choiceErr); ok {
+				checks = append(checks, c)
+			}
 			checks = append(checks, doctor.CheckRetry(cfg))
 			if c, ok := doctor.CheckHandover(cfg, rtr); ok {
 				checks = append(checks, c)
