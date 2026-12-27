@@ -54,26 +54,58 @@ The agent CLIs orch dispatches (claude, codex, opencode, gemini, agy, muse, pi,
 or an ACP agent) talk to their own model providers with your prompts and code;
 that is their traffic, under their own terms, not orch's.
 
-## Telemetry: opt-in, and inert today
+## Telemetry: nothing is sent today
 
-orch has an opt-in usage ping. **No release build sends it on its own:** the
-built-in collector endpoint is empty (`internal/telemetry`'s `defaultEndpoint`),
-so an event only leaves when you turn telemetry on and name a collector of your
-own.
+No release build has a collector built in, so nothing leaves your computer
+unless you name one yourself. There are two separate things, and turning one on
+never turns on the other:
 
-Both are your choice on this computer, in `~/.orch/telemetry.json`, a file you
-write yourself:
+- **The usage ping**, described below. It is off unless you write `usage: true`
+  and a `usageEndpoint` yourself.
+- **Error reports.** This version has the switch and the commands for them, but
+  it builds and sends none.
+
+Your choice is per computer, in `~/.orch/telemetry.json`, and covers every
+project you run orch on here. To get the usage ping at your own collector:
 
 ```json
 {
-  "enabled": true,
-  "endpoint": "https://your-collector.example/collect"
+  "usage": true,
+  "usageEndpoint": "https://your-collector.example/collect"
 }
 ```
 
-It covers every project you run orch on here. orch reads it only when it is
-yours and nobody else can write it (nor `~/.orch`); otherwise nothing is sent,
-and `orch doctor` says why.
+| Field | What it is | Written by |
+|---|---|---|
+| `version` | The file's format, `1` | `orch telemetry on` / `off` |
+| `enabled` | `false` turns everything off, the usage ping too. Absent, error reports count as on; it never turns the usage ping on | `orch telemetry on` / `off` |
+| `noticeVersion`, `noticeShownAt` | Which notice about error reports you were shown, and when. This version shows none, and no error report may leave without it | orch |
+| `endpoint` | Your own collector of error reports, as a DSN (`https://key@host/project-number`). Anything else there is refused, and `orch telemetry status` and `orch doctor` say so | you |
+| `usage`, `usageEndpoint` | Turn the usage ping on, and where it goes | you |
+
+orch reads the file only when it is yours and nobody else can write it (nor
+`~/.orch`); otherwise nothing is sent, and `orch doctor` says why. What it
+writes is mode `0600`, and the fields it does not know are kept.
+
+### `orch telemetry`
+
+| Command | What it does |
+|---|---|
+| `status` (`--json`) | Whether error reports are on, whether one may leave from here now and if not why, whether the usage ping is on, and the install number |
+| `on` | Turns error reports on |
+| `off` | Turns everything off, then deletes pending reports, crash files and the install number |
+| `show` | Prints the last error report sent from this computer, exactly as it left |
+| `reset` | Changes the install number and drops pending reports, which carry the old one |
+
+`on`, `off` and `reset` ask for a person: they refuse without a terminal, and
+inside anything orch started (a task's agent, a hook, a run). What waits to be
+sent and the last report are under `~/.orch/telemetry/`.
+
+An error report may leave only when all of this holds: there is a collector
+(built in, or your `endpoint`), the binary is a release and not a development
+or test build, `CI` is not set, `DO_NOT_TRACK` is not set, `enabled` is not
+`false`, you have been shown the current notice, and no project here says
+`enabled: false`.
 
 **A project can only turn telemetry off**, for itself, in its `config.yaml`:
 
@@ -82,6 +114,7 @@ telemetry:
   enabled: false
 ```
 
+It holds in the project's subfolders and its task worktrees too.
 `telemetry.enabled: true` and `telemetry.endpoint` in a project are ignored.
 `orch doctor` and `orch config show` say so, `orch config set` and the
 dashboard do not write them, and the first command you run at a terminal in a
@@ -94,7 +127,7 @@ Setting the standard [`DO_NOT_TRACK`](https://consoledonottrack.com)
 environment variable turns telemetry off whatever the files say. Its mere
 presence is enough: any value other than `0` opts out.
 
-### Exactly what one event carries
+### Exactly what one usage event carries
 
 One JSON object, sent once per `orch` invocation, over HTTPS, as soon as the
 command finishes:
@@ -145,8 +178,9 @@ local state, whether telemetry is on or not.
 Generated once and stored at `~/.orch/install_id` (mode `0600`) the first time
 telemetry actually sends an event. 16 random bytes, hex-encoded: not derived
 from your hardware or hostname, not a secret. It lets a collector tell "the
-same install reported N events" from "N installs reported once each". Delete
-the file and a new id is generated next time.
+same install reported N events" from "N installs reported once each". `orch
+telemetry reset` changes it and `off` deletes it; a new one is made when
+something next needs it.
 
 ### Failure is always silent
 
@@ -159,7 +193,9 @@ attempted.
 
 `internal/telemetry` is the whole implementation: `Reporter.Report` builds the
 `Event` above and POSTs it as JSON. `internal/cli.Run` calls it once per
-invocation, after the command has returned, with the decision (your choice is
-on, the project is not off, no `DO_NOT_TRACK`, and an endpoint set) already
-resolved. Milestones need a project; a command run outside one reports only
-itself.
+invocation, after the command has returned, with the decision (you asked for
+the usage ping, the project is not off, no `DO_NOT_TRACK`, and an endpoint set)
+already resolved. Milestones need a project; a command run outside one reports only
+itself. Whether an
+error report may leave is `telemetry.MaySend`, over what
+`internal/telemetry/choice` reads.

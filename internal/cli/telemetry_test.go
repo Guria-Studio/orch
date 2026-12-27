@@ -59,7 +59,7 @@ func writeChoice(t *testing.T, content string, mode os.FileMode) string {
 }
 
 func choiceOn(endpoint string) string {
-	return `{"version":1,"enabled":true,"endpoint":"` + endpoint + `"}`
+	return `{"version":1,"usage":true,"usageEndpoint":"` + endpoint + `"}`
 }
 
 // collectorServer counts what reaches one collector.
@@ -81,6 +81,8 @@ func TestTelemetryWhoDecides(t *testing.T) {
 		choice  string // "none", "on", "off", "no-endpoint"
 		mode    os.FileMode
 		sends   bool
+		// subfolder runs the command in a folder inside the project.
+		subfolder bool
 	}{
 		{name: "project on, no choice", project: &yes, choice: "none"},
 		{name: "project on, choice off", project: &yes, choice: "off", mode: 0o600},
@@ -88,6 +90,8 @@ func TestTelemetryWhoDecides(t *testing.T) {
 		{name: "project silent, choice on", choice: "on", mode: 0o600, sends: true},
 		{name: "project on, choice on", project: &yes, choice: "on", mode: 0o644, sends: true},
 		{name: "project off, choice on", project: &no, choice: "on", mode: 0o600},
+		{name: "error reports on, usage not asked for", choice: "errors-only", mode: 0o600},
+		{name: "project off, run in a subfolder", project: &no, choice: "on", mode: 0o600, subfolder: true},
 		{name: "choice others can write", choice: "on", mode: 0o666},
 	}
 	for _, tc := range cases {
@@ -101,15 +105,27 @@ func TestTelemetryWhoDecides(t *testing.T) {
 			case "on":
 				writeChoice(t, choiceOn(mine.URL), tc.mode)
 			case "off":
-				writeChoice(t, `{"enabled":false,"endpoint":"`+mine.URL+`"}`, tc.mode)
+				writeChoice(t, `{"enabled":false,"usage":true,"usageEndpoint":"`+mine.URL+`"}`, tc.mode)
+			case "errors-only":
+				// Error reports on, with a collector: not the usage ping's.
+				writeChoice(t, `{"enabled":true,"endpoint":"`+mine.URL+`"}`, tc.mode)
 			case "no-endpoint":
-				writeChoice(t, `{"enabled":true}`, tc.mode)
+				writeChoice(t, `{"usage":true}`, tc.mode)
 			}
 			if tc.project != nil {
 				appendTelemetryConfig(t, root, *tc.project, theirs.URL)
 			}
 
-			if rc := cli.Run("test", append([]string{"status"}, common...)); rc != 0 {
+			args := append([]string{"status"}, common...)
+			if tc.subfolder {
+				sub := filepath.Join(root, "pkg")
+				if err := os.MkdirAll(sub, 0o750); err != nil {
+					t.Fatal(err)
+				}
+				t.Chdir(sub)
+				args = []string{"validate"}
+			}
+			if rc := cli.Run("test", args); rc != 0 && !tc.subfolder {
 				t.Fatalf("orch status exit = %d, want 0", rc)
 			}
 			if got := theirHits.Load(); got != 0 {
