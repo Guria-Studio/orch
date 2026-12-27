@@ -10,7 +10,7 @@ import { JudgeSettings } from "./SettingsJudge";
 const win = vi.hoisted(() => ({ read: vi.fn(), commands: vi.fn(), choose: vi.fn(), setOn: vi.fn(), approve: vi.fn(), revoke: vi.fn(), setKey: vi.fn(), removeKey: vi.fn(), setAddress: vi.fn(), test: vi.fn() }));
 vi.mock("../judge", async (real) => ({ ...(await real<typeof import("../judge")>()), judgeWindow: win }));
 const copied = vi.hoisted(() => vi.fn(() => Promise.resolve()));
-vi.mock("../clipboard", () => ({ copyText: copied }));
+vi.mock("../clipboard", () => ({ copyOrSay: copied }));
 
 const project: ProjectTasks = { project_id: "app", project_name: "app", root: "/work/app", available: true, in_progress: 0, blocked: 0, done: 0, tasks: [] };
 const KEY = "sk-or-very-secret-123";
