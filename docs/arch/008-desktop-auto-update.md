@@ -111,7 +111,8 @@ Read in the module source (`pkg/updater/`).
 - **D2 The manifest is not trusted, only convenient.** It is unsigned and can
   be wrong. Its URL must be under this repository's `releases/download/<version>/`;
   its digest and size must match the bytes; and the app inside must pass D5,
-  including a signed version newer than the running one. A disagreement is a
+  including a signed version newer than the running one. A disagreement (not a
+  check that gave no answer, D5) is a
   verification failure of that build: never installed, not downloaded again
   until the manifest's digest changes.
 - **D3 `pkg/updater` downloads and extracts; orch does the rest.**
@@ -145,12 +146,23 @@ Read in the module source (`pkg/updater/`).
   1. the running app's Team ID (`codesign -d --verbose=2`); none means this
      build cannot update itself;
   2. `codesign --verify --deep --strict` with the requirement
-     `anchor apple generic and identifier "us.tryorch.desktop" and certificate leaf[subject.OU] = "<TEAM>"`;
-  3. `spctl --assess --type execute`;
+     `anchor apple generic and identifier "us.tryorch.desktop" and certificate leaf[subject.OU] = "<TEAM>" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
+     (a Developer ID Application certificate, no other one Apple issued);
+  3. `spctl --assess --type execute -vv` must end 0 **and** say
+     `source=Notarized Developer ID` with no `override=` line: with assessments
+     turned off it accepts anything. Then nothing is installed, the reason is
+     `gatekeeper-off` for Settings, and nothing is banned. Chosen over relying
+     on `codesign` and the stapled ticket alone: a person without Gatekeeper
+     loses the automatic install, not the safety of it;
   4. `CFBundleShortVersionString` (sealed by the signature) equals the
      manifest's version and is greater than the running one. This refuses an
      old, validly signed release offered as new.
-  A missing tool, a timeout or any doubt is a failure. A program that can
+  A missing tool, a timeout or any doubt is a failure: the app is not
+  installed. Only a definite refusal bans the build: `codesign` ending 1 or 3,
+  `spctl` 3, `plutil` 1, or a version that does not match. No answer (a
+  timeout, a missing or killed tool, any other exit, the running app's team
+  unreadable) is a failed attempt, tried again at the next daily check. A
+  program that can
   change the copy after the check can as well change the installed app, so no
   privilege is gained.
 - **D6 One swap, orch's, for quit and for Restart now.**
@@ -176,13 +188,30 @@ Read in the module source (`pkg/updater/`).
     and logout by the seconds D5 takes.
   - Rejected: running the helper from the staged app: it would execute code not
     yet verified.
+  - How it is built (`internal/appupdate/swap.go`):
+    - The helper holds `updates/download.lock` for the whole install, so no
+      other helper, download or clean-up touches the staged app or the copy.
+    - The copy is `.orch-update-<version>-<uid>.app`: another user's is never
+      removed. A copy found at the start is removed and made again.
+    - The copy is written to disk (`fsync`, `F_FULLFSYNC` on macOS) before it
+      is verified and exchanged, and the folder after the exchange.
+    - The installed app's version is read again under the running lock: if it
+      is not the helper's own, someone else changed it and nothing is done.
+    - The old app is removed at once, not kept until the new one has run.
+    - Once the parent has ended, *Restart now* opens the app whatever came of
+      the install.
+    - An app owned by another user is `not-writable`.
+    - A failure is told in `state.json`'s `installError`. It counts towards the
+      two only when it says something of the update: not a held lock, a full
+      disk, an ineligible app or a check with no answer.
 - **D7 No two apps: a running lock.** `updates/running.lock`, `flock`. Every
   release app takes it **shared**, blocking, early in `main()` and holds it for
   life; the helper takes it **exclusive, without blocking**, just around the
   swap. If it cannot, an app is running: it changes nothing and the update
   stays ready. After getting its shared lock, an app compares the bundle's
   version on disk with its own; different means it was swapped while starting:
-  it opens the bundle again and exits.
+  it opens the bundle again (`open -n`, with `--orch-reopened`, which opens no
+  further one) and exits.
   - Rejected: Wails' single-instance lock file: an internal of another module.
 - **D8 The helper starts nothing.** `runUpdateHelperIfRequested()` is the first
   line of `main()`, before askpass, the login-shell PATH, `loadSettings` and
@@ -249,8 +278,16 @@ Read in the module source (`pkg/updater/`).
   an hour after a failure and the 404 rounds of D11, the last error and time, and later the bound
   `Updates` service.
 - **C5 Stager** (`desktop/updatestage.go`). `pkg/updater` with orch's provider,
-  the recorded staging folder, the move into `updates/<version>/orch.app`, and
-  `state.json` (written with `writeFileAtomic`).
+  one `updater.New` per download (`app.Updater` takes `Init` only once, so the
+  app's own stays unused). The rest is `internal/appupdate`, outside the desktop
+  module so that `go test ./...` runs it, as are C6 to C8 behind their
+  `desktop/update*.go` files: the bounded download into `updates/partial-*`,
+  the look over the archive before it is unpacked (only a plain `orch.app`: no
+  link, so a bundle that ever gains one needs this changed first; no entry
+  others may write; the program `Info.plist` names, XML, executable), the recorded
+  staging folder, the move into `updates/<version>/orch.app` and `state.json`
+  (written with `writeFileAtomic`). `updates/download.lock` lets one process
+  download or clean at a time and `state.lock` one write the state.
 - **C6 Trust** (`desktop/updatetrust.go`), D5, over an injected runner.
 - **C7 Eligibility and space** (`desktop/updatelocation.go`, `_darwin.go`,
   `_other.go`). Reasons: `off-env`, `off-setting`, `dev`, `not-bundle`, `dmg`
@@ -292,12 +329,22 @@ manifest is frozen*).
 `updates/state.json`:
 
 ```json
-{"checkedAt":"…","checkError":"…","round":{"start":"…","tries":2},
+{"checkedAt":"…","triedAt":"…","checkError":"…",
+ "round":{"start":"…","tries":2},
+ "manifest":{"version":"v0.42.0","url":"…","archive":{"url":"…","size":75000000,"sha256":"<64 hex>"}},
  "staging":"/Applications/wails-update-123",
  "ready":{"version":"v0.42.0","sha256":"…"},
- "builds":{"<sha256>":{"networkFailures":1,"refused":"team","cancelled":false,"installFailures":0}}}
+ "installError":{"version":"v0.42.0","reason":"install","at":"…"},
+ "builds":{"<sha256>":{"networkFailures":1,"retryAfter":"…","refused":"team",
+                       "unanswered":"","unansweredTries":0,"cancelled":false,"installFailures":0}}}
 ```
 
+`triedAt` is the last request made and `manifest` the last one read, checked
+again on every read, as is `ready.version`. `retryAfter` is 24 h after the
+check before a network failure or an unanswered verification: the next daily
+check. Three unanswered ones end the automatic tries of that build (the
+button still downloads it); they never ban it. A download the person
+asks for ignores it, the three failures and a cancellation, never a refusal. The updates folder is mode 0700.
 An unreadable `state.json` is an empty one (the files are verified anyway).
 
 ## Interfaces
@@ -317,7 +364,7 @@ func (c Client) Manifest(ctx context.Context, url string) (Manifest, error)
 ```go
 type commandRunner func(ctx context.Context, name string, args ...string) (out []byte, err error)
 type verifier func(ctx context.Context, app, wantVersion, currentVersion string) error // *verifyError{Check}
-// Check: "team" | "signature" | "gatekeeper" | "version"
+// Check: "team" | "signature" | "gatekeeper" | "gatekeeper-off" | "version"
 
 type stager struct{ /* dir, current, verify, host, client, app */ }
 func (s *stager) Fetch(ctx context.Context, m update.Manifest, progress func(int)) error
@@ -333,7 +380,7 @@ type UpdateStatus struct {
     URL       string `json:"url,omitempty"`
     Phase     string `json:"phase"` // idle | unavailable | downloading | verifying | ready | restarting | error
     Percent   int    `json:"percent,omitempty"`
-    Reason    string `json:"reason,omitempty"` // eligibility code, or network | disk | checksum | team | signature | gatekeeper | version | cancelled | install
+    Reason    string `json:"reason,omitempty"` // eligibility code, or network | disk | checksum | team | signature | gatekeeper | gatekeeper-off | version | cancelled | install
     CheckedAt string `json:"checkedAt,omitempty"`
     CheckFailed bool `json:"checkFailed,omitempty"`
 }

@@ -51,6 +51,9 @@ type Prefs struct {
 	// UpdateCheckOff stops the daily look for a newer app (updates.go); a
 	// file without the key checks.
 	UpdateCheckOff bool `json:"updateCheckOff,omitempty"`
+	// UpdateDownloadOff stops a newer app being downloaded by itself
+	// (updatepolicy.go); a file without the key downloads.
+	UpdateDownloadOff bool `json:"updateDownloadOff,omitempty"`
 	// KeepAwake is "run" to keep the Mac from idle sleep while an `orch run`
 	// goes (keepawake.go, macOS only); "" (and every old file) is Off.
 	KeepAwake string `json:"keepAwake,omitempty"`

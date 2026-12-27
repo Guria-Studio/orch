@@ -2,16 +2,15 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/appupdate"
 	"github.com/Guria-Studio/orch/internal/update"
 )
 
@@ -56,23 +55,15 @@ type DesktopUpdate struct {
 	Pending bool `json:"pending,omitempty"`
 }
 
-// updateState is updates/state.json: what the checks found and when.
-type updateState struct {
-	CheckedAt  time.Time `json:"checkedAt,omitzero"`
-	TriedAt    time.Time `json:"triedAt,omitzero"`
-	CheckError string    `json:"checkError,omitempty"`
-	// Round counts the requests answered "no manifest".
-	Round    *updateRound     `json:"round,omitempty"`
-	Manifest *update.Manifest `json:"manifest,omitempty"`
-}
-
-type updateRound struct {
-	Start time.Time `json:"start"`
-	Tries int       `json:"tries"`
-}
+// updates/state.json is shared with the stager and the policy, and is written
+// only through one appupdate.Store.
+type (
+	updateState = appupdate.State
+	updateRound = appupdate.Round
+)
 
 // due reports whether the schedule should ask at now.
-func (s updateState) due(now time.Time) bool {
+func due(s updateState, now time.Time) bool {
 	if r := s.Round; r != nil && r.Tries >= updateQuietTries && lessAgo(now, r.Start, updateEvery) {
 		return false
 	}
@@ -102,12 +93,9 @@ type updateChecker struct {
 	dev bool
 
 	// asking is held for a whole request, so two never run at once.
-	asking sync.Mutex
-	// mu guards what follows, and is never held over the network.
-	mu      sync.Mutex
-	loaded  bool
-	state   updateState
-	saveErr error
+	asking    sync.Mutex
+	storeOnce sync.Once
+	files     *appupdate.Store
 }
 
 var desktopUpdates = &updateChecker{
@@ -132,73 +120,33 @@ func (u *updateChecker) disabled(current string) string {
 	return ""
 }
 
-func (u *updateChecker) statePath() (string, error) {
-	dir, err := u.configDir()
-	if err != nil {
-		return "", fmt.Errorf("finding the config folder: %w", err)
-	}
-	return filepath.Join(dir, "orch", "updates", "state.json"), nil
+// store is the one way to state.json, for this checker and whoever else
+// changes it.
+func (u *updateChecker) store() *appupdate.Store {
+	u.storeOnce.Do(func() {
+		u.files = &appupdate.Store{
+			Dir: func() (string, error) {
+				dir, err := u.configDir()
+				if err != nil {
+					return "", fmt.Errorf("finding the config folder: %w", err)
+				}
+				return filepath.Join(dir, "orch", "updates"), nil
+			},
+			Write: writeFileAtomic,
+		}
+	})
+	return u.files
 }
 
-// kept is the state, read from disk the first time. An unreadable file is an
-// empty one.
-func (u *updateChecker) kept() updateState {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.loaded {
-		return u.state
-	}
-	u.loaded = true
-	path, err := u.statePath()
-	if err != nil {
-		u.saveErr = err
+// keep changes the kept state, in memory even when the disk refuses it.
+func (u *updateChecker) keep(change func(*updateState)) {
+	if err := u.store().Update(change); err != nil {
 		log.Printf("orch-desktop: update check: %v", err)
-		return u.state
-	}
-	data, err := os.ReadFile(path) // #nosec G304 -- the app's own state file
-	if errors.Is(err, fs.ErrNotExist) {
-		return u.state
-	}
-	var s updateState
-	if err == nil {
-		err = json.Unmarshal(data, &s)
-	}
-	if err != nil {
-		log.Printf("orch-desktop: update check: starting afresh: %v", err)
-		return u.state
-	}
-	// Other programs can write the file: what it offers is checked again.
-	if s.Manifest != nil && s.Manifest.Validate() != nil {
-		s.Manifest = nil
-	}
-	u.state = s
-	return u.state
-}
-
-// keep remembers s, in memory even when the disk refuses it.
-func (u *updateChecker) keep(s updateState) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.state = s
-	u.saveErr = func() error {
-		path, err := u.statePath()
-		if err != nil {
-			return err
-		}
-		data, err := json.Marshal(s)
-		if err != nil {
-			return err
-		}
-		return writeFileAtomic(path, data)
-	}()
-	if u.saveErr != nil {
-		log.Printf("orch-desktop: update check: saving: %v", u.saveErr)
 	}
 }
 
 // ask makes one request and keeps what came of it; asking is held.
 func (u *updateChecker) ask(ctx context.Context) {
-	s := u.kept()
 	limited, cancel := context.WithTimeout(ctx, updateTimeout)
 	defer cancel()
 	m, err := u.client.Manifest(limited, u.url)
@@ -206,23 +154,24 @@ func (u *updateChecker) ask(ctx context.Context) {
 		return // the app is closing: that is no failure
 	}
 	now := u.clock()
-	s.TriedAt = now
-	switch {
-	case err == nil:
-		s.Manifest, s.CheckedAt, s.CheckError, s.Round = &m, now, "", nil
-	case errors.Is(err, update.ErrNoManifest):
-		s.CheckError = ""
-		round := updateRound{Start: now}
-		if s.Round != nil && lessAgo(now, s.Round.Start, updateEvery) {
-			round = *s.Round
+	u.keep(func(s *updateState) {
+		s.TriedAt = now
+		switch {
+		case err == nil:
+			s.Manifest, s.CheckedAt, s.CheckError, s.Round = &m, now, "", nil
+		case errors.Is(err, update.ErrNoManifest):
+			s.CheckError = ""
+			round := updateRound{Start: now}
+			if s.Round != nil && lessAgo(now, s.Round.Start, updateEvery) {
+				round = *s.Round
+			}
+			round.Tries++
+			s.Round = &round
+		default:
+			s.CheckError = err.Error()
+			log.Printf("orch-desktop: update check: %v", err)
 		}
-		round.Tries++
-		s.Round = &round
-	default:
-		s.CheckError = err.Error()
-		log.Printf("orch-desktop: update check: %v", err)
-	}
-	u.keep(s)
+	})
 }
 
 // scheduled is one wake of the schedule; off is the person's setting.
@@ -232,7 +181,7 @@ func (u *updateChecker) scheduled(ctx context.Context, current string, off bool)
 	}
 	u.asking.Lock()
 	defer u.asking.Unlock()
-	if u.kept().due(u.clock()) {
+	if due(u.store().Read(), u.clock()) {
 		u.ask(ctx)
 	}
 }
@@ -262,13 +211,11 @@ func (u *updateChecker) answer(current string, off bool) DesktopUpdate {
 	if why != "" {
 		return out
 	}
-	s := u.kept()
+	s := u.store().Read()
 	if !s.CheckedAt.IsZero() {
 		out.CheckedAt = s.CheckedAt.UTC().Format(time.RFC3339)
 	}
-	u.mu.Lock()
-	out.CheckFailed = s.CheckError != "" || u.saveErr != nil
-	u.mu.Unlock()
+	out.CheckFailed = s.CheckError != "" || u.store().Err() != nil
 	out.Pending = !off && s.Round != nil && s.CheckError == ""
 	if m := s.Manifest; !off && m != nil && update.Less(current, m.Version) {
 		out.Latest, out.URL = m.Version, m.URL

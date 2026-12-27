@@ -30,9 +30,17 @@ var dist embed.FS
 var version = "dev"
 
 func main() {
+	// Run as the update helper, the app swaps itself and exits here: no
+	// window, no service, no settings (updateswap.go).
+	runUpdateHelperIfRequested()
 	// Run by ssh as its askpass helper, the app answers the prompt and
 	// exits here, before any window, tray or settings (askpass.go).
 	runAskpassIfRequested()
+	// A release app holds the running lock for its life; one replaced while
+	// it was starting has opened the new one and ends.
+	if holdUpdateLock(version) {
+		return
+	}
 	useLoginShellPath()
 
 	settings, loadErr := loadSettings(settingsPath())
