@@ -61,6 +61,11 @@ func ReferencedBackends(tasks []model.Task, r router.Router) []string {
 func CheckBackends(backends []string) []Check {
 	var out []Check
 	for _, name := range backends {
+		// acp is orch's own bridge; its agents are CheckACPCommands'.
+		if name == string(model.BackendACP) {
+			out = append(out, Check{Name: "backend.acp", Status: StatusOK, Detail: "orch's own bridge (`orch acp run`)"})
+			continue
+		}
 		path, err := exec.LookPath(name)
 		if err != nil {
 			out = append(out, Check{

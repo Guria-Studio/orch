@@ -11,7 +11,7 @@ import { terminalTarget } from "./footerActions";
 import { post as postToTerminal } from "./terminalInbox";
 import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
 import { hostOf } from "./hosts";
-import { useConversations, useQueueRunner } from "./chat";
+import { heard, useConversations, useQueueRunner } from "./chat";
 import { fromSaved, livePatch, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage, prefetchShiki } from "./highlight";
@@ -170,6 +170,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [quickOpen, setQuickOpen] = useState(false);
   const [focusSearch, setFocusSearch] = useState(0);
+  const [showConfig, setShowConfig] = useState<{ key: string }>(); // Settings > Judge: the panel shows a project's settings at a key, until it takes the request
   const [showScm, setShowScm] = useState(0); // the footer's branch: the right panel shows Source Control
   const [sessionsRequest, setSessionsRequest] = useState<SessionsRequest | undefined>(); // the footer's server item: Settings > Servers shows that server's sessions
   const searchRef = useRef<HTMLInputElement>(null);
@@ -527,7 +528,9 @@ export default function App() {
           version: opened.version,
           ...st,
           capabilities: opened.capabilities,
-          commands: opened.commands ?? [],
+          // None yet is not "none": a resumed agent sends its list after the
+          // answer, and writing [] here would undo the event that brought it.
+          ...heard(opened.commands),
         },
       });
       if (!opened.resumed) dispatch({ type: "note", id: to, text: t("chat.thread.fresh_start") });
@@ -582,12 +585,12 @@ export default function App() {
         items: [],
         busy: false,
         capabilities: opened.capabilities,
-        commands: opened.commands ?? [],
+        ...heard(opened.commands),
       },
     });
     // Commands the agent sent before the conversation was added here, and
     // its state (an effort option may arrive just after session/new).
-    void ChatService.Commands(opened.id).then((commands) => dispatch({ type: "set", id: opened.id, patch: { commands: commands ?? [] } }), () => {});
+    void ChatService.Commands(opened.id).then((commands) => dispatch({ type: "set", id: opened.id, patch: heard(commands) }), () => {});
     void ChatService.State(opened.id).then((st) => dispatch({ type: "set", id: opened.id, patch: normalizeState(st) }), () => {});
     setLayout((l) => panes.replace(l, "new", { kind: "chat", id: opened.id }));
     // A conversation on a server sends its events (the answer, the turn's
@@ -808,7 +811,7 @@ export default function App() {
     );
     if (!kept) return state || tabView(current);
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col overflow-clip">
         {state}
         <div className="min-h-0 flex-1">{tabView(current)}</div>
       </div>
@@ -843,6 +846,11 @@ export default function App() {
             root={activeRoot}
             onTerminal={runInNewTerminal}
             servers={serversSection}
+            onOpenProjectConfig={(root, key) => {
+              setPickedRoot(root);
+              setRightOpen(true);
+              setShowConfig({ key });
+            }}
           />
         </Suspense>
       );
@@ -971,7 +979,7 @@ export default function App() {
 
   return (
     <AddProjectContext.Provider value={addProject}>
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col overflow-clip">
         <div className="flex min-h-0 flex-1">
           {/* The rail stays when ⌘B hides the panel (FR-2). */}
           <Rail
@@ -1147,6 +1155,8 @@ export default function App() {
               onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
               focusSearch={focusSearch}
               showScm={showScm}
+              showConfig={showConfig}
+              onConfigShown={() => setShowConfig(undefined)}
               servers={servers}
               onToggle={() => setRightOpen(false)}
             />

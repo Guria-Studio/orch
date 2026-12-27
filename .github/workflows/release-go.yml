@@ -108,6 +108,19 @@ jobs:
         # just hang waiting for stdin on a runner.
         run: orch init /tmp/smoke-project --template python-api
 
+      # A scaffold is no git repository, and no task can start from a base
+      # branch that does not exist: since v0.41.0 doctor reports that as
+      # `vcs.base_branch`, an error `orch run` already refused on. So do what
+      # it advises, one commit on main, with an identity only that command
+      # gets (the runner has none configured).
+      - name: git init
+        working-directory: /tmp/smoke-project
+        run: |
+          set -euo pipefail
+          git init -b main
+          git add -A
+          git -c user.name=smoke -c user.email=smoke@example.invalid commit -m "chore: scaffold"
+
       - name: orch validate
         # Warnings only (exit 1) are the expected result: the template's
         # tasks name specs nobody has written yet, and validate reports each
@@ -122,8 +135,8 @@ jobs:
           fi
 
       - name: orch doctor
-        # Warnings are a legitimate result for a fresh scratch project. So
-        # is ONE kind of error: `backend.<cli>` — this bare runner has no
+        # Warnings are a legitimate result for a fresh scratch project, here
+        # a git repository with one commit on main. So is ONE kind of error: `backend.<cli>` — this bare runner has no
         # coding CLI installed on purpose, and the template routes to
         # claude, so doctor rightly reports it missing (exit 2). v0.12.0's
         # smoke run failed on exactly that. Any other error, or a doctor

@@ -48,9 +48,12 @@ type Prefs struct {
 	// old file) follows the system's. Prefs reads it as "system" then.
 	// SetLanguage owns it; SetPrefs keeps what is saved.
 	Language string `json:"language,omitempty"`
-	// UpdateCheckOff stops the daily look at GitHub's releases for a newer
-	// app (updates.go); a file without the key checks.
+	// UpdateCheckOff stops the daily look for a newer app (updates.go); a
+	// file without the key checks.
 	UpdateCheckOff bool `json:"updateCheckOff,omitempty"`
+	// UpdateDownloadOff stops a newer app being downloaded by itself
+	// (appupdate.Policy); a file without the key downloads.
+	UpdateDownloadOff bool `json:"updateDownloadOff,omitempty"`
 	// KeepAwake is "run" to keep the Mac from idle sleep while an `orch run`
 	// goes (keepawake.go, macOS only); "" (and every old file) is Off.
 	KeepAwake string `json:"keepAwake,omitempty"`
@@ -148,6 +151,11 @@ func (p *Projects) SetPrefs(pr Prefs) error {
 	pr.SpendBudgets = p.settings.Prefs.SpendBudgets
 	pr.Language = p.settings.Prefs.Language
 	pr.FindingsAutoSend = p.settings.Prefs.FindingsAutoSend
+	// The updates follow their switches (updateservice.go).
+	was := p.settings.Prefs
+	if p.prefsSaved != nil && (was.UpdateCheckOff != pr.UpdateCheckOff || was.UpdateDownloadOff != pr.UpdateDownloadOff) {
+		defer p.prefsSaved()
+	}
 	p.settings.Prefs = pr
 	s := p.settings
 	p.mu.Unlock()

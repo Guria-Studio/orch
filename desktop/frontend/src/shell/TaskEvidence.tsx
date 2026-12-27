@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { copyOrSay } from "../clipboard";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { Play, ShieldCheck } from "lucide-react";
 import { projectBase, type ProjectRef } from "../api";
 import { fmt, useT, type MessageKey } from "../i18n";
 import { UnreadFiles } from "./UnreadFiles";
 import { errorText } from "../taskApi";
-import { fileURL, findingCounts, kindOf, readEvidence, suiteKey, traceCommand, type Artifact, type E2ERun, type Evidence } from "../testRuns";
+import { fileURL, findingCounts, kindOf, readEvidence, suiteKey, traceCommand, type Artifact, type E2ERun, type Evidence, type JudgeOpinion } from "../testRuns";
 
 // A task's evidence block (web/src/components/TaskEvidence.tsx) and what it
 // shares with the Quality page's Tests view (TestsView.tsx): the project read,
@@ -13,6 +14,9 @@ import { fileURL, findingCounts, kindOf, readEvidence, suiteKey, traceCommand, t
 // pull the Tests view into the main bundle.
 
 export const note = "text-xs text-muted-fg";
+
+// A chunk that does not load leaves the evidence without the opinion.
+const TaskJudge = lazy<ComponentType<{ judge: JudgeOpinion }>>(() => import("./TaskJudge").catch(() => ({ default: () => null })));
 
 // One of the project's dashboard reads, re-read every `every` ms (0: read
 // once); a failed read keeps what the view had and says why. As Delivery.tsx's.
@@ -59,13 +63,9 @@ export function Artifacts({ project, run, items, title }: { project: ProjectRef;
   const url = (a: Artifact) => fileURL(project, run, a.path);
   const images = items.filter((a) => a.kind === "image");
   const copy = async (a: Artifact) => {
-    try {
-      await navigator.clipboard.writeText(traceCommand(a.source));
-      setCopied(a.path);
-      window.setTimeout(() => setCopied(""), 1500);
-    } catch {
-      // the command is on screen to copy by hand
-    }
+    if (!(await copyOrSay(traceCommand(a.source)))) return;
+    setCopied(a.path);
+    window.setTimeout(() => setCopied(""), 1500);
   };
   return (
     <div className="space-y-2">
@@ -187,6 +187,11 @@ export function TaskEvidence({ project, taskId }: { project: ProjectRef; taskId:
       )}
       {review?.review_fallback && <p className={`${note} break-words`}>{t("delivery.fallback", { reason: review.review_fallback })}</p>}
       {review && <UnreadFiles notRead={review.not_read} second={review.second_reviewer} />}
+      {data.judge && (
+        <Suspense fallback={null}>
+          <TaskJudge judge={data.judge} />
+        </Suspense>
+      )}
       {data.diff && <p className={note}>{t("evidence.diff", { files: data.diff.files, insertions: data.diff.insertions, deletions: data.diff.deletions })}</p>}
       {e2e && (
         <div className="space-y-2">

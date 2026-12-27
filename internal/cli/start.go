@@ -547,7 +547,7 @@ func readyPlan(ctx context.Context, scoped *projectFlags, paths config.Paths, tf
 	say("✓ tasks.json: %s, DAG valid, every model routed", plural(len(tf.Tasks), "task"))
 	// orch's rules for the CLIs the plan routes to, now that it is routed
 	// (#400). --yes writes them, agy's in the user's home included.
-	if err := grantPermissions(ask, out, paths.Root, usedBackends(tf.Tasks, rtr, paths.TasksJSON()), noPerms); err != nil {
+	if err := grantPermissions(ask, ask == nil, out, paths.Root, usedBackends(tf.Tasks, rtr, paths.TasksJSON()), noPerms); err != nil {
 		return 0, err
 	}
 	return printStartEstimate(ctx, scoped, out)

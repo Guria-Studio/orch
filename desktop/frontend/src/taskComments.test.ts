@@ -104,7 +104,7 @@ describe("sending", () => {
     const fetch = answer(200, { message: "1 comment(s) sent" });
     await expect(sendComments(key, url)).resolves.toEqual({ message: "1 comment(s) sent" });
     expect(fetch.mock.calls[0][0]).toBe(`${url}/comments`);
-    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ comments: [{ path: "a.ts", line: 2, side: "old", code: "old", text: "why removed?" }] });
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ comments: [{ path: "a.ts", line: 2, side: "old", code: "old", text: "why removed?" }], client: "desktop" });
     expect(getDrafts(key).entries.map((e) => e.typing)).toEqual(["not yet"]);
   });
 

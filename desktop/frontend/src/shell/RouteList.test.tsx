@@ -151,6 +151,26 @@ describe("ProjectSettings", () => {
     expect(onOpenFile).toHaveBeenCalledWith(".orchestrator/config.yaml");
   });
 
+  it("puts the focus on the key it was opened for, and lights its row for a moment", async () => {
+    const effective = { path: "/Users/me/app/.orchestrator/config.yaml", sections: [{ name: "dispatch", entries: [{ key: "dispatch.worktree_mode", value: "false" }] }] };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/api/router") ? answer() : effective)));
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const onFocused = vi.fn();
+    const view = render(<ProjectSettings project={project("app")} onOpenFile={() => {}} focus={{ key: "dispatch.worktree_mode" }} onFocused={onFocused} />);
+    const control = await screen.findByRole("switch", { name: "One worktree per task" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(control));
+    const row = control.closest("[data-config]")!;
+    await vi.waitFor(() => expect(row.hasAttribute("data-lit")).toBe(true));
+    expect(scrolled.mock.contexts).toEqual([row]);
+    expect(onFocused).toHaveBeenCalledTimes(1);
+    // The request is spent: the row stays lit, then goes back.
+    view.rerender(<ProjectSettings project={project("app")} onOpenFile={() => {}} onFocused={onFocused} />);
+    expect(row.hasAttribute("data-lit")).toBe(true);
+    await vi.waitFor(() => expect(row.hasAttribute("data-lit")).toBe(false), { timeout: 3000 });
+    expect(document.activeElement).toBe(control);
+  });
+
   it("reads the routes again on Refresh", async () => {
     let key = "before";
     vi.stubGlobal(

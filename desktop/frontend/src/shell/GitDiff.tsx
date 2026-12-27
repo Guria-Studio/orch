@@ -1,3 +1,4 @@
+import { copyOrSay } from "../clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThemedToken } from "shiki";
 import { ChevronDown, ChevronUp, ChevronsDownUp, Copy, FileText, Minus, Plus, RefreshCw } from "lucide-react";
@@ -147,7 +148,7 @@ export function GitDiffView({
   };
   const stageFile = () => guard(() => void act(() => (staged ? Git.Unstage(root, [path]) : Git.Stage(root, [path]))));
   const hunkOp = (hi: number) => guard(() => void act(() => (staged ? Git.UnstageHunk(root, path, hi, diff!.diffHash, CONTEXT) : Git.StageHunk(root, path, hi, diff!.diffHash, CONTEXT))));
-  const copy = () => void navigator.clipboard?.writeText(path).catch(() => {});
+  const copy = () => void copyOrSay(path);
 
   const go = (dir: 1 | -1) => {
     const nodes = scroller.current?.querySelectorAll('[data-change="start"]');

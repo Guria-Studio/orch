@@ -46,27 +46,41 @@ func newApproveCmd(flags *projectFlags) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	sub := func(use, short string, run func(*cobra.Command) error) {
-		cmd.AddCommand(&cobra.Command{
+	sub := func(use, short string, run func(*cobra.Command, []string) error) *cobra.Command {
+		one := &cobra.Command{
 			Use: use, Short: short, Args: cobra.NoArgs,
-			RunE: func(c *cobra.Command, _ []string) error {
+			RunE: func(c *cobra.Command, args []string) error {
 				if _, inTask := os.LookupEnv("ORCH_TASK_ID"); inTask {
 					return errors.New("orch approve is for a person: ORCH_TASK_ID is set, so this is a task's agent")
 				}
 				if !approveAtTerminal(c.InOrStdin(), c.OutOrStdout()) {
 					return errors.New("orch approve asks a person: run it in a terminal")
 				}
-				return run(c)
+				return run(c, args)
 			},
-		})
+		}
+		cmd.AddCommand(one)
+		return one
 	}
-	sub("ocr", "Let Open Code Review send this project's code to its provider", func(c *cobra.Command) error {
+	var revoke bool
+	judgeCmd := sub("judge", "Let the judge send this project's changes to your destination", func(c *cobra.Command, _ []string) error {
+		return approveJudge(c, flags, revoke)
+	})
+	judgeCmd.Flags().BoolVar(&revoke, "revoke", false, "remove this project's approval")
+	var acpRevoke, acpLeave bool
+	acpCmd := sub("acp <agent>", "Let an ACP agent, run with its command as it is now, work on this project",
+		func(c *cobra.Command, args []string) error { return approveACP(c, flags, args[0], acpRevoke, acpLeave) })
+	acpCmd.Args = cobra.ExactArgs(1)
+	acpCmd.Flags().BoolVar(&acpRevoke, "revoke", false, "remove this project's approval")
+	acpCmd.Flags().BoolVar(&acpLeave, "leave", false, "leave the agent unapproved: its tasks wait here")
+	acpCmd.MarkFlagsMutuallyExclusive("revoke", "leave")
+	sub("ocr", "Let Open Code Review send this project's code to its provider", func(c *cobra.Command, _ []string) error {
 		return approveOCR(c, flags)
 	})
-	sub("origin", "Let orch ask this project's origin, a local path, what the remote has", func(c *cobra.Command) error {
+	sub("origin", "Let orch ask this project's origin, a local path, what the remote has", func(c *cobra.Command, _ []string) error {
 		return approveOrigin(c, flags)
 	})
-	sub("hooks", "Let the hooks of ~/.orch/hooks.yaml run, as they are now", func(c *cobra.Command) error {
+	sub("hooks", "Let the hooks of ~/.orch/hooks.yaml run, as they are now", func(c *cobra.Command, _ []string) error {
 		return approveHooks(c, flags)
 	})
 	return cmd

@@ -408,6 +408,7 @@ on another is refused too:
 | `tasks` | `filter?: {status?: [..], ids?: [..], milestone?: "F2", ready?: bool}`, `limit?: 1..200` | a sortable table of the tasks, each row opening its task |
 | `options` | `question: string (1..500)`, `choices: [string (1..200)]` (2 to 8) | the question with one button per choice, plus *None of these* |
 | `estimate` | `only?: glob (1..200)`, `max_tasks?: int ≥ 0` — as `orch run --only` / `--max-tasks` | the next run's tasks, cost and wall time, the cost per provider, the confidence and past attempts, the backlog it skips, with **Run** and **Adjust** |
+| `permissions` | `task?: string (1..100)` | what claude agents are missing or were refused, read by the window from orch; only the operator's click allows it |
 | `spend` | `days?: 1..90` (default 14) | a stacked bar chart of the cost per provider per UTC day, each provider's total written, with *Show as table* |
 | `chart` | `kind: "bar" \| "line"`, `title?: string (≤500)`, `labels: [string (≤500)]` (1 to 366), `series: [{name: string (1..500), values: [number]}]` (1 to 8, each with exactly one value per label) | the agent's figures as bars or lines, one colour per series from the app's palette, a legend naming each series, with *Show as table*; under the *Data from the agent* mark |
 | `table` | `title?: string (≤500)`, `columns: [string (≤500)]` (1 to 12), `rows: [[string (≤500)]]` (at most 200, each with exactly one cell per column) | the agent's rows as a table sortable by any column, every cell text, rows opening nothing; under the *Data from the agent* mark |

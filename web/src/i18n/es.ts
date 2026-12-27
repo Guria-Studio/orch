@@ -350,6 +350,7 @@ export const es = {
   "task.ev.model_mismatch": "corrió algo distinto de lo que pedía su ruta",
   "task.ev.agent_waiting": "avisa que el agente está callado pero trabajando",
   "task.ev.agent_resumed": "avisa que el agente volvió a avanzar",
+  "task.ev.operator_sent_back": "devolvió el trabajo",
   "task.ev.operator_stop": "detuvo el intento",
   "task.ev.escalate": "pasó la tarea a otro modelo",
   "task.ev.escalate_verify": "traspasó la tarea: sus controles siguieron fallando",

@@ -129,7 +129,8 @@ func TestForNeverOpensThePersonalFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".orch"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	files := []string{filepath.Join(home, ".orch", "approvals.json"), filepath.Join(home, ".orch", "hooks.yaml")}
+	files := []string{filepath.Join(home, ".orch", "approvals.json"), filepath.Join(home, ".orch", "hooks.yaml"),
+		filepath.Join(home, ".orch", "judge.json"), filepath.Join(home, ".orch", "credentials")}
 	for _, f := range files {
 		if err := os.WriteFile(f, nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -206,5 +207,17 @@ func TestWrapPutsTheCommandAfterTheDoubleDash(t *testing.T) {
 	want := "/usr/bin/orch sandbox-exec --rw /a --ro /b -- claude -p --rw"
 	if strings.Join(got, " ") != want {
 		t.Errorf("Wrap = %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
+// A runner's folder is opened alone: what holds them all never is, so one
+// attempt cannot write into another's.
+func TestOnlyARunnersOwnFolderIsOpened(t *testing.T) {
+	home := t.TempDir()
+	all := filepath.Join(home, ".orch", "acp-run")
+	own := filepath.Join(all, "r-1")
+	p := For(Options{Home: home, Workdir: t.TempDir(), Writable: []string{all, own}, Readable: []string{all}, PathEnv: all})
+	if slices.Contains(p.RW, all) || slices.Contains(p.RO, all) || !slices.Contains(p.RW, own) {
+		t.Errorf("RW %q RO %q", p.RW, p.RO)
 	}
 }

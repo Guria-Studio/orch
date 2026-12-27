@@ -1,11 +1,11 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
@@ -81,10 +81,13 @@ func routeBackend(rtr router.Router, key string) string {
 // each used CLI that is on PATH and lacks them, printing the file and the
 // rules. ask nil writes without asking. With skip set it writes nothing and
 // names the commands that would.
-func grantPermissions(ask func(question string) (bool, error), out io.Writer, root string, used []string, skip bool) error {
+// consented says the person said yes to every question beforehand (--yes).
+// Rules are approved only for a person who did, or who answers ask: otherwise
+// they are written and wait for one.
+func grantPermissions(ask func(question string) (bool, error), consented bool, out io.Writer, root string, used []string, skip bool) error {
 	for _, b := range used {
 		cmd, ok := permissionCommands[b]
-		if !ok || !router.OnPath(model.Backend(b)) || !missingPermissions(b, root) {
+		if !ok || !router.OnPath(model.Backend(b)) || !missingPermissions(b, root, doctor.UnwrittenOrchRules) {
 			continue
 		}
 		_, _ = fmt.Fprintln(out)
@@ -94,7 +97,24 @@ func grantPermissions(ask func(question string) (bool, error), out io.Writer, ro
 		}
 		var err error
 		if b == "claude" {
-			err = offerClaudePermissions(ask, out, root, nil, false)
+			approve := (ask != nil || consented) && !startedByOrch()
+			var declined bool
+			declined, err = offerClaudePermissions(ask, out, root, nil, false, func(root string, rules []string) ([]string, error) {
+				if approve {
+					added, err := scaffold.GrantClaudeRules(root, rules, "cli")
+					var refused *scaffold.GrantError
+					if !errors.As(err, &refused) || refused.Code != "claude.grants_invalid" {
+						return added, err
+					}
+					// The record cannot say which project this is: the
+					// rules are written and wait for a person.
+					approve = false
+				}
+				return scaffold.AllowClaudeRules(root, rules)
+			})
+			if err == nil && !declined && !approve {
+				_, _ = fmt.Fprintf(out, "Claude agents get them once you approve them: `%s`.\n", doctor.ClaudePermissionsCommand)
+			}
 		} else {
 			err = offerAgyPermissions(ask, out, false, false)
 		}
@@ -105,12 +125,23 @@ func grantPermissions(ask func(question string) (bool, error), out io.Writer, ro
 	return nil
 }
 
-func missingPermissions(backend, root string) bool {
+// claude says which of orch's rules a claude agent lacks: what its settings
+// file does not have, for a command that writes them, or what it would not be
+// given, for a warning.
+func missingPermissions(backend, root string, claude func(string) []string) bool {
 	if backend == "claude" {
-		return len(doctor.MissingOrchRules(root)) > 0
+		return len(claude(root)) > 0
 	}
 	path := agySettingsPath()
 	return path != "" && len(doctor.MissingAgyRules(path, doctor.AgyToolRules)) > 0
+}
+
+// warnACPPermissions says, once a run, that an acp route's agents are not
+// bound by the permissions.
+func warnACPPermissions(w io.Writer, used []string) {
+	if slices.Contains(used, "acp") {
+		_, _ = fmt.Fprintf(w, "note: %s.\n", doctor.ACPPermissionsNote)
+	}
 }
 
 // warnMissingPermissions is `orch run`'s guard (#400): a used CLI on PATH
@@ -118,7 +149,7 @@ func missingPermissions(backend, root string) bool {
 // after the attempt fails.
 func warnMissingPermissions(w io.Writer, root string, used []string) {
 	for _, b := range used {
-		if cmd, ok := permissionCommands[b]; ok && router.OnPath(model.Backend(b)) && missingPermissions(b, root) {
+		if cmd, ok := permissionCommands[b]; ok && router.OnPath(model.Backend(b)) && missingPermissions(b, root, doctor.MissingOrchRules) {
 			_, _ = fmt.Fprintf(w, "note: %s agents cannot report a task done or blocked: orch's rules are missing; `%s` adds them.\n", b, cmd)
 		}
 	}
@@ -134,11 +165,11 @@ func warnMissingToolchain(w io.Writer, root string, cfg config.Config, used []st
 	gaps := doctor.ToolchainGaps(root, cfg)
 	if len(gaps.Missing) > 0 {
 		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: %s not allowed; `%s` adds them.\n",
-			strings.Join(gaps.Missing, ", "), doctor.ClaudePermissionsCommand)
+			printable(gaps.Missing), doctor.ClaudePermissionsCommand)
 	}
 	if len(gaps.Refused) > 0 {
 		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: refused %s; remove the deny or ask rule, or change the check.\n",
-			strings.Join(gaps.Refused, ", "))
+			printable(gaps.Refused))
 	}
 }
 

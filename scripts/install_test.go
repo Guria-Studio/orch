@@ -236,6 +236,35 @@ func TestInstallLatestPicksTheNewestGoRelease(t *testing.T) {
 	}
 }
 
+// "latest" asks GitHub's API, and not getting an answer is not the same as
+// there being no release: the first is often the hourly limit, and naming a
+// version gets past it.
+func TestInstallLatestSaysWhyItCouldNotPickARelease(t *testing.T) {
+	t.Parallel()
+	t.Run("the API request fails", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t) // no releases.json: the fake curl fails like a 403
+		out, ok := e.run()
+		for _, want := range []string{"could not ask GitHub", "60 requests an hour", "sh -s -- vX.Y.Z"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("output does not say %q:\n%s", want, out)
+			}
+		}
+		if ok || e.installed() || strings.Contains(out, "no release has") {
+			t.Errorf("want only the failure to ask, got ok=%v:\n%s", ok, out)
+		}
+	})
+	t.Run("GitHub answers with no asset for this platform", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.write("releases.json", []byte(`[{"assets":[]}]`))
+		out, ok := e.run()
+		if ok || !strings.Contains(out, "no release has an orch binary for linux/amd64") || strings.Contains(out, "could not ask") {
+			t.Errorf("want the no-release message, got ok=%v:\n%s", ok, out)
+		}
+	})
+}
+
 // The three ways a download can go unverified each stop the install before
 // anything reaches INSTALL_DIR.
 func TestInstallRefusesAnUnverifiedArchive(t *testing.T) {

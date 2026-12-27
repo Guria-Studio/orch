@@ -211,10 +211,40 @@ o `docker compose` y claude se los rechaza. `orch doctor` (`claude.toolchain`)
 y `orch run` comparan cada comando que corren los checks del proyecto
 (`verify.commands`, o los que verify detecta si no hay), con sus argumentos,
 con las reglas deny, ask y allow, en ese orden como claude; nombran la regla
-`Bash(<programa>:*)` que falta y los comandos que una regla deny o ask rechaza
+de cada comando que claude no recibiría y los comandos que una regla deny o ask rechaza
 (un agente headless no puede responder un ask). `orch claude-permissions` agrega
 las que faltan después de preguntar; una regla deny o ask la quitas tú. `init`
 y `start` nunca las escriben por su cuenta.
+
+Después `orch claude-permissions` ofrece lo demás que falta, por grupos: leer y
+buscar archivos y las herramientas de este proyecto (recomendados), páginas web,
+editar archivos y los checks en otras formas (tú decides), otros programas,
+borrar archivos y salir del proyecto (riesgosos). Incluye lo rechazado en corridas anteriores. `--recommended`
+agrega los grupos recomendados sin preguntar. Lo que concedes llega al
+siguiente intento de cualquier tarea, esté en un commit o no; solo una persona
+puede conceder, nunca un agente ni una corrida.
+
+Los agentes reciben solo lo que aprobaste (queda en tu propio
+`~/.orch/claude-grants.json`): los settings del proyecto no aprueban nada por
+sí solos, así que después de actualizar corre `orch claude-permissions` una
+vez. Una vez que respondiste, lo que no aprobaste queda prohibido para los
+agentes de claude (nunca las herramientas básicas sin argumentos, ni lo que
+tus propios settings de claude permiten).
+`--approved` y `--revoke` listan lo aprobado y lo retiran. Mientras un archivo de
+settings de claude no se pueda leer, las tareas de claude esperan y la corrida
+dice por qué. claude además lee
+por su cuenta los settings del propio proyecto, y orch no puede impedir lo que
+aplica de ellos. Sin sandbox, un agente que puede correr las herramientas del
+proyecto corre código con tu usuario: las reglas no son un muro a su alrededor.
+Un agente que puede editar archivos y correr los checks del proyecto puede
+correr cualquier cosa que esos archivos digan; el sandbox es lo que limita eso. Los agentes de una ruta `acp` no usan estos permisos: orch permite cada pedido
+una vez, incluido lo que rechazaste. Por eso, donde ya respondiste o decidiste algo
+sobre un agente ACP, una
+ejecución desatendida solo arranca un agente ACP después de
+`orch approve acp <agente>`; sus tareas esperan hasta entonces. El chat no se
+frena: te pregunta cada pedido. En
+[CONFIG.md](CONFIG.md#approving-an-acp-agent) está lo que la aprobación no
+cubre (un paquete fijado por versión, no por contenido).
 
 Un proyecto nuevo trae `report_findings.enabled: false`: el wizard y
 `orch start` lo preguntan una vez, con **no** por defecto, y dicen cómo
@@ -542,7 +572,7 @@ siempre.
 
 ### Revisión, tests E2E y tus propios hooks
 
-Las dos primeras son parte de la verificación local, el control que orch hace
+Las tres primeras son parte de la verificación local, el control que orch hace
 del trabajo de una tarea antes de publicarlo. Necesita `verify.enabled: true`
 (lo que escribe `orch init`) y `dispatch.worktree_mode: true`. Cada clave está
 descrita en [`CONFIG.md`](CONFIG.md#verify--new).
@@ -680,6 +710,41 @@ en la tarea nombra los archivos. Mira el cambio y después:
 orch no lo ve todo: un archivo auxiliar fuera de tus carpetas de tests, o un
 cambio en el script que ejecuta un comando, pasan inadvertidos. Sin
 `e2e_report` tampoco sabe qué tests corrieron.
+
+#### El juez: una segunda opinión (opcional)
+
+Un modelo de decisión pequeño contesta sí o no sobre cada tarea terminada: si se cumplió cada criterio escrito, si se debilitó una prueba, si el cambio muestra lo que señala el revisor. Es **solo una opinión**: no aprueba, no bloquea, no devuelve nada y no reemplaza la revisión.
+
+**Cuándo corre.** En cada intento, después de que pasan los comandos y las pruebas E2E de la verificación local, a la vez que la revisión y antes del push. No se le pregunta si antes falla una verificación.
+
+**Encendelo** (app de escritorio, *Ajustes > Juez*; viene apagado, y la elección es tuya, por carpeta de proyecto):
+
+1. En *Configuración del proyecto*, dejá encendidos **Verificar antes del push** (`verify.enabled`) y **Un worktree por tarea** (`dispatch.worktree_mode`); sin los dos el juez no corre nunca, y *Ajustes > Juez* dice cuál falta. El segundo cambia cómo trabaja orch: cada tarea corre en su propia carpeta y rama.
+2. Elegí dónde usarlo: **OpenRouter** (pide tu clave de OpenRouter), **TypeSafe** (tu clave de TypeSafe), **Tu propio modelo** (la dirección de un servidor que hable el protocolo *System One*; un endpoint de chat común no sirve; clave opcional) o **9router** (su dirección, por defecto `http://localhost:20128`; clave opcional; necesita una versión que sirva `/v1/systemone`). La dirección es `https`, o `http` en `localhost`, en tu computadora o en una red privada por su IP (un nombre como `x.localhost` pide `https`).
+3. Escribí un modelo o tocá una sugerencia, y poné la clave o la dirección. Cambiar una dirección borra su clave y sus aprobaciones.
+4. Tocá **Probar con un ejemplo**. No envía nada de tu proyecto, y puede costar algo.
+5. Encendé el interruptor, leé qué se va a enviar y tocá **Aprobar**.
+
+**Qué se envía.** El título de la tarea, el cambio (entero, o la parte que entra) con los nombres de sus archivos, los criterios escritos de la tarea (la lista *Done when* o *Criterios de aceptación* de su sección de la spec o de su descripción) y el título y el archivo de cada hallazgo bloqueante. Va al servicio que elegiste: por OpenRouter también a la empresa del modelo, por 9router al proveedor que conectaste allí. Por defecto, para Jev cada pedido lleva unos 11.000 tokens (30.000 solo en TypeSafe), así que un cambio grande puede juzgarse solo en parte.
+
+**Qué lo frena.** El interruptor apagado, o falta de aprobación para ese proyecto, dirección y modelo; falta de clave o de dirección cuando hace falta; un cambio que toca un archivo que parece secreto o de `guard.protected_paths`, o que contiene un secreto conocido (no se envía nada; la detección no atrapa todos los secretos); un modelo juez que escribió la tarea; un presupuesto `judge` pasado de su tope. Quedan afuera `.env*`, `.gitignore`, `.gitattributes`, `.opencodereview/` y los archivos con contenido binario.
+
+**Costo.** Le pagás al servicio; mirá el precio en la página del modelo en OpenRouter o en la lista de modelos de TypeSafe (con 9router o tu servidor, lo que corra ahí). Un intento envía como máximo `max_requests` pedidos (4). Para bajarlo para vos, agregá `"limits": {"max_requests": 1}` en `~/.orch/judge.json`, sin tocar el resto. Usá una clave con un límite de gasto bajo. El gasto suma en el total de la tarea cuando el servicio informa el costo (TypeSafe no lo informa); una entrada `judge` en `budgets.yaml` le pone tope.
+
+**Leé las respuestas** en la página de la tarea. *Revisar* es un criterio no cumplido o una prueba debilitada; *Bien* lo contrario; *Dato* un sí o no sobre lo que señala el revisor; *No sabe* junta "no está seguro" y "no visto". "Parcial" significa que vio solo una parte. Un aviso de texto dirigido a una IA significa: creele menos. *Revisar* también marca la tarjeta de la tarea. Ajustes dice cuántas veces coincidió con lo que pasó (revisión bloqueante, CI fallida o tu devolución), a partir de 20 tareas comparadas. Si casi nunca avisa de los problemas, marca trabajo que estaba bien o no lo leés, apagalo.
+
+**Un proyecto en un servidor** se configura desde la misma pantalla. La clave, la elección y la aprobación son del usuario del servidor, en su `~/.orch`, y el servidor hace el pedido de prueba y los de la ejecución. Una clave va al servidor solo cuando la escribís ahí; clave y dirección sirven para todos los proyectos de ese usuario, y quienes comparten el usuario del servidor las comparten. *Máquina propia* y *9router* en `localhost` son los del servidor, no los de tu Mac. Con un orch más viejo en el servidor, Ajustes muestra los comandos de abajo.
+
+**Terminal** (en un servidor: allí, en la carpeta del proyecto). `orch judge test` y `orch judge status` comprueban el resultado.
+
+```sh
+orch judge use openrouter          # también: typesafe, own, 9router; --model, --address
+orch judge key openrouter          # se escribe sin verse
+orch approve judge                 # escribí yes; --revoke la quita
+orch judge off                     # o: on
+```
+
+**Límites conocidos.** Puede equivocarse, y un texto dentro del cambio puede influirlo. Una verificación repetida tras reiniciar orch vuelve a preguntar, y a pagar. Sin el sandbox (solo Linux), un agente que corre como vos podría leer el archivo con tus claves. El dashboard web y la página del cliente no muestran la opinión. Detalles: [`CONFIG.md`](CONFIG.md#verifyjudge--new).
 
 #### Comentarios en líneas de un cambio
 
@@ -1345,6 +1410,31 @@ curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/inst
 # Verifica
 orch --version
 ```
+
+Los dos le preguntan a GitHub cuál es el último release, y GitHub permite 60
+consultas por hora sin cuenta, contadas por conexión a internet: las comparten
+todas las máquinas de tu red. Cuando se agotan, `orch upgrade` dice a qué hora se
+renueva el límite. Con una versión indicada no se consulta:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/install.sh | sh -s -- vX.Y.Z   # una versión de la página de Releases
+```
+
+Una copia instalada por la app de escritorio (en `~/.orch/bin/`) la actualiza la
+app, no `orch upgrade`: actualiza la app en tu computadora y después conéctate a
+esa máquina desde ella.
+
+**La app de Mac se actualiza sola.** Cerca de una vez al día busca un release
+nuevo. Descarga la versión más nueva en segundo plano, la comprueba y la instala
+cuando sales de la app. Cerrar la ventana no es salir. Cerrar la sesión,
+reiniciar o apagar el Mac no instala nada: la actualización espera a la próxima
+vez que salgas. La app tiene que estar en una carpeta que tu usuario pueda
+modificar, como Aplicaciones, y no ejecutarse desde la imagen de disco. Para
+desactivarlo, usa *Ajustes > General > Actualizaciones > Descargar
+actualizaciones automáticamente*: entonces no se descarga ni se instala nada
+hasta que lo pidas. *Buscar actualizaciones*, en el mismo lugar, desactiva
+también la búsqueda. La v0.42.0 es la última versión que instalas a mano:
+descarga su DMG de la página de Releases y arrastra orch a Aplicaciones.
 
 Actualizar el binario nunca toca el `.orchestrator/config.yaml`,
 `model_router.yaml` ni `budgets.yaml` propios de un proyecto. Si quieres llevar

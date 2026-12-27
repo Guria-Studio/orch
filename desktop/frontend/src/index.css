@@ -76,10 +76,11 @@ html,
 body,
 #root {
   height: 100%;
+  /* clip, not hidden: nothing may scroll the window, a focus included. */
+  overflow: clip;
 }
 body {
   margin: 0;
-  overflow: hidden;
   background: var(--color-bg);
   color: var(--color-fg);
   font-family: var(--font-sans);

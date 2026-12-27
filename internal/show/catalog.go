@@ -22,11 +22,14 @@ const (
 	Spend    = "spend"    // what the project spent, per provider and UTC day
 	Chart    = "chart"    // the agent's own figures, as bars or lines
 	Table    = "table"    // the agent's own columns and rows, as text
+	// Permissions is what claude agents are missing or were refused; the
+	// window reads it from orch itself and only the person's click allows.
+	Permissions = "permissions"
 )
 
 // Components is every component of the catalog, the ones the bridge lets
 // through to the chat.
-var Components = []string{Tasks, Options, Estimate, Spend, Chart, Table}
+var Components = []string{Tasks, Options, Estimate, Spend, Chart, Table, Permissions}
 
 // Caps (PRD 004 NFR-2). The schema, the bridge and the resolves read these;
 // no other place spells a limit.
@@ -204,6 +207,18 @@ type TableData struct {
 	Title   string     `json:"title,omitempty"`
 	Columns []string   `json:"columns"`
 	Rows    [][]string `json:"rows"`
+}
+
+// PermissionsData is a Permissions component: the task to look at, if one.
+// It carries no rule: the window reads them from the dashboard API.
+type PermissionsData struct {
+	Task string `json:"task,omitempty"`
+}
+
+// PermissionsIn is the tool's input for a Permissions component.
+type PermissionsIn struct {
+	Component string `json:"component"`
+	Task      string `json:"task,omitempty"`
 }
 
 // ChartIn is the tool's input for a Chart component.

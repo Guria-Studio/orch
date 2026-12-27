@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/contract"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
@@ -18,8 +19,10 @@ import (
 // reason. before runs ahead of each call, numbered from 1, so a test can move
 // the base while a verify is under way.
 type cmdVerifier struct {
-	cmd    string
-	before func(call int)
+	// opinion comes with a verify whose review was not skipped.
+	opinion *contract.JudgeOpinion
+	cmd     string
+	before  func(call int)
 
 	mu   sync.Mutex
 	reqs []VerifyRequest
@@ -40,6 +43,8 @@ func (v *cmdVerifier) Verify(ctx context.Context, req VerifyRequest) VerifyResul
 	res := VerifyResult{Commands: []VerifyCommand{{Command: v.cmd}}, Reviewer: "gemini", ReviewDurationS: 42.5}
 	if req.SkipReview {
 		res.Reviewer, res.ReviewDurationS = "", 0
+	} else {
+		res.Opinion = v.opinion
 	}
 	if err != nil {
 		res.Failure = "`" + v.cmd + "` failed:\n" + string(out)

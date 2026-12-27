@@ -7,6 +7,7 @@ import { AgentTrustPrompt } from "./shell/AgentTrustPrompt";
 import { WindowCrash } from "./shell/Crash";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { FindingsDialog } from "./shell/FindingsDialog";
+import { RestartConfirm } from "./shell/RestartConfirm";
 
 const QuitDialog = lazy(() => import("./shell/QuitDialog").then((m) => ({ default: m.QuitDialog })));
 
@@ -44,6 +45,8 @@ export function Root() {
         <AgentTrustPrompt />
         {/* An agent's report about orch, before it is filed (findings.ts). */}
         <FindingsDialog />
+        {/* The question before restarting into a downloaded update (updates.ts). */}
+        <RestartConfirm />
       </ErrorBoundary>
       {/* Outside that boundary: it is asked too when the window crashed. */}
       <QuitQuestion />

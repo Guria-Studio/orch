@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import { copyOrSay } from "../clipboard";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { decide, useDecision, type DecisionKind } from "../decision";
+import { DecisionLine } from "./DecisionLine";
 import { AlertTriangle, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle } from "lucide-react";
 import { projectBase, type ProjectRef, type ProjectTasks, type Task } from "../api";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
@@ -14,11 +17,15 @@ import { adviceLines, isSmall } from "../taskSize";
 import { sourceState } from "../taskDiffView";
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { causeOf } from "../coded";
-import { codedToast, errorToast, toast, toastError, toasts } from "../toasts";
+import { codedToast, errorToast, refuseOffline, toast, toastError, toasts } from "../toasts";
 import { canAct, type CanAct, type ServersState } from "../servers";
 import type { TaskWorktree } from "../models";
 import { taskWorktree } from "../worktrees";
 import { useWorktrees } from "./Worktrees";
+import { denials } from "../taskCard";
+
+// A refused task's notice, in the chunk the board's cards load it from.
+const TaskRefusal = lazy(() => import("./perms/TaskRefusal"));
 
 // A task as the dashboard's task page draws it (web/src/pages/TaskPage.tsx):
 // the brief in the middle with its activity and the operator's controls; the
@@ -78,18 +85,15 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
   const index = all.findIndex((x) => x.id === task.id);
   const prev = index > 0 ? all[index - 1] : undefined;
   const next = index >= 0 && index < all.length - 1 ? all[index + 1] : undefined;
-  const reason = blockReason(task);
+  const decision = useDecision(taskBase(project, task.id), task);
+  const reason = decision ? undefined : blockReason(task);
   const advice = adviceLines(task);
   const arrow = "flex size-7 items-center justify-center rounded-md border border-line-strong bg-card text-fg/80 hover:text-fg disabled:opacity-40";
 
   const copyId = async () => {
-    try {
-      await navigator.clipboard.writeText(task.id);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // the id is on screen to copy by hand
-    }
+    if (!(await copyOrSay(task.id))) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
   };
 
   return (
@@ -153,6 +157,18 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
             </h1>
             {task.description ? <Markdown text={task.description} /> : <p className="text-sm text-muted-fg">{t("tasks.page.no_description")}</p>}
           </div>
+
+          {decision && (
+            <div role="note" className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2.5">
+              <DecisionLine task={task} decision={decision} project={project} layout="page" />
+            </div>
+          )}
+
+          {denials(task) && (
+            <Suspense fallback={null}>
+              <TaskRefusal project={project} task={task} guard={() => guard.ok || (refuseOffline(guard), false)} onChanged={onChanged} />
+            </Suspense>
+          )}
 
           {reason && (
             <div role="note" className="flex gap-2.5 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2.5">
@@ -233,8 +249,10 @@ function Steer({ project, task, onChanged, guard }: { project: ProjectRef; task:
       setBusy(false);
     }
   };
-  const stop = (hold: boolean) => run(async () => replyMessage(await postJSON(`${url}/stop`, { hold, note }), t("tasks.steer.stopped")));
-  const answer = (text: string) => run(async () => replyMessage(await postJSON(`${url}/answer`, { answer: text }), t("tasks.steer.answered")));
+  // A write that decides something shows on the task before it is answered.
+  const send = (kind: DecisionKind, said: string, path: string, body: object) => decide(url, task, kind, said, () => postJSON(`${url}/${path}`, { ...body, client: "desktop" }));
+  const stop = (hold: boolean) => run(async () => replyMessage(await send(hold ? "held" : "stopped", note, "stop", { hold, note }), t("tasks.steer.stopped")));
+  const answer = (text: string) => run(async () => replyMessage(await send("answered", text, "answer", { answer: text }), t("tasks.steer.answered")));
   const btn = "h-7 rounded-md border border-line-strong px-2.5 text-xs hover:bg-muted disabled:opacity-40";
 
   return (
@@ -286,7 +304,7 @@ function Steer({ project, task, onChanged, guard }: { project: ProjectRef; task:
             </button>
           )}
           {held && (
-            <button type="button" disabled={busy} onClick={() => void run(async () => replyMessage(await postJSON(`${url}/status`, { status: "todo", note }), t("tasks.steer.unblocked")))} className={btn}>
+            <button type="button" disabled={busy} onClick={() => void run(async () => replyMessage(await send("unblocked", note, "status", { status: "todo", note }), t("tasks.steer.unblocked")))} className={btn}>
               {t("tasks.steer.unblock")}
             </button>
           )}
@@ -328,7 +346,9 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
       if (!note) return;
     }
     try {
-      await postJSON(`${taskBase(project, task.id)}/status`, { status, note });
+      const url = taskBase(project, task.id);
+      const kind = status === "todo" && task.status === "blocked" ? "unblocked" : (status as DecisionKind);
+      await decide(url, task, kind, note, () => postJSON(`${url}/status`, { status, note, client: "desktop" }));
       onChanged();
     } catch (err) {
       toastError(err);

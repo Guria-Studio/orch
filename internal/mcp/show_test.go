@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -231,4 +232,29 @@ func mustTS(t *testing.T, s string) time.Time {
 		t.Fatalf("%q is not a timestamp", s)
 	}
 	return ts
+}
+
+// The permissions component carries only which task to look at: what it shows
+// the window reads from orch itself, so the agent supplies no rule.
+func TestOrchShowPermissionsSendsNoRules(t *testing.T) {
+	chat := newFakeChat(t)
+	got := chat.answering(t, show.OutcomeShown, "")
+	cs, _ := newShowSession(t, chat)
+
+	res := callShow(t, cs, map[string]any{"component": "permissions", "task": "T-1"})
+	if res.IsError {
+		t.Fatalf("result is an error: %s", resultText(res))
+	}
+	shown := <-got
+	if shown.Component != "permissions" || shown.Source != show.SourceOrch || shown.Wait || string(shown.Data) != `{"task":"T-1"}` {
+		t.Errorf("shown = %+v data %s", shown, shown.Data)
+	}
+	if text := resultText(res); !strings.Contains(text, "only the operator can allow") {
+		t.Errorf("text = %q", text)
+	}
+
+	bad := callShow(t, cs, map[string]any{"component": "permissions", "rules": []string{"Bash(rm:*)"}})
+	if !bad.IsError {
+		t.Errorf("a rule from the agent was taken: %s", resultText(bad))
+	}
 }

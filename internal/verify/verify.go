@@ -53,8 +53,8 @@ type Verifier struct {
 	Base string
 	// commit is the request's BaseCommit, set by Verify.
 	commit string
-	// RequireTests sends back a change that touches no test file
-	// (dispatch.tdd).
+	// RequireTests sends back a change that touches no test file, unless it
+	// is documentation alone (dispatch.tdd).
 	RequireTests bool
 	// Rules has the review check the operator's rules (knowledge files of
 	// kind: rule) whose area covers a changed file (#505); knowledge.enabled.
@@ -85,6 +85,9 @@ type Verifier struct {
 	// Approved says whether this person approved this provider and model for
 	// this project (internal/approvals); nil approves nothing.
 	Approved func(ctx context.Context, provider, model string) bool
+	// Judge is the person's optional judge (ARCH 009), asked for each verify
+	// so that turning it off stops it at once; nil, or a nil answer, is off.
+	Judge func(ctx context.Context) *JudgeSetup
 	// KillGrace is how long Open Code Review has to end after SIGTERM; zero
 	// is a few seconds.
 	KillGrace time.Duration
@@ -148,7 +151,15 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) (result
 		res = v.e2e(ctx, req, timeout)
 	}
 	res.Commands = append(ran, res.Commands...)
-	if res.Failure != "" || !v.Cfg.Review || req.SkipReview {
+	if res.Failure != "" || req.SkipReview {
+		return res
+	}
+	// Beside the review, and never in its way (judge.go).
+	j := v.startJudge(ctx, req)
+	if j != nil {
+		defer func() { result.Opinion = v.finish(ctx, j, v.Cfg.Review, result.Findings) }()
+	}
+	if !v.Cfg.Review {
 		return res
 	}
 	review := v.review
@@ -866,7 +877,7 @@ func (v Verifier) emptyChange(ctx context.Context, req contract.VerifyRequest) s
 // changedFiles is what the task changed against its base, as git prints the
 // paths; nil when nothing changed or the change cannot be listed.
 func (v Verifier) changedFiles(ctx context.Context, taskID, dir string) []string {
-	out, err := gitAsStored(ctx, dir, "diff --name-only --merge-base "+shellQuote(v.baseRef(ctx, dir))+" --")
+	out, err := gitAsStored(ctx, dir, "diff --name-only --no-renames --merge-base "+shellQuote(v.baseRef(ctx, dir))+" --")
 	if err != nil {
 		slog.Warn("verify: listing the changed files failed; checking every package, and not for tests", "task", taskID, "err", err)
 		return nil
@@ -880,10 +891,12 @@ func (v Verifier) changedFiles(ctx context.Context, taskID, dir string) []string
 	return changed
 }
 
-// requireTests sends back a change that touches no test file. An empty
-// change passes here: the other checks decide what nothing means.
+// requireTests sends back a change that touches no test file. A change made
+// only of documentation has nothing to test and passes, as does an empty one:
+// the other checks decide what nothing means.
 func requireTests(changed []string) string {
-	if len(changed) == 0 || slices.ContainsFunc(changed, IsTestFile) {
+	code := func(p string) bool { return !IsDocFile(p) }
+	if !slices.ContainsFunc(changed, code) || slices.ContainsFunc(changed, IsTestFile) {
 		return ""
 	}
 	if len(changed) > 10 {
@@ -916,6 +929,44 @@ func IsTestFile(p string) bool {
 		}
 	}
 	return false
+}
+
+// IsDocFile reports whether a path, as git prints it, is documentation and
+// nothing else. It is deliberately narrow, because a wrong yes lets code
+// through without a test: a README, changelog, license or the like by name;
+// else Markdown, reStructuredText or AsciiDoc at the repository root or under
+// docs/, and images under docs/. Never a file a program or an agent reads as
+// input: under a dot, test data, prompt, skill, template or content
+// directory, or an agent's instruction file. .txt (requirements.txt) and
+// .mdx (it holds code) do not count by extension.
+func IsDocFile(p string) bool {
+	parts := strings.Split(p, "/")
+	dirs, base := parts[:len(parts)-1], parts[len(parts)-1]
+	for _, dir := range dirs {
+		switch strings.ToLower(dir) {
+		case "testdata", "fixtures", "golden", "prompts", "skills", "templates", "content":
+			return false
+		}
+		if strings.HasPrefix(dir, ".") {
+			return false
+		}
+	}
+	switch strings.ToUpper(base) {
+	case "AGENTS.MD", "CLAUDE.MD", "GEMINI.MD", "SKILL.MD":
+		return false
+	}
+	ext := strings.ToLower(path.Ext(base))
+	prose := ext == ".md" || ext == ".markdown" || ext == ".rst" || ext == ".adoc"
+	switch strings.ToUpper(strings.TrimSuffix(base, path.Ext(base))) {
+	case "README", "CHANGELOG", "LICENSE", "LICENCE", "NOTICE", "CONTRIBUTING", "CODE_OF_CONDUCT", "SECURITY", "AUTHORS":
+		return prose || ext == "" || ext == ".txt"
+	}
+	inDocs := len(dirs) > 0 && (dirs[0] == "docs" || dirs[0] == "doc")
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
+		return inDocs
+	}
+	return prose && (inDocs || len(dirs) == 0)
 }
 
 // checklists are the files a checklist is looked for in, in order.

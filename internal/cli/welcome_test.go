@@ -214,3 +214,35 @@ func TestPlanWithoutClaudeSaysWhy(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// The welcome's plan is a claude orch starts headless: it gets the project's
+// settings as a dispatch does.
+func TestPlanPassesTheProjectsSettings(t *testing.T) {
+	outsideAnAgent(t)
+	bin, seen := t.TempDir(), filepath.Join(t.TempDir(), "argv")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$SEEN.tmp\"\nPATH=/bin:/usr/bin mv \"$SEEN.tmp\" \"$SEEN\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o700); err != nil { // #nosec G306 -- a fake executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("SEEN", seen)
+	root := t.TempDir()
+	f := &welcomeFlow{ctx: context.Background(), root: root}
+	if err := f.Plan("x"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(10 * time.Second)
+	for {
+		if b, err := os.ReadFile(seen); err == nil { // #nosec G304 -- under t.TempDir()
+			if !strings.Contains(string(b), "--settings\n{\"permissions\":") {
+				t.Errorf("argv = %s", b)
+			}
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("claude was not started")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}

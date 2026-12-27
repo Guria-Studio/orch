@@ -1,0 +1,1 @@
+{"id":"dec_1","model":"typesafe/jev-1.16","provider":"TypeSafe","answers":{"c1":{"type":"noul","noul":0.91},"weaken":{"type":"noul","noul":0.04}},"usage":{"input_tokens":1280,"output_tokens":0,"cost":0.0000384,"input_tokens_details":{"cached_tokens":0}}}

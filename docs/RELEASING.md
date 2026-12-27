@@ -7,7 +7,7 @@ suffix rather than prefix (see the note on why, below).
 |---|---|---|
 | `v*-py` | The archived Python wheel | `.github/workflows/release.yml` **on the `python-legacy` branch** |
 | `v*` (no suffix) | The Go binary | `.github/workflows/release-go.yml` |
-| `v*` (no suffix) | The macOS desktop app's DMG, attached to the same release | `.github/workflows/release-desktop.yml` |
+| `v*` (no suffix) | The macOS desktop app (DMG, and, signed, its update zip and `desktop.json`), attached to the same release | `.github/workflows/release-desktop.yml` |
 
 Since G7.5 `main` has no Python tree and no `release.yml`. A tag push runs the
 workflows of the commit it points at, so a `-py` tag cut from `python-legacy`
@@ -113,7 +113,7 @@ immediately instead of at the next real tag.
 ## Desktop app (macOS)
 
 The same `v*` tag push also runs `.github/workflows/release-desktop.yml`,
-which builds `desktop/` on a macOS runner and attaches its DMG to the release
+which builds `desktop/` on a macOS runner and attaches the app to the release
 `release-go.yml` creates. It runs the workflow file of the tagged commit, so
 it starts with the first tag cut after `desktop/` reaches `main` (it lives on
 `develop` until then).
@@ -144,18 +144,200 @@ it starts with the first tag cut after `desktop/` reaches `main` (it lives on
    and staples it too (`desktop/scripts/sign-macos.sh --dmg`).
 4. Waits for the tag's GitHub release (goreleaser makes it with
    `GITHUB_TOKEN`, which fires no `release` event, so the workflow listens to
-   the tag push itself and polls for up to 30 minutes), then uploads
-   `orch-desktop_<tag>_macos_universal.dmg` and its `.sha256`.
+   the tag push itself and polls for up to 30 minutes), then uploads the
+   assets below (`desktop/scripts/publish-release.sh`).
 
-**Until the secrets exist** the DMG is published anyway, ad-hoc signed and
+### What a release carries
+
+| Asset | What it is | When |
+| --- | --- | --- |
+| `orch-desktop_<tag>_macos_universal.dmg`, `.sha256` | The app, to install by hand | every release (`_UNSIGNED` without the Apple secrets) |
+| `orch-desktop_<tag>_macos_universal.zip`, `.sha256` | The same signed, stapled app, for the in-app update | signed builds |
+| `desktop.json` | The update manifest: version, release page, and the zip's URL, size and SHA-256 | signed builds of a `vN.N.N` tag, in `Guria-Studio/orch`, on a release not marked pre-release |
+
+The zip is made from the app after notarization and stapling
+(`desktop/scripts/update-archive.sh`). It passes the check the app applies
+before unpacking (`internal/appupdate`, `Inspect`, run by
+`internal/appupdate/checkarchive`): `orch.app` alone, no links or AppleDouble
+files, nothing others may write, and a main program its owner can run. The copy
+extracted from it also passes `codesign`, `spctl` and `stapler`. A zip that
+fails any of these is not published, and the DMG still is. Apps read
+`https://github.com/Guria-Studio/orch/releases/latest/download/desktop.json`;
+the URL inside it names that version's own zip, never `latest`.
+
+`desktop.json` is uploaded **last**: the job first deletes the release's old
+one, uploads the DMG and the zip, downloads the zip back and compares it with
+the manifest, and only then uploads the manifest. goreleaser marks the release
+*latest* before these assets exist, so for some minutes apps get a 404, which
+they read as "nothing yet" and ask again later.
+
+### The update manifest is frozen
+
+Installed apps cannot be repaired remotely: what the first app with the update
+check reads, every later release has to keep publishing. Frozen:
+
+- the name `desktop.json` and the address
+  `releases/latest/download/desktop.json`;
+- `"schema":1` and the keys `version` (`vN.N.N`), `url`, `archive.url`,
+  `archive.size`, `archive.sha256`;
+- `url` = `https://github.com/Guria-Studio/orch/releases/tag/<version>`;
+- `archive.url` =
+  `https://github.com/Guria-Studio/orch/releases/download/<version>/orch-desktop_<version>_macos_universal.zip`.
+
+A breaking change ships under a **new file name**, and `desktop.json` keeps
+being published for the apps that read it. Adding a key is not breaking: apps
+ignore keys they do not know. An app that finds a newer version and does not
+understand its `archive` still announces it, with a link to the release page,
+and downloads nothing. `TestManifestContractIsFrozen` and
+`TestParseManifestFromTheReleaseScript` (`internal/update`) fail when the
+constants or the script's output change.
+
+### The archive check may not loosen alone
+
+`checkarchive` applies the `Inspect` of the tag being released. The apps that
+download the archive apply the `Inspect` they were built with. Loosening it
+(accepting a link, say) makes the release pass here and be refused by every
+installed app. Do not do it without a plan for those versions: first ship the
+looser check, wait until the installed apps have it, or publish under a new
+manifest name. Tightening is free. `TestInspect` and
+`TestInspectRefusesAppleDoubleFiles` (`internal/appupdate`) hold the current
+refusals.
+
+### The self-check flag is frozen
+
+Before an installed app puts a newer one in its place, it runs the new one's
+program (`CFBundleExecutable`) with `--self-check`. Every release has to:
+
+- answer it first thing, before a window, settings, state, the network or any
+  lock, whatever its environment says (the helper's own variables are set);
+- print its version, the release tag (`v1.2.3`), on a line of its own, and
+  exit 0 within 30 seconds.
+
+A release that does not is never installed by the apps already out there. The
+release workflow asks a tag's app before it writes the manifest
+(`desktop/scripts/self-check.sh`): a wrong answer leaves the run red, the DMG
+published and no `desktop.json`.
+`TestSelfCheckContract`, `TestDesktopAnswersTheSelfCheck` and
+`TestMainStartsWithTheHelper` (`internal/appupdate`) fail when the flag or
+`main()` stop keeping it.
+
+Raising `LSMinimumSystemVersion` (`desktop/build/darwin/Info.plist`) is safe:
+an older Mac does not install that release, and Settings says which macOS it
+needs.
+
+### Rehearsing an update (before the first release that installs one)
+
+Fixtures stand in for signing, Gatekeeper's first run and the exchange of a
+real app. The rehearsal tries them with two signed test versions, v0.0.1 and
+v0.0.2. It publishes nothing: no tag, no release, no asset, so `latest` does
+not move. **Ask the owner before running it** (it uses the signing secrets).
+
+**Do not tag v0.0.1 or v0.0.2.** A `v*` tag starts the release workflows. The
+release workflow signs tags only, so the rehearsal needs a workflow of its own,
+added for the occasion as `.github/workflows/rehearsal-desktop.yml`.
+`workflow_dispatch` works only for a workflow that is on the default branch.
+
+```yaml
+name: rehearsal-desktop
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: 'Branch to build', required: true }
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      # The checkout, Go, pnpm, Node, `make web` and wails3 steps of
+      # release-desktop.yml's `package` job, with `ref: ${{ inputs.ref }}`.
+      - name: Build, sign and check both versions
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -eu
+          mkdir -p dist
+          for v in v0.0.1 v0.0.2; do
+            (cd desktop && ORCH_DESKTOP_VERSION=$v wails3 task darwin:package:universal)
+            sh desktop/scripts/sign-macos.sh
+            sh desktop/scripts/self-check.sh desktop/bin/orch.app $v
+            sh desktop/scripts/update-archive.sh desktop/bin/orch.app "dist/orch_$v.zip" --verify
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: rehearsal, path: dist/, retention-days: 3 }
+```
+
+Run it **in a second macOS user account or a VM**: the test builds have the real
+app's bundle id, so they share its settings and servers. The app has no way to
+read a manifest from a folder (F24.4 of `specs/f24-desktop-update-install.md`
+is not built), so v0.0.2 is put where a download would have left it. The
+download itself is not rehearsed.
+
+1. Unzip v0.0.1 into `~/Applications` (`ditto -x -k orch_v0.0.1.zip
+   ~/Applications`) and open it. Within 30 seconds, before its first check,
+   turn off *Settings > General > Updates > Download updates automatically*, or
+   it downloads the real latest release. Quit.
+2. Put v0.0.2 in place, with the app closed:
+
+   ```sh
+   up="$HOME/Library/Application Support/orch/updates"
+   mkdir -p "$up/v0.0.2"
+   ditto -x -k orch_v0.0.2.zip "$up/v0.0.2"
+   printf '{"ready":{"version":"v0.0.2","sha256":"%s"}}\n' \
+     "$(shasum -a 256 orch_v0.0.2.zip | cut -d' ' -f1)" > "$up/state.json"
+   ```
+
+3. Open the app. Check: the status bar says *v0.0.2 is ready*, Settings says it
+   will not install by itself. Quit: it stays v0.0.1.
+4. Press *Install when I quit*, quit, open: it is v0.0.2 and says it was
+   updated.
+5. Repeat from step 1 and press *Restart now* instead: the app comes back by
+   itself. With a server session open, check that quitting asks with the three
+   choices.
+6. Log out with a ready update chosen: the logout is not held, nothing is
+   installed, the next quit installs it.
+7. On any surprise keep `updates/swap.log`. Clean up by removing
+   `~/Applications/orch.app` and the `updates` folder, or the whole account,
+   and remove the rehearsal workflow.
+
+### A release without the app: repair or withdraw
+
+**Repair.** When the build or an upload fails, the run is red and its last job
+opens the issue *The macOS app of \<tag> was not published* (or comments on the
+open one). The release then has no `desktop.json`. When only the update zip or
+its manifest failed, the DMG is published anyway; when the signature or the
+notarization failed, nothing is. Use *Re-run failed jobs* on
+the run (`gh run rerun <run-id> --failed`): every asset is uploaded again and
+the manifest last. When the run is too old to re-run, and this workflow is on
+`main`: `gh workflow run release-desktop.yml -f ref=<tag> -f publish=true`.
+
+**Withdraw a bad release.** Delete it, or mark another as *latest*
+(`gh release edit <tag> --latest`). **The release made latest must carry
+`desktop.json`**, or apps see a 404 and keep what they had. An app learns of it
+at its next check, and installed apps never downgrade: to get a fix to those
+that already updated, publish a newer version.
+
+Do not enable immutable releases for the repository: these assets are added
+after the release is published.
+
+With some of the signing secrets set and others missing, the run fails and
+publishes nothing. A tag's run and a repair dispatched for the same tag never
+run at once.
+
+**Until the secrets exist** (none of the six) the DMG is published anyway, ad-hoc signed and
 named `orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`, and a paragraph is
 appended to the release notes (marked `<!-- orch:desktop-unsigned -->`, no
 list item, so the notes' highlights stay the PRs') telling users that macOS
-blocks it on first open and how to open it anyway.
-
-The app reads these releases for its new-release notice (a DMG named for
-that tag, signed or not, makes a release count; `internal/update`
-`DesktopReleases`).
+blocks it on first open and how to open it anyway. An unsigned release has no
+zip and no `desktop.json`, so the app's update check does not learn of it.
+Apps up to v0.41.0 read the releases API instead, where the DMG's name makes a
+release count, signed or not.
 
 ### Dry run
 
@@ -165,7 +347,8 @@ A pull request to `develop` or `main` that touches what the DMG is made from
 package job as a dry run: it versions the build with `git describe` (e.g.
 `v0.33.0-12-gabc1234`, stamped `0.33.0`), packages it universal, runs every
 check (`Info.plist` version, `lipo` universal, the bundled orch's
-`--version`), makes the DMG and leaves it as the run's artifact
+`--version`), makes the update zip (entry checks only) with a `v0.0.0`
+`desktop.json`, makes the DMG and leaves them as the run's artifact
 (`orch-desktop-dmg`, 3 days). It never signs (signing is tag-only, and a
 pull request sees no secrets) and never publishes: the `publish` job is
 skipped. A newer push to the same pull request cancels the older run. The
@@ -178,10 +361,10 @@ default branch, `main`. While `desktop/` lives on `develop`, GitHub does not
 offer it and `gh workflow run ... --ref develop` fails: the pull request
 above is the only dry run. Once it is on `main`: with `publish` off (the
 default) it packages from the branch it runs on (or `ref`), runs every check
-and leaves the DMG as the run's artifact (14 days); nothing is uploaded and,
-for a branch, no secret is read. With `ref` set to an existing tag and
-`publish` on, it (re)attaches that tag's DMG, replacing an asset of the same
-name (`gh workflow run release-desktop.yml -f ref=v0.31.0 -f publish=true`).
+and leaves the same files as the run's artifact (14 days); nothing is uploaded
+and, for a branch, no secret is read. With `ref` set to an existing tag and
+`publish` on, it (re)attaches that tag's assets, replacing those of the same
+name (a tag older than the in-app update gets the DMG only) (`gh workflow run release-desktop.yml -f ref=v0.31.0 -f publish=true`).
 
 ### Turning on signing and notarization
 
@@ -223,7 +406,8 @@ certificate). Then, once:
    | `APPLE_API_ISSUER` | the Issuer ID |
 
 Nothing in the workflow changes: the next tag's DMG is signed, notarized and
-stapled, named without `_UNSIGNED`, and the notes get no label. To replace an
+stapled, named without `_UNSIGNED`, with its zip and `desktop.json`, and the
+notes get no label. To replace an
 unsigned DMG already published, run the workflow with `ref=<tag>` and
 `publish` on, then delete the old asset (`gh release delete-asset <tag>
 orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`, and its `.sha256`) and the
@@ -253,6 +437,11 @@ release exists) detects OS/arch, downloads the matching tarball from the
 latest `v*` GitHub Release, and installs the binary to
 `~/.local/bin` (or `$INSTALL_DIR` if set). See its own header comment for
 the exact resolution order.
+
+With no version it asks GitHub's releases API, which allows 60 requests an hour
+without an account per public IP address; when that request fails the script
+says so and suggests naming a version (`sh -s -- vX.Y.Z`), which only downloads
+from `github.com/…/releases/download`.
 
 It checks the tarball against the release's `checksums.txt` and **fails,
 installing nothing**, when `checksums.txt` cannot be downloaded, does not

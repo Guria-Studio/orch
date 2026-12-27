@@ -7,8 +7,10 @@ import { Terminals } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { t as tr } from "../i18n";
 import { refuseOffline, toast, toastError } from "../toasts";
 import { pasteData } from "../codeToTerminal";
-import { copyText } from "../clipboard";
-import { isCopyKey } from "../terminalCopy";
+import { copyOrSay } from "../clipboard";
+import { isCopyKey, isSelectAllKey } from "../terminalCopy";
+import { installTerminalMouse } from "../terminalMouse";
+import { keepSelection } from "../terminalSelection";
 import { hasInput, take, watch } from "../terminalInbox";
 import { StartupInput } from "../terminalTyped";
 import { attach, detach } from "../remoteTerminals";
@@ -93,25 +95,32 @@ export function TerminalPane({
       lineHeight: 1.2,
       cursorBlink: true,
       macOptionIsMeta: true,
-      // A program that tracks the mouse (claude, vim) takes a drag; ⌥+drag
-      // still selects, for ⌘C to copy.
+      // What installTerminalMouse replays a drag with, to select although the
+      // program tracks the mouse.
       macOptionClickForcesSelection: true,
       scrollback: 5000,
       theme: { background: "#0a0a0a", foreground: "#f0f0f0", cursor: "#a78bfa", selectionBackground: "#8b5cf655" },
     });
     const f = new FitAddon();
     t.loadAddon(f);
-    // ⌘C copies the selection here (the menu's Copy cannot, terminalCopy.ts);
-    // with none, the key goes on to xterm. preventDefault keeps the menu's
-    // Copy from running after it.
+    // ⌘C copies the selection here (the menu's Copy cannot, terminalCopy.ts)
+    // and ⌘A selects the whole terminal; with no selection ⌘C goes on to xterm,
+    // which sends nothing for it. preventDefault keeps the menu's item from
+    // running after.
     t.attachCustomKeyEventHandler((e) => {
-      if (!isCopyKey(e) || !t.hasSelection()) return true;
+      if (isSelectAllKey(e)) keep.all();
+      else if (isCopyKey(e) && t.hasSelection()) void copyOrSay(t.getSelection());
+      else return true;
       e.preventDefault();
-      void copyText(t.getSelection()).catch(() => {});
       return false;
     });
     t.open(el.current);
+    const keep = keepSelection(t);
+    // A press starts another selection: what was held to the last one is over.
+    const forget = (e: MouseEvent) => e.button === 0 && keep.forget();
+    el.current.addEventListener("mousedown", forget, true);
     f.fit();
+    const mouse = installTerminalMouse(el.current, t);
     term.current = t;
     fit.current = f;
 
@@ -222,6 +231,9 @@ export function TerminalPane({
       input.dispose();
       typed.close();
       box.removeEventListener("paste", onPaste, true);
+      mouse();
+      box.removeEventListener("mousedown", forget, true);
+      keep.dispose();
       resize.dispose();
       if (id) {
         if (home) void detach(id).catch(() => {});

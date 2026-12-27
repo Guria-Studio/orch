@@ -218,6 +218,26 @@ type Verify struct {
 	MaxAttempts int `yaml:"max_attempts"`
 	// TimeoutS bounds each command, and the review.
 	TimeoutS int `yaml:"timeout_s"`
+	// Judge is a second opinion beside the review, off by default.
+	Judge Judge `yaml:"judge"`
+}
+
+// Judge is verify.judge (ARCH 009): a decision model that answers yes or no
+// questions about a finished change. Destination and Model only suggest: who is
+// asked, and whether anyone is, is each person's choice (internal/judge). There
+// is no address and no key, and nothing is sent until the person approves it.
+type Judge struct {
+	// Destination is "" (no suggestion), openrouter, typesafe, own or 9router.
+	Destination string `yaml:"destination"`
+	// Model is "" for the destination's first.
+	Model string `yaml:"model"`
+	// ContextTokens is how much one request may hold; 0 is the model's default.
+	ContextTokens int `yaml:"context_tokens"`
+	// TimeoutS is how long it has when no review runs beside it.
+	TimeoutS    int `yaml:"timeout_s"`
+	MaxRequests int `yaml:"max_requests"`
+	// Block is F33's and is refused until then.
+	Block bool `yaml:"block"`
 }
 
 // E2EByMoment reports whether verify.e2e_smoke names a command, which is what

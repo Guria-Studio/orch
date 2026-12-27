@@ -77,9 +77,12 @@ if [ "$VERSION" = "latest" ]; then
   # v0.11.0-py, so picking by tag name 404'd on v0.10.1 (#234). Pick the
   # newest release that actually carries this platform's Go archive — the
   # API lists releases newest first.
-  # Without pipefail a failed curl just leaves TAG empty, which the check
-  # below reports.
-  TAG=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases" \
+  # The answer is read on its own: without pipefail, a failed curl in a
+  # pipeline would leave TAG empty and read as "there is no release". Naming a
+  # version skips the API and its hourly limit.
+  releases=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases") \
+    || die "could not ask GitHub for orch's releases. It may be its limit of 60 requests an hour without an account, counted per internet connection; it may also be the network. Passing a version from https://github.com/${REPO}/releases avoids the limit: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh | sh -s -- vX.Y.Z"
+  TAG=$(printf '%s\n' "$releases" \
     | grep -o "releases/download/v[0-9][^/\"]*/orch_v[^/\"]*_${goos}_${goarch}\.tar\.gz" \
     | head -n 1 \
     | sed -E 's#releases/download/([^/]+)/.*#\1#')

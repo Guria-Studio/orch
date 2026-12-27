@@ -2,11 +2,10 @@ package main
 
 import (
 	"context"
-	"strings"
 
 	"github.com/Guria-Studio/orch/internal/doctor"
-	"github.com/Guria-Studio/orch/internal/scaffold"
-	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/grants"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // The tasks view's "Allow…" on a task whose claude agent was refused tool
@@ -14,10 +13,6 @@ import (
 // propose, and the write of the ones the person kept into the folder's
 // .claude/settings.json, which the run passes to every claude dispatch
 // (internal/engine/claudesettings.go).
-
-// claudeSettingsRel is the project settings file a worktree checks out and
-// the run passes on; settings.local.json is the person's own.
-const claudeSettingsRel = ".claude/settings.json"
 
 // ClaudeAllowProposal is bound: the claude allow rules that would let the
 // denied calls through, as doctor.DeniedCallRules proposes them — one
@@ -31,86 +26,63 @@ func (f *Files) ClaudeAllowProposal(denied []string) []string {
 	return rules
 }
 
-// AllowClaude is bound: adds rules to permissions.allow in root's
-// .claude/settings.json, creating the folder and the file when there are
-// none, and returns the rules it added (none when all were there). Every
-// other key and rule is kept, in its order; a rule already allowed is not
-// repeated. A blanket rule (doctor.IsBlanketRule) is refused before anything
-// is read, and a file that is not a settings object is refused, never
-// rewritten. A server's folder is read and written on the server, through
-// the seam the editor saves with.
+// AllowClaude is bound: a person allowing root's claude agents rules. They
+// are added to permissions.allow in the folder's .claude/settings.json and
+// approved in the person's own ~/.orch record (internal/grants), which is
+// what a dispatch passes. It returns the rules settings.json did not have. A
+// server's folder is written on the server, by the app's part there, into the
+// server user's record; a part from before that answers
+// claude.server_unsupported and writes nothing. Bound to the window only: a
+// person grants, never an agent.
 func (f *Files) AllowClaude(root string, rules []string) ([]string, error) {
-	for _, rule := range rules {
-		if doctor.IsBlanketRule(rule) {
-			return nil, codedErr("claude.blanket_rule", "orch does not add "+quoteRule(rule)+": it would allow more than one program", "rule", rule)
-		}
-	}
+	return f.decideClaude(root, rules, claudeDecider.GrantClaude, local.GrantClaude)
+}
+
+// RemoveClaudeRules is bound: a person refusing allow rules. They are taken
+// out of the folder's settings files and recorded as refused, so no dispatch
+// passes them; it returns those that were there. A server's folder as
+// AllowClaude.
+func (f *Files) RemoveClaudeRules(root string, rules []string) ([]string, error) {
+	return f.decideClaude(root, rules, claudeDecider.RemoveClaude, local.RemoveClaude)
+}
+
+// LeaveClaudeRules is bound: a person was shown these ids and approved none of
+// them, so the rules among them are denied to claude dispatches until approved.
+// A server's folder as AllowClaude.
+func (f *Files) LeaveClaudeRules(root string, ids []string) ([]string, error) {
+	return f.decideClaude(root, ids, claudeDecider.LeaveClaude, local.LeaveClaude)
+}
+
+// claudeDecider is a server's part of a decision (internal/workspace/remote).
+type claudeDecider interface {
+	GrantClaude(ctx context.Context, root string, rules []string) ([]string, error)
+	RemoveClaude(ctx context.Context, root string, rules []string) ([]string, error)
+	LeaveClaude(ctx context.Context, root string, ids []string) ([]string, error)
+}
+
+func (f *Files) decideClaude(root string, rules []string,
+	there func(claudeDecider, context.Context, string, []string) ([]string, error),
+	here func(record, root string, rules []string) ([]string, error),
+) ([]string, error) {
 	h, p, remote, err := f.router.folder(root)
 	if err != nil {
 		return nil, err
 	}
-	var files settingsFiles = f.localFiles("")
 	if remote {
-		files = h.Files()
+		server, ok := h.(claudeDecider)
+		if !ok {
+			return nil, badTarget(root)
+		}
+		return there(server, context.Background(), p, rules)
 	}
-	return allowClaudeRules(context.Background(), files, p, rules)
-}
-
-// settingsFiles is the part of the workspace seam the write needs.
-type settingsFiles interface {
-	Read(ctx context.Context, root, rel string) (workspace.FileContent, error)
-	Write(ctx context.Context, root, rel, text, expected string) (workspace.WriteResult, error)
-	Create(ctx context.Context, root, rel, name string, isDir bool) (string, error)
-}
-
-// allowClaudeRules reads the settings, merges the rules in and writes them
-// back against the version read, so an edit made in between is never
-// overwritten: the merge is redone once on the new text. A read that fails
-// is taken for no file; the write then expects none, and a file that is
-// there after all is a conflict, answered with the read's error. A missing
-// .claude folder is created on the way.
-func allowClaudeRules(ctx context.Context, files settingsFiles, root string, rules []string) ([]string, error) {
-	for range 2 {
-		var raw []byte
-		content, readErr := files.Read(ctx, root, claudeSettingsRel)
-		if readErr == nil {
-			if content.Binary || content.Truncated {
-				return nil, codedErr("claude.settings_invalid", claudeSettingsRel+" cannot take the rules (it is not a text file orch can read); nothing was written",
-				"file", claudeSettingsRel, "reason", "not a text file")
-			}
-			raw = []byte(content.Text)
-		}
-		out, added, err := scaffold.MergeAllowRules(raw, rules)
-		if err != nil {
-			return nil, codedErr("claude.settings_invalid", claudeSettingsRel+" cannot take the rules ("+err.Error()+"); nothing was written",
-				"file", claudeSettingsRel, "reason", err.Error())
-		}
-		if len(added) == 0 {
-			return nil, nil
-		}
-		res, err := files.Write(ctx, root, claudeSettingsRel, string(out), content.Version)
-		if err != nil && readErr != nil {
-			// No file, and maybe no folder for it: make the folder, write again.
-			if _, mkErr := files.Create(ctx, root, "", ".claude", true); mkErr == nil {
-				res, err = files.Write(ctx, root, claudeSettingsRel, string(out), "")
-			}
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !res.Conflict {
-			return added, nil
-		}
-		if readErr != nil {
-			return nil, readErr // it exists, and could not be read
-		}
+	dir, err := f.open(p)
+	if err != nil {
+		return nil, err
 	}
-	return nil, codedErr("claude.settings_changed", claudeSettingsRel+" kept changing while orch added the rules; nothing was written", "file", claudeSettingsRel)
-}
-
-func quoteRule(rule string) string {
-	if strings.TrimSpace(rule) == "" {
-		return "an empty rule"
+	_ = dir.Close() // opened to be admitted
+	record, err := grants.Path()
+	if err != nil {
+		return nil, err
 	}
-	return "`" + rule + "`"
+	return here(record, p, rules)
 }

@@ -60,6 +60,78 @@ type Client struct {
 	HTTP *http.Client
 	// API is GitHub's API root; empty means api.github.com.
 	API string
+	// Now is the clock a spent request limit's renewal is told by; nil means
+	// time.Now.
+	Now func() time.Time
+}
+
+// RateLimitError is GitHub refusing to answer because too many requests came
+// without an account from this public IP address.
+type RateLimitError struct {
+	// Limit is the requests allowed an hour, 0 when GitHub only said to wait
+	// (its limit on many requests in a short time).
+	Limit int
+	// Reset is when GitHub answers again, in the zone of the client's clock,
+	// and Wait how long that is from the refusal.
+	Reset time.Time
+	Wait  time.Duration
+}
+
+func (e *RateLimitError) Error() string {
+	minutes := int((e.Wait + time.Minute - 1) / time.Minute)
+	unit := "minutes"
+	if minutes == 1 {
+		unit = "minute"
+	}
+	// Rounded up to the minute: the time shown is never before the renewal.
+	at := e.Reset.Add(time.Minute - 1).Truncate(time.Minute).Format("15:04")
+	if e.Limit == 0 {
+		return fmt.Sprintf("GitHub is refusing requests from this internet connection for now, after too many in a short time. "+
+			"Other machines and programs on the same network share the connection. Try again at %s (in %d %s).", at, minutes, unit)
+	}
+	return fmt.Sprintf("GitHub's limit of %d requests an hour without an account is used up. "+
+		"It is counted per internet connection, so other machines and programs on the same network share it. "+
+		"It renews at %s (in %d %s).", e.Limit, at, minutes, unit)
+}
+
+// maxRateLimitWait bounds what GitHub's headers are believed about: its
+// window is an hour, so a wait of a day is a broken header.
+const maxRateLimitWait = 24 * time.Hour
+
+// rateLimit reads a refusal's headers: a spent hourly limit
+// (X-RateLimit-Remaining: 0) or a request to wait (Retry-After). It returns
+// nil for anything else, headers that do not parse included.
+func (c Client) rateLimit(status int, h http.Header) *RateLimitError {
+	if status != http.StatusForbidden && status != http.StatusTooManyRequests {
+		return nil
+	}
+	now := time.Now()
+	if c.Now != nil {
+		now = c.Now()
+	}
+	refusal := func(limit int, reset time.Time) *RateLimitError {
+		// A reset that is already past is a clock that disagrees with
+		// GitHub's: a minute is the least there is to say.
+		if !reset.After(now) {
+			reset = now.Add(time.Minute)
+		}
+		return &RateLimitError{Limit: limit, Reset: reset, Wait: reset.Sub(now)}
+	}
+	if h.Get("X-RateLimit-Remaining") == "0" {
+		limit, limitErr := strconv.Atoi(h.Get("X-RateLimit-Limit"))
+		unix, resetErr := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64)
+		if limitErr == nil && resetErr == nil && limit > 0 && unix > 0 {
+			reset := time.Unix(unix, 0).In(now.Location())
+			if wait := reset.Sub(now); wait > -maxRateLimitWait && wait < maxRateLimitWait {
+				return refusal(limit, reset)
+			}
+		}
+	}
+	seconds, err := strconv.Atoi(h.Get("Retry-After"))
+	if err != nil || seconds <= 0 || seconds >= int(maxRateLimitWait/time.Second) {
+		return nil
+	}
+	return refusal(0, now.Add(time.Duration(seconds)*time.Second))
 }
 
 type apiRelease struct {
@@ -105,6 +177,9 @@ func (c Client) fetch(ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("asking GitHub for orch's releases: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if limit := c.rateLimit(resp.StatusCode, resp.Header); limit != nil {
+		return nil, fmt.Errorf("asking GitHub for orch's releases: %w", limit)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("asking GitHub for orch's releases: HTTP %d", resp.StatusCode)
 	}
@@ -282,8 +357,7 @@ func Check(ctx context.Context, c Client, path string, now time.Time) ([]Release
 	return check(ctx, c.Releases, path, now)
 }
 
-// check is Check over any list of releases: the CLI's (Releases) or the
-// desktop app's (DesktopReleases), each with its own cache file.
+// check is Check over any list of releases.
 func check(ctx context.Context, fetch func(context.Context) ([]Release, error), path string, now time.Time) ([]Release, error) {
 	var old cache
 	if data, err := os.ReadFile(path); err == nil { // #nosec G304 -- orch's own cache file

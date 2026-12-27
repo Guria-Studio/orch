@@ -12,6 +12,7 @@
 package approvals
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -42,6 +44,150 @@ type File struct {
 	Hooks map[string]string `json:"hooks,omitempty"`
 	// Origins is the local origin a project may be asked at, by ProjectKey.
 	Origins map[string]Approved `json:"origins,omitempty"`
+	// Judge is keyed by ProjectKey, then by destination.
+	Judge map[string]map[string]Judge `json:"judge,omitempty"`
+	// ACP is keyed by ProjectKey, then by agent id.
+	ACP map[string]map[string]ACP `json:"acp,omitempty"`
+	// ACPLeft are the commands the person left unapproved, keyed as ACP.
+	ACPLeft map[string]map[string]ACP `json:"acp_left,omitempty"`
+	// ACPDecided maps a ProjectKey to the person's last decision there on any
+	// ACP agent.
+	ACPDecided map[string]string `json:"acp_decided,omitempty"`
+}
+
+// Judge is what the judge may be sent to for one project and destination.
+type Judge struct {
+	Origin string `json:"origin"`
+	Model  string `json:"model"`
+	URL    string `json:"url"`
+	At     string `json:"at"`
+}
+
+// JudgeApproved reports whether exactly this is approved for the project's
+// destination: another model or address is another receiver of the code.
+func (f File) JudgeApproved(key, origin, destination, model, url string) bool {
+	e, ok := f.Judge[key][destination]
+	return ok && e.Origin == origin && e.Model == model && e.URL == url
+}
+
+// ValidJudge refuses a destination orch does not know and a model that could
+// not be shown as it is in JudgeSentence.
+func ValidJudge(destination, model string) error {
+	if !slices.Contains([]string{"openrouter", "typesafe", "own", "9router"}, destination) {
+		return fmt.Errorf("verify.judge.destination %q is not one of openrouter, typesafe, own, 9router", destination)
+	}
+	if !modelID.MatchString(model) {
+		return fmt.Errorf("verify.judge.model %q is not a model id", model)
+	}
+	return nil
+}
+
+// makers are the names of the companies a model id starts with.
+var makers = map[string]string{"typesafe": "TypeSafe", "perplexity": "Perplexity", "openrouter": "OpenRouter", "oc": "OpenCode"}
+
+// JudgeSentence is what the person approves: everything that is sent, where it
+// goes, at which address and to which model, and when that address is not
+// encrypted.
+func JudgeSentence(destination, model, address string) string {
+	to := map[string]string{
+		"openrouter": "OpenRouter",
+		"typesafe":   "TypeSafe",
+		"own":        "your own address",
+		"9router":    "your 9router",
+	}[destination]
+	// Through OpenRouter the company that runs the model receives it too, by
+	// the window's rule.
+	if destination == "openrouter" {
+		if parts := strings.Split(model, "/"); len(parts) > 1 && parts[1] != "" {
+			to += " and " + cmp.Or(makers[parts[0]], Printable(parts[0]))
+		}
+	}
+	// 9router's address is not the provider's: who that is comes after it.
+	onward := ""
+	if destination == "9router" {
+		onward = ", which passes them to the provider you connected there"
+	}
+	said := fmt.Sprintf("The judge will send this project's changes to %s at %s (model %s)%s. "+
+		"Each time it can send the whole change, with its file names, the task's title and criteria, and the reviewer's blocking findings.",
+		to, Printable(address), model, onward)
+	if openAddress(address) {
+		said += " That address is not encrypted: others on the network can read what is sent, your key included."
+	}
+	return said
+}
+
+// openAddress reports whether address is http to another computer.
+func openAddress(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
+}
+
+// ApproveJudge writes the approval of the project's destination. e.At is set
+// from at.
+func ApproveJudge(path, key, destination string, e Judge, at time.Time) error {
+	if err := ValidJudge(destination, e.Model); err != nil {
+		return err
+	}
+	if err := Outside(path, key); err != nil {
+		return err
+	}
+	e.At = at.UTC().Format(time.RFC3339)
+	return update(path, func(f *File) {
+		if f.Judge == nil {
+			f.Judge = map[string]map[string]Judge{}
+		}
+		if f.Judge[key] == nil {
+			f.Judge[key] = map[string]Judge{}
+		}
+		f.Judge[key][destination] = e
+	})
+}
+
+// RevokeJudge removes the project's approval of destination, of every
+// destination when it is "".
+func RevokeJudge(path, key, destination string) error {
+	return update(path, func(f *File) {
+		delete(f.Judge[key], destination)
+		if destination == "" || len(f.Judge[key]) == 0 {
+			delete(f.Judge, key)
+		}
+	})
+}
+
+// DropJudge removes every project's approval of destination, whose address
+// changed.
+func DropJudge(path, destination string) error {
+	return update(path, func(f *File) {
+		for key := range f.Judge {
+			delete(f.Judge[key], destination)
+			if len(f.Judge[key]) == 0 {
+				delete(f.Judge, key)
+			}
+		}
+	})
+}
+
+// Judge reports whether this destination, model and address are approved for
+// the project, with the origin it has now.
+func (r *Reader) Judge(ctx context.Context, destination, model, url string) bool {
+	f, key, ok := r.load()
+	if !ok || len(f.Judge) == 0 {
+		return false
+	}
+	origin, err := Origin(ctx, key)
+	if err != nil {
+		r.say(err)
+		return false
+	}
+	return f.JudgeApproved(key, origin, destination, model, url)
 }
 
 // Approved names what was approved and when.

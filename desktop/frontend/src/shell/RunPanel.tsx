@@ -9,14 +9,16 @@ import { nextRun, type NextRun, type RunOptions } from "../nextRun";
 import { startRun } from "../runStart";
 import { adviceLines } from "../taskSize";
 import { codedToast, toasts } from "../toasts";
-import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
+import { fmt, t as tr, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
-import { buildFeed, own, runEvents } from "../runFeed";
+import { boardMark, buildFeed, own, runEvents } from "../runFeed";
 import { hostOffset, macOffset, parseLog } from "../runLog";
 import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "../runs";
 import { summarize, type RunSummary } from "../runSummary";
 import { initialServers, serversReducer, type ServerInfo } from "../servers";
 import { withRunTrust } from "../runTrust";
+import { visible } from "../agentTrust";
+import { usePreRun } from "./perms/PreRun";
 import { RunFeed } from "./RunFeed";
 import { RunTrustPrompt, useRunTrust } from "./RunTrustPrompt";
 import { useRunData } from "./useRunData";
@@ -69,6 +71,7 @@ export function RunPanel({
   project,
   onOpenTask,
   tasks,
+  onBoardStale,
 }: {
   root: string;
   server: string;
@@ -78,6 +81,7 @@ export function RunPanel({
   project?: ProjectRef; // whose dashboard API the feed and the header read
   onOpenTask?: (taskId: string) => void;
   tasks?: readonly Task[]; // the project's, for the line before a run
+  onBoardStale?: () => void; // the run moved a task: read the tasks again now, not at the next poll
 }) {
   const t = useT();
   const lang = useLanguage();
@@ -109,30 +113,60 @@ export function RunPanel({
     return off;
   }, [root]);
 
-  const act = async (call: () => Promise<{ running: boolean; error?: string; errorCode?: string; params?: { [k: string]: string | undefined } | null }>) => {
-    const gate = guardRun(root, servers);
-    if (!gate.ok) return void toasts.push(codedToast("warning", gate.code, gate.params, ""));
+  // The latest: a start can run from a press made before the list was read.
+  const serversNow = useRef(servers);
+  serversNow.current = servers;
+
+  // A start the server's absence refused says that first: the run did not start.
+  const notStarted = (code: string | null | undefined, params: CodeParams, message = "") => {
+    if (code !== "remote.offline") return false;
+    const name = params?.server ?? server;
+    const at = params?.since ?? "";
+    const since = Number.isNaN(Date.parse(at)) ? at : fmt.time(at);
+    toasts.push({ kind: "error", text: tr(since ? "perms.not_started_since" : "perms.not_started_offline", { server: name, since }), detail: message || undefined, code, params: params ?? undefined });
+    return true;
+  };
+
+  const act = async (call: () => Promise<{ running: boolean; error?: string; errorCode?: string; params?: { [k: string]: string | undefined } | null }>, starting = false) => {
+    const gate = guardRun(root, serversNow.current);
+    if (!gate.ok) return void ((starting && notStarted(gate.code, gate.params)) || toasts.push(codedToast("warning", gate.code, gate.params, "")));
     try {
       const st = await call();
-      if (st.errorCode || st.error) fail(st.errorCode, st.params, st.error ?? "");
+      if ((st.errorCode || st.error) && !(starting && notStarted(st.errorCode, st.params, st.error))) fail(st.errorCode, st.params, st.error ?? "");
       dispatch({ type: "dashboard", running: st.running });
     } catch (e) {
-      failed(e);
+      const c = causeOf(e);
+      if (!(starting && notStarted(c?.code, c?.params, String((e as Error | null)?.message ?? e)))) failed(e);
     }
   };
 
   const trust = useRunTrust(root);
-  const launch = async (options: RunOptions) => {
+  const startButton = useRef<HTMLButtonElement>(null); // the header's: focus returns to it
+  const preRun = usePreRun(root, project ? projectBase(project) : undefined, { tasks: tasks?.filter((x) => x.status === "todo").length, back: () => startButton.current });
+  const launch = async (options: RunOptions, answered = false) => {
+    const go = answered || preRun.gate();
+    if (go !== true && !(await go)) return { running: panel.running };
+    // The server may have gone while the permissions were read or asked about.
+    const still = guardRun(root, serversNow.current);
+    if (!still.ok) {
+      notStarted(still.code, still.params);
+      return { running: panel.running };
+    }
     const last = data.now?.run?.run_id;
     const st = await withRunTrust(() => startRun(root, options), { ask: trust.ask, trust: (hash) => Projects.TrustRunCommands(root, hash) });
     if (st.running && !st.error && !st.errorCode) dispatch({ type: "started", replaced: last });
     return st;
   };
   const starting = useRef(new Set<string>()); // the roots whose start has not ended, its question included
-  const start = async (options: RunOptions = { small: false, stop_after_s: 0 }) => {
+  const [pending, setPending] = useState(false); // from the press until the run answers
+  const start = async (options: RunOptions = { small: false, stop_after_s: 0 }, answered = false) => {
     if (starting.current.has(root)) return;
     starting.current.add(root);
-    await act(() => launch(options)).finally(() => starting.current.delete(root));
+    setPending(true);
+    await act(() => launch(options, answered), true).finally(() => {
+      starting.current.delete(root);
+      setPending(false);
+    });
     await Projects.AttachRunOutput(root, 0).catch(() => {});
   };
   const stop = () => {
@@ -147,8 +181,25 @@ export function RunPanel({
   }, [confirmRun]);
   const startRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (asking) startRef.current?.focus();
+    if (asking) startRef.current?.focus({ preventScroll: true });
   }, [asking]);
+  // With something to ask about permissions, their card takes the confirmation's
+  // place: one press, not two. Cancel there cancels the run.
+  useEffect(() => {
+    if (!asking) return;
+    let live = true;
+    void preRun.look().then(async (what) => {
+      if (!live || !what) return;
+      live = false;
+      setAsking(false);
+      const go = await preRun.ask(what);
+      onConfirmHandled?.();
+      if (go) void start(undefined, true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [asking, root, !!project]); // eslint-disable-line react-hooks/exhaustive-deps
   const answer = (go: boolean) => {
     setAsking(false);
     onConfirmHandled?.();
@@ -164,6 +215,14 @@ export function RunPanel({
   const run = data.now?.run ?? null;
   useEffect(() => dispatch({ type: "server", runId: run?.run_id, live: run?.status ? run.status === "live" : null }), [run?.run_id, run?.status]);
   const events = useMemo(() => runEvents(data.events, run), [data.events, run?.run_id, run?.started_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The tasks are polled more slowly than the run: one read for each move it shows.
+  const mark = useMemo(() => boardMark(events), [events]);
+  const seen = useRef("");
+  useEffect(() => {
+    if (!mark || mark === seen.current) return;
+    seen.current = mark;
+    onBoardStale?.();
+  }, [mark]); // eslint-disable-line react-hooks/exhaustive-deps
   const startedAt = run?.started_at ? Date.parse(run.started_at) : undefined;
   const offset = useMemo(() => {
     const walls = lines.flatMap((l) => (l.kind === "slog" ? [l.wall] : []));
@@ -178,7 +237,8 @@ export function RunPanel({
   const reason = live ? undefined : said?.end_reason;
   const end = reason ? own(END, reason) : undefined;
   const whereIs = (at: string) => (hostOf(at) === "local" ? t("runfeed.where_local") : t("runfeed.where", { server: hostLabel(hostOf(at), servers.servers) }));
-  const title = summary.startedAt ? t("runfeed.title_started", { time: fmt.time(summary.startedAt) }) : t("remote.run.title");
+  const startedTime = summary.startedAt ? fmt.time(summary.startedAt) : "";
+  const title = startedTime ? t("runfeed.title_started", { time: startedTime }) : t("remote.run.title");
   const tip = [summary.runId && t("runfeed.title_tip", { run: summary.runId }), summary.startedAt && fmt.dateTime(summary.startedAt), !local && server].filter(Boolean).join(" · ");
 
   // The root whose sheet is open. With no project there is nothing to read,
@@ -186,29 +246,37 @@ export function RunPanel({
   const [reviewing, setReviewing] = useState("");
   const on = { start: () => (project ? setReviewing(root) : void start()), stop, stopNow };
   const label = { start: "remote.run.start", stop: "remote.run.stop", stopNow: "remote.run.stop_now" } as const;
-  const btn = "rounded border border-line-strong px-2 py-0.5 hover:bg-white/8";
+  const btn = "shrink-0 whitespace-nowrap rounded border border-line-strong px-2 py-0.5 hover:bg-white/8";
   return (
-    <section aria-label={t("remote.run.title")} className="shrink-0 border-b border-line px-5 py-2 text-xs">
+    <section aria-label={t("remote.run.title")} className="@container shrink-0 border-b border-line px-5 py-2 text-xs @max-[380px]:[&>*]:-mx-3">
+      {/* One line at any width. Narrow, where it runs and the words "started at" go; the time and the buttons are never cut. */}
       <div className="flex items-center gap-2">
-        <h3 className="font-medium" title={tip || undefined}>
-          {title}
+        <h3 aria-label={title} className="flex min-w-0 font-medium" title={tip || title}>
+          <span className={`truncate ${startedTime ? "@max-[600px]:hidden" : ""}`}>{title}</span>
+          {startedTime && (
+            <span className="hidden min-w-0 @max-[600px]:flex">
+              <span className="truncate">{t("remote.run.title")}</span>
+              <span className="shrink-0 whitespace-pre"> · {startedTime}</span>
+            </span>
+          )}
         </h3>
-        <span className="text-muted-fg">{whereIs(root)}</span>
-        <span className={end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg")}>
+        <span title={whereIs(root)} className="min-w-0 shrink-[3] truncate text-muted-fg @max-[600px]:hidden">{whereIs(root)}</span>
+        <span className={"shrink-0 whitespace-nowrap @max-[340px]:sr-only " + (end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg"))}>
           {t(end?.key ?? (!live ? "remote.run.state.stopped" : panel.stopping ? "remote.run.stopping" : "remote.run.state.running"))}
         </span>
-        <span className="ml-auto flex gap-1">
+        <span className="ml-auto flex shrink-0 gap-1">
           <button
             type="button"
+            title={t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}
             aria-expanded={showLog}
             onClick={() => setShowLog((v) => !v)}
-            className="flex items-center gap-1 rounded px-2 py-0.5 text-muted-fg hover:bg-white/8 hover:text-fg"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-muted-fg hover:bg-white/8 hover:text-fg"
           >
             <ScrollText className="size-3.5" strokeWidth={1.75} aria-hidden />
-            {t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}
+            <span className="@max-[560px]:sr-only">{t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}</span>
           </button>
           {buttons(panel).map((b) => (
-            <button key={b} type="button" className={btn} onClick={() => void on[b]()}>
+            <button key={b} ref={b === "start" ? startButton : undefined} type="button" aria-disabled={(b === "start" && pending) || undefined} className={`${btn} aria-disabled:opacity-50`} onClick={() => (b === "start" && pending ? undefined : void on[b]())}>
               {t(label[b])}
             </button>
           ))}
@@ -246,6 +314,18 @@ export function RunPanel({
           <span id="run-confirm-body" className="text-muted-fg">
             {t("show.run.confirm_body")}
           </span>
+          {preRun.left.length > 0 && (
+            <span className="basis-full text-muted-fg">
+              {preRun.left.map((a) => (
+                <span key={a.agent} className="block">
+                  {t("perms.run.left_waits", { count: a.blocked_tasks.length, agent: visible(a.agent) })}
+                </span>
+              ))}
+              <button type="button" onClick={preRun.show} className="cursor-pointer text-sky-300 underline underline-offset-2 hover:text-sky-200">
+                {t("perms.optional.title")}
+              </button>
+            </span>
+          )}
           <span className="ml-auto flex gap-1">
             <button ref={startRef} type="button" className={`${btn} border-accent`} onClick={() => answer(true)}>
               {t("show.run.confirm_start")}
@@ -256,11 +336,17 @@ export function RunPanel({
           </span>
         </div>
       )}
+      {pending && !live && (
+        <p role="status" className="mt-1 text-muted-fg">
+          {t("perms.starting")}
+        </p>
+      )}
+      {preRun.card}
       {trust.question && <RunTrustPrompt question={trust.question} where={whereIs(trust.question.folder)} onAnswer={trust.answer} />}
       {data.now && <Summary s={summary} />}
-      <RunFeed rows={rows} onOpenTask={onOpenTask} />
+      <RunFeed rows={rows} onOpenTask={onOpenTask} logShown={showLog} onHideLog={() => setShowLog(false)} />
       {showLog && (
-        <pre role="log" className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap rounded border border-line bg-sidebar p-1.5 font-mono text-2xs">
+        <pre role="log" className="mt-1.5 max-h-[min(12rem,15vh)] overflow-auto whitespace-pre-wrap rounded border border-line bg-sidebar p-1.5 font-mono text-2xs">
           {text || t("remote.run.output.empty")}
         </pre>
       )}
@@ -314,7 +400,7 @@ function Summary({ s }: { s: RunSummary }) {
     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs tabular-nums text-muted-fg">
       {s.total > 0 && (
         <span className="flex items-center gap-1.5">
-          <span role="progressbar" aria-label={progress} aria-valuemin={0} aria-valuemax={s.total} aria-valuenow={s.done} className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
+          <span role="progressbar" aria-label={progress} aria-valuemin={0} aria-valuemax={s.total} aria-valuenow={s.done} className="h-1.5 w-24 overflow-hidden rounded-full bg-muted @max-[380px]:hidden">
             <span className="block h-full bg-emerald-500" style={{ width: `${(s.done / s.total) * 100}%` }} />
           </span>
           <span>{progress}</span>

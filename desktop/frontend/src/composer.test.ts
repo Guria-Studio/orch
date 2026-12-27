@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLanguage } from "./i18n";
-import { completeCommand, draftExtra, fuzzyScore, imageProblem, insertMention, mentionAt, mentionRanges, pruneMentions, rankCommands, rankPaths, readPathDrag, relInRoot, setPathDrag, slashQuery, splitDataURL, toBlocks, MAX_IMAGES, PATH_DRAG_TYPE } from "./composer";
+import { draftExtra, fuzzyScore, imageProblem, insertMention, mentionAt, mentionRanges, pruneMentions, rankCommands, rankPaths, readPathDrag, relInRoot, setPathDrag, slashAt, insertCommand, strayCommand, splitDataURL, toBlocks, MAX_IMAGES, PATH_DRAG_TYPE } from "./composer";
 
 describe("draftExtra", () => {
   it("is nothing for plain text, so the message goes as before", () => {
@@ -57,14 +57,27 @@ const cmds = [
 ];
 
 describe("slash commands", () => {
-  it("opens only for a / at the very start, before any space", () => {
-    expect(slashQuery("/")).toBe("");
-    expect(slashQuery("/re")).toBe("re");
-    expect(slashQuery("/review now")).toBeNull();
-    expect(slashQuery(" /re")).toBeNull();
-    expect(slashQuery("a /re")).toBeNull();
-    expect(slashQuery("")).toBeNull();
-    expect(slashQuery("/re\nx")).toBeNull();
+  const at = (text: string, caret = text.length) => slashAt(text, caret);
+
+  it("finds a / token at the caret, at the start or after blank space", () => {
+    expect(at("/")).toEqual({ start: 0, end: 1, query: "" });
+    expect(at("/re")).toEqual({ start: 0, end: 3, query: "re" });
+    expect(at("please /re")).toEqual({ start: 7, end: 10, query: "re" });
+    expect(at("x\n/re")).toEqual({ start: 2, end: 5, query: "re" });
+    expect(at("a /compact now", 5)).toEqual({ start: 2, end: 10, query: "co" });
+    expect(at("/review now")).toBeNull();
+    expect(at("")).toBeNull();
+    expect(at("a /re", 2)).toBeNull(); // the caret before the sign
+  });
+
+  it("is not a path, a URL or a word with a slash", () => {
+    for (const text of ["src/app", "https://", "see https://x.dev/a", "and/or", "open /Users/me/file", "a //"]) expect(at(text)).toBeNull();
+    expect(at("/Users/me", 4)).toBeNull(); // the caret inside the path's first part
+  });
+
+  it("asks for the typed letters together in the middle of a text", () => {
+    expect(rankCommands(cmds, "cpt", true)).toEqual([]);
+    expect(rankCommands(cmds, "pac", true).map((c) => c.name)).toEqual(["compact"]);
   });
 
   it("ranks prefix over substring over subsequence, and drops what does not match", () => {
@@ -83,19 +96,35 @@ describe("slash commands", () => {
     expect(fuzzyScore("ca", "abc")).toBeNull();
   });
 
-  it("completes to the name and a space, ready for the input", () => {
-    expect(completeCommand("web")).toBe("/web ");
+  it("replaces only the token at the caret with the picked command", () => {
+    expect(insertCommand("/", { start: 0, end: 1, query: "" }, "web")).toEqual({ text: "/web ", caret: 5 });
+    expect(insertCommand("then /co the rest", slashAt("then /co the rest", 7)!, "compact")).toEqual({ text: "then /compact the rest", caret: 14 });
+  });
+
+  it("names a command written after the start, which goes as text", () => {
+    expect(strayCommand("please /web this", cmds)).toBe("web");
+    expect(strayCommand("run /web.", cmds)).toBe("web");
+    expect(strayCommand("/web this", cmds)).toBeUndefined();
+    expect(strayCommand("  /web", cmds)).toBeUndefined(); // sent trimmed: it runs
+    expect(strayCommand("/review /web", cmds)).toBeUndefined(); // the first command's input
+    expect(strayCommand("look in /tmp and src/web", cmds)).toBeUndefined();
   });
 });
 
 describe("@ mentions", () => {
+  it("starts a mention after an opening bracket or quote too", () => {
+    for (const text of ["(@ma", "[@ma", "{@ma", '"@ma', "'@ma", "`@ma", "«@ma", "¿@ma"]) expect(mentionAt(text, 4)).toEqual({ start: 1, end: 4, query: "ma" });
+    expect(mentionAt("a.@ma", 5)).toBeNull();
+    expect(mentionRanges("see (@main.go)", ["main.go"])).toEqual([{ start: 5, end: 13, path: "main.go" }]);
+  });
+
   it("finds the mention being typed at the caret, never inside an email address", () => {
-    expect(mentionAt("@", 1)).toEqual({ start: 0, query: "" });
-    expect(mentionAt("look at @src/ma", 15)).toEqual({ start: 8, query: "src/ma" });
-    expect(mentionAt("look at @src/ma and", 15)).toEqual({ start: 8, query: "src/ma" });
+    expect(mentionAt("@", 1)).toEqual({ start: 0, end: 1, query: "" });
+    expect(mentionAt("look at @src/ma", 15)).toEqual({ start: 8, end: 15, query: "src/ma" });
+    expect(mentionAt("look at @src/ma and", 15)).toEqual({ start: 8, end: 15, query: "src/ma" });
     expect(mentionAt("mail me@example.com", 19)).toBeNull();
     expect(mentionAt("@a b", 4)).toBeNull(); // a space ends it
-    expect(mentionAt("x\n@doc", 6)).toEqual({ start: 2, query: "doc" });
+    expect(mentionAt("x\n@doc", 6)).toEqual({ start: 2, end: 6, query: "doc" });
     expect(mentionAt("no at here", 5)).toBeNull();
   });
 
@@ -114,7 +143,7 @@ describe("@ mentions", () => {
 
   it("inserts the mention as a token followed by a space, replacing what was typed", () => {
     expect(insertMention("look at @ma", 8, 11, "src/main.go")).toEqual({ text: "look at @src/main.go ", caret: 21 });
-    expect(insertMention("@ma and more", 0, 3, "docs/año nuevo.md")).toEqual({ text: "@docs/año nuevo.md and more", caret: 18 });
+    expect(insertMention("@ma and more", 0, 3, "docs/año nuevo.md")).toEqual({ text: "@docs/año nuevo.md and more", caret: 19 });
   });
 
   it("locates tracked mentions, the longest first, not inside an email or a longer name", () => {

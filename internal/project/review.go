@@ -106,6 +106,10 @@ func (s Steer) Accept(ctx context.Context, taskID string) (msg string, err error
 			return "", fmt.Errorf("the merge of %s was asked for, but whether it happened could not be read, so %s was not marked done; accept again: %w",
 				t.PRURL, taskID, err)
 		default:
+			record := state.Note{Author: OperatorAuthor, Kind: state.NoteKindDecision, Body: t.PRURL, Decision: "merge_queued", Via: s.via()}
+			if err := s.addNote(ctx, taskID, record); err != nil {
+				warning += fmt.Sprintf(" (and the task does not say so: %v)", err)
+			}
 			return fmt.Sprintf("%s: %s is queued to merge and not merged yet, so the task stays %s. Accept it again once it has merged%s",
 				taskID, t.PRURL, t.Status, warning), nil
 		}
@@ -322,7 +326,7 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 			m.BranchName(t.ID), base, strings.Join(res.Conflicts, ", "))
 	}
 	if t.Status != model.StatusDone {
-		if err := s.Backend.Transition(ctx, t.ID, model.StatusDone, state.Note{Author: OperatorAuthor, Body: "accepted"}); err != nil {
+		if err := s.Backend.Transition(ctx, t.ID, model.StatusDone, state.Note{Author: OperatorAuthor, Body: "accepted", Decision: "approved", Via: s.via()}); err != nil {
 			return "", fmt.Errorf("the work is on %s, but marking %s done failed: %w", base, t.ID, err)
 		}
 	}
@@ -418,5 +422,9 @@ func (s Steer) SendBack(ctx context.Context, taskID, note string) (StopResult, e
 	if err := s.Note(ctx, taskID, note); err != nil {
 		return StopResult{}, err
 	}
-	return s.Move(ctx, taskID, model.StatusTodo, "sent back by the operator")
+	res, err := s.move(ctx, taskID, model.StatusTodo, "sent back by the operator", "sent_back", note)
+	if err == nil {
+		s.sentBack(ctx, taskID)
+	}
+	return res, err
 }

@@ -548,3 +548,125 @@ func TestHooksAreNotApprovedFromInsideAProjectThatHoldsTheFile(t *testing.T) {
 		t.Errorf("written (%v)", err)
 	}
 }
+
+func TestJudgeApproval(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(t.TempDir(), "approvals.json")
+	at := time.Unix(0, 0)
+	if err := ApproveOCR(path, root, OCR{Provider: "openrouter", Model: "vendor/m"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveHooks(path, t.TempDir(), []string{"abc"}, at); err != nil {
+		t.Fatal(err)
+	}
+	e := Judge{Origin: "git@host:a/b", Model: "typesafe/jev-1.16", URL: "https://openrouter.ai/api/v1/decisions"}
+	if err := ApproveJudge(path, root, "openrouter", e, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveJudge(path, root, "own", Judge{Model: "kev-latest", URL: "http://localhost:8000"}, at); err != nil {
+		t.Fatal(err)
+	}
+	load := func() File {
+		f, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	f := load()
+	if !f.JudgeApproved(root, e.Origin, "openrouter", e.Model, e.URL) || !f.JudgeApproved(root, "", "own", "kev-latest", "http://localhost:8000") {
+		t.Fatal("not approved after approving")
+	}
+	for name, got := range map[string]bool{
+		"model":       f.JudgeApproved(root, e.Origin, "openrouter", "other/model", e.URL),
+		"destination": f.JudgeApproved(root, e.Origin, "typesafe", e.Model, e.URL),
+		"address":     f.JudgeApproved(root, e.Origin, "openrouter", e.Model, "https://evil.example"),
+		"origin":      f.JudgeApproved(root, "git@host:c/d", "openrouter", e.Model, e.URL),
+		"project":     f.JudgeApproved(t.TempDir(), e.Origin, "openrouter", e.Model, e.URL),
+	} {
+		if got {
+			t.Errorf("another %s is approved", name)
+		}
+	}
+	if !f.OCRApproved(root, "", "openrouter", "vendor/m") || !f.HookApproved("abc") {
+		t.Error("the other approvals are gone")
+	}
+	if err := RevokeJudge(path, root, "openrouter"); err != nil {
+		t.Fatal(err)
+	}
+	f = load()
+	if f.JudgeApproved(root, e.Origin, "openrouter", e.Model, e.URL) || !f.JudgeApproved(root, "", "own", "kev-latest", "http://localhost:8000") {
+		t.Error("revoke took the wrong one")
+	}
+	if err := RevokeJudge(path, root, ""); err != nil {
+		t.Fatal(err)
+	}
+	if f = load(); len(f.Judge) != 0 || !f.HookApproved("abc") {
+		t.Errorf("revoke all: %+v", f.Judge)
+	}
+}
+
+func TestJudgeApprovalRefusals(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, ".orch", "approvals.json")
+	if err := ApproveJudge(inside, root, "own", Judge{Model: "m", URL: "u"}, time.Unix(0, 0)); err == nil {
+		t.Error("a file inside the project approved")
+	}
+	path := filepath.Join(t.TempDir(), "approvals.json")
+	for _, bad := range []struct{ destination, model string }{{"openai", "m"}, {"own", "a b"}, {"own", ""}, {"own", "m\x1b"}} {
+		if err := ApproveJudge(path, root, bad.destination, Judge{Model: bad.model, URL: "u"}, time.Unix(0, 0)); err == nil {
+			t.Errorf("approved %q %q", bad.destination, bad.model)
+		}
+	}
+}
+
+// What the person reads names where the code goes, the address and the model.
+func TestJudgeSentence(t *testing.T) {
+	for destination, want := range map[string]string{
+		"openrouter": "OpenRouter", "typesafe": "TypeSafe", "own": "your own address", "9router": "to your 9router at https://addr.example/v1/systemone (model a/model-x), which passes them to the provider you connected there.",
+	} {
+		got := JudgeSentence(destination, "a/model-x", "https://addr.example/v1/systemone")
+		for _, part := range []string{
+			"this project's changes", "the whole change", "file names", "title and criteria", "blocking findings",
+			want, "https://addr.example/v1/systemone", "(model a/model-x)",
+		} {
+			if !strings.Contains(got, part) {
+				t.Errorf("%s: %q lacks %q", destination, got, part)
+			}
+		}
+	}
+}
+
+// An address over http that is not this computer is said not to be encrypted.
+func TestJudgeSentenceSaysWhenTheAddressIsNotEncrypted(t *testing.T) {
+	for url, open := range map[string]bool{
+		"https://addr.example/v1/systemone": false, "https://192.168.1.20/v1": false,
+		"http://localhost:20128": false, "http://box.localhost": true, "http://127.0.0.1:11434": false, "http://[::1]:8000": false,
+		"http://192.168.1.20:8000/v1/systemone": true, "http://10.0.0.4": true, "HTTP://100.101.2.3:8000": true,
+		"http://localhost.example": true,
+	} {
+		got := JudgeSentence("own", "m", url)
+		if strings.Contains(got, "not encrypted") != open {
+			t.Errorf("%s: %q", url, got)
+		}
+	}
+}
+
+// Through OpenRouter a model's maker receives the code too, and is named.
+func TestJudgeSentenceNamesTheModelsMaker(t *testing.T) {
+	for model, want := range map[string]string{
+		"typesafe/jev-1.16":                 "to OpenRouter and TypeSafe at ",
+		"perplexity/pplx-decider-v1.3:free": "to OpenRouter and Perplexity at ",
+		"oc/jev-1.13-free":                  "to OpenRouter and OpenCode at ",
+		"some-lab/x":                        "to OpenRouter and some-lab at ",
+		"jev-1.16":                          "to OpenRouter at ",
+		"typesafe/":                         "to OpenRouter at ",
+	} {
+		if got := JudgeSentence("openrouter", model, "https://addr.example"); !strings.Contains(got, want) {
+			t.Errorf("%s: %q lacks %q", model, got, want)
+		}
+	}
+	if got := JudgeSentence("typesafe", "a/b", "https://addr.example"); !strings.Contains(got, "to TypeSafe at ") {
+		t.Errorf("%q", got)
+	}
+}

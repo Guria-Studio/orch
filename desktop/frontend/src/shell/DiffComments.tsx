@@ -1,4 +1,5 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
+import { decide } from "../decision";
 import { LoaderCircle } from "lucide-react";
 import type { ProjectTasks, Task } from "../api";
 import { fmt, useT } from "../i18n";
@@ -81,8 +82,10 @@ export function CommentDrafts({ project, task, diff, onChanged }: { project: Pro
   const running = task.status === "in-progress";
   const next = task.merged_locally || diff?.commit ? "tasks.comments_reopens" : task.status === "done" ? "tasks.comments_done" : "tasks.comments_goes_on";
   const send = async () => {
+    const first = entries.find((e) => e.text)?.text ?? "";
     const reply = await sendComments(owner, taskBase(project, task.id));
     if (!reply) return;
+    void decide(taskBase(project, task.id), task, "sent_back", first, async () => {});
     toast("success", replyMessage(reply, t("tasks.comments_sent")));
     onChanged();
   };

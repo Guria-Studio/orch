@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/acp"
+	"github.com/Guria-Studio/orch/internal/acpgate"
 	"github.com/Guria-Studio/orch/internal/config"
 )
 
@@ -25,7 +26,7 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 		Short:  "Run tasks on Agent Client Protocol agents",
 		Hidden: true,
 	}
-	var agent, effort string
+	var agent, effort, pin, runnerDir string
 	run := &cobra.Command{
 		Use:   "run --agent <id>[/<model>] < prompt",
 		Short: "Run one prompt turn, read from stdin, on an ACP agent",
@@ -46,13 +47,21 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 			if err != nil {
 				return withExitCode(2, err)
 			}
+			// Every unattended start of an agent comes through here.
+			paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath)
+			if err != nil {
+				return withExitCode(2, err)
+			}
+			if a := acpgate.Check(cmd.Context(), paths.Root, dir, id, argv); a.HeldWith(pin) {
+				return withExitCode(2, errors.New(a.Why()))
+			}
 			// The engine stops a task with SIGTERM, then SIGKILL, to the
 			// bridge's process group, which the agent shares (SameGroup).
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)
 			defer stop()
 			res := acp.Run(ctx, acp.RunOptions{
 				Argv: argv, Dir: dir, Model: model, Effort: effort, Prompt: string(prompt),
-				MCP: acpOrchServer(), Out: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
+				MCP: acpOrchServer(), RunnerDir: runnerDir, Out: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
 				Client: "orch", Ver: version,
 			})
 			if res.Error != "" || res.StopReason != "end_turn" {
@@ -63,6 +72,8 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 	}
 	run.Flags().StringVar(&agent, "agent", "", "the agent id, and the model after a slash (acp.agents or the ACP registry)")
 	run.Flags().StringVar(&effort, "effort", "", "the reasoning effort, when the agent offers one")
+	run.Flags().StringVar(&pin, "approved-pin", "", "the pin the engine checked, for where the approvals cannot be read (dispatch.sandbox)")
+	run.Flags().StringVar(&runnerDir, "runner-dir", "", "the folder the engine made for a package runner to start in")
 	root.AddCommand(run)
 	return root
 }

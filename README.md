@@ -128,13 +128,12 @@ Agent Client Protocol agents (Claude, Codex, Gemini, OpenCode…) beside the
 code, a file tree and editor, source control, terminals, and folders on remote
 machines over your own `ssh`.
 
-**Install.** Releases attach a DMG named
-`orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`. It is **not notarized yet**
-(the signing secrets do not exist yet), so macOS blocks the first launch:
-right-click the app and choose **Open** (on macOS 15 and newer, **System
-Settings → Privacy & Security → Open Anyway**), or run
-`xattr -d com.apple.quarantine /Applications/orch.app`. If the latest release
-has no DMG yet, build it as [desktop/README.md](desktop/README.md) explains.
+**Install.** Releases attach a signed and notarized DMG,
+`orch-desktop_<tag>_macos_universal.dmg`: open it and drag orch to
+Applications. From v0.42.0 the app downloads new versions by itself and installs
+them when you quit; turn that off in *Settings > General > Updates > Download
+updates automatically*. If the latest release has no DMG yet, build it as
+[desktop/README.md](desktop/README.md) explains.
 
 The app bundles its own `orch`, stamped with the app's version, and uses it
 for its runs and conversations; it does not need, or touch, an `orch` on your
@@ -189,7 +188,7 @@ makes these calls:
 | New-release check | `api.github.com` (orch's releases) | At most once a day, cached in `~/.orch`; unauthenticated, nothing about you or the project is sent | `ORCH_NO_UPDATE_CHECK=1` |
 | Critical-release gate | the same cached check | `orch run` and `orch dashboard` refuse to start on a version older than a release marked critical; offline, they start anyway | `ORCH_NO_UPDATE_CHECK=1`, or `--skip-update-check` once |
 | Agent CLI version check | `registry.npmjs.org` | `orch doctor`, `orch run` and the dashboard compare each agent CLI with its latest release, once a day per package | `update.check_clis: false`, or `ORCH_NO_UPDATE_CHECK=1` |
-| Desktop app update check | `api.github.com` | Once a day; shows a link, downloads nothing | *Settings > General > Updates*, or `ORCH_NO_UPDATE_CHECK=1` |
+| Desktop app update check | `github.com` (the newest release's `desktop.json`) | About once a day. When a newer app is out it downloads it from the same release (unless *Download updates automatically* is off) and installs it when you quit | *Settings > General > Updates*, or `ORCH_NO_UPDATE_CHECK=1` |
 | Telemetry | none today | **Opt-in and off by default** (`telemetry.enabled`). No collector is configured in the release build, so even when enabled nothing is sent unless you set `telemetry.endpoint` yourself. `DO_NOT_TRACK` always wins. | Leave it off, or set `DO_NOT_TRACK=1` |
 | `orch publish --to cloud` | a Cloudflare Worker in **your own** Cloudflare account, deployed by `orch cloud setup` | Only when you run it | Do not use it; `orch publish` writes a folder or a `gh-pages` branch instead |
 

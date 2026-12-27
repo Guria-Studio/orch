@@ -37,10 +37,23 @@ func TestMain(m *testing.M) {
 // script execs, whose PATH holds the script's fakes, does not go through it.
 type withoutCLIs struct{ m *testing.M }
 
-// It also gives them a codex home of their own: `install-skills --target codex`
+// It also gives them a home of their own: claude permissions are recorded
+// under ~/.orch.
+//
+// And a codex home of their own: `install-skills --target codex`
 // writes under CODEX_HOME, or ~/.codex without it. A script's `orch` has the
 // script's environment, with no real home in it.
 func (w withoutCLIs) Run() int {
+	home, err := os.MkdirTemp("", "orch-test-home-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tests: no home:", err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(home) }()
+	if err := os.Setenv("HOME", home); err != nil {
+		fmt.Fprintln(os.Stderr, "tests: no home:", err)
+		return 1
+	}
 	codex, err := os.MkdirTemp("", "orch-test-codex-")
 	if err == nil {
 		defer func() { _ = os.RemoveAll(codex) }()

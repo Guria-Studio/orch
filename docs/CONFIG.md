@@ -176,6 +176,34 @@ lifted. What the agent may touch:
 from elsewhere, a tool that keeps state outside the dirs above. A denied access
 shows in the task's log as the tool's own `Permission denied`.
 
+**ACP agents under the sandbox.** A route on backend [`acp`](#acp--new) gets no
+agent folder from the table above: orch does not know where an ACP agent keeps
+its state, so list those folders in `sandbox_allow`. A listed folder that does
+not exist is skipped, so create it before the run; the same goes for `~/.npm`
+(agents started through `npx`) and `~/.cache`. An agent that cannot write what
+it needs stops and its task blocks; it is not run outside the sandbox. With
+opencode you see `acp: the agent closed its output`, and the cause (`EACCES`,
+`Permission denied`) is in the task's log.
+
+What was tried, with opencode started through `npx`:
+
+```bash
+mkdir -p ~/.npm ~/.cache ~/.config/opencode ~/.local/share/opencode ~/.local/state/opencode
+```
+
+```yaml
+dispatch:
+  sandbox: true
+  sandbox_allow:
+    - ~/.config/opencode
+    - ~/.local/share/opencode
+    - ~/.local/state/opencode
+```
+
+`codex-acp` was blocked without its folder listed (no run with it listed was
+tried), and `claude-agent-acp` was only tried up to its login. Other agents were
+not tried under the sandbox.
+
 It needs Linux 5.19 or newer (Landlock ABI 2) with `landlock` in the kernel's
 `lsm=` list, as Ubuntu 24.04's kernel has (22.04's 5.15 is ABI 1). orch uses the newest rules the
 kernel knows and degrades to the subset an older ABI enforces (best effort);
@@ -201,8 +229,15 @@ reaches agents that never installed it. With [`verify`](#verify--new) on, a
 change that touches no test file is sent back to its agent before anything
 runs. A test file is one named the way its ecosystem names tests
 (`*_test.go`, `*.test.ts`, `*.spec.tsx`, `test_*.py`, `*Test.java`, …) or
-under a `tests/`, `test/`, `__tests__/` or `spec/` directory. Off, the prompt
-is unchanged.
+under a `tests/`, `test/`, `__tests__/` or `spec/` directory. A change made
+only of documentation needs no test (the other checks and the review still
+run): a README, changelog, license, notice, contributing, code of conduct,
+security or authors file; other `.md`, `.markdown`, `.rst` or `.adoc` files at
+the repository root or under `docs/` or `doc/`; and images under those two. It
+never counts a file under a dot, `testdata/`, `fixtures/`, `golden/`,
+`prompts/`, `skills/`, `templates/` or `content/` directory, `AGENTS.md`,
+`CLAUDE.md`, `GEMINI.md`, `SKILL.md`, `.mdx`, or a `.txt` with another name
+(`requirements.txt`). Off, the prompt is unchanged.
 
 **`worktree_setup`** is a shell command orch runs inside each fresh worktree
 before the agent starts, and again when a CI retry recreates it. A worktree is
@@ -349,13 +384,89 @@ be writable, and a project at the filesystem root or one whose name ends in
   task again, and `orch doctor` lists the rest (`worktree.orphans`). The
   scaffolded `.gitignore` keeps ignoring `.worktrees/` for them.
 
-**Claude permissions in a worktree.** `claude` runs with
-`--permission-mode acceptEdits`: every tool that is not allow-listed (Bash,
-WebFetch, `mcp__orch__*`…) is refused without a prompt, and the run still ends
-`success`. A worktree only holds what git tracks, so a repo that ignores
-`.claude/` would give the agent no allow-list at all. orch passes the project
-root's `.claude/settings.json` and `.claude/settings.local.json` with
-`--settings` when the worktree lacks them. Refused calls are logged and land
+**Claude permissions.** `claude` runs with `--permission-mode acceptEdits`:
+every tool that is not allow-listed (Bash, WebFetch, `mcp__orch__*`…) is
+refused without a prompt, and the run still ends `success`. orch hands each
+claude dispatch its settings with `--settings`: the deny and ask rules of the
+project's settings files, which always win, and what you approved.
+
+A task's dispatch and the plan `orch welcome` starts get these settings. The
+reviewer, `orch verify` and the report summary run claude with no tools. A
+session you sit at (`orch start`, a chat, a terminal) is claude's own: claude
+asks you there. Agents on an `acp` route do not use these permissions: orch
+(`orch acp run`) passes them no settings and allows each request once, so where
+you answered these permissions an ACP agent needs your approval first
+([Approving an ACP agent](#approving-an-acp-agent)); `orch run`, `orch doctor`
+and `orch claude-permissions` say so.
+
+**Approvals.** What only restricts (deny, ask) passes as it is. Everything else
+in `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` needs
+your approval: each allow rule, and each other key (`hooks`, `env`,
+`apiKeyHelper`, an MCP server, each `additionalDirectories` entry, any key
+orch does not know), with its exact value, so a change asks again. The `orch`
+server `orch init` writes is not asked about, read from the folder the agent
+works in; nor are orch's two report scripts there, while they are orch's. A mode that skips permission
+prompts is never approved, nor is a rule that names no program (`Bash(*)`,
+`Bash(npx:*)`), one with characters that do not show, or a key with a dot in it,
+which is never read as the nested key it spells. A directory is approved as the
+place it leads to, links followed; one inside the project is not passed, since
+the agent's working folder covers its own copy of it.
+
+Approvals are kept in your own `~/.orch/claude-grants.json`, one record per
+project folder and git origin, never inside the project. A folder you have not
+approved anything in has nothing approved, whatever its settings say: that
+includes a project from before this record existed, and a folder you moved. A
+run with nobody to ask goes on without what was not approved, says so in its
+output and records a `claude_unapproved` event. Once you have answered anything
+for a folder, every allow rule you have not approved is denied to claude
+dispatches, one that arrived later too. Two kinds are not denied, and claude
+then reads them from the project's own file, which `orch claude-permissions`
+says: a rule whose denial would shut something you approved, one of orch's own
+or something your own claude settings allow; and, so that an agent keeps its
+tools, a glob of tool names or a bare `Read`, `Grep`, `Glob`, `Edit`, `Write` or
+`Bash`. What you took back stays denied over your own settings, and out of a
+wider rule you approved; when it cannot be (one of the tools above named bare,
+a glob, or a rule that would shut something approved that is no wider than it),
+`--revoke` and the run say so, and the window lists it. Approving a wider rule afterwards does not lift
+it: it stays denied until you approve that rule itself. Approving a wider rule
+does lift the denial of a narrower one you only left unapproved.
+
+**A settings file orch cannot read.** When `.claude/settings.json` or
+`settings.local.json`, in the project or in a task's worktree, does not parse as
+a JSON object (a byte order mark is read past), orch cannot tell what claude
+takes from it. In a folder where you have answered about permissions, tasks on
+claude then wait: not started, not failed, no attempt spent, the other tasks go
+on, and the run names the file and why. Fix it and they start; when the file is
+in the branch a worktree starts from, fix it there and run again. A folder never
+answered is warned once and runs as before. A damaged record approves nothing and denies
+the project's rules, and so does an origin that became another repository (the
+same one through ssh or https is not another).
+
+`orch claude-permissions` shows what is waiting and asks; `--yes` and
+`--recommended` take what is recommended and nothing else. `--approved` lists
+what you approved and `--revoke <rule or id>` takes it back, from the record
+and from the settings file. orch also denies the agent editing the project
+root's settings files and that record (a pattern character in the path is
+matched as any one character), running the permission commands, and the
+options that make `git log`/`diff`/`show` and `rg` write files or run programs.
+
+**What claude reads by itself.** claude loads the project's own settings files
+from the folder it works in, and `--settings` only adds to them. In a folder
+whose trust dialog you accepted, and for hooks, `env`, `apiKeyHelper` and MCP
+servers also where you did not, claude applies what is committed there whether
+or not you approved it in orch. orch shows those as information and cannot stop
+them. A worktree holds only what git tracks, so an ignored or uncommitted
+settings file is not there.
+
+**What this does not do.** Without a sandbox (`dispatch.sandbox`, Linux), an
+agent allowed to run the project's own tools runs code as you, and code running
+as you can change any of your files, this record included. An agent that can
+edit files and run the project's checks can run anything those files say; the
+sandbox is what limits that. The rules decide what claude asks for; they are
+not a wall around it.
+
+For a project on a server, the record is the server user's, on the server.
+Refused calls are logged and land
 in the outcome event's `permission_denials`. A minimal allow-list for
 dispatched agents:
 
@@ -1085,6 +1196,8 @@ verify:
   e2e_report: ""        # Playwright's JSON report, relative to the worktree
   max_attempts: 2
   timeout_s: 600
+  judge:                # a second opinion beside the review; see "verify.judge"
+    destination: ""     # only a suggestion: each person turns it on
 ```
 
 **On in new projects, off when the block is absent**: `orch init` writes
@@ -1503,6 +1616,98 @@ manifest under `evidence`. `orch status --json` shows each task's
 `evidence`, and the task page of the dashboard (operator only) shows it with
 the walk-through's video.
 Without the block, or with `enabled: false`, a clean exit is pushed as before.
+
+#### `verify.judge` — new
+
+A small, fast decision model answers yes or no questions about each finished
+change. It is an opinion: it blocks nothing.
+
+**Each person turns it on for themselves.** Whether it runs, where and with
+which model are kept per project folder in your own `~/.orch/judge.json`
+(`orch judge use`, or Settings > Judge in the desktop app), never in the
+project. In `config.yaml`, `destination` and `model` are only the team's
+suggestion, preselected for someone who has not chosen; alone they turn nothing
+on. The other keys are the project's, and it can only **lower** them (below).
+
+```yaml
+verify:
+  judge:
+    destination: ""     # suggestion: openrouter | typesafe | own | 9router
+    model: ""           # suggestion; "" = the destination's first
+    context_tokens: 0   # 0 = the model's default; 1000..250000; a project can only lower it
+    timeout_s: 20       # 1..120; the wait when no review runs beside it; only lower than 20 counts
+    max_requests: 4     # 1..16; the most an attempt sends, findings included; only lower than 4 counts
+    block: false        # not available yet: true is refused
+```
+
+| Destination | Goes to | Default model (other suggestions) |
+|---|---|---|
+| `openrouter` | OpenRouter, then the model's maker | `typesafe/jev-1.16` (`perplexity/pplx-decider-v1.3:free`) |
+| `typesafe` | TypeSafe, with your TypeSafe key | `jev-1.16.0` (`jev-1.14.0`) |
+| `own` | the address you gave this machine | `kev-latest` (Ollama's `clef-flash`, `clef`) |
+| `9router` | your 9router, by default `http://localhost:20128`, then the provider the model's prefix names | `openrouter/typesafe/jev-1.13` (`oc/jev-1.13-free`) |
+
+The model is open: orch checks only that it looks like a model id, and `orch
+judge test` checks that it answers. By default a request holds 11000 tokens for
+a Jev model (30000 on `typesafe`), 200000 for pplx-decider and 7000 for any other
+(never more than 32000 on `typesafe`). Jev's is that low because OpenRouter runs
+a request with more than about 32,000 bytes of text in TypeSafe's long-context
+mode, slower and less accurate at the same price per token
+([OpenRouter](https://openrouter.ai/docs/guides/community/jev) and
+[TypeSafe](https://docs.typesafe.ai/models), read 2026-12-27).
+
+**Limits.** A `config.yaml` travels with its repository, so it can only lower
+these: a number above the default counts for nothing. To raise them for
+yourself, add them to your own `~/.orch/judge.json`, within the maximums above:
+
+```json
+{"limits": {"context_tokens": 100000, "timeout_s": 60, "max_requests": 8}}
+```
+
+`orch judge status` and `orch doctor` say the limits in use. The judge runs beside
+the local verify, so it needs `verify.enabled` and `dispatch.worktree_mode` (or
+`orch run --worktree-mode`); both commands say when one is off.
+
+There is **no address or key here**: a project's file cannot say where code or
+a key goes. Your own addresses and every key are in `~/.orch/judge.json`, and
+nothing is sent until you approve the project's destination, address and model
+with `orch approve judge` ([personal files](#personal-files)); changing any of
+the three asks again.
+
+The model has to speak the *System One* protocol (questions in, a probability
+out). An ordinary chat model, or an OpenAI-compatible chat endpoint, does not
+work. A 9router without the `/v1/systemone` route (added 2026-09-22) has to be
+updated.
+
+Prices, limits and data terms, **as read on 2026-12-26** from public pages (Jev's
+price and sizes again on 2026-12-27):
+
+| Destination and model | Price | Limits | Data |
+|---|---|---|---|
+| `openrouter`, Jev | US$0.042 per million input tokens (US$0.021 for Jev 1.16 until 2026-12-31); output free. At most about US$0.002 per attempt on `openrouter` and US$0.005 on `typesafe` with the default limits, `max_requests` counted; usually far less | above about 32,000 bytes of text it runs in TypeSafe's long-context mode, slower and less accurate | orch asks for no data collection and the zero-retention endpoint |
+| `openrouter`, pplx-decider `:free` | free | 20 requests a minute, 50 a day (1,000 after buying 10 credits) | orch asks for no data collection; what the free endpoint keeps was not found |
+| `typesafe` | as Jev above; the answer carries no cost, so orch shows "cost not reported" | 32000 tokens per question | TypeSafe says it does not train on it without your consent (business accounts: their own agreement) and keeps nothing only if you asked them for zero retention |
+| `own`, `9router` | whatever serves it | theirs | stays or goes where you point; with 9router, to the provider you connected there |
+
+**Known limits.** A verify that runs again after orch was restarted asks the
+judge again, and sends the change again. Without the sandbox
+(`dispatch.sandbox`, Linux only), an agent running as you can read your files,
+`~/.orch/judge.json` and its keys included. What looks like a secret is found
+line by line, so a token split across two lines or two fields is not
+recognised.
+
+**When something looks like a secret** nothing is sent, and the record names the
+field, never the text: the evidence's `judge.secret_in` and a line of `orch
+status`. The providers' published example keys (AWS's
+`AKIAIOSFODNN7EXAMPLE` and the like), matched exactly, do not count. A review
+finding that holds one is not asked about; the others are.
+
+**What is kept.** The opinion is the `judge` field of the attempt's
+`verify_passed` or `verify_failed` event and of its evidence manifest: who was
+asked, each question with its answer (or why there is none), and what it cost.
+A re-verify keeps the first one. Its spend is a row of backend `judge`, counted
+as its task's. A `judge` entry in `budgets.yaml`, with the keys of any provider,
+caps it: over the cap it is not asked, and no task waits for it.
 
 ### `evidence` — new (#520)
 
@@ -2129,9 +2334,8 @@ command and asks before a chat first runs a folder's own command, per folder,
 and asks again when the command changes (see `desktop/README.md`, *Agent
 commands from a folder's config*; the question names the folder files the
 command runs, which it trusts by name, not by content, and a linked worktree
-shares its repository's answers). `orch run` and `orch acp run` do not ask:
-running them in a project is trusting its config, as running its `make`
-targets is. A folder on a server is asked about the same way: the server's
+shares its repository's answers). `orch run` and `orch acp run` do not ask;
+they hold to [your approval](#approving-an-acp-agent) instead. A folder on a server is asked about the same way: the server's
 daemon starts a folder's own command only once the desktop sends it as
 allowed. Registry agents (`npx`, `uvx`) are never asked about although they
 run in the folder; that README section lists what is not covered.
@@ -2150,6 +2354,88 @@ session's updates go to the task's log; the run succeeds when the turn ends
 with `end_turn`. ACP reports no token counts, so the budget window estimates
 them from the prompt and the output; a cost the agent reports in USD is
 recorded as spend.
+
+#### Approving an ACP agent
+
+In an unattended run orch allows **everything** an ACP agent asks for,
+including what you refused for claude, and the project's files choose both
+which tasks go to an agent (the router) and the command that runs it
+(`acp.agents`). So, in a folder where you have answered the
+[claude permissions](#dispatch), or decided anything about an
+ACP agent (approved, removed or left one), orch starts an ACP agent only once
+you approved it. A decision on an agent does not answer the claude permissions.
+
+```bash
+orch approve acp <agent>            # shows what you approve; type yes
+orch approve acp <agent> --revoke   # takes the approval back
+orch approve acp <agent> --leave    # leaves it unapproved: its tasks wait
+```
+
+An agent that cannot be approved can still be left; it stays left until its
+command can be approved.
+
+Until then its tasks wait: no attempt is spent, nothing is marked as failed,
+the other tasks go on, and a run with nothing else left ends saying which
+command approves it. That holds for a first attempt, a retry, a hand-over, an
+escalation and `orch acp run` itself. In a folder where you have answered
+nothing, the run only warns, as before. `orch doctor` and
+`orch claude-permissions` list the agents; the approval is kept in
+`~/.orch/approvals.json`, and no flag, `orch init` or `orch start` gives it.
+For a project on a server, approve on the server.
+
+**Chat is not held.** A conversation with an ACP agent (the app's chat) shows
+you each request the agent makes and waits for your answer. What you refused
+for claude is not applied there either: you answer. Planning runs on claude,
+and reviews do not run on ACP.
+
+**Sandboxed dispatches.** With `dispatch.sandbox` the agent's process cannot
+read your approvals. The run checks them itself and hands the bridge the pin of
+the command it checked; the bridge starts only that command.
+
+**What the approval covers**: the agent's id; the command as resolved, from
+`acp.agents` or the registry snapshot; the project's folder and `origin`; the
+content of the files outside the project that the command names; and, for
+`npx`, `npm`, `pnpm`, `yarn` and `bun`, the `.npmrc` of the project's folder.
+Any change asks again. A command that runs a file of the project (`./agent.sh`,
+`node agent.js`) cannot be approved: the file could change after your yes, and
+each task runs its own checkout's copy.
+
+An interpreter, a shell, a build tool, a package manager or a wrapper such as
+`env` can be approved only when orch can tell that what it runs is outside the
+project:
+
+- a file outside the project, given by its absolute path as the first argument
+  (`node /opt/agent/main.js`, `sh /opt/agent/run.sh`, `java -jar /opt/a.jar`);
+  the approval pins its content;
+- a package of an exact version through `npx`, `uvx`, `pnpm dlx` or `bunx`.
+
+`bun`, `deno`, `tsx`, `ts-node` and `lua` load code that their working folder
+names, so they cannot be approved in either form.
+
+**Where a package runner starts.** orch starts `npx`, `uvx`, `pnpm dlx` and
+`bunx` in an empty folder of its own, `~/.orch/acp-run/<random>`, with a
+`package.json` of `{}`, so they take no package or setting from the project's
+folder or from a shared temporary one. orch removes it at the end, and at a
+later start those a crash left. It refuses to use `acp-run` when it is a link,
+belongs to another user or others can write it. With `dispatch.sandbox` the
+agent is given its own folder only. The agent's session still works in the
+task's folder, and chat starts these runners the same way. So a relative path
+among their arguments cannot be approved.
+
+So `node .`, `npm start`, `make agent`, `go run .` or `env NODE_OPTIONS=... node`
+cannot be approved. **For any other program orch cannot know whether it reads or
+runs files of the project**; what you approve says so.
+
+**What it does not cover**:
+
+- A registry agent run with `npx` or `uvx` is pinned to a package **version,
+  not to its content**: it is downloaded when it runs, its dependencies are
+  not pinned.
+- A program found on `PATH`, a registry binary agent included: its name, not
+  its content.
+- What a command loads by itself: a script that calls another, a module named
+  with `-m`, the text of `sh -c`, and the settings the agent reads from the
+  folder.
 
 ### Misc
 
@@ -2435,13 +2721,14 @@ never (the lines to set by hand are printed).
 
 ## Personal files
 
-Two files in your home say what may be sent or run in your name on this
+Three files in your home say what may be sent or run in your name on this
 machine. They are yours: no project holds them, and no project config can set
 what is in them (a `hooks` key in `config.yaml` is an unknown key).
 
 | File | Holds | Written by | Refused when |
 |---|---|---|---|
 | `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks`, `orch approve origin` | not a regular file, not yours, any permission for group or others (it is written 0600) |
+| `~/.orch/judge.json` | your judge choice per project, your keys, and the addresses of `own` and `9router` | `orch judge`, the desktop app | as `approvals.json` (it is written 0600) |
 | `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
 
 Both are also refused when `~/.orch` is not yours or is writable by group or
@@ -2564,8 +2851,8 @@ remote workspace daemon, which runs unconfined, for a terminal.
 A cloned project's own `verify.commands` run as you. An approval guards against
 the project's settings, not against code of it that you already run.
 
-With `dispatch.sandbox` (Linux), the agent's own process cannot open either
-file. That does not reach code the agent leaves behind to be run later outside
+With `dispatch.sandbox` (Linux), the agent's own process cannot open any
+of them, nor `~/.orch/credentials`. That does not reach code the agent leaves behind to be run later outside
 the sandbox: your project's `verify.commands`, `verify.e2e` and `verify.app`
 run unconfined, as do git hooks or tool settings in a folder the sandbox lets
 the agent write (its CLI's config, `~/.cache`).

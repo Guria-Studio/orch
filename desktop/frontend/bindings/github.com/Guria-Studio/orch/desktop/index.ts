@@ -7,6 +7,7 @@ import * as Drafts from "./drafts.js";
 import * as Files from "./files.js";
 import * as Findings from "./findings.js";
 import * as Git from "./git.js";
+import * as Judge from "./judge.js";
 import * as Personal from "./personal.js";
 import * as Projects from "./projects.js";
 import * as Quit from "./quit.js";
@@ -16,6 +17,7 @@ import * as Sidebar from "./sidebar.js";
 import * as Skills from "./skills.js";
 import * as Terminals from "./terminals.js";
 import * as Tunnels from "./tunnels.js";
+import * as Updates from "./updates.js";
 export {
     Browser,
     ChatService,
@@ -23,6 +25,7 @@ export {
     Files,
     Findings,
     Git,
+    Judge,
     Personal,
     Projects,
     Quit,
@@ -31,10 +34,12 @@ export {
     Sidebar,
     Skills,
     Terminals,
-    Tunnels
+    Tunnels,
+    Updates
 };
 
 export type {
+    ACPAnswer,
     About,
     AgentInfo,
     AgentSkills,
@@ -45,7 +50,6 @@ export type {
     ChatEvent,
     Checkout,
     CopyResult,
-    DesktopUpdate,
     DirList,
     DiscardFacts,
     DraftList,
@@ -64,6 +68,9 @@ export type {
     Inspection,
     InstallResult,
     InstalledAgent,
+    JudgeApproval,
+    JudgeShown,
+    JudgeState,
     Listener,
     LiveChat,
     OpenTarget,
@@ -78,12 +85,15 @@ export type {
     PromptBlock,
     QuitAsk,
     QuitChat,
+    QuitUpdate,
     RemoteFolder,
     RemoteTab,
+    RestartImpact,
     RunOutputEvent,
     SavedConversation,
     SavedDraft,
     SearchEvent,
+    ServerImpact,
     ServerInfo,
     SettingsNotice,
     Share,
@@ -105,6 +115,8 @@ export type {
     TaskSource,
     TerminalEvent,
     UnsavedFile,
+    UpdateFailure,
+    UpdateStatus,
     UpgradeAsk,
     UsageWindow,
     WorktreeList,

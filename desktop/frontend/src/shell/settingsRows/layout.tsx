@@ -64,6 +64,7 @@ export function SettingsRow({
   hint,
   icon,
   badge,
+  stacked,
   children,
 }: {
   title: ReactNode;
@@ -72,6 +73,8 @@ export function SettingsRow({
   icon?: ReactNode;
   /** A StatusBadge (or a line of them) under the hint. */
   badge?: ReactNode;
+  /** The control goes under the title and takes the row's width: an address, say. */
+  stacked?: boolean;
   /** The one control on the right. */
   children?: ReactNode;
 }) {
@@ -79,7 +82,7 @@ export function SettingsRow({
   const hintId = useId();
   return (
     <RowContext.Provider value={{ labelId, hintId: hint ? hintId : undefined }}>
-      <div className="relative flex items-center gap-3 px-4 py-3">
+      <div className={`relative flex gap-3 px-4 py-3 @max-[28rem]/settings:flex-col @max-[28rem]/settings:items-stretch ${stacked ? "flex-col items-stretch [&_input]:w-full" : "items-center"}`}>
         {icon && (
           <div aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line-strong bg-muted/50 text-muted-fg [&_svg]:size-4">
             {icon}
@@ -96,7 +99,7 @@ export function SettingsRow({
           )}
           {badge && <div className="mt-1.5 flex flex-wrap items-center gap-1.5">{badge}</div>}
         </div>
-        {children !== undefined && children !== null && children !== false && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+        {children !== undefined && children !== null && children !== false && <div className={`flex items-center gap-2 @max-[28rem]/settings:min-w-0 @max-[28rem]/settings:shrink @max-[28rem]/settings:flex-wrap ${stacked ? "min-w-0" : "shrink-0"}`}>{children}</div>}
       </div>
     </RowContext.Provider>
   );

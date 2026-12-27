@@ -20,6 +20,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/atomize"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/dashboard"
+	"github.com/Guria-Studio/orch/internal/engine"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/providers"
@@ -292,6 +293,14 @@ func (f *welcomeFlow) Plan(idea string) error {
 	}
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
 		"--allowedTools", strings.Join(planTools, ",")}
+	// The project's own settings, as a task's dispatch gets them.
+	settings, err := engine.ClaudeSettings(root, root)
+	if err != nil {
+		f.say("! %v", err)
+	}
+	if settings != "" {
+		args = append(args, "--settings", settings)
+	}
 	ctx, cancel := context.WithTimeout(f.ctx, planTimeout)
 	cmd := exec.CommandContext(ctx, "claude", args...) // #nosec G204 -- fixed flags; the idea goes on stdin
 	cmd.Dir = root

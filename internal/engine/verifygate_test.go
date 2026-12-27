@@ -43,6 +43,8 @@ type scriptedVerifier struct {
 	unavailable string
 	// reviewS comes back as every answer's ReviewDurationS.
 	reviewS float64
+	// opinion comes back with every answer whose review was not skipped.
+	opinion *contract.JudgeOpinion
 }
 
 func (v *scriptedVerifier) Verify(_ context.Context, req VerifyRequest) VerifyResult {
@@ -60,6 +62,9 @@ func (v *scriptedVerifier) Verify(_ context.Context, req VerifyRequest) VerifyRe
 	}
 	if res.Failure != "" {
 		res.Findings = v.findings
+	}
+	if !req.SkipReview {
+		res.Opinion = v.opinion
 	}
 	return res
 }

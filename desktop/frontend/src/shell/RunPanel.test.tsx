@@ -43,7 +43,14 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   toasts.clear();
+  localStorage.clear();
 });
+
+// The feed is folded into its latest line until the person opens it.
+const openFeed = async () => {
+  const toggle = screen.getByTestId("run-feed-toggle");
+  if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+};
 
 describe("RunPanel", () => {
   it("Start run calls StartRun and shows running", async () => {
@@ -270,6 +277,7 @@ describe("RunPanel's activity feed and summary", () => {
       ].join("\n"),
       0,
     );
+    await openFeed();
     const feed = screen.getByRole("list", { name: "Run activity" });
     expect(within(feed).getByText("2 tasks: dependency F1.1.T3 is already merged")).toBeTruthy();
     expect(within(feed).queryByText(/estimate:/)).toBeNull();
@@ -280,8 +288,9 @@ describe("RunPanel's activity feed and summary", () => {
   it("shows the run's events from orch.db", async () => {
     vi.stubGlobal("fetch", api([success]));
     await mountFeed();
+    await openFeed();
     const feed = screen.getByRole("list", { name: "Run activity" });
-    expect(await within(feed).findByText("Finished")).toBeTruthy();
+    expect(await within(feed).findByText("Agent finished")).toBeTruthy();
     expect(within(feed).getByRole("button", { name: "F1.3.T1" })).toBeTruthy();
   });
 
@@ -416,6 +425,100 @@ describe("RunPanel's activity feed and summary", () => {
     await pass(5_000);
     expect(state()).toBe("Stopped");
     expect([button("Stop now"), button("Start run") !== null]).toEqual([null, true]);
+  });
+
+  const denied = { ...success, extra: undefined, raw: { run_id: "9a2c5b4c-run", extra: { permission_denials: ["Bash(rm x)", "Bash(ls -la)"] } } };
+  const rejected = { ts: "2026-12-22T15:50:00Z", task_id: "F1.3.T1", event_type: "verify_failed", raw: { run_id: "9a2c5b4c-run", extra: { reason: "the review blocks" } } };
+  const toggle = () => screen.getByTestId("run-feed-toggle");
+
+  it("folds the feed into one line: the latest event, and how many tasks were denied", async () => {
+    vi.stubGlobal("fetch", api([denied, rejected]));
+    await mountFeed();
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("list", { name: "Run activity" })).toBeNull();
+    expect(toggle().textContent).toContain("F1.3.T1");
+    expect(toggle().textContent).toContain("The local verify failed");
+    expect(toggle().textContent).toContain("1 task with denied permissions");
+    expect(screen.queryByText(/Bash\(rm x\)/)).toBeNull();
+  });
+
+  it("opens to one line per event, the commands behind show commands, a failed verify's reason in sight", async () => {
+    vi.stubGlobal("fetch", api([denied, rejected]));
+    await mountFeed();
+    fireEvent.click(toggle());
+    const feed = screen.getByRole("list", { name: "Run activity" });
+    expect(within(feed).getByText("had 2 denied calls")).toBeTruthy();
+    expect(within(feed).getByText("the review blocks")).toBeTruthy();
+    expect(within(feed).queryByText(/Bash\(rm x\)/)).toBeNull();
+    const show = within(feed).getByRole("button", { name: "show commands" });
+    fireEvent.click(show);
+    expect(show.getAttribute("aria-expanded")).toBe("true");
+    expect(within(feed).getByText("Bash(rm x)")).toBeTruthy();
+    expect(within(feed).getByText("Bash(ls -la)")).toBeTruthy();
+    fireEvent.click(within(feed).getByRole("button", { name: "hide commands" }));
+    expect(within(feed).queryByText("Bash(rm x)")).toBeNull();
+  });
+
+  it("remembers that the feed was left open", async () => {
+    vi.stubGlobal("fetch", api([success]));
+    await mountFeed();
+    fireEvent.click(toggle());
+    cleanup();
+    await mountFeed();
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("list", { name: "Run activity" })).toBeTruthy();
+  });
+
+  it("opening the feed closes the log, and never claims to be open behind it", async () => {
+    vi.stubGlobal("fetch", api([success]));
+    await mountFeed();
+    fireEvent.click(toggle());
+    fireEvent.click(screen.getByRole("button", { name: "View log" }));
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle());
+    expect(screen.queryByRole("log")).toBeNull();
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("list", { name: "Run activity" })).toBeTruthy();
+  });
+
+  it("keeps a failed task in the folded line after later events, until it succeeds", async () => {
+    const later = { ...success, task_id: "F9.T9", event_type: "dispatch", ts: "2026-12-22T16:00:00Z" };
+    vi.stubGlobal("fetch", api([rejected, denied, later]));
+    await mountFeed();
+    const line = toggle().textContent ?? "";
+    expect(line).toContain("1 task failed");
+    expect(line.indexOf("1 task failed")).toBeLessThan(line.indexOf("denied permissions"));
+  });
+
+  it("shows the log instead of the open feed: one scroll at a time", async () => {
+    vi.stubGlobal("fetch", api([success]));
+    await mountFeed();
+    fireEvent.click(toggle());
+    fireEvent.click(screen.getByRole("button", { name: "View log" }));
+    expect(screen.queryByRole("list", { name: "Run activity" })).toBeNull();
+    expect(screen.getByRole("log")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide log" }));
+    expect(screen.getByRole("list", { name: "Run activity" })).toBeTruthy();
+  });
+
+  // The board polls every 10 s; the run panel sees a dispatch or an outcome first.
+  it("asks for the tasks again when the run shows a dispatch or an outcome, and only then", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const events: unknown[] = [];
+    vi.stubGlobal("fetch", api(events));
+    const stale = vi.fn();
+    render(<RunPanel root={root} server="ab12cd34" running project={project} onBoardStale={stale} />);
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await pass(100);
+    expect(stale).not.toHaveBeenCalled();
+    events.push({ ...success, event_type: "dispatch" });
+    await pass(5_000);
+    expect(stale).toHaveBeenCalledTimes(1);
+    await pass(10_000);
+    expect(stale).toHaveBeenCalledTimes(1);
+    events.push(success);
+    await pass(5_000);
+    expect(stale).toHaveBeenCalledTimes(2);
   });
 
   it("View log shows the raw output and hides it again", async () => {

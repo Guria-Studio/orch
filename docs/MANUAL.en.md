@@ -205,10 +205,37 @@ Done-when is that the tests pass, it has to run `pnpm`, `uv` or
 and `orch run` match each command the project's checks run (`verify.commands`,
 or what verify detects when there are none), with its arguments, against the
 deny, ask and allow rules, in that order as claude does; they name each missing
-`Bash(<program>:*)` rule and each command a deny or ask rule refuses (a headless
+rule of those claude would not be given and each command a deny or ask rule refuses (a headless
 agent cannot answer an ask). `orch claude-permissions` adds the missing ones
 after asking; a deny or ask rule is yours to remove. `init` and `start`
 never write them on their own.
+
+`orch claude-permissions` then offers what else is missing, in groups: reading
+and searching files and this project's tools (recommended), web pages, editing
+files and the checks in other forms (you decide), other programs, deleting files
+and reaching outside the project (risky).
+Past refusals are included. `--recommended` adds the recommended groups without
+asking. What you grant reaches the next attempt of every task, committed or
+not; only a person can grant, never an agent or a run.
+
+Agents get only what you approved (recorded in your own
+`~/.orch/claude-grants.json`): the project's settings approve nothing by
+themselves, so after an upgrade run `orch claude-permissions` once. Once you
+have answered, what you did not approve is forbidden to claude agents (never
+the basic tools named bare, nor what your own claude settings allow).
+`--approved` and `--revoke` list what you approved and take it back. While
+claude's settings files do not parse, tasks on claude wait and the run says why. claude also reads the
+project's own settings files by itself, and orch cannot stop what it applies
+from them. Without a sandbox, an agent allowed to run the project's tools runs
+code as you: the rules are not a wall around it. An agent that can edit files
+and run the project's checks can run anything those files say; the sandbox is
+what limits that. Agents on an `acp` route do not use these permissions: orch allows each request
+once, what you refused included. So where you have answered them, or decided on
+any ACP agent, an unattended
+run starts an ACP agent only after `orch approve acp <agent>`; its tasks wait
+until then. A chat is not held: it asks you for each request. See
+[CONFIG.md](CONFIG.md#approving-an-acp-agent) for what the approval does not
+cover (a package pinned by version, not content).
 
 A new project has `report_findings.enabled: false`: the wizard and `orch start`
 ask once, **no** by default, and say how to turn it on
@@ -526,7 +553,7 @@ merges. `orch doctor` does not ask for a remote or `gh`.
 
 ### Review, E2E tests and your own hooks
 
-The first two are part of the local verify, the check orch makes of a task's
+The first three are part of the local verify, the check orch makes of a task's
 work before publishing it. It needs `verify.enabled: true` (what `orch init`
 writes) and `dispatch.worktree_mode: true`. Every key is described in
 [`CONFIG.md`](CONFIG.md#verify--new).
@@ -662,6 +689,41 @@ names the files. Look at the change, then:
 orch cannot see everything: a helper file outside your test folders, or a
 change to the script a command runs, goes unnoticed. Without `e2e_report` it
 also cannot tell which tests ran.
+
+#### The judge: a second opinion (optional)
+
+A small decision model answers yes or no about each finished task: was each written criterion met, was a test weakened, does the reviewer's complaint show in the change. It is **only an opinion**: it approves, blocks and returns nothing, and does not replace the review.
+
+**When it runs.** On each attempt, after the verify's commands and E2E tests pass, beside the review and before the push. It is not asked if a check fails first.
+
+**Turn it on** (desktop app, *Settings > Judge*; it is off, and the choice is yours, per project folder):
+
+1. In *Project settings*, have **Verify before the push** (`verify.enabled`) and **One worktree per task** (`dispatch.worktree_mode`) on; without both the judge never runs, and *Settings > Judge* says which is missing. The second changes how orch works: each task runs in its own folder and branch.
+2. Pick where to use it: **OpenRouter** (needs your OpenRouter key), **TypeSafe** (your TypeSafe key), **Your own model** (the address of a server that speaks the *System One* protocol; an ordinary chat endpoint does not work; key optional) or **9router** (its address, `http://localhost:20128` by default; key optional; it needs a version that serves `/v1/systemone`). An address is `https`, or `http` to `localhost`, or to your computer or a private network by IP address (a name such as `x.localhost` needs `https`).
+3. Write a model or press a suggestion, and add the key or address. Changing an address removes its key and approvals.
+4. Press **Test with an example**. It sends nothing of your project, and may cost a little.
+5. Turn the switch on, read what will be sent and press **Approve**.
+
+**What is sent.** The task's title, the change (all of it, or the part that fits) with its file names, the task's written criteria (the *Done when* or *Acceptance criteria* list of its spec section or description) and the title and file of each blocking finding. It goes to the service you chose: through OpenRouter also to the model's maker, through 9router to the provider you connected there. By default a request holds about 11,000 tokens (30,000 only on TypeSafe) for Jev, so a large change may be judged only in part.
+
+**What stops it.** The switch off, or no approval for that project, address and model; no key or address where one is needed; a change that touches a secret-looking or `guard.protected_paths` file, or holds a known secret (nothing is sent; detection cannot catch every secret); a judge model that wrote the task; a `judge` budget over its cap. `.env*`, `.gitignore`, `.gitattributes`, `.opencodereview/` and files with binary content are left out.
+
+**Cost.** You pay the service; see the price on the model's page at OpenRouter or in TypeSafe's model list (with 9router or your own server, whatever runs there). An attempt sends at most `max_requests` requests (4). To lower it for yourself, add `"limits": {"max_requests": 1}` to `~/.orch/judge.json`, leaving the rest as it is. Use a key with a low spending limit. Spend counts in the task's total when the service reports a cost (TypeSafe does not); a `judge` entry in `budgets.yaml` caps it.
+
+**Read the answers** on the task's page. *Look* means a criterion was not met or a test was weakened; *Fine* the opposite; *Info* is a yes or no about a reviewer's point; *Unsure* covers "not sure" and "not seen". "Partial" means it saw only part of the change. A warning about text addressed to an AI means: trust the answers less. *Look* also marks the task's card. Settings says how often it agreed with what happened (a blocking review, failed CI or your send-back), after 20 compared tasks. If it rarely warns of problems, warns on good work, or you do not read it, turn it off.
+
+**A project on a server** is set up from the same screen. The key, the choice and the approval are the server user's, in `~/.orch` there, and the server makes the test request and the run's. A key goes to the server only when you type it there; key and address serve all of that user's projects, and people who share the server user share them. *Own machine* and *9router* on `localhost` mean the server's, not your Mac's. With an older orch on the server, Settings shows the commands below instead.
+
+**Terminal** (on a server: there, in the project's folder). `orch judge test` and `orch judge status` check the result.
+
+```sh
+orch judge use openrouter          # also: typesafe, own, 9router; --model, --address
+orch judge key openrouter          # typed without echo
+orch approve judge                 # type yes; --revoke removes it
+orch judge off                     # or: on
+```
+
+**Known limits.** It can be wrong, and text in the change can sway it. A verify repeated after orch restarts asks, and pays, again. Without the sandbox (Linux only), an agent running as you could read the file with your keys. The web dashboard and the client page do not show the opinion. Details: [`CONFIG.md`](CONFIG.md#verifyjudge--new).
 
 #### Comments on lines of a change
 
@@ -1310,6 +1372,30 @@ curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/inst
 # Verify
 orch --version
 ```
+
+Both ask GitHub which release is the latest, and GitHub allows 60 such
+requests an hour without an account, counted per internet connection: every
+machine on your network shares them. When they are used up, `orch upgrade` says
+when the limit renews. Naming a version does not ask:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/install.sh | sh -s -- vX.Y.Z   # a version from the Releases page
+```
+
+A copy the desktop app installed (under `~/.orch/bin/`) is updated by the app,
+not by `orch upgrade`: update the app on your computer, then connect to that
+machine from it.
+
+**The Mac app updates itself.** About once a day it looks for a new release. It
+downloads a newer version in the background, checks it, and installs it when you
+quit the app. Closing the window is not quitting. Logging out, restarting or
+shutting down the Mac installs nothing: the update waits for the next time you
+quit. It has to be in a folder your user can change, such as Applications, and
+not run from the disk image. To turn this off, use *Settings > General >
+Updates > Download updates automatically*: then nothing is downloaded or
+installed until you ask. *Update check* in the same place turns off the check
+too. v0.42.0 is the last version you install by hand: download its DMG from the
+Releases page and drag orch to Applications.
 
 Upgrading the binary never touches a project's own
 `.orchestrator/config.yaml`, `model_router.yaml`, or `budgets.yaml` — if

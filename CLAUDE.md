@@ -134,6 +134,7 @@ internal/
   sandbox/           — dispatch.sandbox: Landlock policy for a task agent (pure For) and the `orch sandbox-exec` launcher that applies it and execs the CLI; Linux only
   tunnel/            — dashboard tunnel supervisor: Cloudflare quick tunnel (cloudflared) + its install guide
   telemetry/         — opt-in anonymous telemetry (off by default)
+  appupdate/         — the desktop app's self-update without its window (state file, bounded download, what is kept, signature checks, eligibility, policy); outside desktop/ so `go test ./...` runs it (docs/arch/008-desktop-auto-update.md)
   update/            — new-release notice, critical-release gate for run/dashboard, and `orch upgrade` (docs/RELEASING.md)
 web/                 — SPA, embedded by internal/dashboard and internal/publish
 site/                — the public project page (static, no build), deployed to GitHub Pages by .github/workflows/pages.yml; site/architecture/ holds the five archify diagrams, whose sources and facts are in docs/architecture/ (update FACTS.md and re-render when the code they describe changes)
