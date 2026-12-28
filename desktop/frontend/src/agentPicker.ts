@@ -132,3 +132,23 @@ export function lastKnownOptions(agentId: string): LastKnown | null {
     return null;
   }
 }
+
+/**
+ * Where a submenu goes beside its menu, in window coordinates: the side asked
+ * for, else the other, else over the menu; always whole inside the window, and
+ * no taller than it.
+ */
+export function placeBeside(menu: { left: number; right: number; top: number }, size: { width: number; height: number }, view: { width: number; height: number }, side: "left" | "right") {
+  const gap = 8;
+  const max = view.width - gap - size.width;
+  const at = { right: menu.right + gap, left: menu.left - gap - size.width };
+  const fits = (x: number) => x >= gap && x <= max;
+  const other = side === "right" ? "left" : "right";
+  const x = fits(at[side]) ? at[side] : fits(at[other]) ? at[other] : at[side];
+  const maxHeight = view.height - 2 * gap;
+  return {
+    left: Math.max(gap, Math.min(x, max)),
+    top: Math.max(gap, Math.min(menu.top, view.height - gap - Math.min(size.height, maxHeight))),
+    maxHeight,
+  };
+}

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import { Home, HomeServers } from "./Home";
 import { AgentPicker } from "./AgentPicker";
+import { placeBeside } from "../agentPicker";
 import { FitRow } from "./statusbar/FitRow";
 import { StatusBar } from "./StatusBar";
 
@@ -60,6 +61,22 @@ describe("the status bar", () => {
     const { container } = render(<FitRow items={{ update: <Nothing />, projects: <span>2 projects</span> }} />);
     const empty = [...container.querySelectorAll("[data-fit-row] > span")].find((e) => e.childNodes.length === 0)!;
     expect(empty.className).toContain("empty:hidden");
+  });
+});
+
+describe("the models submenu of the agent picker", () => {
+  const view = { width: 900, height: 560 };
+  const size = { width: 256, height: 400 };
+
+  it("opens beside the menu, on the side asked for when it fits there", () => {
+    expect(placeBeside({ left: 345, right: 555, top: 100 }, size, view, "right")).toMatchObject({ left: 563, top: 100 });
+    expect(placeBeside({ left: 600, right: 810, top: 100 }, size, view, "right")).toMatchObject({ left: 336 });
+  });
+
+  it("stays whole inside the window", () => {
+    expect(placeBeside({ left: 345, right: 555, top: 400 }, size, view, "right")).toMatchObject({ top: 152, maxHeight: 544 });
+    // Room on neither side: over the menu, still inside.
+    expect(placeBeside({ left: 100, right: 420, top: 10 }, size, { width: 500, height: 300 }, "right")).toEqual({ left: 236, top: 8, maxHeight: 284 });
   });
 });
 

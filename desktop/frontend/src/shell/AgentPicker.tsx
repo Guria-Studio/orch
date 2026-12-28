@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check, ChevronRight, LoaderCircle, MessageSquare, Search, Settings, SquareTerminal } from "lucide-react";
 import { ChatService } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { brandFor } from "../agentBrand";
@@ -7,7 +7,7 @@ import { causeOf, errorText as codedErrorText } from "../coded";
 import { toastError } from "../toasts";
 import { parseRoot } from "../hosts";
 import { openHome } from "../remoteTerminals";
-import { defaultIndex, filterAgents, lastKnownOptions, OPEN_AGENT_SETTINGS_EVENT, pickerKey, specFor, usable, type Choice, type PickerAgent } from "../agentPicker";
+import { defaultIndex, filterAgents, lastKnownOptions, OPEN_AGENT_SETTINGS_EVENT, pickerKey, placeBeside, specFor, usable, type Choice, type PickerAgent } from "../agentPicker";
 
 
 // An agent's mark: its Simple Icons path in the text color (its brand color
@@ -307,8 +307,23 @@ function Details({
   const t = useT();
   const [q, setQ] = useState("");
   const shown = models.filter((m) => `${m.name} ${m.value}`.toLowerCase().includes(q.trim().toLowerCase()));
+  // Fixed, so that the pane the menu opens in does not clip it; placed again
+  // whenever its size or the window's changes.
+  const box = useRef<HTMLDivElement>(null);
+  const [spot, setSpot] = useState<ReturnType<typeof placeBeside> | null>(null);
+  const place = useCallback(() => {
+    const el = box.current;
+    if (!el?.parentElement) return;
+    const next = placeBeside(el.parentElement.getBoundingClientRect(), { width: el.offsetWidth, height: el.scrollHeight + 2 }, { width: window.innerWidth, height: window.innerHeight }, side);
+    setSpot((was) => (was && was.left === next.left && was.top === next.top && was.maxHeight === next.maxHeight ? was : next));
+  }, [side]);
+  useLayoutEffect(place);
+  useEffect(() => {
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [place]);
   return (
-    <div className={`absolute top-0 z-10 w-64 rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/50 ${side === "right" ? "left-full ml-2" : "right-full mr-2"}`}>
+    <div ref={box} style={spot ?? undefined} className="fixed z-50 w-64 overflow-y-auto rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/50">
       {models.length > 0 && (
         <>
           {models.length > 6 && (
