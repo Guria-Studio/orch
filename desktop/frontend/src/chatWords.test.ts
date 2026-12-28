@@ -30,6 +30,18 @@ describe("the words an agent sends over ACP", () => {
     expect(permissionLabel({ kind: "allow_once", name: "Allow" })).toBe("Allow");
   });
 
+  // The kind and the reason are strings the agent sends: the name of something
+  // every object inherits is as unknown as any other.
+  it("takes a kind named like an inherited property as unknown", () => {
+    setLanguage("es");
+    for (const kind of ["constructor", "toString", "__proto__"]) expect(permissionLabel({ kind, name: "Allow once" })).toBe("Allow once");
+  });
+
+  it("takes a stop reason named like an inherited property as unknown", () => {
+    setLanguage("es");
+    for (const reason of ["constructor", "toString", "__proto__"]) expect(stopReasonText(reason)).toBe(reason);
+  });
+
   it("names a known stop reason, and leaves an unknown one", () => {
     setLanguage("es");
     expect(["cancelled", "max_tokens", "max_turn_requests", "refusal", "something_new"].map(stopReasonText)).toEqual([
