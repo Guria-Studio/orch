@@ -44,7 +44,7 @@ export const en = {
   "scm.group.changes": "Changes",
   "scm.group.untracked": "Untracked",
 
-  "scm.block.git_missing": "git was not found on your PATH",
+  "scm.block.git_missing": "git was not found on your PATH. Install it and reopen orch",
   "scm.block.conflicts": "Resolve the merge conflicts outside orch first",
   "scm.block.nothing_staged": "Nothing staged: stage the changes to commit",
   "scm.block.no_message": "Write a commit message",
@@ -179,7 +179,7 @@ export const es = {
   "scm.group.changes": "Cambios",
   "scm.group.untracked": "Sin seguimiento",
 
-  "scm.block.git_missing": "git no se encontró en tu PATH",
+  "scm.block.git_missing": "git no se encontró en tu PATH. Instálalo y vuelve a abrir orch",
   "scm.block.conflicts": "Primero resuelve los conflictos de fusión fuera de orch",
   "scm.block.nothing_staged": "Nada preparado: prepara los cambios para hacer commit",
   "scm.block.no_message": "Escribe un mensaje de commit",
@@ -310,7 +310,7 @@ export const pt = {
   "scm.group.changes": "Alterações",
   "scm.group.untracked": "Não rastreados",
 
-  "scm.block.git_missing": "o git não foi encontrado no seu PATH",
+  "scm.block.git_missing": "o git não foi encontrado no seu PATH. Instale-o e reabra o orch",
   "scm.block.conflicts": "Primeiro resolva os conflitos de mesclagem fora do orch",
   "scm.block.nothing_staged": "Nada preparado: prepare as alterações para fazer commit",
   "scm.block.no_message": "Escreva uma mensagem de commit",

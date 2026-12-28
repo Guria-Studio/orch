@@ -57,7 +57,7 @@ describe("one name for each thing", () => {
 
   it.each<[string, RegExp]>([
     ["adicionar", /(?<!\p{L})acrescent\p{L}*/giu],
-    ["mesclar", /(?<!\p{L})(?:merg\p{L}*|uni(?:r|u|do|da|dos|das|ão)|integra(?:r|da|do)?)(?!\p{L})/giu],
+    ["mesclar", /(?<!\p{L})(?:merg\p{L}*|uni(?:r|u|do|da|dos|das|ão)|junção|integra(?:r|da|do)?)(?!\p{L})/giu],
     ["este Mac / servidor", /(?<!\p{L})(?:computador(?:es)?|máquinas?|Mac local)(?!\p{L})/giu],
     ["execução", /(?<!\p{L})(?:runs?|corridas?|rodadas?)(?!\p{L})/giu],
   ])("pt says %s", (_, banned) => expect(found("pt", banned)).toEqual([]));

@@ -65,7 +65,7 @@ describe("TaskDiffTab", () => {
 
     render(<TaskDiffTab root="/r" task="T1" />);
 
-    await screen.findByText("the base branch main was not found, on origin or locally");
+    await screen.findByText("the base branch main was not found, on origin or locally: check the base branch in the project configuration");
     expect(screen.queryByText("the Go side's own text")).toBeNull();
   });
 

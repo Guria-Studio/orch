@@ -169,7 +169,7 @@ export const en = {
   "chat.picker.prompt": "Add a prompt (optional)",
   "chat.picker.choose": "Choose an agent",
   "chat.picker.use": "Use this agent",
-  "chat.picker.no_terminal": "Its CLI was not found on this computer, so a terminal cannot run it.",
+  "chat.picker.no_terminal": "Its CLI was not found on this computer, so a terminal cannot run it. Install it to use a terminal.",
 
   // A folder's own agent command (acp.agents), asked about before it first runs (agentTrust.ts).
   "code.agent.untrusted_command": "This folder's settings run {command} as the agent {agent}. Allow it before it starts.",
@@ -357,7 +357,7 @@ export const es = {
   "chat.picker.prompt": "Agrega un prompt (opcional)",
   "chat.picker.choose": "Elige un agente",
   "chat.picker.use": "Usar este agente",
-  "chat.picker.no_terminal": "Su CLI no está en este Mac, así que una terminal no puede ejecutarlo.",
+  "chat.picker.no_terminal": "Su CLI no está en este Mac, así que una terminal no puede ejecutarlo. Instálalo para usar una terminal.",
 
   "code.agent.untrusted_command": "La configuración de esta carpeta ejecuta {command} como el agente {agent}. Permítelo antes de que arranque.",
   "chat.trust.title": "¿Ejecutar el comando de agente de esta carpeta?",
@@ -544,7 +544,7 @@ export const pt = {
   "chat.picker.prompt": "Adicione um prompt (opcional)",
   "chat.picker.choose": "Escolha um agente",
   "chat.picker.use": "Usar este agente",
-  "chat.picker.no_terminal": "O CLI dele não foi encontrado neste Mac, então um terminal não pode executá-lo.",
+  "chat.picker.no_terminal": "O CLI dele não foi encontrado neste Mac, então um terminal não pode executá-lo. Instale-o para usar um terminal.",
 
   "code.agent.untrusted_command": "As configurações desta pasta executam {command} como o agente {agent}. Permita antes que ele inicie.",
   "chat.trust.title": "Executar o comando de agente desta pasta?",

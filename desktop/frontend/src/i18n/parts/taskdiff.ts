@@ -10,7 +10,7 @@ import type { Shape } from "./shape";
 export const en = {
   "code.git.bad_ref": "{ref} is not a valid branch name or commit",
   "code.git.bad_task_id": "{task} is not a task id",
-  "code.git.no_base": "the base branch {base} was not found, on origin or locally",
+  "code.git.no_base": "the base branch {base} was not found, on origin or locally: check the base branch in the project configuration",
   "code.git.no_merge_base": "the task has no commit in common with {base}",
   "code.git.task_no_source": "task {task} has no worktree or branch to compare",
   "code.git.task_commit_no_parent": "the parent of the commit that merged task {task} is not in this repository (a shallow clone?), so its diff cannot be shown",
@@ -59,7 +59,7 @@ export const en = {
 export const es = {
   "code.git.bad_ref": "{ref} no es un nombre de rama ni un commit válido",
   "code.git.bad_task_id": "{task} no es un id de tarea",
-  "code.git.no_base": "no se encontró la rama base {base}, ni en origin ni en local",
+  "code.git.no_base": "no se encontró la rama base {base}, ni en origin ni en local: revisa la rama base en la configuración del proyecto",
   "code.git.no_merge_base": "la tarea no tiene ningún commit en común con {base}",
   "code.git.task_no_source": "la tarea {task} no tiene worktree ni rama que comparar",
   "code.git.task_commit_no_parent": "el padre del commit que fusionó la tarea {task} no está en este repositorio (¿un clon superficial?), así que no se puede mostrar su diff",
@@ -108,7 +108,7 @@ export const es = {
 export const pt = {
   "code.git.bad_ref": "{ref} não é um nome de branch nem um commit válido",
   "code.git.bad_task_id": "{task} não é um id de tarefa",
-  "code.git.no_base": "a branch base {base} não foi encontrada, nem no origin nem localmente",
+  "code.git.no_base": "a branch base {base} não foi encontrada, nem no origin nem localmente: confira o branch base na configuração do projeto",
   "code.git.no_merge_base": "a tarefa não tem nenhum commit em comum com {base}",
   "code.git.task_no_source": "a tarefa {task} não tem worktree nem branch para comparar",
   "code.git.task_commit_no_parent": "o pai do commit que mesclou a tarefa {task} não está neste repositório (um clone raso?), então o diff não pode ser mostrado",

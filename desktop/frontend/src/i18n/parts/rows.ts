@@ -15,8 +15,8 @@ export const en = {
   "rows.pr.menu": "Open pull requests",
   "rows.pr.none": "No pull request info",
   "rows.pr.off": "No pull request info: this folder has no forge (no origin, or vcs.provider is local).",
-  "rows.pr.no_cli": "No pull request info: the gh / glab command is not installed.",
-  "rows.pr.no_auth": "No pull request info: not signed in to the forge. {detail}",
+  "rows.pr.no_cli": "No pull request info: the gh / glab command is not installed. Install the one your repository needs.",
+  "rows.pr.no_auth": "No pull request info: not signed in to the forge. Run gh auth login or glab auth login in a terminal. {detail}",
   "rows.pr.unsupported": "No pull request info: the origin is neither GitHub nor GitLab.",
   "rows.pr.error": "No pull request info: the forge could not be read. {detail}",
 };
@@ -34,8 +34,8 @@ export const es = {
   "rows.pr.menu": "Pull requests abiertos",
   "rows.pr.none": "Sin información de pull requests",
   "rows.pr.off": "Sin información de pull requests: esta carpeta no está en GitHub ni GitLab (sin origin, o vcs.provider es local).",
-  "rows.pr.no_cli": "Sin información de pull requests: el comando gh / glab no está instalado.",
-  "rows.pr.no_auth": "Sin información de pull requests: no hay sesión en GitHub o GitLab. {detail}",
+  "rows.pr.no_cli": "Sin información de pull requests: el comando gh / glab no está instalado. Instala el que corresponda a tu repositorio.",
+  "rows.pr.no_auth": "Sin información de pull requests: no hay sesión en GitHub o GitLab. Ejecuta gh auth login o glab auth login en una terminal. {detail}",
   "rows.pr.unsupported": "Sin información de pull requests: el origin no es GitHub ni GitLab.",
   "rows.pr.error": "Sin información de pull requests: no se pudo leer de GitHub o GitLab. {detail}",
 } satisfies Shape<typeof en>;
@@ -53,8 +53,8 @@ export const pt = {
   "rows.pr.menu": "Pull requests abertos",
   "rows.pr.none": "Sem informação de pull requests",
   "rows.pr.off": "Sem informação de pull requests: esta pasta não está no GitHub nem no GitLab (sem origin, ou vcs.provider é local).",
-  "rows.pr.no_cli": "Sem informação de pull requests: o comando gh / glab não está instalado.",
-  "rows.pr.no_auth": "Sem informação de pull requests: sem login no GitHub ou GitLab. {detail}",
+  "rows.pr.no_cli": "Sem informação de pull requests: o comando gh / glab não está instalado. Instale o que o seu repositório precisa.",
+  "rows.pr.no_auth": "Sem informação de pull requests: sem login no GitHub ou GitLab. Execute gh auth login ou glab auth login num terminal. {detail}",
   "rows.pr.unsupported": "Sem informação de pull requests: o origin não é GitHub nem GitLab.",
   "rows.pr.error": "Sem informação de pull requests: não foi possível ler o GitHub ou GitLab. {detail}",
 } satisfies Shape<typeof en>;

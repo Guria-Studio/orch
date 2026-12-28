@@ -39,7 +39,7 @@ describe("problemText", () => {
     [problem("program_missing", "qwen"), "qwen: the program is not installed"],
     [problem("ocr_not_ready"), "OCR is not installed, too old or not approved (`orch approve ocr`): another AI will review and spend its quota"],
     [problem("review_model_not_listed", "", "verify.review_model: opencode does not list qwen/q3"), "The review model qwen/q3 is no longer listed: another AI may review"],
-    [problem("base_dirty"), "The work branch has uncommitted changes: joining tasks can fail"],
+    [problem("base_dirty"), "The work branch has uncommitted changes: joining tasks can fail. Commit them first"],
     // A newer orch's: its own words.
     [problem("something_new", "", "the disk is full"), "the disk is full"],
   ])("says %o", (p, words) => {
