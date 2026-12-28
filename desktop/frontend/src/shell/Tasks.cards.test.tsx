@@ -262,7 +262,7 @@ describe("a task a person decided about", () => {
 describe("the list's rows by keyboard", () => {
   it("has a button named by the title in each row, which opens the task once", async () => {
     const onSelect = vi.fn();
-    const project: ProjectTasks = { project_id: "app", project_name: "app", root, available: true, in_progress: 0, blocked: 0, done: 0, tasks: [task("T1")] };
+    const project: ProjectTasks = { project_id: "app", project_name: "app", root, available: true, in_progress: 0, blocked: 0, done: 0, tasks: [task("T1", "todo")] };
     render(<Tasks workspace={{ root, name: "app", project }} selected="" onSelect={onSelect} onInit={() => {}} />);
     await act(() => vi.dynamicImportSettled());
     fireEvent.click(screen.getByRole("button", { name: "List" }));
