@@ -164,7 +164,7 @@ export function SearchPanel({
           {(hostOf(root) !== "local" ? remoteScopeLabel(root, servers) : scopeLabel) || root.split("/").filter(Boolean).pop() || root}
         </div>
       )}
-      <div className="flex shrink-0 items-center gap-1 border-b px-2 py-2">
+      <div className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-2">
         <input
           ref={input}
           value={query}
@@ -234,7 +234,7 @@ export function SearchPanel({
           </>
         )}
       </div>
-      {state.total > 0 && <div className="shrink-0 border-t px-3 py-1 text-xs text-muted-fg">{t("nav.search.summary", v)}</div>}
+      {state.total > 0 && <div className="shrink-0 border-t border-line px-3 py-1 text-xs text-muted-fg">{t("nav.search.summary", v)}</div>}
     </div>
   );
 }

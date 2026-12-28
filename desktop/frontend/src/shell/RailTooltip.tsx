@@ -104,7 +104,7 @@ export function RailTooltip({ label, shortcut, children }: Props) {
             role="tooltip"
             id={id}
             style={{ position: "fixed", left: at.left, top: at.top, transform: "translateY(-50%)" }}
-            className="pointer-events-none z-50 flex items-center gap-2 whitespace-nowrap rounded-md border border-line-strong bg-card px-2 py-1 text-xs text-foreground shadow-md"
+            className="pointer-events-none z-50 flex items-center gap-2 whitespace-nowrap rounded-md border border-line-strong bg-card px-2 py-1 text-xs text-fg shadow-md"
           >
             <span>{label}</span>
             {shortcut && <Kbd>{shortcut}</Kbd>}

@@ -67,7 +67,7 @@ export function ConflictDialogView({ conflicts, remote, onDone }: { conflicts: T
   const btn = "rounded border border-line-strong px-2 py-1 hover:bg-white/8";
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div ref={root} role="alertdialog" aria-modal="true" aria-labelledby={`${id}-title ${id}-incoming`} onKeyDown={onKeyDown} className="flex w-96 max-w-[90vw] flex-col gap-2 rounded-md border border-line-strong bg-surface p-3 text-xs shadow-lg">
+      <div ref={root} role="alertdialog" aria-modal="true" aria-labelledby={`${id}-title ${id}-incoming`} onKeyDown={onKeyDown} className="flex w-96 max-w-[90vw] flex-col gap-2 rounded-md border border-line-strong bg-card p-3 text-xs shadow-lg">
         <span id={`${id}-title`} className="text-sm font-medium">
           {t("files.conflict.title", { name: baseName(c.existing) })}
         </span>

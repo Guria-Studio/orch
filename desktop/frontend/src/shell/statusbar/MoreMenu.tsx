@@ -53,7 +53,7 @@ export function MoreMenu({ items }: { items: { slot: string; node: ReactNode }[]
               setOpen(false);
             }
           }}
-          className="absolute bottom-full right-0 z-50 mb-1 flex min-w-40 flex-col gap-0.5 rounded-md border bg-popover p-1 text-xs shadow-md"
+          className="absolute bottom-full right-0 z-50 mb-1 flex min-w-40 flex-col gap-0.5 rounded-md border border-line-strong bg-card p-1 text-xs shadow-md"
         >
           {items.map(({ slot, node }) => (
             <li key={slot} className="flex items-center gap-4 whitespace-nowrap px-2 py-1">

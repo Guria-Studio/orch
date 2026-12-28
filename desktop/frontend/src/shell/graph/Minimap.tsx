@@ -136,7 +136,7 @@ export function Minimap({ api }: { api: CanvasApi }) {
           width={world.w * scale}
           height={world.h * scale}
           viewBox={`0 0 ${world.w} ${world.h}`}
-          className="rounded border border-border bg-bg/80"
+          className="rounded border border-line-strong bg-bg/80"
           style={{ cursor: "pointer" }}
           onClick={onClick}
         >
@@ -160,7 +160,7 @@ export function Minimap({ api }: { api: CanvasApi }) {
         aria-label={hidden ? "Show minimap" : "Hide minimap"}
         title={hidden ? "Show minimap" : "Hide minimap"}
         onClick={() => toggle(!hidden)}
-        className="rounded border border-border bg-bg/80 px-1.5 text-[10px] leading-4 text-muted hover:text-fg"
+        className="rounded border border-line-strong bg-bg/80 px-1.5 text-[10px] leading-4 text-muted-fg hover:text-fg"
       >
         {hidden ? "Map" : "×"}
       </button>
