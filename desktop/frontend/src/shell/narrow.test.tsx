@@ -1,0 +1,66 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Workspace } from "../api";
+import { createToastStore } from "../toasts";
+import { Home, HomeServers } from "./Home";
+import { FitRow } from "./statusbar/FitRow";
+import { Toaster } from "./Toaster";
+
+// What a narrow window (900 px, both panels open) rests on: jsdom lays nothing
+// out, so these hold the rules the layout depends on. A state is never inside
+// a box that shortens, and what does shorten says the whole of itself on hover.
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const shortens = (e: Element, within: Element | null) => {
+  for (let x: Element | null = e; x && x !== within; x = x.parentElement) if (x.classList.contains("truncate")) return true;
+  return false;
+};
+
+const name = "projeto-com-um-nome-muito-comprido";
+const workspace: Workspace = { root: "/code/x", name, project: { project_id: "x", project_name: name, root: "/code/x", available: true, in_progress: 0, blocked: 0, done: 0, tasks: [] } };
+const chat = { id: "c1", title: "Ajustar a tela de login para mostrar o erro abaixo do campo", busy: false };
+
+describe("Home in a narrow window", () => {
+  it("never shortens the engine's state, and names what it does shorten", async () => {
+    const now = { run: { status: "live" }, working: [{ task_id: "T-1", title: "Criar a tela de login com recuperação de senha", provider: "claude", model: "sonnet", attempt: 1, max_attempts: 0, started_at: "", stalled: false }] };
+    vi.stubGlobal("fetch", async (url: string) => ({ ok: url.endsWith("/now"), json: async () => now }));
+    render(<Home workspaces={[workspace]} conversations={[chat] as never} chatOrder={["c1"]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
+    const running = await screen.findByText("running");
+    const row = running.closest("li")!;
+    expect(shortens(running, row)).toBe(false);
+    expect(row.className).toContain("flex-wrap");
+    expect(screen.getByText("Criar a tela de login com recuperação de senha").title).toContain("recuperação de senha");
+    expect(screen.getByText(chat.title).closest("button")!.title).toBe(chat.title);
+  });
+
+  it("never shortens a server's state", () => {
+    render(<HomeServers servers={[{ id: "a", name: "servidor-de-testes-antigo", target: "demo@old.example.com", state: "offline", step: "" } as never]} onConnect={vi.fn()} onManage={vi.fn()} onAdd={vi.fn()} />);
+    const row = screen.getByRole("listitem");
+    expect(shortens(within(row).getByText("Offline"), row)).toBe(false);
+    expect(row.className).toContain("flex-wrap");
+    expect(within(row).getByText("servidor-de-testes-antigo").title).toContain("servidor-de-testes-antigo");
+  });
+});
+
+describe("the status bar", () => {
+  it("gives no room, nor a gap, to an update notice with nothing to say", () => {
+    const Nothing = () => null;
+    const { container } = render(<FitRow items={{ update: <Nothing />, projects: <span>2 projects</span> }} />);
+    const empty = [...container.querySelectorAll("[data-fit-row] > span")].find((e) => e.childNodes.length === 0)!;
+    expect(empty.className).toContain("empty:hidden");
+  });
+});
+
+describe("the error notices", () => {
+  it("take their own room in the window instead of floating over its controls", () => {
+    render(<Toaster store={createToastStore()} />);
+    const region = screen.getByRole("region", { name: "Notifications" });
+    expect(region.className).not.toMatch(/\bfixed\b|\babsolute\b/);
+    expect(region.className).toContain("shrink-0");
+  });
+});

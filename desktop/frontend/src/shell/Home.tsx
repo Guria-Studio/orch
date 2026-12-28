@@ -78,7 +78,9 @@ function usePerProject<T>(bases: string[], path: string, every: number): Record<
 }
 
 const h2 = "mb-1.5 text-xs font-medium text-muted-fg";
-const row = "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-white/5";
+// A row takes a second line when the window is narrow: what does not fit wraps
+// or shortens (with its full text on hover), and a state is never cut.
+const row = "flex min-h-7 w-full flex-wrap items-center gap-x-2 rounded-md px-2 py-1 text-left hover:bg-white/5";
 const pctColor = (pct: number) => (pct >= 90 ? "text-red-400" : pct >= 70 ? "text-yellow-400" : "text-fg");
 
 // ponytail: polls /api/now every 10 s and /api/ci and /api/quota every
@@ -118,15 +120,15 @@ export function Home(props: Props) {
         <section aria-label={t("home.folders")}>
           <ul className="divide-y divide-line rounded-lg border border-line bg-card">
             {workspaces.map((w) => (
-              <li key={w.root} className="flex h-8 items-center gap-3 px-3">
-                <button type="button" onClick={() => props.onOpenFolder(w.root)} title={t("home.open_tasks", { name: w.name })} className="w-40 shrink-0 truncate text-left font-medium hover:underline">
+              <li key={w.root} className="flex min-h-8 flex-wrap items-center gap-x-3 px-3 py-1">
+                <button type="button" onClick={() => props.onOpenFolder(w.root)} title={t("home.open_tasks", { name: w.name })} className="w-40 max-w-full truncate text-left font-medium hover:underline">
                   {w.name}
                 </button>
                 {w.project ? (
                   <FolderStatus loaded={projectBase(w.project) in nows} state={engine(nows[projectBase(w.project)] ?? null)} ci={cis[projectBase(w.project)]} />
                 ) : (
                   <>
-                    <span className="shrink-0 text-muted-fg">○ {canInitOrch(w) ? t("home.no_orch") : t("home.unavailable")}</span>
+                    <span className="shrink-0 whitespace-nowrap text-muted-fg">○ {canInitOrch(w) ? t("home.no_orch") : t("home.unavailable")}</span>
                     {canInitOrch(w) ? (
                       <button type="button" onClick={() => props.onInit(w.root)} className="flex items-center gap-1 text-2xs text-accent-soft/80 hover:text-accent-soft">
                         <Sparkles className="size-3" /> {t("tasks.set_up_here")}
@@ -187,7 +189,7 @@ export function Home(props: Props) {
                     <AttentionIcon kind={a.kind} />
                     <Where project={a.projectName} task={a.taskId} />
                     <AttentionText a={a} />
-                    <span className="min-w-0 flex-1 truncate text-muted-fg/70">{a.title}</span>
+                    <span className="min-w-0 flex-1 basis-32 truncate text-muted-fg/70">{a.title}</span>
                   </button>
                 </li>
               ))}
@@ -207,9 +209,9 @@ export function Home(props: Props) {
                   <button type="button" onClick={() => props.onOpenTask(d.projectBase, d.taskId)} className={row}>
                     <Play className="size-3.5 shrink-0 text-emerald-400" />
                     <Where project={d.projectName} task={d.taskId} />
-                    <span className="min-w-0 flex-1 truncate">{d.title}</span>
+                    <span className="min-w-0 flex-1 basis-32 truncate" title={d.title}>{d.title}</span>
                     {shownModel(d).note && <ModelName task={d} className="max-w-28 shrink-0 font-mono text-3xs text-muted-fg" />}
-                    <span className="shrink-0 text-xs text-muted-fg tabular-nums">
+                    <span className="text-xs text-muted-fg tabular-nums">
                       {[
                         cliName(d.provider),
                         d.maxAttempts > 0 ? t("home.working.attempt", { n: d.attempt, max: d.maxAttempts }) : t("home.working.attempt_plain", { n: d.attempt }),
@@ -235,6 +237,7 @@ export function Home(props: Props) {
                 key={c.id}
                 type="button"
                 onClick={() => props.onOpenChat(c.id)}
+                title={c.title || t("shell.tab.new_conversation")}
                 className="inline-flex max-w-40 items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs hover:bg-white/5"
               >
                 <span className={`size-1.5 shrink-0 rounded-full ${c.busy ? "animate-pulse bg-yellow-500" : "bg-accent-soft/60"}`} />
@@ -299,12 +302,12 @@ export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: 
           const name = s.name || s.target;
           const state = t(`remote.servers.state.${s.state}` as never);
           return (
-            <li key={s.id} className="flex h-8 items-center gap-3 px-3">
+            <li key={s.id} className="flex min-h-8 flex-wrap items-center gap-x-3 px-3 py-1">
               <span className={`size-1.5 shrink-0 rounded-full ${SERVER_DOT[hostTone(s.state)]}`} aria-hidden />
-              <span className="w-40 shrink-0 truncate font-medium" title={s.target}>
+              <span className="w-40 max-w-[calc(100%-1.125rem)] truncate font-medium" title={`${name} · ${s.target}`}>
                 {name}
               </span>
-              <span className="min-w-0 truncate text-muted-fg">
+              <span className="text-muted-fg">
                 {state}
                 {needsAnswer(s) && <span className="text-amber-300"> · {t("home.servers.waiting")}</span>}
               </span>
@@ -333,7 +336,7 @@ const Keys = ({ children }: { children: ReactNode }) => <kbd className="font-san
 
 const Where = ({ project, task }: { project: string; task: string }) => (
   <>
-    <span className="w-24 shrink-0 truncate text-muted-fg">{project}</span>
+    <span className="w-24 shrink-0 truncate text-muted-fg" title={project}>{project}</span>
     <span className="w-14 shrink-0 truncate font-mono text-2xs text-muted-fg">{task}</span>
   </>
 );
@@ -342,11 +345,11 @@ function FolderStatus({ loaded, state, ci }: { loaded: boolean; state: Engine | 
   const t = useT();
   const f = forge(ci?.config);
   return (
-    <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-fg">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-muted-fg">
       {state === null ? (
         <span>{loaded ? t("home.engine.unknown") : t("home.engine.reading")}</span>
       ) : state.running ? (
-        <span className="text-fg">
+        <span className="whitespace-nowrap text-fg">
           <span className="text-emerald-400">●</span> {t("home.engine.running")}
           {state.max > 0 && <span className="text-muted-fg tabular-nums"> {t("home.engine.slots", { used: state.used, max: state.max })}</span>}
         </span>
@@ -354,7 +357,7 @@ function FolderStatus({ loaded, state, ci }: { loaded: boolean; state: Engine | 
         <span>○ {t("home.engine.idle")}</span>
       )}
       {f && (
-        <span className="truncate">
+        <span className="min-w-0 truncate" title={[f.local ? t("home.forge.local") : f.name, f.host].filter(Boolean).join(" ")}>
           · {f.local ? t("home.forge.local") : f.name}
           {f.host && <span className="text-muted-fg/70"> {f.host}</span>}
         </span>
@@ -389,7 +392,7 @@ function AttentionText({ a }: { a: Attention }) {
     else text = Number.isNaN(reset) ? t("home.attention.budget_plain", { provider }) : t("home.attention.budget", { provider, time: until(reset / 1000, Date.now()) });
   }
   return (
-    <span className="max-w-[50%] shrink-0 truncate" title={a.kind === "server_down" ? serverDownDetail(a.detail, t) : text}>
+    <span className="max-w-full shrink-0 truncate" title={a.kind === "server_down" ? serverDownDetail(a.detail, t) : text}>
       {text}
     </span>
   );
