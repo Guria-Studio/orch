@@ -7,11 +7,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 	"strconv"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/ci"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // ownChange is how the task's own changes are told from its dependencies'.
@@ -59,17 +59,20 @@ func (v Verifier) ownChange(ctx context.Context, taskID, dir string) ownChange {
 	case !ancestor(v.deps, "HEAD"):
 		slog.Warn("verify: the branch no longer holds the dependencies orch merged into it; reviewing their work with the task's", "task", taskID)
 	default:
-		tree, err := mergeTree(ctx, dir, fork, v.deps)
+		merged, err := worktree.MergeTree(ctx, dir, worktree.Merge{Ours: fork, Theirs: v.deps, Attrs: fork})
+		if err == nil && len(merged.Conflicts) > 0 {
+			err = fmt.Errorf("conflicts in %s", strings.Join(merged.Conflicts, ", "))
+		}
 		if err != nil {
 			slog.Warn("verify: the dependencies' work could not be taken out of the diff (a conflict, or a git older than 2.38); reviewing it with the task's",
 				"task", taskID, "err", err)
 			break
 		}
 		// The base has it under other commits: merged or squashed.
-		if had, err := read("rev-parse", fork+"^{tree}"); err == nil && had == tree {
+		if had, err := read("rev-parse", fork+"^{tree}"); err == nil && had == merged.Tree {
 			return ownChange{}
 		}
-		return ownChange{from: tree, note: depsLeftOut}
+		return ownChange{from: merged.Tree, note: depsLeftOut}
 	}
 	return v.together(ctx, taskID, read, ref)
 }
@@ -101,36 +104,6 @@ func (v Verifier) together(ctx context.Context, taskID string, read func(...stri
 		names = append(names[:maxNamed], "and "+strconv.Itoa(n)+" more")
 	}
 	return ownChange{note: lead + "They changed these files: " + strings.Join(names, ", ") + "." + rest}
-}
-
-// mergeTree is the tree of ours and theirs merged, as git merges them with no
-// settings of the repository: a merge driver configured there is a command,
-// and the tree it writes is what the review would compare with. The merge is
-// made in an empty repository that reads and writes dir's objects. It needs
-// git 2.38 or newer, and fails on a conflict.
-func mergeTree(ctx context.Context, dir, ours, theirs string) (string, error) {
-	out, err := git(ctx, dir, nil, "", "rev-parse", "--show-object-format", "--path-format=absolute", "--git-path", "objects")
-	if err != nil {
-		return "", err
-	}
-	format, objects, ok := strings.Cut(strings.TrimSpace(out), "\n")
-	if !ok {
-		return "", fmt.Errorf("git rev-parse: unexpected answer %q", out)
-	}
-	bare, err := os.MkdirTemp("", "orch-merge-*")
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		if err := os.RemoveAll(bare); err != nil {
-			slog.Warn("verify: removing the repository made to merge in failed", "err", err)
-		}
-	}()
-	if _, err := git(ctx, bare, nil, "", "init", "--quiet", "--bare", "--template=", "--object-format="+format); err != nil {
-		return "", err
-	}
-	tree, err := git(ctx, bare, []string{"GIT_OBJECT_DIRECTORY=" + objects}, "", "merge-tree", "--write-tree", "--no-messages", ours, theirs)
-	return strings.TrimSpace(tree), err
 }
 
 // screened is what the secret rules read before diff is sent: diff, and, where

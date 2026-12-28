@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -42,7 +41,7 @@ var landMu sync.Mutex
 // forge's squash merge does, done here, and it is the one function both the
 // engine and the dashboard's Accept land a task with.
 //
-// The merge is computed without touching any checkout (`git merge-tree`), so a
+// The merge is computed without touching any checkout (MergeTree), so a
 // conflict changes nothing: Landing.Conflicts names the files and the task's
 // branch and worktree stay for the conflict retry (#438). A clean one moves
 // the base: through `merge --ff-only` in the worktree that has it checked out
@@ -100,7 +99,7 @@ func (m *Manager) land(taskID, baseBranch, branch, message string, drop func() (
 		return Landing{Kept: kept}, err
 	}
 
-	tree, conflicts, err := m.mergeTree(taskID, base, branch)
+	tree, conflicts, err := m.mergeTree(base, branch, base)
 	if err != nil {
 		return Landing{}, err
 	}
@@ -144,7 +143,7 @@ func (m *Manager) land(taskID, baseBranch, branch, message string, drop func() (
 // would conflict if both were merged, without touching any checkout: the
 // conflict radar's PR-vs-PR check (#482). Nil when they merge cleanly.
 func (m *Manager) BranchConflicts(taskID, otherID string) ([]string, error) {
-	_, conflicts, err := m.mergeTree(taskID, m.BranchName(otherID), m.BranchName(taskID))
+	_, conflicts, err := m.mergeTree(m.BranchName(otherID), m.BranchName(taskID), "HEAD")
 	return conflicts, err
 }
 
@@ -202,33 +201,23 @@ func (m *Manager) BehindBase(taskID, baseBranch string) (behind bool, conflicts 
 	case !errors.As(runErr, &exit) || exit.ExitCode() != 1:
 		return false, nil, fmt.Errorf("worktree: is %s in %s: %w", baseBranch, branch, runErr)
 	}
-	_, conflicts, err = m.mergeTree(taskID, base, branch)
+	_, conflicts, err = m.mergeTree(base, branch, base)
 	if err != nil {
 		return true, nil, err
 	}
 	return true, conflicts, nil
 }
 
-// mergeTree merges branch into base without a checkout, returning the merged
-// tree, or the conflicting paths.
-func (m *Manager) mergeTree(taskID, base, branch string) (tree string, conflicts []string, err error) {
+// mergeTree is MergeTree of branch into base, with attrs' attributes: the
+// merged tree, or the conflicting paths.
+func (m *Manager) mergeTree(base, branch, attrs string) (tree string, conflicts []string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 	defer cancel()
-	// #nosec G204 -- fixed git subcommand; base is a hash or orch/<task id>, branch orch/<task id>.
-	cmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, branch)
-	cmd.Dir = m.root
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, runErr := cmd.Output()
-	fields := strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 })
-	var exit *exec.ExitError
-	switch {
-	case runErr == nil && len(fields) > 0:
-		return fields[0], nil, nil
-	case errors.As(runErr, &exit) && exit.ExitCode() == 1 && len(fields) > 1:
-		return "", fields[1:], nil
+	got, err := MergeTree(ctx, m.root, Merge{Ours: base, Theirs: branch, Attrs: attrs})
+	if len(got.Conflicts) > 0 {
+		return "", got.Conflicts, err
 	}
-	return "", nil, fmt.Errorf("worktree: merging %s into %s: %w: %s", branch, base, runErr, strings.TrimSpace(stderr.String()))
+	return got.Tree, nil, err
 }
 
 // dropLanded removes a landed task's worktree and branch.

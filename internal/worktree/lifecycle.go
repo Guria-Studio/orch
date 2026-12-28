@@ -111,12 +111,12 @@ func (m *Manager) pushedAndTaken(taskID, start string) bool {
 	if _, err := m.run(taskID, "git", "merge-base", "--is-ancestor", branch, "refs/remotes/origin/"+m.BranchName(taskID)); err != nil {
 		return false
 	}
-	merged, err := m.run(taskID, "git", "merge-tree", "--write-tree", start, branch)
-	if err != nil {
+	merged, conflicts, err := m.mergeTree(start, branch, start)
+	if err != nil || len(conflicts) > 0 {
 		return false
 	}
 	tree, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", start+"^{tree}")
-	return err == nil && strings.TrimSpace(merged) == strings.TrimSpace(tree)
+	return err == nil && merged == strings.TrimSpace(tree)
 }
 
 // forgetDeletedBranch drops the remote-tracking ref of a task branch origin no
