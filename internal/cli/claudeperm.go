@@ -111,7 +111,7 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 				return err
 			}
 			// Asked about above, so no list below offers them a second time.
-			unapproved := doctor.Unapproved(paths.Root, cfg)
+			unapproved := doctor.Unapproved(paths.Root, cfg, denied...)
 			var pending []string
 			for _, r := range unapproved {
 				pending = append(pending, r.ID)
@@ -185,6 +185,11 @@ func itemText(it doctor.ClaudeItem) string {
 	return approvals.Printable(what) + "  " + approvals.Printable(it.Action)
 }
 
+// secretsText is why an item of the project's files is not recommended.
+func secretsText(note, example string) string {
+	return note + "; refused: " + approvals.Printable(example)
+}
+
 var reasonText = map[string]string{
 	grants.ReasonClaudeReads: "claude reads it from the project's own file, and orch cannot stop it.",
 	grants.ReasonSkips:       "It skips permission prompts, so it cannot be approved.",
@@ -222,6 +227,9 @@ func offerUnapproved(in *bufio.Reader, out io.Writer, items []doctor.UnapprovedR
 	var safe []string
 	for _, r := range items {
 		say("  %s", itemText(r.ClaudeItem))
+		if r.Secrets != "" {
+			say("    %s", secretsText(r.Note, r.Example))
+		}
 		if r.Approvable && r.Risk == doctor.RiskRecommended {
 			safe = append(safe, r.ID)
 		}
@@ -345,6 +353,9 @@ func printGroup(out io.Writer, g doctor.PermissionGroup, rules []doctor.Permissi
 			line += " (still refused by the " + r.BlockedBy + " rule)"
 		}
 		say("%s", line)
+		if r.Secrets != "" && len(r.Examples) > 0 {
+			say("    refused: %s", approvals.Printable(r.Examples[0]))
+		}
 	}
 }
 

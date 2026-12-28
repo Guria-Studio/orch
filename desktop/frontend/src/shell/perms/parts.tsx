@@ -103,6 +103,7 @@ export function Groups({ groups, checked, onToggle, disabled }: { groups: readon
   const id = useId();
   const text = useGroupText();
   const names = useNames(groups.flatMap((g) => g.rules.map(ruleItem)));
+  const say = useNote();
   return (
     <ul className="space-y-2">
       {groups.map((g) => (
@@ -118,6 +119,14 @@ export function Groups({ groups, checked, onToggle, disabled }: { groups: readon
             <div className="text-fg">
               <Actions rules={g.rules} nameOf={(r) => names(ruleItem(r))} />
             </div>
+            {g.rules
+              .filter((r) => r.secrets)
+              .map((r) => (
+                <p key={r.rule} className="text-amber-300 [overflow-wrap:anywhere]">
+                  {say(r.note ?? "")}
+                  {r.examples?.[0] && <span className="block font-mono text-2xs break-all text-fg select-text">{visible(r.examples[0])}</span>}
+                </p>
+              ))}
             <Exact rules={g.rules} />
           </div>
         </li>
@@ -212,6 +221,8 @@ const NOTES: Record<string, MessageKey> = {
   "orch already runs this command to check each task": "perms.note.orch_runs",
   "the same check with other options, for example a single test": "perms.note.other_options",
   "claude may still refuse some files, even with this rule": "perms.note.may_refuse",
+  "a refused command behind this rule names a file which may hold secrets or settings": "perms.note.secrets_named",
+  "a refused command behind this rule may read a file which may hold secrets or settings": "perms.note.secrets_unknown",
 };
 
 export function useNote() {

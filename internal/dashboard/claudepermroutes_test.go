@@ -160,3 +160,34 @@ func TestClaudePermissionsListWhatCannotBeDenied(t *testing.T) {
 		t.Errorf("undenied = %v", got.Undenied)
 	}
 }
+
+// A task's notice is judged by what every attempt was refused, and says it.
+func TestClaudePermissionsRouteMarksSecretCommands(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	s, b := newSteerServer(t, ProfileOperator, "")
+	for _, e := range []state.Event{
+		{EventType: "fail", TaskID: "T-2", TS: "2026-01-01T00:00:00Z", Backend: "claude",
+			Extra: map[string]any{"permission_denials": []string{"Bash(cat .env)"}}},
+		{EventType: "fail", TaskID: "T-1", TS: "2026-01-01T00:01:00Z", Backend: "claude",
+			Extra: map[string]any{"permission_denials": []string{"Bash(cat go.mod)"}}},
+	} {
+		if err := b.AppendEvent(context.Background(), "r1", e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got claudePermissionsPayload
+	if err := json.Unmarshal(permGet(t, s, local).Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, n := range got.Tasks {
+		found = found || n.TaskID == "T-1"
+		if n.TaskID == "T-1" && (len(n.Rules) != 1 || n.Rules[0].Secrets != doctor.SecretsNamed || n.Rules[0].Risk != doctor.RiskRisky) {
+			t.Errorf("T-1 rules = %+v", n.Rules)
+		}
+	}
+	if !found {
+		t.Fatalf("no notice for T-1: %+v", got.Tasks)
+	}
+}

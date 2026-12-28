@@ -37,8 +37,8 @@ import { clearPermissions } from "../../claudePerms";
 const root = "/Users/me/app";
 const at = "2020-01-01T00:00:00Z"; // only ever compared with other fixed times
 
-type Rule = { rule: string; action: string; asked: number; granted: boolean; group: string; risk: string; blocked_by?: string };
-const rule = (r: string, group: string, risk = "recommended", more: Partial<Rule> = {}): Rule => ({ rule: r, action: "x", asked: 1, granted: false, group, risk, ...more });
+type Rule = { rule: string; action: string; asked: number; granted: boolean; group: string; risk: string; blocked_by?: string; secrets?: string; note?: string; examples?: string[] };
+const rule = (r: string, group: string, risk = "recommended", more: Partial<Rule> = {}): Rule => ({ rule: r, action: "x", asked: 1, granted: false, group, risk, secrets: "", ...more });
 const ffmpeg = rule("Bash(ffmpeg:*)", "other", "decide");
 const rm = rule("Bash(rm:*)", "delete", "risky");
 
@@ -471,6 +471,79 @@ describe("the card in the chat", () => {
     await click(screen.getByRole("button", { name: "Allow" }));
     expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)"]);
     expect(screen.getByText("Agents have what they need.")).toBeTruthy();
+  });
+});
+
+describe("a rule from a refused command that may reach secrets", () => {
+  const note = "a refused command behind this rule may read a file which may hold secrets or settings";
+  const flagged = rule("Bash(cat:*)", "unread", "decide", { secrets: "unknown", note, examples: ["Bash(cat *)"] });
+  // What an orch older than the app sends: nothing says it was judged.
+  const old = rule("Bash(cat:*)", "read", "recommended", { secrets: undefined, examples: ["Bash(cat .env)"] });
+  const boxes = (el: HTMLElement) => (within(el).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => [b.name, b.checked]);
+  const chat = async () => {
+    const item = { kind: "show" as const, id: "s1", shown: { id: "s1", component: "permissions", v: 1, at, source: "orch" as const, data: {} } };
+    render(
+      <ShowActionsContext.Provider value={{ conversationId: "c", project: "/p/app", root, blocked: "", openTask: () => {}, runRequest: () => {}, draft: () => {} }}>
+        <ShowItem item={item} />
+      </ShowActionsContext.Provider>,
+    );
+    await settle();
+  };
+  const beforeRun = async () => {
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
+    return screen.getByRole("dialog", { name: "Before the agents start" });
+  };
+
+  it.each([
+    ["judged", flagged, "Bash(cat *)"],
+    ["from an older orch", old, "Bash(cat .env)"],
+  ])("is reviewed before it is allowed, unticked, when %s", async (_, r, command) => {
+    server.perms = view({ tasks: [refused([ffmpeg, r])] });
+    const card = await board();
+    await click(within(card).getByRole("button", { name: "Review and allow" }));
+    const dialog = screen.getByRole("dialog");
+    expect(boxes(dialog)).toEqual([["Bash(ffmpeg:*)", true], ["Bash(cat:*)", false]]);
+    expect(within(dialog).getByText(command)).toBeTruthy();
+    expect(h.files.AllowClaude).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["judged", flagged],
+    ["from an older orch", old],
+  ])("is unticked before a run when %s", async (_, r) => {
+    server.perms = view({ groups: groupsOf([r, rule("Bash(ls:*)", "project")]) });
+    const card = await beforeRun();
+    expect(boxes(card)).toEqual([["Bash(ls:*)", true], ["Bash(cat:*)", false]]);
+  });
+
+  it("is unticked when the project's file has it too", async () => {
+    const own = { id: "u1", kind: "rule", rule: "Bash(cat:*)", action: "x", risk: "recommended", group: "read", source: "project", approvable: true };
+    server.perms = view({ groups: groupsOf([{ ...old, id: "u1" } as Rule]), unapproved: [own] });
+    const card = await beforeRun();
+    expect(boxes(card)).toEqual([["Bash(cat:*)", false]]);
+  });
+
+  it("says why and shows the command without opening Details", async () => {
+    server.perms = view({ groups: groupsOf([flagged]) });
+    const card = await beforeRun();
+    expect(within(card).getByText(note)).toBeTruthy();
+    expect(within(card).getByText("Bash(cat *)")).toBeTruthy();
+  });
+
+  it("is left out of what the chat card ticks", async () => {
+    server.perms = view({ groups: groupsOf([old, rule("Bash(ls:*)", "read", "recommended", { asked: 0, secrets: undefined })]) });
+    await chat();
+    await click(screen.getByRole("button", { name: "Allow" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(ls:*)"]);
+  });
+
+  it("stays approved once the person approved it", async () => {
+    server.perms = view({ tasks: [refused([{ ...flagged, granted: true }])] });
+    const card = await board();
+    expect(within(card).getByRole("button", { name: /^Try again/ })).toBeTruthy();
   });
 });
 

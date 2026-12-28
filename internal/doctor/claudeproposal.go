@@ -53,6 +53,11 @@ type PermissionRule struct {
 	Granted bool   `json:"granted"`
 	Group   string `json:"group"`
 	Risk    Risk   `json:"risk"`
+	// Secrets says whether a refused command behind the rule reaches a file
+	// which may hold secrets or settings: SecretsNamed, SecretsUnknown or "".
+	// Always sent, so that a window can tell an orch that judged it from one
+	// that did not.
+	Secrets string `json:"secrets"`
 }
 
 // PermissionGroup is the rules of one kind, with their texts.
@@ -84,10 +89,12 @@ var permissionGroups = []PermissionGroup{
 		Detail: "Create and change files in the folders named."},
 	{ID: "file", Risk: RiskDecide, Title: "Read one file",
 		Detail: "Open the file named."},
+	{ID: "unread", Risk: RiskDecide, Title: "Commands whose files cannot be told",
+		Detail: "A refused command behind these may read files it does not name, files which may hold secrets among them."},
 	{ID: "revoked", Risk: RiskDecide, Title: "Permissions you took back",
 		Detail: "You refused or revoked these. Allowing one again is your choice."},
 	{ID: "secret", Risk: RiskRisky, Title: "Files that may hold secrets or settings",
-		Detail:  "Open or change the file named.",
+		Detail:  "Rules that reach a file which may hold secrets or settings.",
 		Warning: "What an agent reads is sent to its model, and settings can change what runs."},
 	{ID: "other", Risk: RiskRisky, Title: "Other programs and tools",
 		Detail:  "Programs and tools orch does not vouch for: they can run other programs or change files.",
@@ -441,6 +448,12 @@ type ClaudeItem struct {
 	Action string `json:"action"`
 	Risk   Risk   `json:"risk"`
 	Group  string `json:"group"`
+	// Secrets and Note are as a PermissionRule's, and Example the command that
+	// made them: set for a rule which would allow a refused command that
+	// reaches such a file.
+	Secrets string `json:"secrets"`
+	Note    string `json:"note,omitempty"`
+	Example string `json:"example,omitempty"`
 }
 
 // UnapprovedRule is an item no dispatch gets until the person approves it.
@@ -509,15 +522,25 @@ func RuleRisk(root string, cfg config.Config, rule string) Risk {
 }
 
 // Unapproved are the items of the project's settings that wait for the person.
-func Unapproved(root string, cfg config.Config) []UnapprovedRule {
+func Unapproved(root string, cfg config.Config, denied ...string) []UnapprovedRule {
 	st, err := claudeState(root)
 	if err != nil {
 		return nil // ClaudeSettingsProblem says why
 	}
 	_, checks := classify(root, cfg)
+	secrets := secretRules(cfg.Guard.ProtectedPaths, denied)
 	var out []UnapprovedRule
 	for _, p := range st.Pending {
-		out = append(out, UnapprovedRule{ClaudeItem: claudeItem(p.Item, checks, cfg.Guard.ProtectedPaths), Source: p.Source,
+		it := claudeItem(p.Item, checks, cfg.Guard.ProtectedPaths)
+		if it.Kind == grants.KindRule {
+			r := PermissionRule{Rule: it.Rule, Group: it.Group, Risk: it.Risk}
+			secrets.mark(&r)
+			it.Group, it.Risk, it.Secrets, it.Note = r.Group, r.Risk, r.Secrets, r.Note
+			if len(r.Examples) > 0 {
+				it.Example = r.Examples[0]
+			}
+		}
+		out = append(out, UnapprovedRule{ClaudeItem: it, Source: p.Source,
 			Approvable: p.Approvable, Reason: p.Reason, Unblockable: p.Unblockable})
 	}
 	return out
@@ -672,6 +695,7 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 	want = append(want, order...)
 
 	allow, ask, deny := claudeRules(root)
+	secrets := secretRules(cfg.Guard.ProtectedPaths, denied)
 	byGroup := map[string][]PermissionRule{}
 	seen := map[string]bool{}
 	for _, rule := range want {
@@ -682,6 +706,7 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 		r := ruleInfo(rule, checks, cfg.Guard.ProtectedPaths)
 		r.Asked, r.Examples = count[rule], examples[rule]
 		r.BlockedBy = blockedBy(ask, deny, rule, r.Examples)
+		secrets.mark(&r)
 		byGroup[r.Group] = append(byGroup[r.Group], r)
 	}
 	var out []PermissionGroup
@@ -696,15 +721,18 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 
 // DeniedPermissions are the rules a set of refused calls asked for, the
 // granted ones marked, and the calls no rule unblocks.
-func DeniedPermissions(root string, cfg config.Config, denied []string) (rules []PermissionRule, unfixable []string) {
+func DeniedPermissions(root string, cfg config.Config, denied []string, history ...string) (rules []PermissionRule, unfixable []string) {
 	_, checks := classify(root, cfg)
 	order, count, examples, rest := asked(denied)
 	allow, ask, deny := claudeRules(root)
+	// What any attempt was refused stands behind a rule, not this task's alone.
+	secrets := secretRules(cfg.Guard.ProtectedPaths, slices.Concat(denied, history))
 	for _, rule := range order {
 		r := ruleInfo(rule, checks, cfg.Guard.ProtectedPaths)
 		r.Asked, r.Examples = count[rule], examples[rule]
 		r.Granted = ruleAllowed(allow, rule)
 		r.BlockedBy = blockedBy(ask, deny, rule, r.Examples)
+		secrets.mark(&r)
 		rules = append(rules, r)
 	}
 	return rules, rest

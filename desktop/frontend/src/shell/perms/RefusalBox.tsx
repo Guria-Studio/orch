@@ -7,7 +7,7 @@ import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction, 
 import { RowList } from "./RowList";
 import { ident } from "./answered";
 import { useModal } from "./modal";
-import { commandsOf, level, ruleRow, type Row, isFileRule } from "./rows";
+import { commandsOf, level, ruleRow, type Row, isHeld } from "./rows";
 
 // One notice per refused task: what its agent was refused, in plain words, and
 // "Allow and try again". One click when nothing in it is risky, else the
@@ -47,8 +47,8 @@ export function RefusalBox({
 
   const { rules } = notice;
   const behind = useBehind(project) || problem?.code === "claude.server_unsupported";
-  // What is risky, or hands over a file claude held back, is reviewed first.
-  const review = rules.some((r) => (level(r.risk) === 2 || isFileRule(r.rule)) && !r.granted);
+  // What is risky, or no dialog ticks, is reviewed first.
+  const review = rules.some((r) => (level(r.risk) === 2 || isHeld(r)) && !r.granted);
   const granted = rules.every((r) => r.granted);
 
   const run = async (chosen: Rule[]) => {
@@ -172,6 +172,7 @@ export function RefusalBox({
                     {unknown(r) && <span className="block text-muted-fg">{t("perms.explain.other", { program: visible(unknown(r)!) })}</span>}
                     {r.at && <span className="block text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(r.at) })}</span>}
                     {r.note && <span className="block text-muted-fg">{say(r.note)}</span>}
+                    {r.secrets && r.examples?.[0] && <span className="block font-mono text-2xs break-all select-text">{visible(r.examples[0])}</span>}
                     {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
                   </li>
                 ))}
@@ -202,12 +203,12 @@ export function RefusalBox({
 }
 
 // A refusal to review: the refused commands, a checkbox per rule (the risky
-// ones and those for a file unticked) and one button. Cancel has the focus, so Enter
+// ones and those no dialog ticks unticked) and one button. Cancel has the focus, so Enter
 // allows nothing; Escape and a click outside are Cancel.
 function Choice({ task, rules, calls, busy, onAllow, onClose }: { task: string; rules: Rule[]; calls: string[]; busy: boolean; onAllow: (chosen: Rule[]) => void; onClose: () => void }) {
   const t = useT();
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
-  const held = new Set(rules.filter((r) => isFileRule(r.rule) && !r.granted).map((r) => r.rule));
+  const held = new Set(rules.filter((r) => isHeld(r) && !r.granted).map((r) => r.rule));
   const ticked = (r: Row) => (r.level < 2 && !held.has(r.item.rule ?? "")) !== flipped.has(r.key);
   const { box, first } = useModal(onClose);
   const rows = rules.map((r, i) => ({ ...ruleRow(r), key: `${i} ${ident(r)}` }));

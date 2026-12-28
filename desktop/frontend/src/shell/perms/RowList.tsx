@@ -52,6 +52,8 @@ function Line({ row, name, ticked, onToggle, disabled, commands }: { row: Row; n
       </div>
       {row.item.group === "checks" && <p className="ml-6 text-muted-fg">{t("perms.checks.edits")}</p>}
       {row.at && <p className="ml-6 text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(row.at) })}</p>}
+      {row.flagged && row.note && <p className="ml-6 text-amber-300">{say(row.note)}</p>}
+      {row.flagged && !commands && row.examples?.[0] && <p className="ml-6 font-mono text-2xs break-all select-text">{visible(row.examples[0])}</p>}
       {commands?.map((c, i) => (
         <p key={i} className="ml-6 font-mono text-2xs break-all select-text">
           {visible(c)}
@@ -66,7 +68,7 @@ function Line({ row, name, ticked, onToggle, disabled, commands }: { row: Row; n
               {visible(e)}
             </p>
           ))}
-          {row.note && <p>{say(row.note)}</p>}
+          {row.note && !row.flagged && <p>{say(row.note)}</p>}
           {row.blocked_by && <p className="text-amber-300">{t("perms.blocked_by", { rule: visible(row.blocked_by) })}</p>}
           {!row.approvable && <p>{t(reasonKey(row.reason))}</p>}
           {row.unblockable && <p>{t("perms.found.unblockable")}</p>}

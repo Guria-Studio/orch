@@ -4,14 +4,14 @@ import { errorText } from "../../coded";
 import { useT } from "../../i18n";
 import { Groups, primary, ProblemLine, type Part } from "../perms/parts";
 import { RefusalBox } from "../perms/RefusalBox";
-import { level } from "../perms/rows";
+import { isHeld, level } from "../perms/rows";
 import { useShowActions } from "./actions";
 import type { BodyProps } from "./bodies";
 
 // A group with rules of more than one risk is two entries, so that one box
 // never ticks what orch does not recommend.
 function split(g: Group): Part[] {
-  const sure = g.rules.filter((r) => level(r.risk) === 0 && g.id !== "revoked");
+  const sure = g.rules.filter((r) => level(r.risk) === 0 && g.id !== "revoked" && !isHeld(r));
   const rest = g.rules.filter((r) => !sure.includes(r));
   const risk = rest.some((r) => level(r.risk) === 2) ? "risky" : "decide";
   return [...(sure.length ? [{ ...g, risk: "recommended" as const, rules: sure }] : []), ...(rest.length ? [{ ...g, key: `${g.id}:rest`, risk: risk as Group["risk"], rules: rest }] : [])];
