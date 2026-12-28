@@ -669,7 +669,7 @@ agent, a terminal, `ssh` to a server, a page in the browser tab):
   asks), or `ORCH_NO_UPDATE_CHECK=1` in the app's environment (the CLI's
   switch); a dev build never checks.
 - **Anonymous error reports** ([docs/TELEMETRY.md](../docs/TELEMETRY.md), which
-  says whether a release has a collector yet). The app shows the notice once,
+  says who receives them and for how long). The app shows the notice once,
   as a card; *Settings > General > Anonymous error reports* turns them off and
   shows what was sent. The app reports its own crashes, errors of its window and
   update steps that fail. orch on your connected servers follows that switch.

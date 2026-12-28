@@ -152,10 +152,9 @@ The checks show that a program carries the address, not that the collector
 takes reports there. Before the first release with an address, send one and
 look at it in the collector: no IP address, no machine name.
 
-**The release that first has an address also changes
-[TELEMETRY.md](TELEMETRY.md)**: the sentence *No published build has a
-collector yet* stops being true. Set the variable and merge that change before
-tagging.
+[TELEMETRY.md](TELEMETRY.md#the-orch-collector) says that published builds from
+v0.43.0 on carry the address, who runs the collector, how long it keeps reports
+and where to write. When one of those changes, change the page before tagging.
 
 ## Desktop app (macOS)
 
