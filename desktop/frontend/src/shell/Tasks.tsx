@@ -254,9 +254,11 @@ function Stale({ since }: { since: string }) {
   const t = useT();
   const recent = Date.now() - Date.parse(since) < 60_000;
   return (
-    <p role="status" className="shrink-0 border-b border-line bg-amber-500/10 px-5 py-1 text-2xs text-amber-300 @max-[420px]:px-2">
-      {recent ? t("tasks.stale.now") : t("tasks.stale", { age: ago(since) })}
-    </p>
+    <div className="@container shrink-0">
+      <p role="status" className="border-b border-line bg-amber-500/10 px-5 py-1 text-2xs text-amber-300 @max-[420px]:px-2">
+        {recent ? t("tasks.stale.now") : t("tasks.stale", { age: ago(since) })}
+      </p>
+    </div>
   );
 }
 
@@ -371,7 +373,7 @@ function TaskCard({ task, project, selected, revealed, onSelect, actions }: { ta
   const btn = "h-5 rounded border border-line-strong px-1.5 text-3xs hover:bg-muted disabled:opacity-40";
   const chips = delivery(task) || isSmall(task) || adviceLines(task).length > 0;
   return (
-    <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border} ${revealed ? "ring-2 ring-accent" : ""}`}>
+    <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border} ${revealed ? "ring-2 ring-inset ring-accent" : ""}`}>
       <button type="button" onClick={() => onSelect(task.id)} className="block w-full px-2 py-1.5 text-left">
         <div className="flex items-center gap-2 font-mono text-3xs text-muted-fg">
           {task.status === "in-progress" && <StatusDot status={task.status} named />}

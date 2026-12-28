@@ -51,6 +51,8 @@ describe("a last-known copy", () => {
   it("says how old it is, and stops once a read succeeds", async () => {
     const v = await mount(project([task("T1", "todo")], { staleSince: ago(3 * 60_000) }));
     expect(screen.getByText("Not up to date: last read 3m ago")).toBeTruthy();
+    // The narrow padding, like the header's above it, only applies inside a container.
+    expect(screen.getByText("Not up to date: last read 3m ago").closest(".\\@container")).toBeTruthy();
     v.again(project([task("T1", "todo")]));
     expect(screen.queryByText(/Not up to date/)).toBeNull();
   });
@@ -112,6 +114,8 @@ describe("the run panel of a live run", () => {
     const card = document.querySelector('[data-task-card="T2"]') as HTMLElement;
     expect(document.activeElement).toBe(card.querySelector("button"));
     expect(card.className).toContain("ring-2");
+    // Inside the card: the column scrolls, and cuts a ring drawn above its first one.
+    expect(card.className).toContain("ring-inset");
     expect(JSON.parse(localStorage.getItem("orch.tasks.folds") as string)).toEqual({ "column:done": "folded" });
     fireEvent.click(column("done").querySelector("button")!);
     expect(open("done")).toBe(false);
