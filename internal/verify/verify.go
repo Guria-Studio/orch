@@ -530,7 +530,13 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	}
 	brief, noSpec := v.taskBrief(req)
 	if req.Withhold != nil {
-		if why := req.Withhold(ctx, diff, brief); why != "" {
+		checked, err := v.screened(ctx, dir, diff)
+		if err != nil {
+			res.ReviewUnavailable = "the change could not be read for the review"
+			slog.Warn("verify: reading the diff failed; the work is not reviewed", "task", taskID, "err", err)
+			return ""
+		}
+		if why := req.Withhold(ctx, checked, brief); why != "" {
 			res.ReviewUnavailable = why
 			slog.Warn("verify: the work is not reviewed", "task", taskID, "reason", why)
 			return ""

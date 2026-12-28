@@ -50,7 +50,9 @@ type ocrChange struct {
 	// base is where the branch left the base, whose files brief the reviewer;
 	// from is what head is compared with: base, or ownChange's tree.
 	base, from, head string
-	files            []changedFile
+	// files are the change under review, from from; added all the branch adds
+	// over base, which the secret and protected-file rules read.
+	files, added []changedFile
 }
 
 type changedFile struct {
@@ -72,22 +74,50 @@ func change(ctx context.Context, dir, ref, from string) (ocrChange, error) {
 	}
 	c.base, c.head = strings.TrimSpace(base), strings.TrimSpace(head)
 	c.from = cmp.Or(from, c.base)
-	// A rename is its two files: each name is judged on its own.
-	out, err := git(ctx, dir, nil, "", "diff", "--name-status", "-z", "--no-renames", c.from, c.head, "--")
-	if err != nil {
+	if c.files, err = changedSince(ctx, dir, c.from, c.head); err != nil {
 		return c, err
 	}
-	fields := strings.Split(out, "\x00")
-	for i := 0; i+1 < len(fields); i += 2 {
-		c.files = append(c.files, changedFile{name: fields[i+1], deleted: fields[i] == "D"})
+	c.added = c.files
+	if c.from != c.base {
+		c.added, err = changedSince(ctx, dir, c.base, c.head)
 	}
-	return c, nil
+	return c, err
 }
 
-// text is the whole diff, for the secret rule: a file an attribute calls
+// changedSince are the files that differ between from and head.
+func changedSince(ctx context.Context, dir, from, head string) ([]changedFile, error) {
+	// A rename is its two files: each name is judged on its own.
+	out, err := git(ctx, dir, nil, "", "diff", "--name-status", "-z", "--no-renames", from, head, "--")
+	if err != nil {
+		return nil, err
+	}
+	var files []changedFile
+	fields := strings.Split(out, "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		files = append(files, changedFile{name: fields[i+1], deleted: fields[i] == "D"})
+	}
+	return files, nil
+}
+
+// text is the whole diff of the change under review: a file an attribute calls
 // binary is shown too, since the copy has no attributes.
 func (c ocrChange) text(ctx context.Context, dir string) (string, error) {
-	return git(ctx, dir, nil, "", "diff", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", c.from, c.head, "--")
+	return textSince(ctx, dir, c.from, c.head)
+}
+
+// screened is what the secret rule reads: the change, and all the branch adds
+// over base where the change leaves a dependency's work out.
+func (c ocrChange) screened(ctx context.Context, dir string) (string, error) {
+	text, err := c.text(ctx, dir)
+	if err != nil || c.from == c.base {
+		return text, err
+	}
+	all, err := textSince(ctx, dir, c.base, c.head)
+	return all + text, err
+}
+
+func textSince(ctx context.Context, dir, from, head string) (string, error) {
+	return git(ctx, dir, nil, "", "diff", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", from, head, "--")
 }
 
 // secretPath reports whether file is one whose change goes to no reviewer.

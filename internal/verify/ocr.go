@@ -107,7 +107,13 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 	// Asked before any reviewer is chosen, so it is asked once.
 	if req.Withhold != nil {
 		brief, _ := v.taskBrief(req) // what it leaves out, a reviewer that reads it says
-		if why := req.Withhold(ctx, diff, brief); why != "" {
+		checked, err := v.screened(ctx, req.Dir, diff)
+		if err != nil {
+			res.ReviewUnavailable = "the change could not be read for the review"
+			slog.Warn("verify: reading the diff failed; the work is not reviewed", "task", req.TaskID, "err", err)
+			return ""
+		}
+		if why := req.Withhold(ctx, checked, brief); why != "" {
 			res.ReviewUnavailable = why
 			slog.Warn("verify: the work is not reviewed", "task", req.TaskID, "reason", why)
 			return ""
@@ -147,11 +153,11 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 	if slices.ContainsFunc(c.files, func(f changedFile) bool { return inOwnRules(f.name) }) {
 		return instead(" does not review a change to its own rules", nil)
 	}
-	if slices.ContainsFunc(c.files, func(f changedFile) bool { return secretPath(f.name, v.Protected) }) {
+	if slices.ContainsFunc(c.added, func(f changedFile) bool { return secretPath(f.name, v.Protected) }) {
 		res.ReviewUnavailable = secretFile
 		return ""
 	}
-	sent, err := c.text(ctx, req.Dir)
+	sent, err := c.screened(ctx, req.Dir)
 	if err != nil {
 		return failed(err)
 	}

@@ -10,6 +10,8 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/guard"
+	"github.com/Guria-Studio/orch/internal/judge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/verify"
@@ -40,7 +42,7 @@ const (
 	taskLine = "// from the task"
 )
 
-func newDepended(t *testing.T) *depended {
+func newDepended(t *testing.T, more ...string) *depended {
 	t.Helper()
 	repo := scopeRepo(t)
 	gitIn(t, repo, "checkout", "-q", "-b", "orch/T-0", "main")
@@ -48,7 +50,11 @@ func newDepended(t *testing.T) *depended {
 	appendTo(t, filepath.Join(repo, "go.mod"), "// required by the dependency")
 	write(t, filepath.Join(repo, "dep.go"), "package x // the dependency's own\n")
 	write(t, filepath.Join(repo, "dep_test.go"), "package x // the dependency's test\n")
-	gitIn(t, repo, "add", "-A")
+	// more is further files of the dependency's: name, body, ...
+	for i := 0; i+1 < len(more); i += 2 {
+		write(t, filepath.Join(repo, more[i]), more[i+1])
+	}
+	gitIn(t, repo, "add", "-A", "-f")
 	gitIn(t, repo, "commit", "-qm", "dependency")
 	gitIn(t, repo, "checkout", "-q", "main")
 	m := worktree.NewManager(repo, false)
@@ -279,5 +285,105 @@ func TestOCRReadsOnlyTheTasksOwnChanges(t *testing.T) {
 	v.Verify(context.Background(), contract.VerifyRequest{TaskID: "T-1", Writer: model.BackendCodex, Dir: r.dir, DepsCommit: deps})
 	if base := r.got("base.files"); !strings.Contains(base, "dep.go") || strings.Contains(base, "store.go") {
 		t.Errorf("OCR's base holds %q, want the dependency's file and not the task's", base)
+	}
+}
+
+// merge-tree runs none of the repository's merge drivers: an agent can write
+// one, and it would run outside its sandbox and choose what the review sees.
+func TestReviewRunsNoMergeDriver(t *testing.T) {
+	d := newDepended(t)
+	d.work()
+	write(t, filepath.Join(d.repo, "other.go"), "package x // other.go\n// line\n// a person's\n// line\n")
+	d.onMain("commit", "-qam", "person")
+	d.mergeMain()
+	// The agent's: keep the branch's copy, so the task's line is on both sides.
+	mark := filepath.Join(t.TempDir(), "ran")
+	gitIn(t, d.wt, "config", "merge.agents.driver", "touch '"+mark+"'; git show HEAD:%P > %A")
+	write(t, filepath.Join(d.repo, ".git", "info", "attributes"), "other.go merge=agents\n")
+	prompt, res := d.reviewed(verify.Verifier{})
+	if res.Failure != "" || res.Reviewer != "claude" {
+		t.Fatalf("Verify = %q, reviewer %q, %q", res.Failure, res.Reviewer, res.ReviewUnavailable)
+	}
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Errorf("the repository's merge driver ran (%v)", err)
+	}
+	onlyTheTasks(t, prompt)
+}
+
+// secretKey is an invented key, assembled so no scanner takes it for one.
+var secretKey = "AKIA" + "INVENTEDKEY00000"
+
+// A dependency's secret is in no diff of the task's own, and still keeps the
+// change from the reviewer: the rules read all the branch adds over the base.
+func TestADependencysSecretKeepsTheChangeFromTheReviewer(t *testing.T) {
+	d := newDepended(t, "key.go", "package x // "+secretKey+"\n")
+	d.work()
+	seen := &promptKeeper{}
+	_, start := d.m.Commits("T-1")
+	v := verify.Verifier{Cfg: config.Verify{Commands: []string{"true"}, Review: true, Reviewer: "claude", TimeoutS: 30},
+		Base: "main", Root: d.repo, Once: seen}
+	res := v.Verify(context.Background(), contract.VerifyRequest{TaskID: "T-1", Writer: model.BackendCodex, Dir: d.wt,
+		BaseCommit: rev(t, d.repo, "main"), StartCommit: start, DepsCommit: d.m.DepsCommit("T-1"),
+		Withhold: func(_ context.Context, sent, brief string) string {
+			if !guard.MaySend(sent, brief) {
+				return "it holds a secret"
+			}
+			return ""
+		}})
+	if res.ReviewUnavailable != "it holds a secret" || seen.prompt != "" {
+		t.Errorf("review unavailable %q, sent:\n%s", res.ReviewUnavailable, seen.prompt)
+	}
+}
+
+// ocrDepended is an OCR rig whose task has a dependency with files merged in,
+// and the commit that says so.
+func ocrDepended(t *testing.T, files map[string]string) (*ocrRig, string) {
+	t.Helper()
+	r := newOCRRig(t)
+	r.git("checkout", "-q", "-b", "orch/T-0", "main")
+	r.commit(files)
+	deps := strings.TrimSpace(r.git("rev-parse", "HEAD"))
+	r.git("checkout", "-q", "orch/T-1")
+	r.git("merge", "-q", "--no-edit", "orch/T-0")
+	return r, deps
+}
+
+func TestADependencysSecretOrProtectedFileIsNotSentToOCR(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"a secret":         {"key.go": "package store // " + secretKey + "\n"},
+		"a protected file": {"secure/p.go": "package secure\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, deps := ocrDepended(t, files)
+			v := r.verifier()
+			v.Protected = []string{"secure/**"}
+			res := v.Verify(context.Background(), contract.VerifyRequest{TaskID: "T-1", Writer: model.BackendCodex, Dir: r.dir, DepsCommit: deps})
+			if res.Reviewer != "" || !strings.Contains(res.ReviewUnavailable, "was not sent for review") {
+				t.Errorf("reviewer %q, review unavailable %q", res.Reviewer, res.ReviewUnavailable)
+			}
+			if calls := r.got("calls"); calls != "" {
+				t.Errorf("ocr ran: %s", calls)
+			}
+		})
+	}
+}
+
+func TestTheJudgeIsNotSentADependencysSecretOrProtectedFile(t *testing.T) {
+	for name, file := range map[string][2]string{
+		"a secret":         {"key.go", "package x // " + secretKey + "\n"},
+		"a protected file": {"secure/p.go", "package secure\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newJudge(t, judgeAnswering{p: 0.9})
+			d := newDepended(t, file[0], file[1])
+			d.work()
+			v := verify.Verifier{Cfg: config.Verify{Commands: []string{"true"}, TimeoutS: 10}, Base: "main", Root: d.repo, Judge: judging(s.setup()), Protected: []string{"secure/**"}}
+			req := judged(d.wt)
+			req.BaseCommit, req.DepsCommit = rev(t, d.repo, "main"), d.m.DepsCommit("T-1")
+			res := v.Verify(context.Background(), req)
+			if res.Opinion == nil || res.Opinion.Unavailable != string(judge.HoldsSecret) || len(s.sent()) != 0 {
+				t.Errorf("%+v, %d requests", res.Opinion, len(s.sent()))
+			}
+		})
 	}
 }

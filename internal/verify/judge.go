@@ -272,11 +272,15 @@ func (v Verifier) judgeInput(ctx context.Context, setup JudgeSetup, req contract
 	if err != nil {
 		return in, judge.NothingToAsk, err
 	}
-	if slices.ContainsFunc(c.files, func(f changedFile) bool { return secretPath(f.name, v.Protected) }) {
+	if slices.ContainsFunc(c.added, func(f changedFile) bool { return secretPath(f.name, v.Protected) }) {
 		in.secretIn = []string{whereProtected}
 		return in, judge.HoldsSecret, nil
 	}
 	diff, err := c.text(ctx, req.Dir)
+	if err != nil {
+		return in, judge.NothingToAsk, err
+	}
+	all, err := c.screened(ctx, req.Dir)
 	if err != nil {
 		return in, judge.NothingToAsk, err
 	}
@@ -298,7 +302,7 @@ func (v Verifier) judgeInput(ctx context.Context, setup JudgeSetup, req contract
 		texts []string
 	}{
 		{"title", []string{req.Title}}, {"description", []string{req.Description}}, {"spec section", []string{spec}},
-		{"file names", names}, {"diff", []string{diff}},
+		{"file names", names}, {"diff", []string{all}},
 	} {
 		if !guard.MaySendBesidesExamples(field.texts...) {
 			in.secretIn = append(in.secretIn, field.name)

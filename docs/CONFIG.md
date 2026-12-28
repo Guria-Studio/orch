@@ -1285,8 +1285,11 @@ task's, the review, `dispatch.tdd`, the rules that apply and Open Code Review
 compare the branch with the base plus those merges, so only what the task did
 is left, its edits to the dependency's files included; the reviewer is told in
 one line that the dependency's work is there. The checks still run on the
-whole branch, and `ORCH_CHANGED_FILES` lists all of it. Where the two cannot
-be told apart (they conflict, git is older than 2.38, or the agent rewrote the
+whole branch, and `ORCH_CHANGED_FILES` lists all of it. The rules that keep a
+secret or a protected file from a reviewer also still read all the branch adds
+over the base. The merge made to compare with uses none of the repository's git
+settings, its merge drivers and attributes included. Where the two cannot be
+told apart (they conflict, git is older than 2.38, or the agent rewrote the
 history with a squash or a rebase), the whole diff is reviewed and the
 reviewer is told which files the dependency changed; `dispatch.tdd` and the
 rules then count them too. A task dispatched by an older orch is reviewed as
