@@ -10,6 +10,7 @@ import { AgentGlyphs } from "./AgentGlyphs";
 import { ContextMenu } from "./ContextMenu";
 import type { MenuItem } from "./fileMenu";
 import { hasPRBadge, PRBadge } from "./PRBadge";
+import { placeText } from "../hosts";
 
 type Props = {
   row: Row;
@@ -59,7 +60,7 @@ export function SidebarRow({ row, active, expanded, onToggle, onOpen, onOpenTerm
           data-row-toggle
           tabIndex={-1}
           aria-expanded={expanded === true}
-          aria-label={t(expanded ? "shell.sidebar.fold" : "shell.sidebar.unfold", { name: row.branch || row.root })}
+          aria-label={t(expanded ? "shell.sidebar.fold" : "shell.sidebar.unfold", { name: row.branch || placeText(row.root) })}
           onClick={onToggle}
           className="flex h-full items-center pl-6 text-muted-fg hover:text-fg"
         >

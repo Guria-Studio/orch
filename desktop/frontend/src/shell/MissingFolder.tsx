@@ -141,7 +141,7 @@ export function MissingFolder({
       {draft && (
         <div className="flex min-h-0 flex-1 flex-col border-t border-line">
           <div className="flex shrink-0 items-center gap-3 px-4 py-2 text-xs text-muted-fg">
-            <span className="min-w-0 flex-1">{t("missing.draft", { name: draft.name })}</span>
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t("missing.draft", { name: draft.name })}</span>
             <button type="button" onClick={() => void copyText(draft.text).then(() => setCopied(true), toastError)} className="shrink-0 rounded-md border border-line-strong px-2.5 py-1 hover:bg-hover hover:text-fg">
               {t(copied ? "common.copied" : "common.copy")}
             </button>

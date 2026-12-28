@@ -1,3 +1,4 @@
+import { placeText } from "./hosts";
 import { fromCode, hasKey, t, type MessageKey, type Vars } from "./i18n";
 
 // The page's half of desktop/coded.go: a reason the Go side sends as English
@@ -30,7 +31,7 @@ export function codedText(code: string | null | undefined, params: CodeParams, f
 export function errorText(err: unknown, say?: (params: CodeParams) => CodeParams): string {
   const message = String((err as Error | null)?.message ?? err);
   const c = causeOf(err);
-  return c ? codedText(c.code, say ? say(c.params) : c.params, message) : message;
+  return placeText(c ? codedText(c.code, say ? say(c.params) : c.params, message) : message);
 }
 
 /** A thrown binding error's code and params (its Wails cause), or null when it has none. */

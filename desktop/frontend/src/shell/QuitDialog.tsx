@@ -6,6 +6,7 @@ import "../i18n/quit";
 import type { UnsavedFile } from "../models";
 import { quitStore, unsavedFiles, type QuitStore } from "../quit";
 import { tabKey } from "../tabs";
+import { placeText } from "../hosts";
 
 // The question before quitting (quit.ts): the files with unsaved changes,
 // apart those whose text has no copy on disk and would be lost, and the
@@ -33,7 +34,7 @@ function Files({ id, label, files, warn }: { id: string; label: string; files: U
           const parts = f.path.split("/");
           const name = parts.pop() ?? f.path;
           return (
-            <li key={tabKey({ kind: "file", root: f.root, path: f.path })} title={visible([f.root, ...parts].join("/"))} className="break-all">
+            <li key={tabKey({ kind: "file", root: f.root, path: f.path })} title={visible(placeText([f.root, ...parts].join("/")))} className="break-all">
               {visible(name)}
             </li>
           );
@@ -100,7 +101,7 @@ export function QuitDialog({ store = quitStore }: { store?: QuitStore }) {
               <ul className="mt-1 space-y-0.5">
                 {chats.map((c, i) => (
                   <li key={i} className="break-all">
-                    <span className="font-medium">{visible(c.agent)}</span> <span className="font-mono text-[11px] text-muted-fg">{visible(c.folder)}</span>
+                    <span className="font-medium">{visible(c.agent)}</span> <span className="font-mono text-[11px] text-muted-fg">{visible(placeText(c.folder))}</span>
                   </li>
                 ))}
               </ul>

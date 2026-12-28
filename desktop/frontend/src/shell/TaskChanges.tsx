@@ -114,8 +114,8 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
                 className={`flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs ${open ? "bg-white/8" : "hover:bg-white/5"}`}
               >
                 {open ? <ChevronDown className="size-3 shrink-0 text-muted-fg" /> : <ChevronRight className="size-3 shrink-0 text-muted-fg" />}
-                <span className="shrink-0 text-fg/90">{name}</span>
-                <span className="min-w-0 flex-1 truncate text-2xs text-muted-fg">{dir}</span>
+                <span className="min-w-0 truncate text-fg/90">{name}</span>
+                <span className="min-w-0 flex-1 shrink-[100] truncate text-2xs text-muted-fg">{dir}</span>
                 {found.length > 0 && <span className="shrink-0 rounded border border-amber-500/40 px-1 text-3xs text-amber-300">{t("delivery.findings", { count: found.length })}</span>}
                 <span className="shrink-0 font-mono text-2xs tabular-nums">
                   <span className="text-emerald-400">+{f.additions}</span> <span className="text-red-400">−{f.deletions}</span>

@@ -5,7 +5,7 @@ import type { Listener } from "../../bindings/github.com/Guria-Studio/orch/deskt
 import { projectBase, type ProjectTasks } from "../api";
 import { errorText } from "../coded";
 import { relInRoot } from "../composer";
-import { parseRoot } from "../hosts";
+import { parseRoot, placeText } from "../hosts";
 import { t as tr, useT, type MessageKey } from "../i18n";
 import { toastError } from "../toasts";
 import { changedValues, configValues, editedSections, fieldKind, MASKED, type Effective } from "../projectConfig";
@@ -99,8 +99,8 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
             <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-medium">{t("shell.ports.title")}</h2>
-                <p className="truncate font-mono text-2xs text-muted-fg" title={root}>
-                  {root}
+                <p className="truncate font-mono text-2xs text-muted-fg" title={placeText(root)}>
+                  {placeText(root)}
                 </p>
               </div>
               <button ref={first} type="button" aria-label={t("common.close")} title={t("common.close")} onClick={() => setOpen(false)} className="flex size-6 shrink-0 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg">

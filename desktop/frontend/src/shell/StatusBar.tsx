@@ -6,6 +6,7 @@ import type { ServerInfo } from "../servers";
 import { usageStore, type UsageStore } from "../usageStore";
 import type { Section } from "./prefs";
 import { PortsButton } from "./ProjectPanels";
+import { NoticesItem } from "./Toaster";
 import { UpdateNotice, UpdateReady } from "./UpdateNotice";
 import { AgentsItem } from "./statusbar/AgentsItem";
 import { useFooterData } from "./statusbar/data";
@@ -89,8 +90,9 @@ export function StatusBar({
           projects: on("projects") && <span>{t("shell.status.projects", { count: projects.length })}</span>,
         }}
       />
-      {/* Outside FitRow: a ready update never folds into More. */}
+      {/* Outside FitRow: a ready update and the notices never fold into More. */}
       <UpdateReady />
+      <NoticesItem />
     </footer>
   );
 }

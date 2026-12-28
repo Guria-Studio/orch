@@ -13,7 +13,7 @@ import { Code, Markdown } from "./Code";
 import { ContextMenu } from "./ContextMenu";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { absPath, baseOf, buildMenu, dirOf, importSummary, menuScope, nameProblem, trashConfirm, type Caps, type Target } from "./fileMenu";
-import { hostOf } from "../hosts";
+import { hostOf, parseRoot } from "../hosts";
 import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
 import { errorText as codedErrorText } from "../coded";
@@ -457,7 +457,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, serve
         case "paste":
           return await paste(into);
         case "copy-path":
-          return tg && (await copyText(absPath(root, tg.path)), flash(t("files.path_copied")));
+          return tg && (await copyText(absPath(parseRoot(root).path, tg.path)), flash(t("files.path_copied")));
         case "copy-rel":
           return tg && (await copyText(tg.path), flash(t("files.rel_path_copied")));
         case "duplicate":

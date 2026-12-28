@@ -40,7 +40,7 @@ export function Quality({
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line px-5 py-2.5">
         <h2 className="text-sm font-semibold tracking-tight">{t("quality.title")}</h2>
         <span className="text-2xs text-muted-fg">{workspace.name}</span>
-        <div className="ml-auto flex rounded-md border border-line-strong bg-card p-0.5 text-xs">
+        <div className="ml-auto flex max-w-full flex-wrap rounded-md border border-line-strong bg-card p-0.5 text-xs">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
               key={id}

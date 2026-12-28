@@ -64,7 +64,7 @@ export function RunTrustPrompt({ question: q, where, onAnswer }: { question: Run
         <h2 id="run-trust-title" className="text-sm font-semibold">
           {t("runtrust.title")}
         </h2>
-        <p id="run-trust-body" className="mt-2 max-h-24 overflow-auto break-all text-muted-fg">
+        <p id="run-trust-body" className="mt-2 max-h-24 overflow-auto [overflow-wrap:anywhere] text-muted-fg">
           {t("runtrust.body", { folder: visible(parseRoot(q.folder).path), where })}
         </p>
         {count > 0 && (

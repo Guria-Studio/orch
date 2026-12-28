@@ -1,3 +1,4 @@
+import { placeText } from "./hosts";
 import type { Entry } from "./models";
 import type { MessageKey } from "./i18n";
 import { t } from "./i18n";
@@ -99,7 +100,7 @@ export function reportTransfer(
     return undefined;
   }
   const req = outcome.pending;
-  toast("warning", t("files.transfer.pending", { server: deps.server ?? root }));
+  toast("warning", t("files.transfer.pending", { server: deps.server ?? placeText(root) }));
   return async () => {
     const folders = [...new Set([...(req.items ?? []).map(parentOf), req.dir])];
     const listings: Record<string, string[]> = {};

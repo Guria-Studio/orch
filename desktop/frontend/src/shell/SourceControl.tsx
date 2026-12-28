@@ -312,8 +312,8 @@ function GroupView({
                   aria-label={dir ? t("scm.row_in", { name, status: statusName(c.status), dir }) : t("scm.row", { name, status: statusName(c.status) })}
                   className="flex min-w-0 flex-1 items-baseline gap-2 py-1 pl-6 pr-1 text-left"
                 >
-                  <span className="shrink-0 truncate">{name}</span>
-                  <span className="min-w-0 truncate text-3xs text-muted-fg/70">{from ? `${from} ${dir}`.trim() : dir}</span>
+                  <span className="min-w-0 truncate">{name}</span>
+                  <span className="min-w-0 shrink-[100] truncate text-3xs text-muted-fg/70">{from ? `${from} ${dir}`.trim() : dir}</span>
                 </button>
                 <span className="hidden shrink-0 items-center group-hover:flex group-focus-within:flex">
                   {id !== "conflicted" && (

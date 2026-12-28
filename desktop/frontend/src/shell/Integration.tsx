@@ -60,7 +60,7 @@ export function IntegrationSection({ project, stamp = "" }: { project: ProjectRe
           </p>
           <ul>
             {d.tasks.map((x) => (
-              <li key={x.id} className="truncate">
+              <li key={x.id} className="truncate" title={x.title}>
                 <span className="mr-2 font-mono text-2xs text-muted-fg">{x.id}</span>
                 {x.title}
               </li>
@@ -74,8 +74,8 @@ export function IntegrationSection({ project, stamp = "" }: { project: ProjectRe
             ))}
           </ul>
           {commands.map((c) => (
-            <div key={c.cmd} className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 rounded border border-line bg-bg px-2 py-1 font-mono text-2xs break-all">{c.cmd}</code>
+            <div key={c.cmd} className="flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 basis-52 rounded border border-line bg-bg px-2 py-1 font-mono text-2xs break-all">{c.cmd}</code>
               <button type="button" onClick={() => void copyOrSay(c.cmd)} className={button}>
                 {c.label}
               </button>
