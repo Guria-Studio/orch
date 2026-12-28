@@ -607,7 +607,7 @@ function Cards({ destinations, value, onChange }: { destinations: DestinationInf
               tabIndex={i === current ? 0 : -1}
               onClick={() => pick(i)}
               onKeyDown={onKeyDown}
-              className={`flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${d.id === value ? "border-accent/70 bg-sidebar-accent" : "border-line-strong/70 bg-card/50 hover:bg-white/5"}`}
+              className={`flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent ${d.id === value ? "border-accent/70 bg-sidebar-accent" : "border-line-strong/70 bg-card/50 hover:bg-white/5"}`}
             >
               <span className="text-[13px] font-medium">{name}</span>
               <span className="text-xs text-muted-fg">{t(`judge.sub_${d.id}` as "judge.sub_own")}</span>
@@ -686,7 +686,7 @@ function Key({ folder, info, server, saved, editing, setEditing, onState, onFail
             save();
           }}
         >
-          <input ref={field} type="password" autoFocus autoComplete="off" spellCheck={false} aria-label={t("judge.key_field", { name })} className="h-8 w-64 max-w-full rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none focus:border-accent/60" />
+          <input ref={field} type="password" autoFocus autoComplete="off" spellCheck={false} aria-label={t("judge.key_field", { name })} className="h-8 w-64 max-w-full rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none focus:border-accent" />
           <div className="flex gap-2">
             <button type="submit" className={button}>
               {t("judge.key_save")}

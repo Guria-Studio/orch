@@ -10,6 +10,7 @@ import { errorText } from "../taskApi";
 import { StatusDot } from "./bits";
 import type { CanvasNode } from "./graph/canvasApi";
 import { GraphCanvas } from "./graph/GraphCanvas";
+import { STATE as STATE_COLOR } from "../stateColors";
 
 // The Tasks tab's two views of what happens after the agent: CI (the pipeline
 // as the project set it up, each workflow's jobs as a graph, the pull requests
@@ -66,7 +67,7 @@ const STATE: Record<Stage["state"], string> = {
   off: "border-line-strong text-muted-fg",
   missing: "border-amber-500/50 text-amber-300",
 };
-const CI_TEXT: Record<string, string> = { failure: "text-red-400", success: "text-emerald-400", pending: "text-sky-400" };
+const CI_TEXT: Record<string, string> = { failure: STATE_COLOR.blocked.text, success: STATE_COLOR.done.text, pending: STATE_COLOR.ci.text };
 
 export function CIView({ project, selected, onSelect }: { project: ProjectTasks; selected: string; onSelect: (id: string) => void }) {
   const t = useT();
@@ -98,7 +99,7 @@ export function CIView({ project, selected, onSelect }: { project: ProjectTasks;
         <ol className="flex items-stretch gap-1 overflow-x-auto">
           {pipelineStages(ci).map((s, i) => (
             <li key={s.key} className="flex min-w-44 flex-1 items-stretch gap-1">
-              {i > 0 && <ChevronRight className="size-4 shrink-0 self-center text-muted-fg/50" aria-hidden />}
+              {i > 0 && <ChevronRight className="size-4 shrink-0 self-center text-muted-fg/70" aria-hidden />}
               <div className={`flex-1 rounded-lg border bg-card p-3 ${s.state === "off" ? "border-line opacity-70" : s.state === "missing" ? "border-amber-500/40" : "border-line-strong"}`}>
                 <div className="mb-1.5 flex items-center gap-2">
                   <span className="text-[13px] font-semibold">{s.title}</span>

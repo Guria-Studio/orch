@@ -90,7 +90,7 @@ export function RunTrustPrompt({ question: q, where, onAnswer }: { question: Run
           <button ref={cancel} type="button" onClick={() => onAnswer(false)} className="rounded-md border border-line-strong px-3 py-1.5 hover:bg-white/8">
             {t("runtrust.cancel")}
           </button>
-          <button type="button" onClick={() => onAnswer(true)} className="rounded-md bg-amber-600 px-3 py-1.5 font-medium text-white hover:bg-amber-500">
+          <button type="button" onClick={() => onAnswer(true)} className="rounded-md bg-amber-700 px-3 py-1.5 font-medium text-white hover:bg-amber-800">
             {t("runtrust.allow")}
           </button>
         </div>

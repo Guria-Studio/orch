@@ -44,7 +44,7 @@ export function AgentTrustPrompt({ store = trustPrompt }: { store?: TrustStore }
           <button ref={cancel} type="button" onClick={() => store.answer(false)} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("chat.trust.cancel")}
           </button>
-          <button type="button" onClick={() => store.answer(true)} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500">
+          <button type="button" onClick={() => store.answer(true)} className="rounded-md bg-amber-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800">
             {t("chat.trust.allow")}
           </button>
         </div>

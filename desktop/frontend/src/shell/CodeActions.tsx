@@ -69,7 +69,7 @@ export function ChatCodeBlock({ code, lang, onTerminal }: { code: string; lang: 
             </button>
             <button
               type="button"
-              className="rounded bg-red-600 px-2 py-0.5 font-medium text-white hover:bg-red-500"
+              className="rounded bg-red-600 px-2 py-0.5 font-medium text-white hover:bg-red-700"
               onClick={() => {
                 setAsking(false);
                 onTerminal?.(command, true);

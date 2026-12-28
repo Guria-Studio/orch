@@ -297,7 +297,7 @@ function BudgetInput({ cli, name, value, onSaved }: { cli: string; name: string;
             if (e.key === "Enter") e.currentTarget.blur();
             if (e.key === "Escape") (setDraft(value), setStatus({ kind: "" }));
           }}
-          className={`h-7 w-16 rounded-md border bg-bg px-1.5 text-right text-xs tabular-nums outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60 ${status.kind === "invalid" ? "border-red-400/70" : "border-line-strong"}`}
+          className={`h-7 w-16 rounded-md border bg-bg px-1.5 text-right text-xs tabular-nums outline-none select-text placeholder:text-muted-fg/70 focus:border-accent ${status.kind === "invalid" ? "border-red-400/70" : "border-line-strong"}`}
         />
       </label>
       <span role="status" className={`text-[10px] ${status.kind === "invalid" ? "text-red-400" : "text-muted-fg"}`}>

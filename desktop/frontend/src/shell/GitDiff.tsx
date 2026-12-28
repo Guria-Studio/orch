@@ -362,7 +362,7 @@ function Text({ line, hi, li, plan, tokens }: { line: GitLine; hi: number; li: n
 }
 
 const bg = (k: string) => (k === "add" ? "bg-emerald-500/10" : k === "del" ? "bg-red-500/10" : "");
-const gutterBg = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/50");
+const gutterBg = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/70");
 const marker = (k: string) => (k === "add" ? "+" : k === "del" ? "−" : "");
 
 function HunkBar({ hunk, hi, p }: { hunk: ScmHunk; hi: number; p: ViewProps }) {

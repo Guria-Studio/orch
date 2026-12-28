@@ -14,6 +14,7 @@ import { hostTone, needsAnswer, type HostTone, type ServerInfo } from "../server
 import { mergeQuotas, type Quota } from "./Usage";
 import { until } from "./usageRings";
 import { cliName } from "./usageSpend";
+import { STATE } from "../stateColors";
 
 // Out of the main bundle: it shows only after an absence.
 const AwayCard = lazy(() => import("./Away").then((m) => ({ default: m.AwayCard })));
@@ -218,7 +219,7 @@ export function Home(props: Props) {
               {working.map((d) => (
                 <li key={`${d.projectBase}/${d.taskId}`}>
                   <button type="button" onClick={() => props.onOpenTask(d.projectBase, d.taskId)} className={row}>
-                    <Play className="size-3.5 shrink-0 text-emerald-400" />
+                    <Play className={`size-3.5 shrink-0 ${STATE["in-progress"].text}`} />
                     <span className={rowText}>
                       <Where project={d.projectName} task={d.taskId} />
                       {/* Who and since when takes a line more rather than lose its end. */}
@@ -248,7 +249,7 @@ export function Home(props: Props) {
                 title={c.title || t("shell.tab.new_conversation")}
                 className="inline-flex max-w-40 items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs hover:bg-white/5"
               >
-                <span className={`size-1.5 shrink-0 rounded-full ${c.busy ? "animate-pulse bg-yellow-500" : "bg-accent-soft/60"}`} />
+                <span className={`size-1.5 shrink-0 rounded-full ${c.busy ? `animate-pulse ${STATE["in-progress"].dot}` : "bg-accent-soft/60"}`} />
                 <span className="truncate">{c.title || t("shell.tab.new_conversation")}</span>
               </button>
             ))
@@ -276,7 +277,7 @@ export function Home(props: Props) {
   );
 }
 
-const SERVER_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500/60" };
+const SERVER_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500" };
 
 // The servers, compact: each one's status and a Connect when it is offline,
 // a Review when it waits for an answer (an approval, an update) that only
@@ -346,7 +347,7 @@ export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: 
 }
 
 // A shortcut, quieter than bits.Kbd: the home's hints are one muted line.
-const Keys = ({ children }: { children: ReactNode }) => <kbd className="font-sans text-2xs opacity-60">{children}</kbd>;
+const Keys = ({ children }: { children: ReactNode }) => <kbd className="font-sans text-2xs">{children}</kbd>;
 
 const Where = ({ project, task }: { project: string; task: string }) => (
   <>
@@ -364,7 +365,7 @@ function FolderStatus({ loaded, state, ci }: { loaded: boolean; state: Engine | 
         <span>{loaded ? t("home.engine.unknown") : t("home.engine.reading")}</span>
       ) : state.running ? (
         <span className="whitespace-nowrap text-fg">
-          <span className="text-emerald-400">●</span> {t("home.engine.running")}
+          <span aria-hidden className={STATE["in-progress"].text}>●</span> {t("home.engine.running")}
           {state.max > 0 && <span className="text-muted-fg tabular-nums"> {t("home.engine.slots", { used: state.used, max: state.max })}</span>}
         </span>
       ) : (

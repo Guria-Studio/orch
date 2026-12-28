@@ -96,7 +96,7 @@ export function SkillsView() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("skills.search")}
                 aria-label={t("skills.search")}
-                className="h-7 w-56 rounded-md border border-line-strong bg-bg pr-2 pl-7 text-xs outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60"
+                className="h-7 w-56 rounded-md border border-line-strong bg-bg pr-2 pl-7 text-xs outline-none select-text placeholder:text-muted-fg/70 focus:border-accent"
               />
             </label>
           </div>
@@ -210,7 +210,7 @@ function AddSkill({ onInstalled }: { onInstalled: () => void }) {
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? "skills-add-path-error" : undefined}
           spellCheck={false}
-          className="h-8 min-w-0 flex-1 rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60"
+          className="h-8 min-w-0 flex-1 rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none select-text placeholder:text-muted-fg/70 focus:border-accent"
         />
         <button type="submit" disabled={busy || !path.trim()} className="flex h-8 items-center gap-1.5 rounded-md border border-line-strong px-3 text-xs hover:bg-muted disabled:opacity-40">
           <FolderSearch className="size-3.5" /> {t("skills.add.inspect")}

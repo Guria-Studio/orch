@@ -28,7 +28,7 @@ export function TelemetryCard() {
         </strong>{" "}
         <span className="text-fg/80">{t("telemetry.notice.body")}</span>
       </p>
-      <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((v) => !v)} className="mt-2 text-accent hover:underline">
+      <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((v) => !v)} className="mt-2 text-accent-soft hover:underline">
         {t("telemetry.notice.see")}
       </button>
       <div id={detailsId} className="mt-1.5" hidden={!open}>

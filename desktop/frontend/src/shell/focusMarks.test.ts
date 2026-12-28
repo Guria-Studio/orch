@@ -53,6 +53,6 @@ describe("focus marks", () => {
   });
 
   it("marks a search box from around it", () => {
-    expect(sources["./composerControls.tsx"]).toContain("focus-within:border-accent/60");
+    expect(sources["./composerControls.tsx"]).toContain("focus-within:border-accent");
   });
 });

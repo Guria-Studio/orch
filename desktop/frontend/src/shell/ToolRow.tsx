@@ -110,7 +110,7 @@ export function Diff({ path, oldText, newText }: { path: string; oldText: string
       <pre className="max-h-80 overflow-auto font-mono text-2xs leading-5">
         {lines.map((l, i) =>
           l === null ? (
-            <div key={i} className="px-2 text-muted-fg/60">⋯</div>
+            <div key={i} className="px-2 text-muted-fg/70">⋯</div>
           ) : (
             <div key={i} className={`px-2 ${l.op === "+" ? "bg-emerald-500/10 text-emerald-300" : l.op === "-" ? "bg-red-500/10 text-red-300" : "text-fg/60"}`}>
               {l.op} {l.text}

@@ -33,7 +33,7 @@ export type AddProjectCtx = {
 
 export const AddProjectContext = createContext<AddProjectCtx>({ servers: [], onPick: () => {}, request: 0, onOpened: () => {}, added: 0 });
 
-const DOT: Record<TargetTone, string> = { local: "", online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500/60" };
+const DOT: Record<TargetTone, string> = { local: "", online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500" };
 const serverName = (s: ServerInfo | undefined, id: string) => (s ? s.name || s.target : id);
 
 function Dot({ tone }: { tone: TargetTone }) {

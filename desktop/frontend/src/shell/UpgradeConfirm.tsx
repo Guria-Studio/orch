@@ -60,7 +60,7 @@ export function UpgradeConfirm({ server }: { server: ServerInfo }) {
         <button ref={cancel} type="button" disabled={working} className="rounded border border-line-strong px-2 py-0.5 hover:bg-white/8 disabled:opacity-50" onClick={() => answer(false)}>
           {t("remote.servers.upgrade.later")}
         </button>
-        <button type="button" disabled={working} className="rounded bg-red-600 px-2 py-0.5 font-medium text-white hover:bg-red-500 disabled:opacity-50" onClick={() => answer(true)}>
+        <button type="button" disabled={working} className="rounded bg-red-600 px-2 py-0.5 font-medium text-white hover:bg-red-700 disabled:opacity-50" onClick={() => answer(true)}>
           {t("remote.servers.upgrade.confirm")}
         </button>
       </span>

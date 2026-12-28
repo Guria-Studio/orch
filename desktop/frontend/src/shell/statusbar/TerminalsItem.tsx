@@ -20,7 +20,7 @@ export function TerminalsItem({ root, localTerminals, sessions, actions }: { roo
       aria-label={label}
       title={label}
       onClick={() => (item.kind === "local" ? actions.openTerminal(root) : actions.openServerSessions(hostOf(root)))}
-      className={`shrink-0 rounded px-1 whitespace-nowrap hover:bg-white/[0.06] hover:text-fg ${item.stale ? "opacity-60" : ""}`}
+      className={`shrink-0 rounded px-1 whitespace-nowrap hover:bg-white/[0.06] hover:text-fg ${item.stale ? "opacity-80" : ""}`}
     >
       {terminalsText(item)}
       {asOf && <span> · {asOf}</span>}

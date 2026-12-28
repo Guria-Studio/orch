@@ -221,7 +221,7 @@ export function AgentMenu({
               }}
               placeholder={t("chat.picker.prompt")}
               aria-label={t("chat.picker.prompt")}
-              className="block w-full resize-none rounded-md border border-line bg-bg/60 px-2 py-1.5 text-xs outline-none placeholder:text-muted-fg/70 focus:border-accent/60"
+              className="block w-full resize-none rounded-md border border-line bg-bg/60 px-2 py-1.5 text-xs outline-none placeholder:text-muted-fg/70 focus:border-accent"
             />
           )}
           {(p.model || p.effort) && (

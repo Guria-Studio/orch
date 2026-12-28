@@ -330,7 +330,7 @@ function RemoveConfirm({ server, counts, onConfirm, onClose }: { server: ServerI
           <button ref={cancel} type="button" onClick={onClose} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("remote.servers.cancel")}
           </button>
-          <button type="button" disabled={working} onClick={() => void go()} className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50">
+          <button type="button" disabled={working} onClick={() => void go()} className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50">
             {t("remote.servers.remove_confirm.action")}
           </button>
         </div>

@@ -19,6 +19,7 @@ import { ModelName, StatusDot } from "./bits";
 import { DecisionLine } from "./DecisionLine";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { JudgeColumnSign, JudgeMark } from "./JudgeMark";
+import { STATE } from "../stateColors";
 
 // The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
 const TaskGraph = lazy(() => import("./graph/TaskGraph").then((m) => ({ default: m.TaskGraph })));
@@ -55,13 +56,6 @@ const tabs: { id: Tab; label: MessageKey; icon: typeof Columns3 }[] = [
   { id: "graph", label: "tasks.view.graph", icon: GitFork },
 ];
 
-const statusBorder: Record<string, string> = {
-  "in-progress": "border-yellow-500",
-  done: "border-emerald-500/40",
-  blocked: "border-red-500/50",
-  todo: "border-line-strong",
-  backlog: "border-line",
-};
 
 // One folder's tasks, as the dashboard shows them: a kanban, the phases, the
 // graph, with the run panel above (`orch run` of the project, on this Mac or
@@ -303,7 +297,7 @@ type ViewProps = { tasks: Task[]; selected: string; onSelect: (id: string) => vo
 type CardActions = { unblock: (task: Task) => Promise<void>; allow: (task: Task) => void; guard: () => boolean; changed?: () => void };
 
 const DELIVERY: Record<Delivery, { label: MessageKey; icon: typeof Hourglass; className: string }> = {
-  ci_pending: { label: "tasks.card.ci_pending", icon: Hourglass, className: "border-sky-500/40 text-sky-300" },
+  ci_pending: { label: "tasks.card.ci_pending", icon: Hourglass, className: `${STATE.ci.border} ${STATE.ci.text}` },
   ci_failure: { label: "tasks.card.ci_failure", icon: CircleX, className: "border-red-500/40 text-red-300" },
   ci_success: { label: "tasks.card.ci_success", icon: CircleCheck, className: "border-emerald-500/30 text-emerald-300/90" },
   merged_locally: { label: "tasks.card.merged_locally", icon: GitMerge, className: "border-emerald-500/30 text-emerald-300/90" },
@@ -365,7 +359,7 @@ function TaskCard({ task, project, selected, revealed, onSelect, actions }: { ta
   const blocked = decision ? null : blockedLine(task);
   const den = denials(task);
   const [busy, setBusy] = useState(false);
-  const border = selected || revealed ? "border-accent" : awaitingCI(task) ? "border-dashed border-sky-500" : statusBorder[task.status];
+  const border = selected || revealed ? "border-accent" : awaitingCI(task) ? `border-dashed ${STATE.ci.border}` : STATE[task.status]?.border;
   const unblock = async () => {
     setBusy(true);
     await actions.unblock(task);
@@ -451,14 +445,14 @@ function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project
     // Narrow, the columns that only describe give way, so the title keeps the room.
     <div className="@container flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 px-5 py-2.5">
-        <label className="flex w-72 min-w-0 items-center gap-2 rounded-md border border-line-strong bg-card px-2 py-1 text-muted-fg focus-within:border-accent/60">
+        <label className="flex w-72 min-w-0 items-center gap-2 rounded-md border border-line-strong bg-card px-2 py-1 text-muted-fg focus-within:border-accent">
           <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("tasks.filter")}
             aria-label={t("tasks.filter")}
-            className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-muted-fg/60"
+            className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-muted-fg/70"
           />
         </label>
         <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-muted-fg">
@@ -667,7 +661,7 @@ export function Empty({ title, children }: { title: string; children: React.Reac
   return (
     <div className="flex h-full items-center justify-center p-8">
       <div className="max-w-sm text-center text-sm text-muted-fg">
-        <ListTodo className="mx-auto mb-3 size-8 text-muted-fg/50" strokeWidth={1.5} />
+        <ListTodo className="mx-auto mb-3 size-8 text-muted-fg/70" strokeWidth={1.5} />
         <h2 className="mb-2 text-base font-semibold text-fg">{title}</h2>
         {children}
       </div>
