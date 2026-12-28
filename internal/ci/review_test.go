@@ -368,7 +368,7 @@ func TestParseVerdictDemotesAFindingWithNothingToChange(t *testing.T) {
 	finding := func(severity, extra string) string {
 		return `{"severity":"` + severity + `","title":"Wrong text","detail":"The label is wrong."` + extra + `}`
 	}
-	const same = `,"expected":"Save","actual":" Save\n"`
+	const same = `,"expected":"Save","actual":"Save"`
 	tests := []struct {
 		name, verdict, findings string
 		wantVerdict             string
@@ -387,6 +387,12 @@ func TestParseVerdictDemotesAFindingWithNothingToChange(t *testing.T) {
 		{"a difference in the case", "request_changes", finding("blocking", `,"expected":"Save","actual":"save"`),
 			"request_changes", []string{"blocking"}, true},
 		{"a difference in inner spaces", "request_changes", finding("blocking", `,"expected":"a b","actual":"a  b"`),
+			"request_changes", []string{"blocking"}, true},
+		{"a difference in the leading spaces", "request_changes", finding("blocking", `,"expected":"  key: 1","actual":"    key: 1"`),
+			"request_changes", []string{"blocking"}, true},
+		{"a missing newline at the end", "request_changes", finding("blocking", `,"expected":"end\n","actual":"end"`),
+			"request_changes", []string{"blocking"}, true},
+		{"both only blank", "request_changes", finding("blocking", `,"expected":"  ","actual":"  "`),
 			"request_changes", []string{"blocking"}, true},
 		{"only one of the two", "request_changes", finding("blocking", `,"expected":"Save"`),
 			"request_changes", []string{"blocking"}, true},

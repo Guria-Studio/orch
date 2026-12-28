@@ -271,7 +271,7 @@ func ParseVerdict(answer string) (Verdict, error) {
 		if sev == SeverityBlocking && nothingToChange(found) {
 			found.Severity = SeverityMinor
 			found.Detail = strings.TrimSpace(found.Detail + " (orch made this minor: the reviewer's expected and actual text are both " +
-				strconv.Quote(clip(strings.TrimSpace(found.Expected))) + ", so it asks for no change.)")
+				strconv.Quote(clip(found.Expected)) + ", so it asks for no change.)")
 			demoted = true
 		}
 		v.Findings = append(v.Findings, found)
@@ -290,10 +290,10 @@ func ParseVerdict(answer string) (Verdict, error) {
 }
 
 // nothingToChange reports a finding that names what should be there and what
-// is, and they are the same but for the space around them.
+// is, and they are exactly the same. A difference in the space around them is
+// one: an indentation, a missing newline at the end.
 func nothingToChange(f Finding) bool {
-	want := strings.TrimSpace(f.Expected)
-	return want != "" && want == strings.TrimSpace(f.Actual)
+	return f.Expected == f.Actual && strings.TrimSpace(f.Expected) != ""
 }
 
 // jsonString is a JSON string, "" for anything else: not worth failing a review over.

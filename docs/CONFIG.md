@@ -1248,8 +1248,8 @@ a note and verifies nothing.
    the task. A `reviewer` that did write the task never reviews its own work:
    another installed provider does, with a warning. Only a blocking finding
    fails the work. A blocking finding that quotes the same text as what should
-   be there and what is (`expected` and `actual`, equal but for the space
-   around them) asks for no change: it is kept as a minor finding that says
+   be there and what is (`expected` and `actual`, exactly equal and not blank)
+   asks for no change: it is kept as a minor finding that says
    why (#1072). A review that fails or answers something that does not
    parse is asked once more, in what is left of `timeout_s`; one that ran past
    it is not (#992). A reviewer that cannot review gives way to the next
