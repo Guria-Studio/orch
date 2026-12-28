@@ -997,12 +997,17 @@ func TestIsDocFile(t *testing.T) {
 
 func gitIn(t *testing.T, dir string, args ...string) {
 	t.Helper()
+	if out, err := gitCmd(dir, args...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// gitCmd is git in dir under the tests' own identity: a CI machine has none.
+func gitCmd(dir string, args ...string) *exec.Cmd {
 	// #nosec G204 -- this test's own fixed git subcommands.
 	cmd := exec.Command("git", append([]string{"-c", "user.email=t@example.test", "-c", "user.name=t"}, args...)...)
 	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
+	return cmd
 }
 
 // appFixture is a server standing in for the task's app, already up, and a

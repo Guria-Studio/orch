@@ -214,9 +214,10 @@ func TestReviewNamesTheDependencysFilesWhenItCannotLeaveThemOut(t *testing.T) {
 			appendTo(d.t, filepath.Join(d.repo, "other.go"), "// from a person")
 			d.onMain("commit", "-qam", "person")
 			// The task took the base in and settled the conflict.
-			cmd := exec.Command("git", "-C", d.wt, "merge", "-q", "--no-edit", "main") // #nosec G204 -- a temp repo
-			if out, err := cmd.CombinedOutput(); err == nil {
-				d.t.Fatalf("want a conflict, got %s", out)
+			out, err := gitCmd(d.wt, "merge", "--no-edit", "main").CombinedOutput()
+			// A merge refused before it started also fails, and leaves no MERGE_HEAD.
+			if err == nil || gitCmd(d.wt, "rev-parse", "-q", "--verify", "MERGE_HEAD").Run() != nil {
+				d.t.Fatalf("want a conflict, got %v\n%s", err, out)
 			}
 			write(d.t, filepath.Join(d.wt, "other.go"), taskLine+" in other.go\npackage x // other.go\n// line\n// line\n// line\n// from a person\n"+depLine+"\n")
 			gitIn(d.t, d.wt, "commit", "-qam", "merge main")
