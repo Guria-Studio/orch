@@ -1265,7 +1265,9 @@ a note and verifies nothing.
    run's summary and `orch status` say how many tasks that happened to, and
    the most common reason. `orch doctor` (`verify.reviewer`) and `orch run`,
    before the first dispatch, warn about what can be known by then: a
-   `reviewer` that is not installed or that orch cannot run read-only, and a
+   `reviewer` that is not installed or that orch cannot review with (anything
+   but `claude`, `gemini`, `codex`, `opencode` and `ocr`; also when it wrote
+   every task), saying who reviews in its place or that nobody does, and a
    provider whose tasks only it could review (#624). A login or a budget that
    fails, or a provider turned off, is known when the reviewer is asked.
    The review's spend is recorded like

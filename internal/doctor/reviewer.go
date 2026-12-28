@@ -15,6 +15,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/ocrtool"
 	"github.com/Guria-Studio/orch/internal/router"
 )
@@ -41,6 +42,8 @@ func CheckReviewer(cfg config.Config, writers []string, onPath func(string) bool
 	}
 	configured := cfg.Verify.Reviewer
 	configuredMissing := configured != "" && !slices.Contains(installed, configured)
+	// A name orch never reviews with, whether or not it is installed (#1069).
+	unsupported := configured != "" && !slices.Contains(ci.ReviewBackends, model.Backend(configured))
 	// Per writer, as verify picks: the configured reviewer unless it wrote
 	// the task (#539) or is not installed, else another installed one.
 	var covered, replaced, uncovered []string
@@ -48,28 +51,32 @@ func CheckReviewer(cfg config.Config, writers []string, onPath func(string) bool
 		switch r := reviewerFor(configured, w, installed); {
 		case r == "":
 			uncovered = append(uncovered, w+"'s tasks")
-		case configuredMissing && configured != w:
+		case configuredMissing:
 			replaced = append(replaced, w+"'s tasks by "+r)
 		default:
 			covered = append(covered, w+"'s tasks by "+r)
 		}
 	}
 	var detail, fix []string
-	if configuredMissing && (len(replaced) > 0 || len(uncovered) > 0 || len(writers) == 0) {
+	if configuredMissing {
 		d := "verify.reviewer is " + configured + ", which is not installed"
-		if onPath(configured) {
-			d = "verify.reviewer is " + configured + ", which orch cannot run read-only, as a review needs"
+		f := "Install " + configured + ", or "
+		if unsupported {
+			d = "verify.reviewer is " + configured + ", which orch cannot review with (it reviews only with " +
+				reviewerNames() + ", run read-only)"
+			f = "Set verify.reviewer to " + reviewerNames() + ", or "
 		}
-		if len(replaced) > 0 {
+		switch {
+		case len(replaced) > 0:
 			d += ": another provider reviews in its place (" + strings.Join(replaced, ", ") + ")"
+		case len(uncovered) > 0: // said below
+		case len(installed) > 0:
+			d += ": " + installed[0] + " reviews in its place, or the next installed one for a task it wrote"
+		default:
+			d += ": no installed provider can review in its place"
 		}
 		detail = append(detail, d)
-		f := "leave verify.reviewer empty and orch picks an installed provider that did not write the task"
-		if onPath(configured) {
-			f = "Set verify.reviewer to another provider, or " + f
-		} else {
-			f = "Install " + configured + ", or " + f
-		}
+		f += "leave verify.reviewer empty and orch picks an installed provider that did not write the task"
 		if len(installed) > 0 {
 			f += " (installed: " + strings.Join(installed, ", ") + ")"
 		}
@@ -92,6 +99,16 @@ func CheckReviewer(cfg config.Config, writers []string, onPath func(string) bool
 	}
 	return Check{Name: name, Status: StatusOK, Detail: "every task has an installed reviewer: " + strings.Join(covered, ", ") +
 		" (whether it is logged in, within its budget and turned on shows when it is asked)"}
+}
+
+// reviewerNames is ci.ReviewBackends as a sentence names them.
+func reviewerNames() string {
+	names := make([]string, len(ci.ReviewBackends))
+	for i, b := range ci.ReviewBackends {
+		names[i] = string(b)
+	}
+	last := len(names) - 1
+	return strings.Join(names[:last], ", ") + " or " + names[last]
 }
 
 // reviewerFor is who verify asks to review writer's work: the configured
