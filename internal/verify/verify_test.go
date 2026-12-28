@@ -1369,3 +1369,21 @@ func TestVerifyTellsTheE2EWhetherToRecordVideo(t *testing.T) {
 		}
 	}
 }
+
+// #1072: a blocking finding that quotes the same text as expected and actual
+// does not send the work back, and is still in the record.
+func TestVerifyDoesNotSendBackAFindingWithNothingToChange(t *testing.T) {
+	dir := branchWithWork(t)
+	verdict := `{"verdict":"request_changes","summary":"s","findings":[{"severity":"blocking","file":"store.go","line":3,"title":"Task: wrong name","expected":"Load","actual":"Load"}]}`
+	answer, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": verdict})
+	fakeReviewer(t, "0", answer)
+	v := verify.Verifier{Cfg: config.Verify{Review: true, Reviewer: "claude", TimeoutS: 30}, Base: "main", Once: engine.OneShot{}}
+
+	res := v.Verify(context.Background(), engine.VerifyRequest{TaskID: "T-1", Writer: model.BackendCodex, Dir: dir})
+	if res.Failure != "" || res.Reviewer != "claude" {
+		t.Errorf("Verify = %q by %q, want a pass", res.Failure, res.Reviewer)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].Severity != ci.SeverityMinor || !strings.Contains(res.Findings[0].Detail, "both \"Load\"") {
+		t.Errorf("Findings = %+v, want the one, minor and saying why", res.Findings)
+	}
+}
