@@ -105,6 +105,8 @@ type Manager struct {
 	// base is each task's review base, a commit orch read; seen what origin
 	// last said a branch is at; lands the lands orch made, parent to commit.
 	base, seen, lands map[string]string
+	// deps is each task's DepsCommit.
+	deps map[string]string
 	// unreachable is until when origin is not asked again.
 	unreachable time.Time
 	// origin is the address read when the Manager was made; localSuspect that
@@ -138,6 +140,7 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		active:      map[string]string{},
 		start:       map[string]string{},
 		base:        map[string]string{},
+		deps:        map[string]string{},
 		seen:        map[string]string{},
 		lands:       map[string]string{},
 		setupEnv:    map[string][]string{},

@@ -177,5 +177,8 @@ func (v Verifier) ocrBackground(ctx context.Context, req contract.VerifyRequest,
 		}
 		rules = b.rules(changed)
 	}
+	if v.own.note != "" {
+		brief = v.own.note + "\n\n" + brief
+	}
 	return brief + "\n" + withRules(list, rules), b.refused
 }

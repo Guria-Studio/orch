@@ -8,6 +8,7 @@ package verify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -46,8 +47,10 @@ func git(ctx context.Context, dir string, env []string, stdin string, args ...st
 
 // ocrChange is the task's change as the copy is made from it.
 type ocrChange struct {
-	base, head string
-	files      []changedFile
+	// base is where the branch left the base, whose files brief the reviewer;
+	// from is what head is compared with: base, or ownChange's tree.
+	base, from, head string
+	files            []changedFile
 }
 
 type changedFile struct {
@@ -55,8 +58,9 @@ type changedFile struct {
 	deleted bool
 }
 
-// change reads what the commits of dir changed since they left ref.
-func change(ctx context.Context, dir, ref string) (ocrChange, error) {
+// change reads what the commits of dir changed since they left ref, or
+// against the tree from when there is one.
+func change(ctx context.Context, dir, ref, from string) (ocrChange, error) {
 	var c ocrChange
 	head, err := git(ctx, dir, nil, "", "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
@@ -67,8 +71,9 @@ func change(ctx context.Context, dir, ref string) (ocrChange, error) {
 		return c, err
 	}
 	c.base, c.head = strings.TrimSpace(base), strings.TrimSpace(head)
+	c.from = cmp.Or(from, c.base)
 	// A rename is its two files: each name is judged on its own.
-	out, err := git(ctx, dir, nil, "", "diff", "--name-status", "-z", "--no-renames", c.base, c.head, "--")
+	out, err := git(ctx, dir, nil, "", "diff", "--name-status", "-z", "--no-renames", c.from, c.head, "--")
 	if err != nil {
 		return c, err
 	}
@@ -82,7 +87,7 @@ func change(ctx context.Context, dir, ref string) (ocrChange, error) {
 // text is the whole diff, for the secret rule: a file an attribute calls
 // binary is shown too, since the copy has no attributes.
 func (c ocrChange) text(ctx context.Context, dir string) (string, error) {
-	return git(ctx, dir, nil, "", "diff", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", c.base, c.head, "--")
+	return git(ctx, dir, nil, "", "diff", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", c.from, c.head, "--")
 }
 
 // secretPath reports whether file is one whose change goes to no reviewer.
@@ -159,7 +164,7 @@ func cleanCopy(ctx context.Context, dir, tmp string, c ocrChange, protected []st
 		_, err = git(ctx, repo, nil, "", "update-ref", "refs/heads/"+name, id)
 		return id, err
 	}
-	base, err := commit(c.base, "base")
+	base, err := commit(c.from, "base")
 	if err != nil {
 		return "", err
 	}

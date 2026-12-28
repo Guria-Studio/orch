@@ -268,7 +268,7 @@ const (
 // rule of Open Code Review's copy. A secret anywhere means nothing is sent.
 func (v Verifier) judgeInput(ctx context.Context, setup JudgeSetup, req contract.VerifyRequest) (judgeInput, judge.Failure, error) {
 	in := judgeInput{Title: req.Title, Tokens: setup.Tokens, MaxRequests: setup.MaxRequests, CeilTokens: setup.CeilTokens, CeilRequests: setup.CeilRequests}
-	c, err := change(ctx, req.Dir, v.baseRef(ctx, req.Dir))
+	c, err := change(ctx, req.Dir, v.baseRef(ctx, req.Dir), v.own.from)
 	if err != nil {
 		return in, judge.NothingToAsk, err
 	}

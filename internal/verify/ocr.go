@@ -137,7 +137,7 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 		slog.Warn("verify: the change could not be prepared for Open Code Review", "task", req.TaskID, "err", err)
 		return instead(ocrDidNotFinish, nil)
 	}
-	c, err := change(ctx, req.Dir, v.baseRef(ctx, req.Dir))
+	c, err := change(ctx, req.Dir, v.baseRef(ctx, req.Dir), v.own.from)
 	if err != nil {
 		return failed(err)
 	}

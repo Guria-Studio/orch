@@ -96,8 +96,8 @@ func BuildPrompt(checklist, diff string, cut []string) string {
 
 // BuildPromptFor is BuildPrompt with what the change is for (#539): task is
 // the task's title, description and spec section, as markdown; "" leaves it
-// out.
-func BuildPromptFor(task, checklist, diff string, cut []string) string {
+// out. notes are what else the reviewer should know of the diff; "" is none.
+func BuildPromptFor(task, checklist, diff string, cut []string, notes ...string) string {
 	var b strings.Builder
 	b.WriteString(promptIntro)
 	if task = strings.TrimSpace(task); task != "" {
@@ -113,6 +113,11 @@ func BuildPromptFor(task, checklist, diff string, cut []string) string {
 	if len(cut) > 0 {
 		fmt.Fprintf(&b, "The diff was too large and these files were cut short: %s. "+
 			"Do not report anything about the part that is missing.\n\n", strings.Join(cut, ", "))
+	}
+	for _, n := range notes {
+		if n != "" {
+			b.WriteString(n + "\n\n")
+		}
 	}
 	// Plain markers rather than a code fence: a diff of a markdown file
 	// carries fences of its own.
