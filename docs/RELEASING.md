@@ -156,6 +156,37 @@ look at it in the collector: no IP address, no machine name.
 v0.43.0 on carry the address, who runs the collector, how long it keeps reports
 and where to write. When one of those changes, change the page before tagging.
 
+**Deleting one installation's reports.** The collector's screen cannot do it:
+there is no delete for one event, and an issue groups many people's, so deleting
+it removes theirs too. It takes SQL in the collector's Postgres, typed in
+`psql` (`-c` does not expand the variable). This is read from GlitchTip 7.0.3's
+source and has **not been run on a live one**. Look first:
+
+```sql
+\set n 'INSTALL_NUMBER'
+SELECT
+  (SELECT count(*) FROM issue_events_issueevent WHERE data->'user'->>'id' = :'n') AS events,
+  (SELECT count(*) FROM issue_events_issuetag WHERE tag_value_id IN
+     (SELECT id FROM issue_events_tagvalue WHERE value = :'n')) AS tag_rows,
+  (SELECT count(*) FROM issue_events_tagvalue WHERE value = :'n') AS tag_values;
+```
+
+Then delete, in one transaction:
+
+```sql
+BEGIN;
+DELETE FROM issue_events_issueevent WHERE data->'user'->>'id' = :'n';
+DELETE FROM issue_events_issuetag WHERE tag_value_id IN
+  (SELECT id FROM issue_events_tagvalue WHERE value = :'n');
+DELETE FROM issue_events_tagvalue WHERE value = :'n';
+COMMIT;
+```
+
+Retention drops events and tag rows but not `issue_events_tagvalue`, so run it
+when asked even if the reports are older than that. It does not reach database
+backups, nor the archived copies GlitchTip makes if
+`GLITCHTIP_ENABLE_DUCKDB` is on (it is off by default).
+
 ## Desktop app (macOS)
 
 The same `v*` tag push also runs `.github/workflows/release-desktop.yml`,

@@ -17,7 +17,9 @@ and then only under the conditions in [When](#when).
 ### The orch collector
 
 The orch maintainers run it: a [GlitchTip](https://glitchtip.com) on their own
-server. Reports are deleted after 90 days.
+server. Reports are deleted after about 90 days. Your install number, with
+nothing attached to it, can stay in the collector's database longer; ask and we
+delete that too.
 
 For a question, or to have your reports deleted, write to privacy@tryorch.us.
 Send your install number, which every report carries: `orch telemetry status`
