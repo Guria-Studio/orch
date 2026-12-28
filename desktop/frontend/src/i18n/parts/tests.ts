@@ -55,8 +55,8 @@ export const es = {
 
   "tests.loading": "Leyendo las ejecuciones E2E…",
   "tests.failed": "No se pudieron leer las ejecuciones E2E: {error}",
-  "tests.report_loading": "Leyendo el reporte de esta ejecución…",
-  "tests.report_failed": "No se pudo leer el reporte de esta ejecución: {error}",
+  "tests.report_loading": "Leyendo el informe de esta ejecución…",
+  "tests.report_failed": "No se pudo leer el informe de esta ejecución: {error}",
   "tests.empty_title": "Todavía no hay ejecuciones E2E",
   "tests.empty_body": "Aparecen aquí cuando la verificación local de orch ejecuta tu suite E2E. Actívalo en .orchestrator/config.yaml:",
   "tests.runs": "Ejecuciones",
