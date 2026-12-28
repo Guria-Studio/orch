@@ -6,11 +6,12 @@ import { sharedPort } from "../shares";
 import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./Shares";
 import { useT } from "../i18n";
 import { toastError } from "../toasts";
+import { useLatest, useOnReturn } from "../reread";
 
 // The browser tab before an address: the running servers that belong to this
-// project, and the addresses visited. Both lists are read when this shows and
-// when the refresh button is pressed; nothing polls. A read or an action that
-// fails is a toast.
+// project, and the addresses visited. Both lists are read when this shows,
+// when the window comes back and when the refresh button is pressed; nothing
+// polls. A read or an action that was asked for and fails is a toast.
 export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: string) => void }) {
   const t = useT();
   const [servers, setServers] = useState<Listener[]>([]);
@@ -20,43 +21,58 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
   const { shares, refresh: refreshShares } = useShares();
   const [dialog, setDialog] = useState<ShareDialogState | null>(null);
 
-  const load = useCallback(async () => {
-    setBusy(true);
-    void refreshShares();
-    try {
-      const st = await Browser.State();
-      setRecent(st.recent ?? []);
-      setHidden(st.hidden ?? []);
-    } catch (err) {
-      toastError(err);
-    }
-    try {
-      setServers(root ? ((await Browser.Listening(root)) ?? []) : []);
-    } catch (err) {
-      setServers([]);
-      toastError(err);
-    } finally {
-      setBusy(false);
-    }
-  }, [root, refreshShares]);
+  const latest = useLatest();
+  // quiet: a read nobody asked for. No spinner, and a failure keeps the lists.
+  const load = useCallback(
+    async (quiet = false) => {
+      if (!quiet) setBusy(true);
+      void refreshShares();
+      const take = latest.ask();
+      const failed = (err: unknown) => {
+        if (!quiet) toastError(err);
+        return undefined;
+      };
+      const st = await Promise.resolve().then(() => Browser.State()).catch(failed);
+      const found = await Promise.resolve()
+        .then(() => (root ? Browser.Listening(root) : []))
+        .then((l) => l ?? [])
+        .catch(failed);
+      if (take()) {
+        if (st) {
+          setRecent(st.recent ?? []);
+          setHidden(st.hidden ?? []);
+        }
+        if (found) setServers(found);
+        else if (!quiet) setServers([]);
+      }
+      if (!quiet) setBusy(false);
+    },
+    [root, refreshShares, latest],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
+  useOnReturn(() => void load(true));
 
   const fail = (err: unknown) => void toastError(err);
   const mine = servers.filter((s) => s.matched);
   const shown = mine.filter((s) => !hidden.includes(s.url));
   const hiddenCount = mine.length - shown.length;
   const hide = (url: string) => {
+    latest.supersede();
     setHidden((h) => [url, ...h.filter((x) => x !== url)]);
     Browser.Hide(url).catch(fail);
   };
+  // An answer on its way was asked before the change: it would bring back
+  // what the person just took away.
   const forget = (url: string) => {
+    latest.supersede();
     setRecent((r) => r.filter((x) => x !== url));
     Browser.Forget(url).catch(fail);
   };
   const unhide = () => {
+    latest.supersede();
     setHidden([]);
     Browser.ClearHidden().catch(fail);
   };

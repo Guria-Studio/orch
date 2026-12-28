@@ -1,3 +1,4 @@
+import { useModal } from "./useModal";
 import { copyOrSay } from "../clipboard";
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { Play, ShieldCheck } from "lucide-react";
@@ -105,14 +106,10 @@ export function Artifacts({ project, run, items, title }: { project: ProjectRef;
 // An image or a video over the window, as large as it fits; a click outside
 // it, or Escape, closes it.
 function Viewer({ src, kind, label, onClose }: { src: string; kind: Artifact["kind"]; label: string; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const { box } = useModal(onClose);
   const fit = "max-h-full max-w-full rounded-md border border-line-strong shadow-2xl shadow-black/60";
   return (
-    <div role="dialog" aria-modal="true" aria-label={label} className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-8" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={box} role="dialog" tabIndex={-1} aria-modal="true" aria-label={label} className="outline-none fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-8" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       {kind === "video" ? <video src={src} controls autoPlay className={`${fit} cursor-auto`} /> : <img src={src} alt={label} onClick={onClose} className={`${fit} object-contain`} />}
     </div>
   );

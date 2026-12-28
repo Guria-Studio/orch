@@ -1,7 +1,8 @@
-import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { trustPrompt, visible, type TrustStore } from "../agentTrust";
 import { useT } from "../i18n";
 import { placeText } from "../hosts";
+import { useModal } from "./useModal";
 
 // The question before a folder's own agent command first runs (agentTrust.ts):
 // the folder, the agent and the exact command, word for word as it will run;
@@ -13,21 +14,16 @@ import { placeText } from "../hosts";
 export function AgentTrustPrompt({ store = trustPrompt }: { store?: TrustStore }) {
   const t = useT();
   const q = useSyncExternalStore(store.subscribe, store.snapshot);
-  const cancel = useRef<HTMLButtonElement>(null);
+  const { box, first: cancel } = useModal(() => store.answer(false), undefined, !!q);
+  // The next question of a queue starts on Cancel too.
   useEffect(() => {
     if (q) cancel.current?.focus();
-  }, [q]);
+  }, [q, cancel]);
   useEffect(() => store.mounted(), [store]);
   if (!q) return null;
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      store.answer(false);
-    }
-  };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && store.answer(false)}>
-      <div role="alertdialog" aria-modal="true" aria-labelledby="agent-trust-title" aria-describedby="agent-trust-body" onKeyDown={onKeyDown} className="w-[480px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
+      <div ref={box} role="alertdialog" aria-modal="true" aria-labelledby="agent-trust-title" aria-describedby="agent-trust-body" className="w-[480px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
         <h2 id="agent-trust-title" className="text-sm font-semibold">
           {t("chat.trust.title")}
         </h2>

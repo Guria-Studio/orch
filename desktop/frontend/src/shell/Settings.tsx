@@ -1,5 +1,5 @@
 import type { ProjectTasks } from "../api";
-import { useCallback, useEffect, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Scale, Server, ShieldCheck, SlidersHorizontal, SquareTerminal, PanelBottom } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { CLISpend, CLIUsage, Prefs } from "../models";
@@ -14,6 +14,7 @@ import { JudgeSettings } from "./SettingsJudge";
 import { GeneralSettings } from "./SettingsGeneral";
 import { StatusBarSettings } from "./SettingsStatusBar";
 import { useAbout } from "./useAbout";
+import { useLatest, useOnReturn } from "../reread";
 import type { Section } from "./prefs";
 import { USAGE_PREFS_EVENT } from "./Usage";
 import { budgetInputValue, parseBudget } from "./usageSpend";
@@ -177,6 +178,8 @@ export function SettingsPage({
   );
 }
 
+const SPEND_GAP_MS = 60_000;
+
 // One switch per connected AI CLI for its card in the sidebar's usage panel;
 // all on unless switched off here. A CLI switched off stays listed (even if no
 // longer detected) so it can be switched back on.
@@ -184,12 +187,33 @@ function UsageSettings({ prefs, save }: { prefs: Prefs; save: (p: Partial<Prefs>
   const t = useT();
   const [clis, setClis] = useState<CLIUsage[] | null>(null);
   const off = prefs.usageOff ?? [];
-  useEffect(() => void Projects.CLIUsage().then((l) => setClis(l ?? []), () => setClis([])), [off.join(",")]);
+  const latestClis = useLatest();
+  const latestSpend = useLatest();
+  // quiet: a read nobody asked for. Its failure keeps what is shown.
+  const readClis = useCallback(
+    (quiet = false) => {
+      const take = latestClis.ask();
+      void Projects.CLIUsage().then((l) => take() && setClis(l ?? []), () => !quiet && take() && setClis([]));
+    },
+    [latestClis],
+  );
+  useEffect(() => readClis(), [readClis, off.join(",")]);
   const toggle = (id: string, on: boolean) => void save({ usageOff: on ? off.filter((x) => x !== id) : [...off, id] });
   // The pay-per-token CLIs (connected, switched on) and their weekly budgets.
   const [spend, setSpend] = useState<Map<string, CLISpend>>(new Map());
-  const readSpend = useCallback(() => Projects.UsageSpend().then((l) => setSpend(new Map((l ?? []).map((s) => [s.cli, s]))), () => setSpend(new Map())), []);
+  const readSpend = useCallback(
+    (quiet = false) => {
+      const take = latestSpend.ask();
+      return Projects.UsageSpend().then(
+        (l) => take() && setSpend(new Map((l ?? []).map((s) => [s.cli, s]))),
+        () => !quiet && take() && setSpend(new Map()),
+      );
+    },
+    [latestSpend],
+  );
   useEffect(() => void readSpend(), [readSpend, off.join(",")]);
+  // The spend reads the CLIs' session logs: as often as the sidebar's panel, no more.
+  useOnReturn(() => (readClis(true), void readSpend(true)), SPEND_GAP_MS);
   const budgetSaved = () => {
     void readSpend();
     window.dispatchEvent(new Event(USAGE_PREFS_EVENT));
@@ -234,7 +258,13 @@ function BudgetInput({ cli, name, value, onSaved }: { cli: string; name: string;
   const t = useT();
   const [draft, setDraft] = useState(value);
   const [status, setStatus] = useState<{ kind: "" | "saving" | "saved" | "invalid"; msg?: string }>({ kind: "" });
-  useEffect(() => setDraft(value), [value]);
+  // The saved budget changing elsewhere never takes what is being typed.
+  const saved = useRef(value);
+  useEffect(() => {
+    const before = saved.current;
+    saved.current = value;
+    setDraft((d) => (d === before ? value : d));
+  }, [value]);
   const commit = async () => {
     const parsed = parseBudget(draft);
     if (!parsed.ok) return setStatus({ kind: "invalid", msg: parsed.error });

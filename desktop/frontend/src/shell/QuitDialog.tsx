@@ -86,7 +86,7 @@ export function QuitDialog({ store = quitStore }: { store?: QuitStore }) {
   return (
     <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && store.answer(false)}>
       {/* tabIndex: a click on its text keeps the focus, and Escape, in here. */}
-      <div ref={box} role="alertdialog" tabIndex={-1} aria-modal="true" aria-labelledby="quit-title" aria-describedby="quit-body" onKeyDown={onKeyDown} className="w-[480px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl outline-none">
+      <div ref={box} data-above="" role="alertdialog" tabIndex={-1} aria-modal="true" aria-labelledby="quit-title" aria-describedby="quit-body" onKeyDown={onKeyDown} className="w-[480px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl outline-none">
         <h2 id="quit-title" className="text-sm font-semibold">
           {t("quit.title")}
         </h2>

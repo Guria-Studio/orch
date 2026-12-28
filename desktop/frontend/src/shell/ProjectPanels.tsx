@@ -12,6 +12,7 @@ import { changedValues, configValues, editedSections, fieldKind, MASKED, type Ef
 import { postJSON } from "../taskApi";
 import { sharedPort } from "../shares";
 import { RouteList } from "./RouteList";
+import { useModal } from "./useModal";
 import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./Shares";
 
 const ApprovedSettings = lazy(() => import("./perms/ApprovedSettings"));
@@ -53,12 +54,8 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
     const timer = window.setInterval(() => void load(), open ? 3_000 : 15_000);
     return () => window.clearInterval(timer);
   }, [load, open]);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !dialog && setOpen(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, dialog]);
+  // The share dialog over it answers its own keys (useModal).
+  const { box, first } = useModal(() => setOpen(false), undefined, open);
 
   const stopShare = (id: string) => {
     Tunnels.Stop(id)
@@ -98,7 +95,7 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
       </button>
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-label={t("shell.ports.title")} className="flex max-h-[80vh] w-[30rem] max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-y-auto rounded-xl border border-line-strong bg-card p-5 text-xs text-fg shadow-2xl shadow-black/60">
+          <div ref={box} role="dialog" aria-modal="true" aria-label={t("shell.ports.title")} className="flex max-h-[80vh] w-[30rem] max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-y-auto rounded-xl border border-line-strong bg-card p-5 text-xs text-fg shadow-2xl shadow-black/60">
             <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-medium">{t("shell.ports.title")}</h2>
@@ -106,7 +103,7 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
                   {placeText(root)}
                 </p>
               </div>
-              <button type="button" aria-label={t("common.close")} title={t("common.close")} onClick={() => setOpen(false)} className="flex size-6 shrink-0 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg">
+              <button ref={first} type="button" aria-label={t("common.close")} title={t("common.close")} onClick={() => setOpen(false)} className="flex size-6 shrink-0 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg">
                 <X className="size-3.5" />
               </button>
             </div>
