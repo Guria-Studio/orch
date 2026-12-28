@@ -111,7 +111,7 @@ export const es = {
   "delivery.verify.sent_back": "La verificación devolvió el intento {attempt}",
   "delivery.verify.passed": "La verificación aprobó el intento {attempt}",
   "delivery.verify.blocked": "La verificación rechazó el intento {attempt}; no quedaban devoluciones y la tarea se bloqueó",
-  "delivery.verify.needs_person": "La verificación paró en el intento {attempt}: hay un test que tenés que mirar, así que la tarea te espera",
+  "delivery.verify.needs_person": "La verificación paró en el intento {attempt}: hay un test que tienes que mirar, así que la tarea te espera",
   "delivery.verify.reviewer": "revisado por {reviewer}",
   "delivery.findings": { one: "{count} hallazgo", other: "{count} hallazgos" },
   "delivery.finding.line": "línea {line}",

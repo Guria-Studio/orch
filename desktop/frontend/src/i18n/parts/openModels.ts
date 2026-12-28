@@ -42,7 +42,7 @@ export const es: Shape<typeof en> = {
   "delivery.open.up": "El servidor responde",
   "delivery.open.down": "Servidor caído",
   "delivery.open.down_note": "Una ejecución deja estas tareas en espera, sin gastar intentos, y no las pasa a otro modelo. Sigue con las demás tareas y retoma estas cuando el servidor vuelve a responder",
-  "delivery.open.idle": "El servidor está sin uso hace {time}. Si pagás por hora, apagalo",
+  "delivery.open.idle": "El servidor está sin uso hace {time}. Si pagas por hora, apágalo",
   "delivery.open.tasks": "{running} en curso · {pending} en espera",
   "delivery.open.handed_title": "Tareas que pasaron a otro modelo",
   "delivery.open.handed": "{task} pasó de {from} a {to}: {cause}",

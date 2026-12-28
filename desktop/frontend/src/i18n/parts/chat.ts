@@ -315,7 +315,7 @@ export const es = {
   "chat.images.drop_outside": "Aquí solo se pueden soltar archivos de esta carpeta; pega la imagen en su lugar",
 
   "chat.queue.title": { one: "{count} mensaje en cola", other: "{count} mensajes en cola" },
-  "chat.queue.auto": "Se envían de a uno cuando el agente termina",
+  "chat.queue.auto": "Se envían de uno en uno cuando el agente termina",
   "chat.queue.paused": "En pausa tras Detener: no se envía nada hasta que pulses Enviar siguiente",
   "chat.queue.send_next": "Enviar siguiente",
   "chat.queue.up": "Subir",

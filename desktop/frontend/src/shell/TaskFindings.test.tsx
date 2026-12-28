@@ -67,7 +67,7 @@ describe("the Changes panel", () => {
 describe("the verdict of a verify that stopped for a person", () => {
   it.each([
     ["en", "Verify stopped at attempt 1: a test needs your look, so the task waits for you"],
-    ["es", "La verificación paró en el intento 1: hay un test que tenés que mirar, así que la tarea te espera"],
+    ["es", "La verificación paró en el intento 1: hay un test que tienes que mirar, así que la tarea te espera"],
     ["pt", "A verificação parou na tentativa 1: há um teste que você precisa ver, então a tarefa espera por você"],
   ] as const)("says in %s that the task waits for the person", async (lang, sentence) => {
     setLanguage(lang);
@@ -97,7 +97,7 @@ describe("accepting a task that needs a person", () => {
 
   it.each([
     ["en", "Accept", "You confirm the test change is right: a.spec.ts, b.spec.ts. orch checks the work again on its next run; this step merges nothing.", "Test change approved. orch will check the work again; nothing was merged."],
-    ["es", "Aceptar", "Confirmás que el cambio en los tests está bien: a.spec.ts, b.spec.ts. orch vuelve a verificar el trabajo en su próxima corrida; este paso no fusiona nada.", "Cambio de test aprobado. orch volverá a verificar el trabajo; no se fusionó nada."],
+    ["es", "Aceptar", "Confirmas que el cambio en los tests está bien: a.spec.ts, b.spec.ts. orch vuelve a verificar el trabajo en su próxima corrida; este paso no fusiona nada.", "Cambio de test aprobado. orch volverá a verificar el trabajo; no se fusionó nada."],
     ["pt", "Aceitar", "Você confirma que a mudança nos testes está certa: a.spec.ts, b.spec.ts. O orch verifica o trabalho de novo na próxima execução; este passo não faz merge de nada.", "Mudança de teste aprovada. O orch vai verificar o trabalho de novo; nenhum merge foi feito."],
   ] as const)("says in %s that the work is checked again and nothing is merged", async (lang, button, question, done) => {
     setLanguage(lang);

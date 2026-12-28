@@ -296,6 +296,6 @@ describe("TaskDiffTab", () => {
     await screen.findByText("La lista está recortada: cambiaron más archivos de los que se muestran");
     fireEvent.click(screen.getByText("big.txt"));
 
-    await screen.findByText("Este archivo es demasiado grande para compararlo acá");
+    await screen.findByText("Este archivo es demasiado grande para compararlo aquí");
   });
 });

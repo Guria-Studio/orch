@@ -48,7 +48,7 @@ export const en = {
 
 export const es: Shape<typeof en> = {
   "telemetry.notice.title": "Informes de errores anónimos.",
-  "telemetry.notice.body": "Cuando orch falla, envía qué falló y en qué parte de orch. Nunca tu código, tus prompts, nombres ni rutas. Podés desactivarlo cuando quieras en Ajustes.",
+  "telemetry.notice.body": "Cuando orch falla, envía qué falló y en qué parte de orch. Nunca tu código, tus prompts, nombres ni rutas. Puedes desactivarlo cuando quieras en Ajustes.",
   "telemetry.notice.see": "Ver qué se envía",
   "telemetry.notice.ok": "Entendido",
   "telemetry.notice.off": "Desactivar",
