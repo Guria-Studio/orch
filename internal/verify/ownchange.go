@@ -59,9 +59,10 @@ func (v Verifier) ownChange(ctx context.Context, taskID, dir string) ownChange {
 	case !ancestor(v.deps, "HEAD"):
 		slog.Warn("verify: the branch no longer holds the dependencies orch merged into it; reviewing their work with the task's", "task", taskID)
 	default:
-		merged, err := worktree.MergeTree(ctx, dir, worktree.Merge{Ours: fork, Theirs: v.deps, Attrs: fork})
-		if err == nil && len(merged.Conflicts) > 0 {
-			err = fmt.Errorf("conflicts in %s", strings.Join(merged.Conflicts, ", "))
+		var merged worktree.Merged
+		deps, err := v.mergedAgain(ctx, dir, read, fork)
+		if err == nil {
+			merged, err = ownMerge(ctx, dir, fork, deps)
 		}
 		if err != nil {
 			slog.Warn("verify: the dependencies' work could not be taken out of the diff (a conflict, or a git older than 2.38); reviewing it with the task's",
@@ -104,6 +105,45 @@ func (v Verifier) together(ctx context.Context, taskID string, read func(...stri
 		names = append(names[:maxNamed], "and "+strconv.Itoa(n)+" more")
 	}
 	return ownChange{note: lead + "They changed these files: " + strings.Join(names, ", ") + "." + rest}
+}
+
+// mergedAgain is the dependencies merged into the branch as orch merges, not
+// as the worktree did: each merge up to v.deps, made again. What the worktree's
+// merge did besides is then in the task's diff.
+func (v Verifier) mergedAgain(ctx context.Context, dir string, read func(...string) (string, error), fork string) (string, error) {
+	list, err := read("rev-list", "--first-parent", "--merges", "--reverse", "--parents", v.deps, "--not", fork)
+	if err != nil || list == "" {
+		return v.deps, err
+	}
+	made := ""
+	for _, line := range strings.Split(list, "\n") {
+		c := strings.Fields(line)
+		if len(c) != 3 {
+			return "", fmt.Errorf("the merge of a dependency is not of two commits: %q", line)
+		}
+		if made == "" {
+			made = c[1]
+		}
+		merged, err := ownMerge(ctx, dir, made, c[2])
+		if err != nil {
+			return "", err
+		}
+		made, err = read("-c", "user.name=orch", "-c", "user.email=orch@local", "commit-tree", "--no-gpg-sign",
+			merged.Tree, "-p", made, "-p", c[2], "-m", "orch: a dependency merged again")
+		if err != nil {
+			return "", err
+		}
+	}
+	return made, nil
+}
+
+// ownMerge is MergeTree of two commits that merge cleanly.
+func ownMerge(ctx context.Context, dir, ours, theirs string) (worktree.Merged, error) {
+	merged, err := worktree.MergeTree(ctx, dir, worktree.Merge{Ours: ours, Theirs: theirs, Attrs: ours})
+	if err == nil && len(merged.Conflicts) > 0 {
+		err = fmt.Errorf("conflicts in %s", strings.Join(merged.Conflicts, ", "))
+	}
+	return merged, err
 }
 
 // screened is what the secret rules read before diff is sent: diff, and, where
