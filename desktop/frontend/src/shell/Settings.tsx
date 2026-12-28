@@ -120,7 +120,7 @@ export function SettingsPage({
           {section === "general" && <GeneralSettings prefs={prefs} save={save} onSaved={onSaved} />}
           {section === "folders" && (
             <Page title={t("settings.section.folders")} hint={t("settings.folders.hint")}>
-              <ProjectsSetup onChanged={onChanged} />
+              <ProjectsSetup onChanged={onChanged} hint={false} />
             </Page>
           )}
           {section === "servers" && (

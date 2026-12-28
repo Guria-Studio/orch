@@ -37,7 +37,7 @@ export function Landing({ onChanged, onServers }: { onChanged: () => void; onSer
   const t = useT();
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto">
-      <div className="flex max-w-lg flex-col items-center gap-4 px-6 py-8">
+      <div className="flex w-full max-w-lg min-w-0 flex-col items-center gap-4 px-6 py-8">
         <div className="flex size-20 items-center justify-center rounded-2xl border border-line-strong bg-[#09090b] shadow-lg shadow-black/40">
           <img src={logo} alt="" className="size-12" />
         </div>
@@ -63,7 +63,7 @@ export async function addFolder(): Promise<string> {
 // The folders orch watches: added with the "Add project" menu (or typed, for
 // a glob such as ~/code/*), removed one by one. What an action reports is a
 // toast; a typed folder or glob that is refused says so under its field.
-export function ProjectsSetup({ onChanged }: { onChanged: () => void }) {
+export function ProjectsSetup({ onChanged, hint = true }: { onChanged: () => void; hint?: boolean }) {
   const t = useT();
   const [paths, setPaths] = useState<string[]>([]);
   const [glob, setGlob] = useState("");
@@ -101,7 +101,7 @@ export function ProjectsSetup({ onChanged }: { onChanged: () => void }) {
 
   return (
     <div className="mt-2 flex w-full max-w-[28rem] flex-col gap-3">
-      <p className="text-center text-sm text-muted-fg">{t("shell.folders.hint")}</p>
+      {hint && <p className="text-center text-sm text-muted-fg">{t("shell.folders.hint")}</p>}
       {paths.length > 0 && (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {paths.map((path) => (
@@ -124,6 +124,7 @@ export function ProjectsSetup({ onChanged }: { onChanged: () => void }) {
           onChange={(e) => (setGlob(e.target.value), setGlobError(""))}
           placeholder={t("shell.folders.glob_placeholder")}
           aria-label={t("shell.folders.glob_label")}
+          title={t("shell.folders.glob_placeholder")}
           aria-invalid={globError ? true : undefined}
           aria-describedby={globError ? "folders-glob-error" : undefined}
           className="min-w-0 flex-1 rounded-md border border-line-strong bg-card px-3 py-2 font-mono text-[13px] outline-none focus:border-accent"
