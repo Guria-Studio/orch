@@ -82,11 +82,18 @@ export type Task = {
 // decision and via are what a person decided with it and who asked (decision.ts).
 export type TaskComment = { author?: string; body?: string; at?: string; kind?: string; decision?: string; via?: string };
 
-export type ProjectTasks = Project & { tasks: Task[] };
+// readAt is when the tasks shown were read. staleSince is there only when they
+// are not this load's: the read failed, or the bridge answered from its cache.
+// It is when they were read (or the server went), "" when they never were.
+export type ProjectTasks = Project & { tasks: Task[]; readAt?: string; staleSince?: string };
 
-async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T | null> {
+// onOffline is called with since when an answer is the copy the bridge kept of
+// a server that is not connected (desktop/bridge.go).
+async function getJSON<T>(url: string, signal?: AbortSignal, onOffline?: (since: string) => void): Promise<T | null> {
   try {
     const res = await fetch(url, { signal });
+    const since = res.headers?.get("X-Orch-Offline");
+    if (res.ok && since) onOffline?.(since);
     return res.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
@@ -141,7 +148,7 @@ export function forFolders(loaded: Loaded, folders: readonly RemoteFolder[]): Lo
 export type Loaded = { projects: ProjectTasks[]; unavailable: Unavailable[]; read?: boolean };
 
 export type LoadDeps = {
-  get: <T>(url: string, signal?: AbortSignal) => Promise<T | null>;
+  get: <T>(url: string, signal?: AbortSignal, onOffline?: (since: string) => void) => Promise<T | null>;
   // The signal that ends one server's load: once aborted, the server is skipped.
   deadline: (serverId: string) => AbortSignal;
   // The saved folders (desktop.json) and why they did not open, asked when the
@@ -159,16 +166,32 @@ const aborted = (signal: AbortSignal) =>
     signal.addEventListener("abort", () => reject(new Error("deadline")), { once: true });
   });
 
-async function loadProjects(server: string | undefined, deps: LoadDeps, signal?: AbortSignal): Promise<Loaded> {
+// The counts every part of the window shows are those of the tasks the cards
+// are drawn from, never the portfolio's own, which is read apart from them.
+function counted(p: ProjectTasks): ProjectTasks {
+  const count = (status: TaskStatus) => p.tasks.filter((x) => x.status === status).length;
+  return p.available ? { ...p, in_progress: count("in-progress"), blocked: count("blocked"), done: count("done") } : p;
+}
+
+// The same rows, for a source that could not be read.
+const lastKnown = (p: ProjectTasks): ProjectTasks => ({ ...p, staleSince: p.staleSince ?? p.readAt ?? "" });
+
+// Of a server, only the tasks of wanted's folders are read (all without it):
+// the others are not shown, and every read counts against its deadline.
+async function loadProjects(server: string | undefined, deps: LoadDeps, signal?: AbortSignal, prev?: Loaded, wanted?: ReadonlySet<string>): Promise<Loaded> {
   const prefix = server ? `/r/${encodeURIComponent(server)}` : "";
-  const portfolio = await deps.get<{ projects: Project[]; unavailable: Unavailable[] | null }>(`${prefix}/api/portfolio`, signal);
+  let listedOffline: string | undefined;
+  const portfolio = await deps.get<{ projects: Project[]; unavailable: Unavailable[] | null }>(`${prefix}/api/portfolio`, signal, (since) => (listedOffline = since));
   if (server && !portfolio) throw new Error("portfolio unavailable");
   const projects = await Promise.all(
-    (portfolio?.projects ?? []).map(async (row) => {
+    (portfolio?.projects ?? []).map(async (row): Promise<ProjectTasks> => {
       const p = server ? { ...row, server } : row;
-      if (!p.available) return { ...p, tasks: [] };
-      const body = await deps.get<{ tasks: Task[] }>(`${projectBase(p)}/api/tasks`, signal);
-      return { ...p, tasks: body?.tasks ?? [] };
+      if (!p.available || (server && wanted && !wanted.has(p.root))) return { ...p, tasks: [] };
+      let offline = listedOffline;
+      const body = await deps.get<{ tasks: Task[] }>(`${projectBase(p)}/api/tasks`, signal, (since) => (offline = since));
+      if (body) return counted({ ...p, tasks: body.tasks ?? [], readAt: offline ?? new Date().toISOString(), staleSince: offline });
+      const old = prev?.projects.find((x) => projectBase(x) === projectBase(p));
+      return counted({ ...p, tasks: old?.tasks ?? [], readAt: old?.readAt, staleSince: old?.readAt ?? "" });
     }),
   );
   const saved = portfolio || server ? null : await deps.saved?.().then(undefined, () => null);
@@ -177,20 +200,26 @@ async function loadProjects(server: string | undefined, deps: LoadDeps, signal?:
 }
 
 // The local portfolio merged with each connected server's. A server that
-// rejects or passes its deadline contributes nothing and never holds the rest
-// (FR-32, NFR-14). A server's unavailable rows (its folders that are not orch
+// rejects or passes its deadline never holds the rest (FR-32, NFR-14); it
+// keeps the rows prev had of it, as this Mac does when its own portfolio
+// cannot be read. A server's unavailable rows (its folders that are not orch
 // projects, their roots qualified by the bridge) are kept beside the local
 // ones; forFolders keeps only this Mac's.
-export async function loadAll(serverIds: string[] = [], deps: LoadDeps = defaultDeps): Promise<Loaded> {
+export async function loadAll(serverIds: string[] = [], deps: LoadDeps = defaultDeps, prev?: Loaded, roots?: readonly string[]): Promise<Loaded> {
+  const wanted = roots && new Set(roots);
   const [local, ...remotes] = await Promise.allSettled([
-    loadProjects(undefined, deps),
+    loadProjects(undefined, deps, undefined, prev),
     ...serverIds.map((sid) => {
       const signal = deps.deadline(sid);
-      return Promise.race([loadProjects(sid, deps, signal), aborted(signal)]);
+      return Promise.race([loadProjects(sid, deps, signal, prev, wanted), aborted(signal)]);
     }),
   ]);
-  const base: Loaded = local.status === "fulfilled" ? local.value : { projects: [], unavailable: [] };
-  const remote = remotes.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  const had = (host: string): Loaded => ({
+    projects: (prev?.projects ?? []).filter((p) => hostOf(p.root) === host).map(lastKnown),
+    unavailable: (prev?.unavailable ?? []).filter((u) => hostOf(u.root) === host),
+  });
+  const base: Loaded = local.status === "fulfilled" && local.value.read ? local.value : { ...had("local"), read: false };
+  const remote = remotes.map((r, i) => (r.status === "fulfilled" ? r.value : had(serverIds[i])));
   return {
     projects: [...base.projects, ...remote.flatMap((r) => r.projects)],
     unavailable: [...base.unavailable, ...remote.flatMap((r) => r.unavailable)],
@@ -198,25 +227,45 @@ export async function loadAll(serverIds: string[] = [], deps: LoadDeps = default
   };
 }
 
+const POLL_MS = 10_000;
+// A window that comes back fires both focus and visibilitychange.
+const WAKE_GAP_MS = 2_000;
+
 // ponytail: polls every 10 s; F3 moves to /api/events/stream (SSE).
-export function useProjects(serverIds: string[] = []) {
+// Nothing is polled while the window is hidden; it is read as it comes back.
+export function useProjects(serverIds: string[] = [], roots?: readonly string[]) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const key = serverIds.join("\n");
+  const folders = roots?.join("\n");
   // Loads overlap (a poll, a folder just added): one answered after a later one
   // is dropped, or it would take the new folder away until the next poll.
   const asked = useRef(0);
   const shown = useRef(0);
+  const last = useRef<Loaded | undefined>(undefined); // what a failed read keeps
+  const askedAt = useRef(0);
   const refresh = useCallback(async () => {
     const mine = ++asked.current;
-    const next = await loadAll(key ? key.split("\n") : []);
+    askedAt.current = Date.now();
+    const next = await loadAll(key ? key.split("\n") : [], defaultDeps, last.current, folders === undefined ? undefined : folders.split("\n"));
     if (mine < shown.current) return;
     shown.current = mine;
+    last.current = next;
     setLoaded(next);
-  }, [key]);
+  }, [key, folders]);
   useEffect(() => {
     void refresh();
-    const t = setInterval(refresh, 10_000);
-    return () => clearInterval(t);
+    const hidden = () => document.visibilityState === "hidden";
+    const wake = () => {
+      if (!hidden() && Date.now() - askedAt.current >= WAKE_GAP_MS) void refresh();
+    };
+    const t = setInterval(() => hidden() || void refresh(), POLL_MS);
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
   }, [refresh]);
   return { projects: loaded?.projects ?? null, unavailable: loaded?.unavailable ?? [], read: !!loaded?.read, refresh };
 }
