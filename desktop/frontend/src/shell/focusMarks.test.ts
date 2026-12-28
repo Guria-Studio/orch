@@ -5,7 +5,11 @@ import { describe, expect, it } from "vitest";
 
 const sources = import.meta.glob("../**/*.tsx", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const bare = /(?<![\w:-])outline-none/;
-const mark = /focus(-visible|-within)?:(after:)?(ring|border|bg)/;
+const mark = /focus(-visible|-within)?:(after:)?(ring|border|bg|outline-(?!none|hidden))/;
+// WebKit computes no box-shadow on a native select, so a ring on one is never
+// drawn: it takes an outline, a border or a background.
+const ring = /focus(-visible|-within)?:ring/;
+const drawnOnSelect = /focus(-visible|-within)?:(border|bg|outline-(?!none|hidden))/;
 
 const elsewhere: Record<string, number> = {
   "./Files.tsx": 2, // the name field's box is in the accent colour; the find box is marked around it
@@ -32,6 +36,20 @@ describe("focus marks", () => {
       if (n) found[path] = n;
     }
     expect(found).toEqual(elsewhere);
+  });
+
+  it("no select is marked by a ring alone", () => {
+    const found = Object.entries(sources)
+      .filter(([path]) => !path.includes(".test."))
+      .flatMap(([path, text]) =>
+        text
+          .split("<select")
+          .slice(1)
+          .map((rest) => rest.split(/<option|<\/select>|\{[\w.]+\.map\(/)[0])
+          .filter((tag) => ring.test(tag) && !drawnOnSelect.test(tag))
+          .map(() => path),
+      );
+    expect(found).toEqual([]);
   });
 
   it("marks a search box from around it", () => {

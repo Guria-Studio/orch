@@ -1033,7 +1033,7 @@ export function NewThread({
 
   const header = (
     <div className="relative flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-2xs text-muted-fg">
-      <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+      <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent/60">
         {!project && <option value={root}>{parseRoot(root).path.split("/").pop()}</option>}
         {workspaces.map((w) => (
           <option key={w.root} value={w.root}>
