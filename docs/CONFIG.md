@@ -227,7 +227,7 @@ write the least code that makes it pass, and name the tests in the done note.
 That is the `orch-tdd` skill (`orch install-skills`) in four lines, so it
 reaches agents that never installed it. With [`verify`](#verify--new) on, a
 change that touches no test file is sent back to its agent before anything
-runs. A test file is one named the way its ecosystem names tests
+runs (a [dependency's test](#dependencies-review) does not count). A test file is one named the way its ecosystem names tests
 (`*_test.go`, `*.test.ts`, `*.spec.tsx`, `test_*.py`, `*Test.java`, …) or
 under a `tests/`, `test/`, `__tests__/` or `spec/` directory. A change made
 only of documentation needs no test (the other checks and the review still
@@ -1237,7 +1237,9 @@ a note and verifies nothing.
 2. **Review.** With `review: true`, after the commands pass, a provider reads
    (unless [`guard.secrets: block`](#guard--new-484) finds a secret in it, and
    then nobody does; `warn` and `off` send it anyway)
-   the task's diff against the base, read-only, and applies the checklist,
+   the task's diff against the base, read-only (without the work of the
+   [dependencies orch merged into its branch](#dependencies-review)), and
+   applies the checklist,
    the same review `orch ci review` runs, plus what the task asked for: its
    title, description and its section of the spec (`specRef`, read from the
    worktree under `spec_root`, its "Done when" included); a change that does
@@ -1245,7 +1247,10 @@ a note and verifies nothing.
    first installed of claude, gemini, codex and opencode that did not write
    the task. A `reviewer` that did write the task never reviews its own work:
    another installed provider does, with a warning. Only a blocking finding
-   fails the work. A review that fails or answers something that does not
+   fails the work. A blocking finding that quotes the same text as what should
+   be there and what is (`expected` and `actual`, exactly equal and not blank)
+   asks for no change: it is kept as a minor finding that says
+   why (#1072). A review that fails or answers something that does not
    parse is asked once more, in what is left of `timeout_s`; one that ran past
    it is not (#992). A reviewer that cannot review gives way to the next
    installed provider that did not write the task (#1002): one over its
@@ -1274,13 +1279,29 @@ a note and verifies nothing.
    the dashboard's Usage page. `orch estimate` does not count it as a task's
    attempt.
 
+<a id="dependencies-review"></a>**A dependency's work is not reviewed as the
+task's** (#1068). Where orch merged an unmerged dependency's branch into the
+task's, the review, `dispatch.tdd`, the rules that apply and Open Code Review
+compare the branch with the base plus those merges, so only what the task did
+is left, its edits to the dependency's files included; the reviewer is told in
+one line that the dependency's work is there. The checks still run on the
+whole branch, and `ORCH_CHANGED_FILES` lists all of it. The rules that keep a
+secret or a protected file from a reviewer also still read all the branch adds
+over the base. The merge made to compare with uses none of the repository's git
+settings, its merge drivers and attributes included. Where the two cannot be
+told apart (they conflict, git is older than 2.38, or the agent rewrote the
+history with a squash or a rebase), the whole diff is reviewed and the
+reviewer is told which files the dependency changed; `dispatch.tdd` and the
+rules then count them too. A task dispatched by an older orch is reviewed as
+before.
+
 Every command runs with the agent's own environment: `ORCH_TASK_ID`,
 `ORCH_TASK_SLOT` and, with `dispatch.isolate_compose`, the task's
 `COMPOSE_PROJECT_NAME`. So two tasks verifying at once do not share
 containers, and their ports can follow the slot as in
-[`dispatch`](#dispatch). They also get `ORCH_CHANGED_FILES`, the paths the task
-changed against the base, one per line, so a project's own verify script can
-check only the areas the change touches:
+[`dispatch`](#dispatch). They also get `ORCH_CHANGED_FILES`, the paths the task's
+branch changes against the base (a merged dependency's included), one per line,
+so a project's own verify script can check only the areas the change touches:
 `case "$ORCH_CHANGED_FILES" in *fw/*) idf.py build ;; esac`.
 
 **The base** of a task's change is a commit orch reads itself, not a ref: every

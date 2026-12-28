@@ -44,6 +44,24 @@ func (m *Manager) RestoreCommits(taskID, base, start string) {
 	}
 }
 
+// DepsCommit is where taskID's branch stood with its dependencies merged in
+// and nothing of its own, "" when none was merged. Unlike the start, going on
+// over the branch keeps it.
+func (m *Manager) DepsCommit(taskID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.deps[taskID]
+}
+
+// RestoreDepsCommit is RestoreCommits for DepsCommit.
+func (m *Manager) RestoreDepsCommit(taskID, commit string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.deps[taskID] == "" && commit != "" {
+		m.deps[taskID] = commit
+	}
+}
+
 // ResolveBase records the base of a task whose worktree was not branched from
 // it here: one rebuilt from its PR's branch.
 func (m *Manager) ResolveBase(taskID, baseBranch string) { m.noteBase(taskID, baseBranch, true) }
@@ -55,6 +73,7 @@ func (m *Manager) Forget(taskID string) {
 	defer m.mu.Unlock()
 	delete(m.base, taskID)
 	delete(m.start, taskID)
+	delete(m.deps, taskID)
 }
 
 // noteBase records what taskID's work is compared against: what origin has for

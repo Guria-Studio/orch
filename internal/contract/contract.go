@@ -32,6 +32,9 @@ type Dispatch struct {
 	// StartCommit where the agent's own work starts; "" without a worktree.
 	// Both go in the dispatch event: a later run takes them from there.
 	BaseCommit, StartCommit string
+	// DepsCommit is where the branch stood with its dependencies merged in,
+	// "" when none was; recorded as the two above.
+	DepsCommit string
 	// OriginID names the address the base was asked at, OriginLocal one on
 	// this machine: recorded so a later run notices another one.
 	OriginID    string
@@ -326,6 +329,10 @@ type VerifyRequest struct {
 	// StartCommit is where the agent's own work starts, "" when unknown: what
 	// ScopeFiles is checked against.
 	StartCommit string
+	// DepsCommit is where the branch stood with the dependencies orch merged
+	// into it and nothing of its own, "" when none was: the review leaves
+	// that work out.
+	DepsCommit string
 	// Env is the agent's own environment: the task's ORCH_TASK_SLOT and
 	// COMPOSE_PROJECT_NAME, so the checks and the app run as the task's.
 	Env Env

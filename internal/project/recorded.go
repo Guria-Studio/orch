@@ -26,6 +26,9 @@ type Recorded struct {
 	// Base is what the work is compared against, Start the commit the agent
 	// got; "" for work an older orch dispatched.
 	Base, Start string
+	// Deps is where the branch stood with its dependencies merged in, "" when
+	// none was.
+	Deps string
 	// Reset is that a person moved the task back to todo since.
 	Reset bool
 }
@@ -49,7 +52,7 @@ func RecordedCommits(ctx context.Context, r RecordedReader, taskID string) (Reco
 			}
 			return v
 		}
-		out := Recorded{Base: read("base_commit"), Start: read("start_commit")}
+		out := Recorded{Base: read("base_commit"), Start: read("start_commit"), Deps: read("deps_commit")}
 		task, err := r.Task(ctx, taskID)
 		if err != nil {
 			return Recorded{}, err

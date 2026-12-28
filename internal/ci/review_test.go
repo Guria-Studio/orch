@@ -360,3 +360,90 @@ func TestReadOnlyArgvLeavesOutAnEmptyModel(t *testing.T) {
 		}
 	}
 }
+
+// #1072, #1070: a blocking finding whose expected and actual text are the same
+// asks for no change. It stays, as a minor one that says why, and no longer
+// decides the verdict.
+func TestParseVerdictDemotesAFindingWithNothingToChange(t *testing.T) {
+	finding := func(severity, extra string) string {
+		return `{"severity":"` + severity + `","title":"Wrong text","detail":"The label is wrong."` + extra + `}`
+	}
+	const same = `,"expected":"Save","actual":"Save"`
+	tests := []struct {
+		name, verdict, findings string
+		wantVerdict             string
+		wantSeverities          []string
+		wantBlocks              bool
+	}{
+		{"the only blocking finding", "request_changes", finding("blocking", same),
+			"comment", []string{"minor"}, false},
+		{"under a softer verdict", "comment", finding("blocking", same),
+			"comment", []string{"minor"}, false},
+		{"beside another blocking finding", "request_changes", finding("blocking", same) + "," + finding("blocking", ""),
+			"request_changes", []string{"minor", "blocking"}, true},
+		{"beside one whose texts differ", "request_changes",
+			finding("blocking", same) + "," + finding("blocking", `,"expected":"Save","actual":"Sava"`),
+			"request_changes", []string{"minor", "blocking"}, true},
+		{"a difference in the case", "request_changes", finding("blocking", `,"expected":"Save","actual":"save"`),
+			"request_changes", []string{"blocking"}, true},
+		{"a difference in inner spaces", "request_changes", finding("blocking", `,"expected":"a b","actual":"a  b"`),
+			"request_changes", []string{"blocking"}, true},
+		{"a difference in the leading spaces", "request_changes", finding("blocking", `,"expected":"  key: 1","actual":"    key: 1"`),
+			"request_changes", []string{"blocking"}, true},
+		{"a missing newline at the end", "request_changes", finding("blocking", `,"expected":"end\n","actual":"end"`),
+			"request_changes", []string{"blocking"}, true},
+		{"both only blank", "request_changes", finding("blocking", `,"expected":"  ","actual":"  "`),
+			"request_changes", []string{"blocking"}, true},
+		{"only one of the two", "request_changes", finding("blocking", `,"expected":"Save"`),
+			"request_changes", []string{"blocking"}, true},
+		{"both left empty", "request_changes", finding("blocking", `,"expected":"","actual":""`),
+			"request_changes", []string{"blocking"}, true},
+		{"neither is a string", "request_changes", finding("blocking", `,"expected":null,"actual":["x"]`),
+			"request_changes", []string{"blocking"}, true},
+		{"request_changes with no findings is left alone", "request_changes", "",
+			"request_changes", []string{}, true},
+		{"a minor finding stays as it was", "comment", finding("minor", same),
+			"comment", []string{"minor"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v, err := ParseVerdict(`{"verdict":"` + tt.verdict + `","summary":"s","findings":[` + tt.findings + `]}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([]string, 0, len(v.Findings))
+			for _, f := range v.Findings {
+				got = append(got, f.Severity)
+			}
+			if v.Verdict != tt.wantVerdict || !slices.Equal(got, tt.wantSeverities) || v.Blocks() != tt.wantBlocks {
+				t.Errorf("verdict %q, severities %v, blocks %v; want %q, %v, %v",
+					v.Verdict, got, v.Blocks(), tt.wantVerdict, tt.wantSeverities, tt.wantBlocks)
+			}
+		})
+	}
+}
+
+func TestADemotedFindingSaysWhy(t *testing.T) {
+	v, err := ParseVerdict(`{"verdict":"request_changes","summary":"s","findings":[{"severity":"blocking","title":"Wrong text","detail":"The label is wrong.","expected":"Save","actual":"Save"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := v.Markdown("claude", nil)
+	for _, want := range []string{"### Minor", "The label is wrong.", `the reviewer's expected and actual text are both "Save"`} {
+		if !strings.Contains(md, want) {
+			t.Errorf("the review lacks %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "### Blocking") || strings.Contains(md, "Changes requested") {
+		t.Errorf("the review still asks for changes:\n%s", md)
+	}
+}
+
+func TestBuildPromptAsksForExpectedAndActual(t *testing.T) {
+	p := BuildPrompt(BuiltinChecklist, "d\n", nil)
+	for _, want := range []string{`"expected":"...","actual":"..."}`, "- expected and actual: optional."} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+}

@@ -93,6 +93,7 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		SkipReview:   skipReview,
 		Withhold:     s.withholdSecrets(d),
 		BaseCommit:   s.reviewBase(ctx, d.Req.TaskID),
+		DepsCommit:   s.depsCommit(d.Req.TaskID), // restored by reviewBase above
 
 		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
 	}
