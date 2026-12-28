@@ -39,6 +39,32 @@ describe("Home in a narrow window", () => {
     expect(screen.getByText(chat.title).closest("button")!.title).toBe(chat.title);
   });
 
+  // jsdom lays nothing out: what holds the alignment is the shape of a row.
+  // The icon stands alone; what follows wraps inside the box beside it, so a
+  // second line starts under the project's name.
+  it("wraps a row's text under the project's name, with the reason and the title as one block", async () => {
+    const now = {
+      attention: [{ task_id: "T-3", title: "Enviar o e-mail de boas-vindas", reason: "Falta a chave do serviço", blocked_at: "" }],
+      working: [{ task_id: "T-4", title: "Criar a tela", provider: "claude", model: "sonnet", attempt: 1, max_attempts: 0, started_at: "", stalled: false }],
+    };
+    vi.stubGlobal("fetch", async (url: string) => ({ ok: url.endsWith("/now"), json: async () => now }));
+    render(<Home workspaces={[workspace]} conversations={[]} chatOrder={[]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
+    for (const [task, first, last] of [["T-3", "blocked: Falta a chave do serviço", "Enviar o e-mail de boas-vindas"], ["T-4", "Criar a tela", "attempt 1"]]) {
+      const row = (await screen.findByText(task)).closest("button")!;
+      expect(row.className).not.toContain("flex-wrap");
+      expect(row.children).toHaveLength(2);
+      expect(row.firstElementChild!.tagName.toLowerCase()).toBe("svg");
+      const text = row.lastElementChild!;
+      expect(text.className).toContain("flex-wrap");
+      const block = screen.getByText(first, { exact: false }).parentElement!;
+      expect(block).toBe(screen.getByText(last, { exact: false }).parentElement);
+      expect(block.parentElement).toBe(text);
+      // Only a working row's block wraps again: nothing of its facts is lost.
+      expect(block.className.includes("flex-wrap")).toBe(task === "T-4");
+      expect(block.className).toContain("flex-1");
+    }
+  });
+
   it("never shortens a server's state", () => {
     render(<HomeServers servers={[{ id: "a", name: "servidor-de-testes-antigo", target: "demo@old.example.com", state: "offline", step: "" } as never]} onConnect={vi.fn()} onManage={vi.fn()} onAdd={vi.fn()} />);
     const row = screen.getByRole("listitem");

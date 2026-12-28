@@ -78,9 +78,13 @@ function usePerProject<T>(bases: string[], path: string, every: number): Record<
 }
 
 const h2 = "mb-1.5 text-xs font-medium text-muted-fg";
-// A row takes a second line when the window is narrow: what does not fit wraps
-// or shortens (with its full text on hover), and a state is never cut.
-const row = "flex min-h-7 w-full flex-wrap items-center gap-x-2 rounded-md px-2 py-1 text-left hover:bg-white/5";
+// A row is its icon and, beside it, the project and one block of text that takes
+// the room left. In a narrow window the block goes to a second line, which so
+// starts under the project's name; what still does not fit is shortened, with
+// its full text on hover.
+const row = "flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-white/5";
+const rowText = "flex min-w-0 flex-1 flex-wrap items-center gap-x-2";
+const rowBlock = "flex min-w-0 flex-1 basis-40 items-center gap-2";
 const pctColor = (pct: number) => (pct >= 90 ? "text-red-400" : pct >= 70 ? "text-yellow-400" : "text-fg");
 
 // ponytail: polls /api/now every 10 s and /api/ci and /api/quota every
@@ -105,6 +109,9 @@ export function Home(props: Props) {
   const unfinished = unfinishedRuns(list);
   const chips = quotaChips(mergeQuotas(Object.values(quotas).map((q) => q?.providers ?? []), Date.now()));
   const chats = homeConversations(props.conversations, props.chatOrder);
+  // Who works on a task, which try and since when.
+  const meta = (d: (typeof working)[number]) =>
+    [cliName(d.provider), d.maxAttempts > 0 ? t("home.working.attempt", { n: d.attempt, max: d.maxAttempts }) : t("home.working.attempt_plain", { n: d.attempt }), ago(d.startedAt)].filter(Boolean).join(" · ");
 
   return (
     <div className="h-full overflow-y-auto">
@@ -187,9 +194,13 @@ export function Home(props: Props) {
                 <li key={`${a.projectBase}/${a.taskId}/${a.kind}/${a.detail}`}>
                   <button type="button" onClick={() => (a.taskId ? props.onOpenTask(a.projectBase, a.taskId) : props.onOpenFolder(a.projectRoot))} className={row} title={a.title}>
                     <AttentionIcon kind={a.kind} />
-                    <Where project={a.projectName} task={a.taskId} />
-                    <AttentionText a={a} />
-                    <span className="min-w-0 flex-1 basis-32 truncate text-muted-fg/70">{a.title}</span>
+                    <span className={rowText}>
+                      <Where project={a.projectName} task={a.taskId} />
+                      <span className={rowBlock}>
+                        <AttentionText a={a} />
+                        <span className="min-w-6 flex-1 basis-0 truncate text-muted-fg/70">{a.title}</span>
+                      </span>
+                    </span>
                   </button>
                 </li>
               ))}
@@ -208,17 +219,14 @@ export function Home(props: Props) {
                 <li key={`${d.projectBase}/${d.taskId}`}>
                   <button type="button" onClick={() => props.onOpenTask(d.projectBase, d.taskId)} className={row}>
                     <Play className="size-3.5 shrink-0 text-emerald-400" />
-                    <Where project={d.projectName} task={d.taskId} />
-                    <span className="min-w-0 flex-1 basis-32 truncate" title={d.title}>{d.title}</span>
-                    {shownModel(d).note && <ModelName task={d} className="max-w-28 shrink-0 font-mono text-3xs text-muted-fg" />}
-                    <span className="text-xs text-muted-fg tabular-nums">
-                      {[
-                        cliName(d.provider),
-                        d.maxAttempts > 0 ? t("home.working.attempt", { n: d.attempt, max: d.maxAttempts }) : t("home.working.attempt_plain", { n: d.attempt }),
-                        ago(d.startedAt),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                    <span className={rowText}>
+                      <Where project={d.projectName} task={d.taskId} />
+                      {/* Who and since when takes a line more rather than lose its end. */}
+                      <span className={`${rowBlock} flex-wrap`}>
+                        <span className="min-w-12 flex-1 basis-0 truncate" title={d.title}>{d.title}</span>
+                        {shownModel(d).note && <ModelName task={d} className="max-w-28 shrink-0 font-mono text-3xs text-muted-fg" />}
+                        <span className="max-w-full truncate text-xs text-muted-fg tabular-nums" title={meta(d)}>{meta(d)}</span>
+                      </span>
                     </span>
                   </button>
                 </li>
@@ -398,7 +406,7 @@ function AttentionText({ a }: { a: Attention }) {
     else text = Number.isNaN(reset) ? t("home.attention.budget_plain", { provider }) : t("home.attention.budget", { provider, time: until(reset / 1000, Date.now()) });
   }
   return (
-    <span className="max-w-full shrink-0 truncate" title={a.kind === "server_down" ? serverDownDetail(a.detail, t) : text}>
+    <span className="min-w-0 truncate" title={a.kind === "server_down" ? serverDownDetail(a.detail, t) : text}>
       {text}
     </span>
   );
