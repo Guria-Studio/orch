@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -17,6 +18,8 @@ import (
 type reviews struct {
 	rounds [][]VerifyFinding
 	calls  int
+	// written has the failure spell the findings out, as a review's does.
+	written bool
 }
 
 func (v *reviews) Verify(context.Context, VerifyRequest) VerifyResult {
@@ -25,10 +28,13 @@ func (v *reviews) Verify(context.Context, VerifyRequest) VerifyResult {
 	if len(round) == 0 {
 		return VerifyResult{Reviewer: "gemini"}
 	}
-	return VerifyResult{
-		Failure:  "orch's local verify had your work reviewed and the review asks for changes. Fix the blocking findings:\n\n## orch review",
-		Reviewer: "gemini", Findings: round,
+	failure := "orch's local verify had your work reviewed and the review asks for changes. Fix the blocking findings:\n\n## orch review"
+	for _, f := range round {
+		if v.written {
+			failure += fmt.Sprintf("\n- `%s:%d` **%s**: %s", f.File, f.Line, f.Title, f.Detail)
+		}
 	}
+	return VerifyResult{Failure: failure, Reviewer: "gemini", Findings: round}
 }
 
 func blocking(title, detail string) VerifyFinding {
@@ -69,6 +75,7 @@ func (f *crashFixture) reset(t *testing.T) {
 func (f *crashFixture) restartedPrompt(t *testing.T, v Verifier) string {
 	t.Helper()
 	s, _ := f.newRun(t, f.runID, v)
+	s.Comments = StateRecorder{Backend: f.db}
 	if _, err := s.Refill(context.Background()); err != nil {
 		t.Fatalf("Refill: %v", err)
 	}
@@ -239,12 +246,121 @@ func TestSetAsideWorksFindingsAreNotQuoted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if r := f.s.lastRejection(ctx, "C-1", ""); r != nil {
+	if r := f.s.lastRejection(ctx, "C-1", "", ""); r != nil {
 		t.Errorf("after a restart, quoted: %+v", r)
 	}
 	f.s.setAside["C-1"] = true
 	out := Outcome{VerifyFailure: setAsideNote, Verify: &VerifyResult{Findings: []VerifyFinding{blocking("the key sk-live is committed", "")}}}
 	if reason := f.s.verifyBlocked("C-1", out); strings.Contains(reason, "sk-live") {
 		t.Errorf("block reason quotes it: %s", reason)
+	}
+}
+
+// Work delivered or accepted since the failure ends it, however it was.
+func TestDeliveredWorkEndsTheFindings(t *testing.T) {
+	tests := map[string]struct {
+		since func(*testing.T, *crashFixture)
+		ends  bool
+	}{
+		"a person marked it done and reopened it": {ends: true, since: func(t *testing.T, f *crashFixture) {
+			f.moves(t, "operator", model.StatusTodo, model.StatusDone, model.StatusTodo)
+		}},
+		"salvaged, then sent back": {ends: true, since: func(t *testing.T, f *crashFixture) {
+			f.moves(t, "orch-salvage", model.StatusTodo, model.StatusDone)
+			f.moves(t, "operator", model.StatusTodo)
+		}},
+		"a PR was opened": {ends: true, since: func(t *testing.T, f *crashFixture) {
+			f.moves(t, "operator", model.StatusTodo)
+			if err := (StateRecorder{Backend: f.db}).AppendEngineEvent(context.Background(), "run-1",
+				EventPRCreated, "C-1", "claude", map[string]any{"pr_url": "u"}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"reset, blocked and reset": {since: func(t *testing.T, f *crashFixture) {
+			f.moves(t, "operator", model.StatusTodo, model.StatusBlocked, model.StatusTodo)
+		}},
+		"an agent's done that orch took back": {since: func(t *testing.T, f *crashFixture) {
+			f.moves(t, "orch", model.StatusTodo, model.StatusDone, model.StatusTodo)
+		}},
+		"an agent reopened its own done": {since: func(t *testing.T, f *crashFixture) {
+			f.moves(t, "orch", model.StatusTodo, model.StatusDone)
+			f.moves(t, "agent", model.StatusTodo)
+		}},
+		"a failed attempt": {since: func(t *testing.T, f *crashFixture) {
+			f.moves(t, "operator", model.StatusTodo)
+			for _, e := range []string{EventDispatch, EventFail, EventTimeout, EventBlock, "operator_stop", EventSuccess} {
+				if err := (StateRecorder{Backend: f.db}).AppendEngineEvent(context.Background(), "run-1",
+					e, "C-1", "claude", map[string]any{"reason": "boom"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			f, _ := blockedByReviews(t, lastRound)
+			tt.since(t, f)
+			got := f.restartedPrompt(t, &reviews{rounds: [][]VerifyFinding{nil}})
+			if has := strings.Contains(got, "the port is never closed"); has == tt.ends {
+				t.Errorf("findings in the prompt = %v, want %v:\n%s", has, !tt.ends, got)
+			}
+		})
+	}
+}
+
+// moves takes C-1 through each status in turn, as author.
+func (f *crashFixture) moves(t *testing.T, author string, to ...model.Status) {
+	t.Helper()
+	for _, st := range to {
+		if err := f.db.Transition(context.Background(), "C-1", st, state.Note{Author: author, Body: "moved"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A send-back whose feedback file has it all is not told it twice.
+func TestASendBackIsNotToldTwice(t *testing.T) {
+	command := "orch's local verify ran `make test` and it failed:\n\n```\nFAIL TestPort\n```\n"
+	for name, tt := range map[string]struct {
+		v    Verifier
+		said string
+	}{
+		"review":  {&reviews{rounds: [][]VerifyFinding{lastRound, nil}, written: true}, "Close it on the error path too."},
+		"command": {&scriptedVerifier{answers: []string{command, ""}}, "FAIL TestPort"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCrashFixture(t, tt.v)
+			f.runOnce(t)
+			f.runOnce(t)
+			got := readSeen(t, filepath.Join(f.s.Opts.StateDir, "prompts", f.s.Opts.RunID, "C-1.txt"))
+			wantAll(t, got, "last check of this task failed", "READ FIRST "+CIFeedbackFile, CIFeedbackFile+" has")
+			if strings.Contains(got, tt.said) {
+				t.Errorf("says what the file says, %q:\n%s", tt.said, got)
+			}
+		})
+	}
+}
+
+// Only the file of this same failure stands in for the list: another's, or one
+// that lacks a detail, leaves it in the prompt.
+func TestOnlyThisFailuresFeedbackStandsIn(t *testing.T) {
+	r := &prompt.Rejection{Findings: []prompt.RejectedFinding{{File: "a.go", Line: 3, Title: "leak", Detail: "close it\nalways"}}}
+	whole := "- [high] a.go:3 leak: close it\n  always"
+	for name, tt := range map[string]struct {
+		file string
+		want bool
+	}{
+		"its own":        {"# " + verifyFeedbackHeading + "\n\n" + whole, true},
+		"a CI's":         {"# CI Failure — Please fix\n\n" + whole, false},
+		"without detail": {"# " + verifyFeedbackHeading + "\n\n- a.go:3 leak", false},
+		"no file":        {"", false},
+	} {
+		dir := t.TempDir()
+		if tt.file != "" {
+			write(t, filepath.Join(dir, CIFeedbackFile), tt.file)
+		}
+		if got := inFeedback(dir, r); got != tt.want {
+			t.Errorf("%s: inFeedback = %v, want %v", name, got, tt.want)
+		}
 	}
 }

@@ -239,7 +239,7 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 
 	if cause == causeVerify && !s.setAside[id] {
 		s.keepRejection(id, out)
-		if err := writeFeedback(entry.Dispatch.Cwd, "Local verify failed — please fix", out.VerifyFailure); err != nil {
+		if err := writeFeedback(entry.Dispatch.Cwd, verifyFeedbackHeading, out.VerifyFailure); err != nil {
 			s.logger().Error("writing the verify feedback failed; the next agent runs without it", "task", id, "err", err)
 		}
 	} else {

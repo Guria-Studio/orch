@@ -17,6 +17,9 @@ type Rejection struct {
 	// is kept when it is not. Known says orch recorded which commit it was.
 	Here, Known bool
 	Branch      string
+	// Feedback names the file in the working dir that says all of it: the
+	// block is then one line pointing there.
+	Feedback string
 }
 
 // RejectedFinding is one blocking finding.
@@ -42,6 +45,10 @@ const cutForLength = " […cut for length]"
 func rejectionBlock(r *Rejection, taskID string) string {
 	if r == nil {
 		return ""
+	}
+	if r.Feedback != "" {
+		return fmt.Sprintf("The local verify's last check of this task failed: %s has what it said,\n"+
+			"a reviewer's or a command's words: %s.\n", r.Feedback, fenceHeader)
 	}
 	var b strings.Builder
 	b.WriteString("The local verify's last check of this task failed, and none has passed since.\n")

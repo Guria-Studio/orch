@@ -1556,9 +1556,11 @@ their `duration_s`, and the `reviewer` and `review_model`. Both carry
 completed or not. The dashboard's Changes tab and `orch report summary` read
 them.
 
-Until a `verify_passed`, every new attempt of the task gets the last
-`verify_failed` in its prompt, also after a person resets it or orch is
-restarted: the blocking findings with their detail (2000 characters each, 12000
+Every new attempt of the task gets the last `verify_failed` in its prompt, also
+after a person resets it or orch is restarted, until a `verify_passed`, a PR is
+opened for the task, or it was done and a person takes it up again. A
+send-back whose `.orch-ci-feedback.md` already says all of it gets one line
+pointing there instead. The prompt has the blocking findings with their detail (2000 characters each, 12000
 in all; every finding is named), and whether the rejected commit is in its
 worktree or on which salvage branch. A failed command has no findings: the
 prompt gets the reason the event keeps, its first 500 characters. Work set

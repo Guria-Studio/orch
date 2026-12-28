@@ -448,7 +448,7 @@ func (s *Scheduler) sendBack(ctx context.Context, entry *InFlight, out Outcome) 
 	id := entry.Task.ID
 	s.verifyAttempts[id]++
 	s.keepRejection(id, out)
-	if err := writeFeedback(entry.Dispatch.Cwd, "Local verify failed — please fix", out.VerifyFailure); err != nil {
+	if err := writeFeedback(entry.Dispatch.Cwd, verifyFeedbackHeading, out.VerifyFailure); err != nil {
 		s.logger().Error("writing the verify feedback failed; the retry runs without it", "task", id, "err", err)
 	}
 	s.retryWorktree[id] = entry.Dispatch.Cwd
