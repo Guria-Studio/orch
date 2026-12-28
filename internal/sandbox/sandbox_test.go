@@ -130,7 +130,8 @@ func TestForNeverOpensThePersonalFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := []string{filepath.Join(home, ".orch", "approvals.json"), filepath.Join(home, ".orch", "hooks.yaml"),
-		filepath.Join(home, ".orch", "judge.json"), filepath.Join(home, ".orch", "credentials")}
+		filepath.Join(home, ".orch", "judge.json"), filepath.Join(home, ".orch", "credentials"),
+		filepath.Join(home, ".orch", "telemetry.json"), filepath.Join(home, ".orch", "telemetry")}
 	for _, f := range files {
 		if err := os.WriteFile(f, nil, 0o600); err != nil {
 			t.Fatal(err)

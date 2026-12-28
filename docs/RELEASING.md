@@ -110,6 +110,83 @@ step — no GitHub release, no checksums uploaded
 anywhere) so a broken `.goreleaser.yaml` or build fails a PR check
 immediately instead of at the next real tag.
 
+## The collector of error reports
+
+Published programs send [error reports](TELEMETRY.md#error-reports) to one
+address, a DSN, held in the repository **variable** `ORCH_REPORTS_DSN`
+(Settings → Secrets and variables → Actions → *Variables*). It is a variable
+and not a secret: it is inside every published program. One address serves the
+terminal, the servers, the app and its window; `tags.component` tells them
+apart.
+
+The value is `https://<key>@<host>[/<path>]/<project number>`, as the collector
+shows it, with nothing around it: no quotes, spaces or line break. The key is
+letters and digits, at most 64.
+
+It is compiled in (`-X …/internal/telemetry/choice.destination`) only by the
+build of a `v*` tag, and by the app's `reports` [dry run](#dry-run):
+
+| Program | Where |
+|---|---|
+| The CLI tarballs | `.goreleaser.yaml`, fed by `release-go.yml` |
+| The desktop app | `desktop/build/darwin/Taskfile.yml`, fed by `release-desktop.yml` |
+| The four server builds inside the app | `desktop/Taskfile.yml` (`build:server`) |
+
+Pull requests, the other dry runs, forks (they do not get the repository's
+variables), `make build`, `go install` and development builds have none.
+
+**What the release checks** (`scripts/reportsdsn`), before publishing:
+
+| Variable | What happens |
+|---|---|
+| Not set | A warning on the run, and the release goes out with no address: nothing is sent unless a person names their own collector |
+| Not a DSN | Both release workflows stop before building |
+| Set | Every program built (four tarballs; the app's two architectures and its four server builds) must carry it, and one that runs on the runner is asked `orch telemetry status --json`: its `reason` must be `no-notice`, so the address is there, is accepted, and the program counts as a release (a pre-release tag such as `v1.2.3-rc1` does not: it carries the address and never reports, and `dev-build` is accepted for it). A failure in the CLI publishes nothing; in the app, no app asset |
+
+The app itself is only read, never run. The check reads bytes, which is why
+every release build has `-trimpath`: without it Go writes the linker flags into
+the program, and the address would be found there even if `-X` had named no
+variable.
+
+The checks show that a program carries the address, not that the collector
+takes reports there. Before the first release with an address, send one and
+look at it in the collector: no IP address, no machine name.
+
+[TELEMETRY.md](TELEMETRY.md#the-orch-collector) says that published builds from
+v0.43.0 on carry the address, who runs the collector, how long it keeps reports
+and where to write. When one of those changes, change the page before tagging.
+
+**Deleting one installation's reports.** The collector's screen cannot do it:
+there is no delete for one event, and an issue groups many people's, so deleting
+it removes theirs too. It takes SQL in the collector's Postgres, typed in
+`psql` (`-c` does not expand the variable). This is read from GlitchTip 7.0.3's
+source and has **not been run on a live one**. Look first:
+
+```sql
+\set n 'INSTALL_NUMBER'
+SELECT
+  (SELECT count(*) FROM issue_events_issueevent WHERE data->'user'->>'id' = :'n') AS events,
+  (SELECT count(*) FROM issue_events_issuetag WHERE tag_value_id IN
+     (SELECT id FROM issue_events_tagvalue WHERE value = :'n')) AS tag_rows,
+  (SELECT count(*) FROM issue_events_tagvalue WHERE value = :'n') AS tag_values;
+```
+
+Then delete, in one transaction:
+
+```sql
+BEGIN;
+DELETE FROM issue_events_issueevent WHERE data->'user'->>'id' = :'n';
+DELETE FROM issue_events_issuetag WHERE tag_value_id IN
+  (SELECT id FROM issue_events_tagvalue WHERE value = :'n');
+DELETE FROM issue_events_tagvalue WHERE value = :'n';
+COMMIT;
+```
+
+Retention drops events and tag rows but not `issue_events_tagvalue`, so run it
+when asked even if the reports are older than that. It does not reach database
+backups, nor the archived copies GlitchTip makes if
+`GLITCHTIP_ENABLE_DUCKDB` is on (it is off by default).
+
 ## Desktop app (macOS)
 
 The same `v*` tag push also runs `.github/workflows/release-desktop.yml`,
@@ -170,6 +247,21 @@ one, uploads the DMG and the zip, downloads the zip back and compares it with
 the manifest, and only then uploads the manifest. goreleaser marks the release
 *latest* before these assets exist, so for some minutes apps get a 404, which
 they read as "nothing yet" and ask again later.
+
+### Reading a window error's position
+
+An error report from the app's window says where in the built code it happened,
+as `assets/<name>.js`, line and column. The app carries no sourcemaps: the
+build moves them out (`desktop/frontend/scripts/sourcemaps.mjs`) and the
+workflow keeps them as the artifact `orch-desktop-sourcemaps-<tag>`, for 90
+days, the longest GitHub keeps one. With the report's version:
+
+```bash
+run=$(gh run list --workflow release-desktop.yml --branch v0.43.0 --json databaseId -q '.[0].databaseId')
+gh run download "$run" -n orch-desktop-sourcemaps-v0.43.0 -D /tmp/maps-v0.43.0
+node desktop/frontend/scripts/sourcemaps.mjs /tmp/maps-v0.43.0 assets/index-AbC123.js:1:4567
+# src/shell/Pane.tsx:42:7
+```
 
 ### The update manifest is frozen
 
@@ -343,7 +435,8 @@ release count, signed or not.
 
 A pull request to `develop` or `main` that touches what the DMG is made from
 (`release-desktop.yml` itself, `desktop/build/**`, `desktop/scripts/**`,
-`desktop/Taskfile.yml`, `desktop/go.mod`/`go.sum`, `cmd/orch/**`) runs the
+`desktop/Taskfile.yml`, `desktop/go.mod`/`go.sum`, `cmd/orch/**`,
+`scripts/reportsdsn/**`) runs the
 package job as a dry run: it versions the build with `git describe` (e.g.
 `v0.33.0-12-gabc1234`, stamped `0.33.0`), packages it universal, runs every
 check (`Info.plist` version, `lipo` universal, the bundled orch's
@@ -365,6 +458,22 @@ and leaves the same files as the run's artifact (14 days); nothing is uploaded
 and, for a branch, no secret is read. With `ref` set to an existing tag and
 `publish` on, it (re)attaches that tag's assets, replacing those of the same
 name (a tag older than the in-app update gets the DMG only) (`gh workflow run release-desktop.yml -f ref=v0.31.0 -f publish=true`).
+
+**With the collector's address** (`reports`, off by default), to see before a
+tag that the app and its four server builds take `ORCH_REPORTS_DSN`:
+
+```sh
+gh workflow run release-desktop.yml --ref develop -f reports=true -f publish=false
+```
+
+The workflow file must be on `main` for the command to exist; `--ref develop`
+runs `develop`'s copy and builds it (or `-f ref=<branch or tag>`). With
+`publish` on too the run fails at once. The build is stamped with
+`git describe --tags --long` (e.g. `v0.42.0-12-gabc1234`, or `v0.43.0-0-gabc1234`
+on a tagged commit): no release, so it **carries the address and sends
+nothing** (`orch telemetry status` says `dev-build`, which the run checks). It
+is not signed and not published; its artifact holds the address, as every
+published program does. A missing variable fails the run.
 
 ### Turning on signing and notarization
 

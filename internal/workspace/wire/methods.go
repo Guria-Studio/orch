@@ -153,3 +153,25 @@ const (
 
 	MethodCancel = "$/cancel" // notification {id}: cancels a call's context on the far side
 )
+
+// The person's choice about anonymous error reports, told to a server's daemon
+// by each computer that connects. The daemon holds it in memory only. A daemon
+// without these answers -32601.
+const (
+	MethodTelemetryConsent = "telemetry.consent" // Consent
+	MethodTelemetryAnswer  = "telemetry.answer"  // → Connected
+)
+
+// Consent is one computer's answer: telemetry.Answer's words, and the version
+// of the notice its person was shown.
+type Consent struct {
+	Answer        string `json:"answer"`
+	NoticeVersion int    `json:"noticeVersion"`
+}
+
+// Connected is what the daemon's computers said, for the other processes of
+// the server: one said yes, one said no.
+type Connected struct {
+	On  bool `json:"on"`
+	Off bool `json:"off"`
+}

@@ -10,7 +10,6 @@ export const SETTINGS_SECTIONS: { id: string; keys: string[] }[] = [
   { id: "presupuesto", keys: ["budget.per_dispatch_usd", "budgets_preset"] },
   { id: "notificaciones", keys: ["notifications.slack_webhook", "notifications.budget_alerts", "notifications.budget_alert_pct"] },
   { id: "tunel", keys: ["tunnel.enabled", "tunnel.url_parse_timeout_s"] },
-  { id: "telemetria", keys: ["telemetry.enabled"] },
 ]
 
 /** A credential the server only reports as set: its field starts empty. */

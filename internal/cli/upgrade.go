@@ -17,6 +17,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
+	"github.com/Guria-Studio/orch/internal/telemetry/report"
 	"github.com/Guria-Studio/orch/internal/update"
 )
 
@@ -111,10 +112,16 @@ var quietCommands = map[string]bool{
 // a new release. Only a person at a terminal, on a release build, running a
 // command whose output is not machine-read.
 func wantsUpdateNotice(matched *cobra.Command, version string, stderrIsTerminal bool) bool {
-	if matched == nil || !stderrIsTerminal || !update.IsRelease(version) {
+	if !update.IsRelease(version) || os.Getenv(update.DisableEnv) != "" {
 		return false
 	}
-	if os.Getenv(update.DisableEnv) != "" || os.Getenv("CI") != "" {
+	return personIsReading(matched, stderrIsTerminal)
+}
+
+// personIsReading reports whether a notice on stderr would reach a person: at
+// a terminal, outside CI, on a command whose output is not machine-read.
+func personIsReading(matched *cobra.Command, stderrIsTerminal bool) bool {
+	if matched == nil || !stderrIsTerminal || os.Getenv("CI") != "" {
 		return false
 	}
 	for c := matched; c != nil; c = c.Parent() {
@@ -235,6 +242,7 @@ func newUpgradeCmd(version string) *cobra.Command {
 
 			releases, err := updateClient.Releases(ctx)
 			if err != nil {
+				upgradeFailed(report.UpdateCheck, err)
 				return releasesFailed(err, check)
 			}
 			if len(releases) == 0 {
@@ -294,9 +302,11 @@ func newUpgradeCmd(version string) *cobra.Command {
 
 			binary, err := updateDownloader.Binary(cmd.Context(), latest.Tag, runtime.GOOS, runtime.GOARCH)
 			if err != nil {
+				upgradeFailed(report.UpdateDownload, err)
 				return err
 			}
 			if err := update.Replace(target, binary); err != nil {
+				upgradeFailed(report.UpdateReplace, err)
 				if errors.Is(err, fs.ErrPermission) {
 					return fmt.Errorf("%w\nRun orch upgrade as a user who can write %s, or reinstall with:\n  %s",
 						err, filepath.Dir(target), installScript)

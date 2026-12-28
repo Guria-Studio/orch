@@ -28,6 +28,18 @@ import (
 // planning steps that make some.
 var ErrNoTasks = errors.New("no tasks")
 
+// The other reasons a run cannot start that a caller tells apart.
+var (
+	ErrBootstrap           = errors.New("bootstrap")
+	ErrStartRun            = errors.New("starting the run")
+	ErrAutoPRNeedsWorktree = errors.New("vcs.auto_pr needs dispatch.worktree_mode: there is no branch to open a PR from")
+)
+
+// BaseProblemError is a base branch task worktrees cannot be made from.
+type BaseProblemError struct{ Problem string }
+
+func (e *BaseProblemError) Error() string { return "cannot start: " + e.Problem }
+
 // RunOptions is what one run asks for on top of the project's config: `orch
 // run`'s flags, and what `orch bench` and `orch knowledge curate` change.
 type RunOptions struct {
@@ -118,7 +130,7 @@ func FromProject(ctx context.Context, p *project.Project, opts RunOptions) (*Pro
 		return nil, ErrNoTasks
 	}
 	if err := p.Backend.Bootstrap(ctx, tasks); err != nil {
-		return nil, fmt.Errorf("bootstrap: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrBootstrap, err)
 	}
 
 	queue, err := NewTaskQueue(tasks)
@@ -141,7 +153,7 @@ func FromProject(ctx context.Context, p *project.Project, opts RunOptions) (*Pro
 	r.localMerge = r.worktreeMode && cfg.VCS.Provider == config.VCSProviderLocal
 	if r.worktreeMode {
 		if problem := worktree.BaseProblem(paths.Root, cfg.Dispatch.BaseBranch); problem != "" {
-			return nil, errors.New("cannot start: " + problem)
+			return nil, &BaseProblemError{problem}
 		}
 		if r.localMerge {
 			r.noPush, r.autoPR = true, false
@@ -188,10 +200,10 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	// builds the provider only when BOTH are on, for the good reason that
 	// there is no branch to open a PR from without a worktree.
 	if r.autoPR && !r.worktreeMode {
-		return 0, errors.New("vcs.auto_pr needs dispatch.worktree_mode: there is no branch to open a PR from")
+		return 0, ErrAutoPRNeedsWorktree
 	}
 	if err := backend.StartRun(ctx, r.RunID, string(opts.Mode)); err != nil {
-		return 0, fmt.Errorf("starting the run: %w", err)
+		return 0, fmt.Errorf("%w: %w", ErrStartRun, err)
 	}
 	// Best effort: without it the run panel counts the whole project.
 	if opts.OnlySmall || opts.StopAfter > 0 {

@@ -23,6 +23,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/sandbox"
 	"github.com/Guria-Studio/orch/internal/scaffold"
+	"github.com/Guria-Studio/orch/internal/telemetry/choice"
 	"github.com/Guria-Studio/orch/internal/tunnel"
 )
 
@@ -173,6 +174,10 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 				checks = append(checks, c)
 			}
 			if c, ok := doctor.CheckACPApproval(cmd.Context(), paths.Root, paths.ConfigYAML, acpUses); ok {
+				checks = append(checks, c)
+			}
+			own, choiceErr := choice.Load()
+			if c, ok := doctor.CheckTelemetry(cfg.Telemetry, own, choiceErr); ok {
 				checks = append(checks, c)
 			}
 			checks = append(checks, doctor.CheckRetry(cfg))

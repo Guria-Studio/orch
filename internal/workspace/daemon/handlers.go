@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/telemetry"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/stream"
@@ -47,6 +49,13 @@ type Options struct {
 	// protocol, an attachment the daemon ended). nil is the standard logger,
 	// on stderr, which the detached start (F5.3.T2) sends to workspace.log.
 	Logf func(format string, args ...any)
+	// Telemetry is what this server's own files and build say about error
+	// reports; the daemon adds what the connected computers said
+	// (consent.go). nil: none is ever sent.
+	Telemetry func() telemetry.Conditions
+	// TelemetryChanged is called once the daemon serves and whenever
+	// telemetry.MaySend's answer changes, one call at a time.
+	TelemetryChanged func(telemetry.Conditions)
 }
 
 // Daemon serves one Host and its session registry to every connection.
@@ -94,6 +103,10 @@ type Daemon struct {
 	// repos serves repo.clone and repo.create (handlers_repo.go): the
 	// server's local.Repos; tests swap it.
 	repos workspace.Repos
+	// consent is what the connected computers said about error reports, and
+	// silent how long a connection has been quiet; tests replace it.
+	consent consents
+	silent  func(*wire.Conn) time.Duration
 
 	mu      sync.Mutex
 	closing bool              // Close ran, or a shutdown is ending sessions: no new session opens
@@ -176,6 +189,8 @@ func New(opts Options) (*Daemon, error) {
 		shutdownCh:   make(chan struct{}),
 		linger:       systemLinger,
 		repos:        local.NewRepos(),
+		silent:       (*wire.Conn).SilentFor,
+		consent:      consents{yes: map[string]*wire.Conn{}, no: map[string]bool{}},
 	}
 	if d.logf == nil {
 		d.logf = log.Printf
@@ -190,6 +205,9 @@ func New(opts Options) (*Daemon, error) {
 		d.logf("%v (the daemon admits no folder until a client syncs)", err)
 	}
 	d.folders = folders
+	if opts.Telemetry != nil {
+		capture.Use(d.TelemetryConditions)
+	}
 	d.portfolio = &portfolio{open: opts.Portfolio, logf: d.logf}
 	hopts := hostOptions(home, folders.roots, d.termExited, d.forgetTerm, d.chatEnded)
 	hopts.Portfolio = d.portfolio.get
@@ -197,6 +215,7 @@ func New(opts Options) (*Daemon, error) {
 	hopts.OrchBin = runBinary(home, opts.Build) // run.start (handlers_runs.go)
 	d.host = local.New(hopts)
 	d.prs = hopts.PRs
+	capture.Serves(folders.union()...) // each may turn error reports off
 	d.portfolio.reopen(folders.union())
 	return d, nil
 }
@@ -290,6 +309,8 @@ func (d *Daemon) Close() error {
 type conn struct {
 	d *Daemon
 	w *wire.Conn
+	// client is the computer the HELLO named.
+	client string
 
 	mu            sync.Mutex
 	ended         bool                   // stopAll ran: no attachment is added
@@ -318,6 +339,9 @@ func (c *conn) handlers() map[string]wire.Handler {
 		wire.MethodSessionsEnd:  c.sessionsEnd,
 
 		wire.MethodDaemonShutdown: c.daemonShutdown,
+
+		wire.MethodTelemetryConsent: c.telemetryConsent,
+		wire.MethodTelemetryAnswer:  c.telemetryAnswer,
 	}
 	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers(), c.orchHandlers(), c.runHandlers(), c.chatHandlers(), c.repoHandlers(), c.overviewHandlers(), c.claudeHandlers(), c.judgeHandlers()} {
 		for m, h := range part {

@@ -41,6 +41,13 @@ const (
 // not published yet, or never will be.
 var ErrNoManifest = errors.New("the newest release has no desktop.json")
 
+// StatusError is an answer to the manifest's request that is not one.
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("asking GitHub for the update manifest: HTTP %d", e.Code)
+}
+
 // Manifest is what a release says about its desktop app.
 type Manifest struct {
 	// Version is the release tag, vN.N.N, and URL its page.
@@ -159,7 +166,7 @@ func (c Client) Manifest(ctx context.Context, address string) (Manifest, error) 
 		return Manifest{}, ErrNoManifest
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Manifest{}, fmt.Errorf("asking GitHub for the update manifest: HTTP %d", resp.StatusCode)
+		return Manifest{}, &StatusError{resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifest+1))
 	if err != nil {

@@ -161,6 +161,9 @@ type ConnectOptions struct {
 	// shown in it is shut down, ending them, and the connect reaches the
 	// new build. nil ends the connect with the question instead.
 	Upgrade *UpgradeAsk
+	// Consent, when set, is the person's choice about error reports, told to
+	// the daemon before the connection is used (telemetry.go).
+	Consent func() wire.Consent
 }
 
 // connector is one run of Dial.

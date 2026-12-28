@@ -167,7 +167,7 @@ lifted. What the agent may touch:
   `~/bin` and not the home directory. Neither is `~/.orch/run` (where the
   remote workspace daemon keeps the token its clients present), anything in
   it or above it (`~/.orch`), even when `sandbox_allow` or `PATH` names it.
-  The same holds for your two [personal files](#personal-files),
+  The same holds for your [personal files](#personal-files), such as
   `~/.orch/approvals.json` and `~/.orch/hooks.yaml`, and for a symlink that
   leads to any of them.
 
@@ -1099,17 +1099,21 @@ stable address, run a named Cloudflare Tunnel yourself
 
 ### `telemetry` — new (G8.6)
 
-Anonymous, opt-in usage pings. Off unless `enabled: true`, and the
-standard `DO_NOT_TRACK` environment variable always overrides this either
-way — see [`TELEMETRY.md`](TELEMETRY.md) for the exact field list and why
-each one is safe to send.
+Anonymous error reports and the usage ping. A project can only turn them off:
 
 ```yaml
 telemetry:
   enabled: false
-  endpoint: ""    # empty uses the built-in default (unset until a real
-                   # collector exists — see internal/telemetry's own TODO)
 ```
+
+Whether anything is sent at all, and to which collector, is your choice on your
+computer, in `~/.orch/telemetry.json` ([personal files](#personal-files);
+`orch telemetry` shows and changes it; on a server, the desktop app connected to
+it has a say too, [Servers](TELEMETRY.md#servers)).
+`telemetry.enabled: true` and `telemetry.endpoint` in `config.yaml` still load
+and are ignored, with a warning. The standard `DO_NOT_TRACK` environment
+variable always wins. See [`TELEMETRY.md`](TELEMETRY.md) for what each one
+sends, field by field.
 
 ### `sync` — new (G8.7)
 
@@ -2721,7 +2725,7 @@ never (the lines to set by hand are printed).
 
 ## Personal files
 
-Three files in your home say what may be sent or run in your name on this
+Four files in your home say what may be sent or run in your name on this
 machine. They are yours: no project holds them, and no project config can set
 what is in them (a `hooks` key in `config.yaml` is an unknown key).
 
@@ -2730,8 +2734,9 @@ what is in them (a `hooks` key in `config.yaml` is an unknown key).
 | `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks`, `orch approve origin` | not a regular file, not yours, any permission for group or others (it is written 0600) |
 | `~/.orch/judge.json` | your judge choice per project, your keys, and the addresses of `own` and `9router` | `orch judge`, the desktop app | as `approvals.json` (it is written 0600) |
 | `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
+| `~/.orch/telemetry.json` | whether this computer sends [telemetry](TELEMETRY.md), and where | `orch telemetry on` / `off`, the desktop app, or you, in an editor | not a regular file, not yours, writable by group or others |
 
-Both are also refused when `~/.orch` is not yours or is writable by group or
+Each is also refused when `~/.orch` is not yours or is writable by group or
 others, or when `HOME` is not an absolute path. A refused file approves
 nothing, orch says why, and `orch approve` does not overwrite it.
 `approvals.json` inside the project it would approve counts for nothing.
@@ -2893,7 +2898,7 @@ instead, because they belong to one invocation rather than to the project.
 | `ORCH_FAKE_PROVIDER` | Replay canned CLI output instead of running any coding CLI |
 | `ORCH_NO_UPDATE_CHECK` | Turns off orch's own update notice and gate and the agent CLIs' version check (`update.check_clis`) |
 | `ORCH_NPM_REGISTRY` | The npm registry the agent CLIs' version check reads (default `https://registry.npmjs.org`), for a mirror |
-| `DO_NOT_TRACK` | Disables telemetry (G8.6) regardless of `telemetry.enabled` — see [`TELEMETRY.md`](TELEMETRY.md) |
+| `DO_NOT_TRACK` | Disables telemetry (G8.6) regardless of your choice in `~/.orch/telemetry.json` — see [`TELEMETRY.md`](TELEMETRY.md) |
 
 ### `ORCH_FAKE_PROVIDER`
 
@@ -2947,8 +2952,9 @@ Each says so with a line naming the path, at the moment it writes:
 
 orch's own state outside the project is under `~/.orch/`: the update check's
 cache (`update-check.json`) and the agent CLIs' latest versions
-(`cli-versions.json`), `install_id` only when telemetry is on
-([`TELEMETRY.md`](TELEMETRY.md)), `credentials` after `orch cloud login` /
+(`cli-versions.json`), `telemetry.json` (your choice), `telemetry/` and
+`install_id` for [telemetry](TELEMETRY.md#files-on-disk), `telemetry-notice`
+once you have been told where the usage ping is turned on, `credentials` after `orch cloud login` /
 `orch cloud setup`, your [personal files](#personal-files) (`approvals.json`
 after `orch approve`, `hooks-status.json` after a hook runs), and the desktop app's `bin/`, `workspace/` and `run/`.
 Those are not announced on each write; `ORCH_NO_UPDATE_CHECK=1` stops the two
@@ -2961,4 +2967,4 @@ caches.
 - [`history/SQLITE-BACKEND.md`](history/SQLITE-BACKEND.md) — historical: the SQLite backend as the Python line introduced it; `orch migrate` is in [`CLI.md`](CLI.md)
 - [`DASHBOARD-PROFILES.md`](DASHBOARD-PROFILES.md) — profiles, tokens, tunnels
 - [`PREFLIGHT.md`](PREFLIGHT.md) — what `orch doctor` checks
-- [`TELEMETRY.md`](TELEMETRY.md) — the exact field list for the opt-in usage ping
+- [`TELEMETRY.md`](TELEMETRY.md) — what orch sends, field by field, and how to turn it off

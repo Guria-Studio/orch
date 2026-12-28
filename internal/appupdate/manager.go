@@ -72,6 +72,9 @@ type Manager struct {
 	Spawn func(relaunch bool) error
 	// Changed says Progress changed.
 	Changed func()
+	// Report, when set, is told of each download or verification that failed,
+	// for the error reports.
+	Report func(error)
 
 	// ops makes the decisions one at a time.
 	ops sync.Mutex
@@ -323,6 +326,9 @@ func (m *Manager) finish(j *job, manifest update.Manifest, err error) {
 	if err != nil && Reason(err) == "" && DiskError(err) {
 		err = failure(ReasonDisk, err)
 	}
+	if err != nil {
+		m.report(err)
+	}
 	if err == nil || Reason(err) != "" {
 		m.save(func(s *State) { Record(s, sha, err, m.Now()) })
 	}
@@ -378,6 +384,9 @@ func (m *Manager) verifyKept(ctx context.Context) {
 		m.ready = version
 	}
 	m.mu.Unlock()
+	if err != nil && ctx.Err() == nil {
+		m.report(err)
+	}
 	var v *VerifyError
 	switch {
 	case err == nil || ctx.Err() != nil:
@@ -616,6 +625,12 @@ func (m *Manager) tell() {
 	m.mu.Unlock()
 	if !closed {
 		m.Changed()
+	}
+}
+
+func (m *Manager) report(err error) {
+	if m.Report != nil {
+		m.Report(err)
 	}
 }
 

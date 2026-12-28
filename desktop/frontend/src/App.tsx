@@ -32,6 +32,7 @@ import { draftStore } from "./draftStore";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { PaneCrash } from "./shell/Crash";
+import { TelemetryCard } from "./shell/TelemetryCard";
 import { Toaster } from "./shell/Toaster";
 import { causeOf } from "./coded";
 import { refuseOffline, toast, toastError } from "./toasts";
@@ -793,8 +794,8 @@ export default function App() {
   };
 
   // What a pane shows for its active tab (current; null: none open). The
-  // landing only for the empty middle and Settings while the window has no
-  // folder, here or on a server; never over an open tab (home.ts).
+  // landing only for the empty middle while the window has no folder, here or
+  // on a server; never over Settings or an open tab (home.ts).
   const viewFor = (current: Tab | null) => {
     const root = rootOfTab(current);
     const gone = missing(root);
@@ -822,7 +823,7 @@ export default function App() {
     const taskProject = taskTab ? projectOf(taskTab.project) : null;
     const task = taskProject?.tasks.find((t) => t.id === taskTab!.task) ?? null;
     const conversation = current?.kind === "chat" ? (conversations[current.id] ?? null) : null;
-    const middle = middleView({ loaded: projects !== null, folders: workspaces.length + remoteFolders.length, tab: current?.kind ?? null, section });
+    const middle = middleView({ loaded: projects !== null, folders: workspaces.length + remoteFolders.length, tab: current?.kind ?? null });
     let main;
     if (current?.kind === "skills") {
       main = (
@@ -831,8 +832,6 @@ export default function App() {
         </Suspense>
       ); // needs no folder
     } else if (middle === "settings") {
-      // With no folder yet Settings is the landing, except for Servers: a
-      // server is how someone with no local folder starts.
       main = (
         <Suspense fallback={<div className="h-full" />}>
           <SettingsPage
@@ -1214,7 +1213,9 @@ export default function App() {
         )}
         {quickOpen && <QuickOpen root={activeRoot} servers={servers.servers} label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
         {addChoice && <AddProjectFlow choice={addChoice} servers={servers.servers} onClose={() => setAddChoice(null)} onAdded={(root, r) => void projectAdded(root, r)} />}
-        <Toaster />
+        <Toaster>
+          <TelemetryCard />
+        </Toaster>
       </div>
     </AddProjectContext.Provider>
   );

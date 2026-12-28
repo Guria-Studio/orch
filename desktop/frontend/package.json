@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build:dev": "tsc && vite build --minify false --mode development",
-    "build": "tsc && vite build --mode production",
+    "build": "tsc && vite build --mode production --sourcemap hidden && node scripts/sourcemaps.mjs move",
     "typecheck": "tsc",
     "report:entry": "node scripts/main-entry-report.mjs",
     "test": "vitest run",

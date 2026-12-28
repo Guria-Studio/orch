@@ -293,7 +293,7 @@ func newStatusCmd(flags *projectFlags) *cobra.Command {
 //   - `--plain` always forces the old layout, even on a terminal — the flag
 //     exists for scripts/greps that parse it and would break on borders.
 //   - otherwise it is the old layout unless cmd.OutOrStdout() is itself a
-//     terminal (isTerminalWriter) — piped output, redirected output, and a
+//     terminal (isTerminal) — piped output, redirected output, and a
 //     test's bytes.Buffer all read as "not a terminal" and keep the exact
 //     bytes those callers already depend on.
 //
@@ -332,7 +332,7 @@ func renderStatusTable(cmd *cobra.Command, snap statusSnapshot, plain bool) erro
 		phases[i] = r.Phase
 	}
 
-	if useBoxTable(plain, isTerminalWriter(out)) {
+	if useBoxTable(plain, isTerminal(out)) {
 		rows := make([]boxTableRow, len(cells))
 		for i, c := range cells {
 			rows[i] = boxTableRow{cells: c, separatorAbove: i > 0 && phases[i] != phases[i-1]}

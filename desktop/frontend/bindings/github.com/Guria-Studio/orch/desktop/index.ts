@@ -15,6 +15,7 @@ import * as Search from "./search.js";
 import * as Servers from "./servers.js";
 import * as Sidebar from "./sidebar.js";
 import * as Skills from "./skills.js";
+import * as Telemetry from "./telemetry.js";
 import * as Terminals from "./terminals.js";
 import * as Tunnels from "./tunnels.js";
 import * as Updates from "./updates.js";
@@ -33,6 +34,7 @@ export {
     Servers,
     Sidebar,
     Skills,
+    Telemetry,
     Terminals,
     Tunnels,
     Updates

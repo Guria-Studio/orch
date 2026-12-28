@@ -15,6 +15,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/telemetry"
+	"github.com/Guria-Studio/orch/internal/telemetry/choice"
 )
 
 // errNotImplemented marks a subcommand that is wired into the CLI surface
@@ -132,7 +133,7 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 		newBudgetCmd(flags), newKnowledgeCmd(flags), newMigrateCmd(flags),
 		newUpgradeCmd(version), newBenchCmd(version),
 		newTaskStatusCmd(flags), newSandboxExecCmd(), newACPCmd(flags, version),
-		newWorkspaceCmd(version))
+		newWorkspaceCmd(version), newTelemetryCmd(flags, version))
 	root.SetHelpCommandGroupID("advanced")
 	root.SetCompletionCommandGroupID("advanced")
 
@@ -154,11 +155,14 @@ func Run(version string, args []string) int {
 	root, flags := newRootCmd(version)
 	root.SetArgs(args)
 
+	captured := startCapture(root, version, args)
 	start := time.Now()
 	matched, err := root.ExecuteC()
+	captured(matched)
 	reportTelemetry(matched, flags, version, time.Since(start), err == nil)
 	// After everything the command printed, its error included.
 	defer printUpdateNotice(matched, version, os.Stderr)
+	defer writeTelemetryNotice(matched, flags, version, os.Stderr, isTerminal(os.Stderr))
 
 	if err != nil {
 		var ee *exitError
@@ -179,9 +183,9 @@ func Run(version string, args []string) int {
 
 // reportTelemetry sends one best-effort usage ping (G8.6/F4.9) — see
 // internal/telemetry's package doc for exactly what it carries. Off unless
-// the project's own config.yaml sets telemetry.enabled: true, and the
-// standard DO_NOT_TRACK environment variable always overrides that either
-// way. A config load failure, a missing home directory, or any other
+// the person asked for it on this computer (choice.Load), which also says
+// where it goes; a project here can only turn it off, and the standard
+// DO_NOT_TRACK environment variable overrides both. A config load failure, a missing home directory, or any other
 // resolution problem just means nothing is sent — telemetry is never
 // allowed to change a command's own exit code or print anything of its
 // own; the command already ran to completion by the time this is called.
@@ -199,7 +203,14 @@ func reportTelemetry(matched *cobra.Command, flags *projectFlags, version string
 		return
 	}
 	res, err := config.Load(paths.ConfigYAML, paths.Root)
-	if err != nil || !res.Config.Telemetry.Enabled {
+	if err != nil {
+		return
+	}
+	if off, err := config.TelemetryOff(paths); err != nil || off {
+		return
+	}
+	own, err := choice.Load()
+	if err != nil || !own.UsageOn() {
 		return
 	}
 
@@ -215,10 +226,15 @@ func reportTelemetry(matched *cobra.Command, flags *projectFlags, version string
 
 	reporter := telemetry.Reporter{
 		Enabled:   true,
-		Endpoint:  res.Config.Telemetry.Endpoint,
+		Endpoint:  own.UsageEndpoint,
 		InstallID: installID,
 		Version:   version,
 	}
 	reporter.Report(command, dur, success)
+	// The choice is the computer's, so a command can run where there is no
+	// project: no milestone then, and nothing written there.
+	if !isProject(paths) {
+		return
+	}
 	reportOnboarding(context.Background(), paths, res.Config, reporter)
 }

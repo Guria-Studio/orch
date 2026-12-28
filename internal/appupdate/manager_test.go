@@ -106,14 +106,35 @@ func (r *managerRig) manager(version string) *Manager {
 	}
 }
 
-// offer is a check that read a manifest of version.
+// offer is a check that read a manifest of version, with its download ended
+// and its last notice told: a test may then change the Manager's fields.
 func (r *managerRig) offer(version string) {
 	m := releaseOf(version)
 	if err := r.store.Update(func(s *State) { s.Manifest, s.CheckedAt = &m, checked }); err != nil {
 		r.t.Fatal(err)
 	}
+	// The download is held until its job is in hand: the Manager forgets the
+	// job before the last notice, so wait may return while it is being told.
+	var hold chan struct{}
+	r.set(func() {
+		if r.hold == nil {
+			hold = make(chan struct{})
+			r.hold = hold
+		}
+	})
 	r.m.Checked(context.Background(), m)
-	r.m.wait()
+	if hold == nil { // the test holds the download itself
+		r.m.wait()
+		return
+	}
+	r.m.mu.Lock()
+	j := r.m.job
+	r.m.mu.Unlock()
+	r.set(func() { r.hold = nil })
+	close(hold)
+	if j != nil {
+		<-j.done
+	}
 }
 
 // kept leaves a ready update on disk, as an earlier run would.

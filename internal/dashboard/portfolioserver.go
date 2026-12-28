@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 )
 
 // Portfolio serves N projects from one process (G8.5 / F3.6).
@@ -201,7 +203,7 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 	// between (it changes the request, not the ResponseWriter).
 	p.http = &http.Server{
 		Addr:              opts.Config.Addr(),
-		Handler:           p.mux,
+		Handler:           capture.HTTP(p.mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

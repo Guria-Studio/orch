@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/Guria-Studio/orch/internal/judge"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
@@ -32,7 +33,8 @@ func (p judgeParams) GoString() string { return p.String() }
 // what was sent.
 func guardJudge(ctx context.Context, p judgeParams, do func(context.Context, judgeParams) (any, error)) (result any, err error) {
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			capture.Panic(r) // its kind and where: nothing of its value leaves
 			result, err = nil, &wire.Error{Code: wire.CodeInternal, Message: "the judge request failed"}
 		}
 	}()

@@ -1,8 +1,10 @@
-// Package telemetry sends anonymous, opt-in usage pings — G8.6 (F4.9).
+// Package telemetry sends anonymous, opt-in usage pings — G8.6 (F4.9) — and
+// says whether an anonymous error report may leave (MaySend, switch.go).
 //
-// Off by default. A project turns it on with `telemetry.enabled: true` in
-// its own config.yaml; the standard DO_NOT_TRACK environment variable
-// (https://consoledonottrack.com) always wins over that, on or off — see
+// The usage ping is off by default. Whether this computer sends it, and where
+// to, is the person's choice (Choice, ~/.orch/telemetry.json). A project's config.yaml
+// can only turn them off for that project, and the standard DO_NOT_TRACK
+// environment variable (https://consoledonottrack.com) always wins — see
 // DoNotTrack. What one event carries, in full:
 //
 //   - the binary's own version
@@ -71,9 +73,9 @@ type Event struct {
 
 // Reporter sends one Event per orch invocation, when enabled.
 type Reporter struct {
-	// Enabled is the already-resolved decision — the caller ANDs
-	// config.yaml's telemetry.enabled with !DoNotTrack() before setting
-	// this, so Report itself has exactly one policy question to ask
+	// Enabled is the already-resolved decision — the caller ANDs the
+	// person's Choice.UsageOn with the project not being off and !DoNotTrack()
+	// before setting this, so Report itself has exactly one policy question to ask
 	// ("am I on"), which keeps it simple to test both ways.
 	Enabled bool
 	// Endpoint overrides defaultEndpoint. An empty value here still means

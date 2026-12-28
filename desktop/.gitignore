@@ -7,3 +7,5 @@
 bin
 frontend/dist/app
 frontend/node_modules
+# The window's maps, out of the app (scripts/sourcemaps.mjs).
+frontend/sourcemaps

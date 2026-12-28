@@ -32,6 +32,9 @@ func Set(path, projectRoot string, values map[string]string) error {
 			if err != nil {
 				return err
 			}
+			if (key == "telemetry.enabled" && value.Value == "true") || (key == "telemetry.endpoint" && value.Value != "") {
+				return fmt.Errorf("%s is not saved in a project: %s", key, telemetryChoiceNote)
+			}
 			setPath(root, strings.Split(key, "."), value)
 		}
 		return nil

@@ -43,7 +43,7 @@ func (d Downloader) Binary(ctx context.Context, tag, goos, goarch string) ([]byt
 	}
 	want, err := checksumFor(sums, asset)
 	if err != nil {
-		return nil, err
+		return nil, verifyError{err}
 	}
 	archive, err := d.get(ctx, base+"/"+tag+"/"+asset)
 	if err != nil {
@@ -51,10 +51,22 @@ func (d Downloader) Binary(ctx context.Context, tag, goos, goarch string) ([]byt
 	}
 	got := sha256.Sum256(archive)
 	if hex.EncodeToString(got[:]) != want {
-		return nil, fmt.Errorf("%s does not match its checksum; not installing it", asset)
+		return nil, verifyError{fmt.Errorf("%s does not match its checksum; not installing it", asset)}
 	}
-	return binaryFrom(archive)
+	binary, err := binaryFrom(archive)
+	if err != nil {
+		return nil, verifyError{err}
+	}
+	return binary, nil
 }
+
+// ErrVerify is a download that arrived and is not the release's binary.
+var ErrVerify = errors.New("the download did not verify")
+
+type verifyError struct{ error }
+
+func (e verifyError) Is(target error) bool { return target == ErrVerify }
+func (e verifyError) Unwrap() error        { return e.error }
 
 func (d Downloader) get(ctx context.Context, url string) ([]byte, error) {
 	httpc := d.HTTP

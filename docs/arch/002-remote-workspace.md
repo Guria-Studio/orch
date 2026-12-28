@@ -193,8 +193,8 @@ code, in the same release.
   "os":"linux", "arch":"arm64", "home":"/home/me"}`; client → daemon:
   `{"proto":1, "orch":…, "build":…, "client":"<client id>"}`. Unknown fields
   are ignored. When `build` differs the daemon accepts only the frozen v1
-  control set — `sessions.list` and `daemon.shutdown{endSessions:true,
-  expect?}` —
+  control set — `sessions.list`, `daemon.shutdown{endSessions:true,
+  expect?}` and, since 0.43.0, `telemetry.consent` and `telemetry.answer` —
   and refuses the rest with `remote.version_mismatch`. On the daemon's
   socket the `HELLO` comes only after the client presented the daemon's
   token (C4 *Clients*); the attach does that exchange and passes the `HELLO`
@@ -781,6 +781,7 @@ type Options struct {
 | `term.detach` / `term.resize` / `term.close` | `{id}` / `{id, cols, rows}` / `{id}` | |
 | `sessions.list` / `sessions.end` | → `Session[]` / `{id}` | **frozen v1** (list) |
 | `daemon.shutdown` | `{endSessions: true, expect?: [id]}` | **frozen v1**; `expect` additive (#819): a live session not in it refuses with `remote.sessions_changed` and ends nothing; missing or `null` checks nothing, `[]` ends none |
+| `telemetry.consent` / `telemetry.answer` | `{answer: yes\|no\|unknown, noticeVersion}` / → `{on, off}` | **frozen v1** since 0.43.0; from another build only a `no` is taken ([TELEMETRY.md](../TELEMETRY.md#servers)) |
 | `orch.http` | `HTTPRequest` → `HTTPResponse` | |
 | `orch.init` | `{root}` → `{output}` | |
 | `run.start` / `run.stop` / `run.attach` | `{root}` / `{root, now}` / `{root, from}` | |

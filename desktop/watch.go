@@ -127,6 +127,9 @@ type watcher struct {
 	// findings, when set, gets each tick's readings: the agents' queued
 	// reports about orch are read from them (findings.go).
 	findings func([]findingSource)
+	// share, when set, is called at each reading: the choice about error
+	// reports may have changed in a terminal (Servers.shareChoice).
+	share func()
 	// last is what the next reading of each source is compared with
 	// (remember, notices.go): "" for this machine, else a server id.
 	last map[string][]portfolioRow
@@ -134,6 +137,9 @@ type watcher struct {
 
 // poll takes one reading of every source.
 func (w *watcher) poll() {
+	if w.share != nil {
+		w.share()
+	}
 	if w.last == nil {
 		w.last = map[string][]portfolioRow{}
 	}
@@ -218,15 +224,14 @@ func trayIcon() ([]byte, error) {
 
 // useLoginShellPath gives the app the PATH a terminal has. An app opened
 // from the Finder gets launchd's bare PATH, where npx, uvx and the agents'
-// CLIs are not; a conversation would fail to find them.
+// CLIs are not; a conversation would fail to find them. A DO_NOT_TRACK the
+// shell exports comes with it.
 func useLoginShellPath() {
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/zsh"
 	}
-	if p := loginShellPath(shell); p != "" {
-		_ = os.Setenv("PATH", mergePath(p, os.Getenv("PATH")))
-	}
+	local.AdoptLoginShell(shell, local.ProbeTimeout)
 }
 
 // The probe itself lives in internal/workspace/local, where the server's

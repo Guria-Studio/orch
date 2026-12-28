@@ -86,6 +86,16 @@ func readOnboarding(ctx context.Context, paths config.Paths, cfg config.Config) 
 	return o, err
 }
 
+// isProject reports whether there is a project at paths.
+func isProject(paths config.Paths) bool {
+	for _, p := range []string{paths.ConfigYAML, paths.TasksJSON()} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // reportOnboarding sends each milestone the project has reached and
 // telemetry has not delivered yet, and marks the ones the collector took.
 func reportOnboarding(ctx context.Context, paths config.Paths, cfg config.Config, r telemetry.Reporter) {

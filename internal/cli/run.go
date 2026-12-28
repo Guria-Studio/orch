@@ -30,6 +30,8 @@ import (
 	"github.com/Guria-Studio/orch/internal/receipt"
 	"github.com/Guria-Studio/orch/internal/sandbox"
 	"github.com/Guria-Studio/orch/internal/scaffold"
+	"github.com/Guria-Studio/orch/internal/telemetry/capture"
+	"github.com/Guria-Studio/orch/internal/telemetry/report"
 	"github.com/Guria-Studio/orch/internal/verify"
 )
 
@@ -140,7 +142,20 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		return withExitCode(1, fmt.Errorf("--stop-after %s: expected a length of time, such as 90m or 6h", opts.stopAfter))
 	}
 
+	// Only the person's own run reports why it could not start: not bench's
+	// copy, a curation or doctor's smoke.
+	own := opts.project == nil && opts.tasks == nil && !opts.isolated
+	cannotStart := func(code report.Code, err error) error {
+		if own {
+			capture.Fail(report.StartFailed, code)
+		}
+		return withExitCode(1, err)
+	}
+
 	paths, cfg, err := loadProjectConfig(flags)
+	if errors.Is(err, errConfigLoad) {
+		return cannotStart(report.Config, err)
+	}
 	if err != nil {
 		return withExitCode(1, err)
 	}
@@ -149,7 +164,7 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	// at the start of a long run would not (#481).
 	if cfg.Dispatch.Sandbox {
 		if err := sandboxAvailable(); err != nil {
-			return withExitCode(1, fmt.Errorf("cannot start: dispatch.sandbox is on but %w — turn it off or run on a kernel with Landlock (see `orch doctor`)", err))
+			return cannotStart(report.Sandbox, fmt.Errorf("cannot start: dispatch.sandbox is on but %w — turn it off or run on a kernel with Landlock (see `orch doctor`)", err))
 		}
 	}
 
@@ -173,8 +188,12 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	}()
 
 	runLock, err := takeRunLock(opts, paths.StateDir())
-	if err != nil {
+	var held *engine.RunLockHeldError
+	if errors.As(err, &held) {
 		return withExitCode(1, err)
+	}
+	if err != nil {
+		return cannotStart(report.OtherCode, err)
 	}
 	defer runLock.Release()
 	// opts.project is bench's copy or doctor's smoke, not the person's run.
@@ -186,7 +205,7 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	if p == nil {
 		opened, err := project.OpenWith(ctx, paths, cfg)
 		if err != nil {
-			return withExitCode(1, err)
+			return cannotStart(report.Database, err)
 		}
 		defer func() {
 			if cerr := opened.Close(); cerr != nil {
@@ -213,10 +232,18 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		Out:          out,
 	})
 	if errors.Is(err, engine.ErrNoTasks) {
+		if code, broken := noTasksCode(paths); broken && own {
+			capture.Fail(report.StartFailed, code)
+		}
 		return withExitCode(1, fmt.Errorf("no tasks in %s — plan them with: %s", paths.TasksJSON(), strings.Join(planSteps(), "  then  ")))
 	}
-	if err != nil {
+	if errors.Is(err, context.Canceled) {
 		return withExitCode(1, err)
+	}
+	if err != nil {
+		// Nothing has started: a reason orch has no type for is still one.
+		code, _ := startCode(err)
+		return cannotStart(code, err)
 	}
 
 	if opts.project == nil && opts.tasks == nil && !opts.isolated {
@@ -258,6 +285,9 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	// After the webhooks, which never wait for a hook.
 	if ownHooks != nil {
 		ownHooks.ended(code, err)
+	}
+	if why, ok := startCode(err); ok {
+		return cannotStart(why, err)
 	}
 	if err != nil {
 		return withExitCode(1, err)
@@ -434,6 +464,7 @@ func notePreflight(ctx context.Context, w io.Writer, p *project.Project, run *en
 		problems = slices.DeleteFunc(problems, func(pr preflight.Problem) bool { return pr.Code == preflight.CodeOCRNotReady })
 	}
 	writePreflight(w, problems)
+	reportProblems(problems)
 }
 
 // preflightSlow is how long the check may take before `orch run` says what it

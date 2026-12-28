@@ -144,10 +144,11 @@ func For(o Options) Policy {
 // may be sent or run in the person's name (internal/approvals). ~/.orch/ocr is
 // orch's own OCR_HOME: its key, or the command that gives it, and the code of a
 // review under way. ~/.orch/judge.json holds the judge's keys, and
-// ~/.orch/credentials orch cloud's. A rule on one,
+// ~/.orch/credentials orch cloud's. ~/.orch/telemetry.json is the person's
+// telemetry choice and ~/.orch/telemetry what waits to be sent. A rule on one,
 // on anything inside it or on a directory above it (~/.orch) is dropped;
 // Landlock has no deny rule, so it must never be covered at all.
-var privateHome = []string{".orch/run", ".orch/approvals.json", ".orch/claude-grants.json", ".orch/hooks.yaml", ".orch/ocr", ".orch/judge.json", ".orch/credentials"}
+var privateHome = []string{".orch/run", ".orch/approvals.json", ".orch/claude-grants.json", ".orch/hooks.yaml", ".orch/ocr", ".orch/judge.json", ".orch/credentials", ".orch/telemetry.json", ".orch/telemetry"}
 
 // shared are $HOME folders a policy may open what is inside of, one by one,
 // and never themselves: ~/.orch/acp-run holds the folder each attempt's

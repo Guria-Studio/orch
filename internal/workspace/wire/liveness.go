@@ -173,3 +173,8 @@ func (c *Conn) GoAway(ctx context.Context, reason string) error {
 	}
 	return nil
 }
+
+// SilentFor is how long it has been since a frame of any kind came in. A
+// daemon reads it to tell a client that went quiet, which a live one that
+// pings never is for DeadAfter.
+func (c *Conn) SilentFor() time.Duration { return c.silentFor() }
