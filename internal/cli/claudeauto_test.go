@@ -112,7 +112,7 @@ func TestYesAndRecommendedApproveWhatIsAlreadyThere(t *testing.T) {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			got := approvedRules(t, dir)
-			if !slices.Contains(got, "Bash(ls:*)") || slices.Contains(got, "Bash(cat:*)") || slices.Contains(got, "WebFetch") || slices.Contains(got, "Bash(curl:*)") {
+			if !slices.Contains(got, "Bash(ls:*)") || !slices.Contains(got, "Bash(cat:*)") || slices.Contains(got, "WebFetch") || slices.Contains(got, "Bash(curl:*)") {
 				t.Errorf("approved = %q\n%s", got, out)
 			}
 		})
@@ -147,30 +147,5 @@ func TestRunWarnsThatACPDoesNotUseThem(t *testing.T) {
 	warnACPPermissions(&out, []string{"acp", "claude"})
 	if got := out.String(); strings.Count(got, doctor.ACPPermissionsNote) != 1 {
 		t.Errorf("out = %q", got)
-	}
-}
-
-// A project's own line for a program that reads what files hold, approved by no
-// flag, is then denied to dispatches as any line nobody approved is.
-func TestAContentReadingLineTheFlagsLeaveIsDenied(t *testing.T) {
-	outsideAnAgent(t)
-	dir := bareProject(t)
-	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.local.json"),
-		[]byte(`{"permissions":{"allow":["Bash(cat:*)"]}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := runOrch(t, "", "claude-permissions", "--project-root", dir, "--yes"); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	record, err := grants.Path()
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := grants.Check(record, dir, false)
-	if err != nil || !slices.Contains(st.Deny, "Bash(cat:*)") {
-		t.Errorf("deny = %q, %v", st.Deny, err)
 	}
 }

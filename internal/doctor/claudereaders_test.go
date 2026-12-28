@@ -96,3 +96,40 @@ func TestRulesThatReadContentsAreProposedOnlyOnceRefused(t *testing.T) {
 		t.Errorf("approved = %+v, want granted", granted)
 	}
 }
+
+// A line the project's settings already hold is kept or forbidden, so it is
+// recommended, in the lines that wait and in what is proposed; not one that
+// reaches secrets.
+func TestAProjectsOwnReadingLineIsRecommended(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	cfg := config.Config{}
+	writeClaudeSettings(t, root, "settings.json",
+		`{"permissions":{"allow":["Bash(cat:*)","Bash(git diff:*)","Bash(head .env)","Bash(tail:*)","Bash(jq:*)"]}}`)
+	denied := []string{"Bash(tail .env)", "Bash(jq . *)"}
+	want := map[string]string{
+		"Bash(cat:*)": "read|recommended", "Bash(git diff:*)": "project|recommended",
+		"Bash(head .env)": "contents|decide", "Bash(tail:*)": "secret|risky", "Bash(jq:*)": "unread|decide",
+	}
+	got := map[string]string{}
+	for _, r := range Unapproved(root, cfg, denied...) {
+		got[r.Rule] = r.Group + "|" + string(r.Risk)
+	}
+	for rule, is := range want {
+		if got[rule] != is {
+			t.Errorf("waiting: %s = %q, want %q", rule, got[rule], is)
+		}
+	}
+	proposed := map[string]string{}
+	for _, g := range Proposal(root, cfg, denied) {
+		for _, r := range g.Rules {
+			proposed[r.Rule] = g.ID + "|" + string(r.Risk)
+		}
+	}
+	for _, rule := range []string{"Bash(cat:*)", "Bash(git diff:*)"} {
+		if proposed[rule] != want[rule] {
+			t.Errorf("proposed: %s = %q, want %q", rule, proposed[rule], want[rule])
+		}
+	}
+}

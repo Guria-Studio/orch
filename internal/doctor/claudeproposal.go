@@ -540,6 +540,36 @@ func RuleRisk(root string, cfg config.Config, rule string) Risk {
 	return ruleInfo(rule, checks, cfg.Guard.ProtectedPaths).Risk
 }
 
+// foundLines are the allow rules of the project's settings that wait for the
+// person and may be approved.
+func foundLines(root string) []string {
+	st, err := claudeState(root)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range st.Pending {
+		if p.Kind == grants.KindRule && p.Approvable {
+			out = append(out, p.Rule)
+		}
+	}
+	return out
+}
+
+// keepLine recommends a content-reading rule the project's settings already
+// hold: leaving it forbids the program, on the project's own files too. One
+// whose own words name a secrets file stays the person's to decide.
+func keepLine(r *PermissionRule, protected []string) {
+	prefix, ok := rulePrefix(r.Rule)
+	if !ok || r.Group != "contents" || lineReaches(prefix, protected, 0) == SecretsNamed {
+		return
+	}
+	r.Group, r.Risk = "read", RiskRecommended
+	if strings.HasPrefix(prefix, "git ") {
+		r.Group = "project"
+	}
+}
+
 // Unapproved are the items of the project's settings that wait for the person.
 func Unapproved(root string, cfg config.Config, denied ...string) []UnapprovedRule {
 	st, err := claudeState(root)
@@ -555,6 +585,9 @@ func Unapproved(root string, cfg config.Config, denied ...string) []UnapprovedRu
 			r := PermissionRule{Rule: it.Rule, Group: it.Group, Risk: it.Risk}
 			if it.Group == "contents" {
 				r.Note = ruleInfo(it.Rule, checks, cfg.Guard.ProtectedPaths).Note
+				if p.Approvable {
+					keepLine(&r, cfg.Guard.ProtectedPaths)
+				}
 			}
 			secrets.mark(&r)
 			it.Group, it.Risk, it.Secrets, it.Note = r.Group, r.Risk, r.Secrets, r.Note
@@ -725,6 +758,9 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 	}
 	want = append(want, "WebFetch", "WebSearch", "Bash(rm:*)")
 	want = append(want, order...)
+	// The project's own lines that wait are kept or forbidden, not added.
+	found := foundLines(root)
+	want = append(want, found...)
 
 	allow, ask, deny := claudeRules(root)
 	secrets := secretRules(cfg.Guard.ProtectedPaths, denied)
@@ -738,6 +774,9 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 		r := ruleInfo(rule, checks, cfg.Guard.ProtectedPaths)
 		r.Asked, r.Examples = count[rule], examples[rule]
 		r.BlockedBy = blockedBy(ask, deny, rule, r.Examples)
+		if slices.Contains(found, rule) {
+			keepLine(&r, cfg.Guard.ProtectedPaths)
+		}
 		secrets.mark(&r)
 		byGroup[r.Group] = append(byGroup[r.Group], r)
 	}

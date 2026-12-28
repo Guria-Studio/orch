@@ -581,6 +581,72 @@ describe("a rule from a refused command that may reach secrets", () => {
   });
 });
 
+describe("a reading rule the project's own files already hold", () => {
+  const outside = "it also lets the agents read files outside this project";
+  const left = "Left unticked, the agents cannot use this program at all, not even on this project's files.";
+  const own = (id: string, r: string, more: object = {}) => ({ id, kind: "rule", rule: r, action: "x", risk: "recommended", group: "read", source: "project", approvable: true, secrets: "", note: outside, ...more });
+  const files = [own("u1", "Bash(cat:*)"), own("u2", "Bash(git diff:*)", { group: "project" })];
+  const proposed = groupsOf([{ ...rule("Bash(cat:*)", "read", "recommended", { note: outside }), id: "u1" } as Rule, { ...rule("Bash(git diff:*)", "project", "recommended", { note: outside }), id: "u2" } as Rule]);
+  const boxes = (el: HTMLElement) => (within(el).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => [b.name, b.checked]);
+  const both = [["Bash(cat:*)", true], ["Bash(git diff:*)", true]];
+  async function beforeRun(perms: object) {
+    server.perms = view(perms);
+    render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
+    await settle();
+    const ask = screen.queryByRole("alertdialog");
+    if (ask) await click(within(ask).getByRole("button", { name: "Start" }));
+    return screen.getByRole("dialog", { name: "Before the agents start" });
+  }
+
+  it.each([
+    ["alone", { unapproved: files }],
+    ["also proposed", { unapproved: files, groups: proposed }],
+    ["from an older orch", { unapproved: files.map((f) => ({ ...f, secrets: undefined, note: undefined })) }],
+  ])("comes ticked before a run, with why, when %s", async (_, perms) => {
+    const card = await beforeRun(perms);
+    expect(boxes(card)).toEqual(both);
+    expect(within(card).getAllByText(outside).length).toBeGreaterThan(0);
+    expect(within(card).queryByText(left)).toBeNull();
+    await click(within(card).getByRole("button", { name: "Allow the 2 ticked and start" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["u1", "u2"]);
+    expect(h.files.LeaveClaudeRules.mock.calls.flatMap((c) => c[1])).toEqual([]);
+  });
+
+  it("says what leaving it does once unticked", async () => {
+    const card = await beforeRun({ unapproved: [files[0]] });
+    fireEvent.click(within(card).getByRole("checkbox"));
+    expect(within(card).getByText(left)).toBeTruthy();
+  });
+
+  const secret = "a refused command behind this rule names a file which may hold secrets or settings";
+  it.each([
+    ["it reaches secrets", { risk: "risky", group: "secret", secrets: "named", note: secret }, true],
+    ["it cannot be forbidden", { risk: "risky", group: "secret", secrets: "named", note: secret, unblockable: true }, false],
+  ])("comes unticked when %s", async (_, more, forbids) => {
+    const card = await beforeRun({ unapproved: [own("u1", "Bash(cat:*)", more)] });
+    expect(boxes(card)).toEqual([["Bash(cat:*)", false]]);
+    expect(within(card).queryByText(left) !== null).toBe(forbids);
+  });
+
+  it("is ticked in the chat card, and says what unticking does", async () => {
+    server.perms = view({ unapproved: files, groups: proposed });
+    const item = { kind: "show" as const, id: "s1", shown: { id: "s1", component: "permissions", v: 1, at, source: "orch" as const, data: {} } };
+    render(
+      <ShowActionsContext.Provider value={{ conversationId: "c", project: "/p/app", root, blocked: "", openTask: () => {}, runRequest: () => {}, draft: () => {} }}>
+        <ShowItem item={item} />
+      </ShowActionsContext.Provider>,
+    );
+    await settle();
+    expect((screen.getAllByRole("checkbox") as HTMLInputElement[]).map((b) => b.checked)).toEqual([true, true]);
+    expect(screen.queryByText(left)).toBeNull();
+    fireEvent.click(screen.getAllByRole("checkbox")[0]);
+    expect(screen.getByText(left)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("checkbox")[0]);
+    await click(screen.getByRole("button", { name: "Allow" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["u1", "u2"]);
+  });
+});
+
 describe("the card before a run, once answered", () => {
   const cat = rule("Bash(wc:*)", "read");
   const web = rule("WebSearch", "web", "decide");

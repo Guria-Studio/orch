@@ -4,14 +4,14 @@ import { errorText } from "../../coded";
 import { useT } from "../../i18n";
 import { Groups, primary, ProblemLine, type Part } from "../perms/parts";
 import { RefusalBox } from "../perms/RefusalBox";
-import { isHeld, level } from "../perms/rows";
+import { inFilesOf, isHeld, level } from "../perms/rows";
 import { useShowActions } from "./actions";
 import type { BodyProps } from "./bodies";
 
 // A group with rules of more than one risk is two entries, so that one box
 // never ticks what orch does not recommend.
-function split(g: Group): Part[] {
-  const sure = g.rules.filter((r) => level(r.risk) === 0 && g.id !== "revoked" && !isHeld(r));
+function split(g: Group, inFiles: ReadonlySet<string>): Part[] {
+  const sure = g.rules.filter((r) => level(r.risk) === 0 && g.id !== "revoked" && !isHeld(r, inFiles.has(r.rule)));
   const rest = g.rules.filter((r) => !sure.includes(r));
   const risk = rest.some((r) => level(r.risk) === 2) ? "risky" : "decide";
   return [...(sure.length ? [{ ...g, risk: "recommended" as const, rules: sure }] : []), ...(rest.length ? [{ ...g, key: `${g.id}:rest`, risk: risk as Group["risk"], rules: rest }] : [])];
@@ -67,7 +67,8 @@ export function PermissionsCard({ shown }: BodyProps) {
   }
   if (!perms.uses_claude || !perms.groups.length) return <p className="text-muted-fg">{t("perms.chat.none")}</p>;
 
-  const parts = perms.groups.flatMap(split);
+  const inFiles = inFilesOf(perms);
+  const parts = perms.groups.flatMap((g) => split(g, inFiles));
   const id = (g: Part) => g.key ?? g.id;
   // Only what orch recommends comes ticked.
   const checked = (g: Part) => (level(g.risk) === 0) !== flipped.has(id(g));
@@ -100,6 +101,7 @@ export function PermissionsCard({ shown }: BodyProps) {
     <div className="space-y-2">
       <Groups
         groups={parts}
+        inFiles={inFiles}
         checked={checked}
         disabled={busy}
         onToggle={(g) =>

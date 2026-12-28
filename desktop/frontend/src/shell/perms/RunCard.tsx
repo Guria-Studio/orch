@@ -256,7 +256,7 @@ export function RunCard({ root, base, open, tasks, back, onChange, onAnswer }: P
             const heading = rows.length || (apart.length && tickable.length) ? title : undefined;
             const content = (
               <>
-                {rows.length > 0 && <RowList rows={rows} nameOf={(r) => words(r.item)} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />}
+                {rows.length > 0 && <RowList denies={!behind} rows={rows} nameOf={(r) => words(r.item)} ticked={ticked} onToggle={toggle} disabled={busy || blocked} />}
                 {apart.length > 0 && (
                   <ul aria-label={t("perms.acp.title")} className="space-y-1">
                     {apart.map(acpRow)}
