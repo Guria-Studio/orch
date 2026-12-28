@@ -7,6 +7,7 @@ import type { Capabilities } from "../bindings/github.com/Guria-Studio/orch/inte
 import { emptyQueue, nextToSend, queueReducer, type QueueAction, type QueueState } from "./promptQueue";
 import { draftExtra, type SendExtra } from "./composer";
 import { t } from "./i18n";
+import { stopReasonText } from "./chatView";
 import { toastError } from "./toasts";
 import { hostOf, type HostId } from "./hosts";
 import { canAct, type CanAct, type ServersState } from "./servers";
@@ -217,7 +218,7 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
         }
       }
       if (ev.error) items.push({ kind: "error", text: ev.error });
-      else if (ev.stopReason && ev.stopReason !== "end_turn") items.push({ kind: "note", text: t("chat.thread.turn_ended", { reason: ev.stopReason }) });
+      else if (ev.stopReason && ev.stopReason !== "end_turn") items.push({ kind: "note", text: t("chat.thread.turn_ended", { reason: stopReasonText(ev.stopReason) }) });
       return { ...c, items, busy: false };
     }
   }

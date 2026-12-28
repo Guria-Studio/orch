@@ -76,3 +76,17 @@ describe("one name for each thing", () => {
     }
   });
 });
+
+// Words that stay in English: commit, push, pull request/PR, prompt, token,
+// diff, log, chat, worktree, glob, checkout, names of products and commands,
+// and keys. These have a word of their own.
+describe("no English left", () => {
+  const prose = (text: string) => text.replace(/`[^`]*`|orch run|Open Code Review|\.github\/workflows|\{[a-zA-Z_]+\}|\(frontmatter\)/g, " ");
+  const found = (lang: "es" | "pt", banned: RegExp) => messages(lang, ["perms"]).flatMap(([key, text]) => (prose(text).match(banned) ?? []).map((w) => `${key}: ${w}`));
+  const both = "checks?|jobs?|workflows?|pipeline|tier|slots?|hunks?|upstream|forge|preset|dispatch|rate limit|endpoint|daemon|checksum|frontmatter|smoke|verify";
+
+  it.each<["es" | "pt", string]>([
+    ["es", `${both}|carpeta home`],
+    ["pt", `${both}|offline|pasta home|lock(?!\\))`],
+  ])("in %s", (lang, words) => expect(found(lang, new RegExp(`(?<![\\p{L}./_-])(?:${words})(?![\\p{L}_-])`, "giu"))).toEqual([]));
+});

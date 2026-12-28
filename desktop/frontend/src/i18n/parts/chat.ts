@@ -181,6 +181,14 @@ export const en = {
   "chat.trust.remembered": "orch remembers your answer for this folder and asks again if the command changes.",
   "chat.trust.allow": "Allow and start",
   "chat.trust.cancel": "Cancel",
+  "chat.stop.cancelled": "cancelled",
+  "chat.stop.max_tokens": "max_tokens",
+  "chat.stop.max_turn_requests": "max_turn_requests",
+  "chat.stop.refusal": "refusal",
+  "chat.permission.allow_once": "Allow once",
+  "chat.permission.allow_always": "Always allow",
+  "chat.permission.reject_once": "Reject",
+  "chat.permission.reject_always": "Always reject",
 };
 
 export const es = {
@@ -360,6 +368,14 @@ export const es = {
   "chat.trust.remembered": "orch recuerda tu respuesta para esta carpeta y vuelve a preguntar si el comando cambia.",
   "chat.trust.allow": "Permitir e iniciar",
   "chat.trust.cancel": "Cancelar",
+  "chat.stop.cancelled": "cancelado",
+  "chat.stop.max_tokens": "se alcanzó el límite de tokens",
+  "chat.stop.max_turn_requests": "se alcanzó el límite de solicitudes del turno",
+  "chat.stop.refusal": "el agente se negó a continuar",
+  "chat.permission.allow_once": "Permitir una vez",
+  "chat.permission.allow_always": "Permitir siempre",
+  "chat.permission.reject_once": "Rechazar",
+  "chat.permission.reject_always": "Rechazar siempre",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -539,4 +555,12 @@ export const pt = {
   "chat.trust.remembered": "O orch lembra sua resposta para esta pasta e pergunta de novo se o comando mudar.",
   "chat.trust.allow": "Permitir e iniciar",
   "chat.trust.cancel": "Cancelar",
+  "chat.stop.cancelled": "cancelado",
+  "chat.stop.max_tokens": "o limite de tokens foi atingido",
+  "chat.stop.max_turn_requests": "o limite de solicitações do turno foi atingido",
+  "chat.stop.refusal": "o agente se recusou a continuar",
+  "chat.permission.allow_once": "Permitir uma vez",
+  "chat.permission.allow_always": "Sempre permitir",
+  "chat.permission.reject_once": "Rejeitar",
+  "chat.permission.reject_always": "Sempre rejeitar",
 } satisfies Shape<typeof en>;

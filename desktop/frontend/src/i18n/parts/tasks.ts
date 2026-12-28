@@ -301,7 +301,7 @@ export const es = {
   "tasks.plan": "Planear",
   "tasks.plan.hint": "Planea el trabajo con un agente: PRD, arquitectura, specs y luego tareas",
   "tasks.plan.prompt":
-    "Planea trabajo para este proyecto de orch con el pipeline de planificación de orch: sigue la skill orch-plan (PRD, arquitectura, specs y luego tareas, con orch-prd, orch-arch, orch-spec y orch-tasks) y detente para consultarme en cada una de sus compuertas. Si esas skills no están disponibles para ti, dime que ejecute `orch install-skills --all` y detente. Primero revisa docs/prd, docs/arch y specs por trabajo que retomar; si no hay, pregúntame qué quiero construir. No inicies `orch run`.",
+    "Planea trabajo para este proyecto de orch con el proceso de planificación de orch: sigue la skill orch-plan (PRD, arquitectura, specs y luego tareas, con orch-prd, orch-arch, orch-spec y orch-tasks) y detente para consultarme en cada una de sus compuertas. Si esas skills no están disponibles para ti, dime que ejecute `orch install-skills --all` y detente. Primero revisa docs/prd, docs/arch y specs por trabajo que retomar; si no hay, pregúntame qué quiero construir. No inicies `orch run`.",
   "tasks.filter": "Filtrar por id o título",
   "tasks.show_done": "Mostrar hechas ({count})",
   "tasks.no_match": "Ninguna tarea coincide.",
@@ -547,7 +547,7 @@ export const pt = {
   "tasks.no_folder.title": "Nenhuma pasta selecionada",
   "tasks.no_folder.body": "Escolha uma pasta na barra lateral para ver as tarefas dela.",
   "tasks.no_orch.title": "{name} não tem tarefas do orch",
-  "tasks.server_offline.title": "{server} está offline",
+  "tasks.server_offline.title": "{server} está sem conexão",
   "tasks.no_orch.body": "Configure o orch aqui para planejar o trabalho como tarefas e rodar agentes nelas.",
   "tasks.set_up_here": "Configurar o orch aqui",
   "tasks.summary.done": "{done}/{total} concluídas",
@@ -563,7 +563,7 @@ export const pt = {
   "tasks.plan": "Planejar",
   "tasks.plan.hint": "Planeje o trabalho com um agente: PRD, arquitetura, specs e depois tarefas",
   "tasks.plan.prompt":
-    "Planeje trabalho para este projeto do orch com o pipeline de planejamento do orch: siga a skill orch-plan (PRD, arquitetura, specs e depois tarefas, com orch-prd, orch-arch, orch-spec e orch-tasks) e pare para me consultar em cada um dos seus portões. Se essas skills não estiverem disponíveis para você, me diga para rodar `orch install-skills --all` e pare. Primeiro verifique docs/prd, docs/arch e specs em busca de trabalho para retomar; se não houver, me pergunte o que eu quero construir. Não inicie `orch run`.",
+    "Planeje trabalho para este projeto do orch com o processo de planejamento do orch: siga a skill orch-plan (PRD, arquitetura, specs e depois tarefas, com orch-prd, orch-arch, orch-spec e orch-tasks) e pare para me consultar em cada um dos seus portões. Se essas skills não estiverem disponíveis para você, me diga para rodar `orch install-skills --all` e pare. Primeiro verifique docs/prd, docs/arch e specs em busca de trabalho para retomar; se não houver, me pergunte o que eu quero construir. Não inicie `orch run`.",
   "tasks.filter": "Filtrar por id ou título",
   "tasks.show_done": "Mostrar concluídas ({count})",
   "tasks.no_match": "Nenhuma tarefa corresponde.",

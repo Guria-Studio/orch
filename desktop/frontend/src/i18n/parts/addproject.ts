@@ -91,7 +91,7 @@ export const pt = {
   "addproject.clone": "Clonar de URL…",
   "addproject.create": "Criar projeto novo…",
   "addproject.connecting": "Conectando a {server}…",
-  "addproject.offline": "{server} está offline. Conecte-se para adicionar um projeto lá.",
+  "addproject.offline": "{server} está sem conexão. Conecte-se para adicionar um projeto lá.",
   "addproject.connect": "Conectar",
   "addproject.on": "Em {target}",
   "addproject.parent": "Criar em",

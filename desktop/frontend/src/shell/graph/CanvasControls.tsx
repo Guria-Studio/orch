@@ -64,7 +64,7 @@ export function CanvasControls({ api }: { api: CanvasApi }) {
           −
         </button>
         <button type="button" className={BTN} aria-label={t("canvas.fit")} onClick={() => api.setView(fitView(api.world, api.port()), { settle: true })}>
-          Fit
+          {t("canvas.fit_short")}
         </button>
         <button type="button" className={BTN} aria-label={t("canvas.actual")} onClick={() => api.setView(actualSize(api.view(), api.port()), { settle: true })}>
           100 %

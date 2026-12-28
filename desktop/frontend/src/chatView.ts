@@ -1,6 +1,6 @@
 import { lineDiff } from "./diff";
 import type { Item } from "./chat";
-import { fmt, t, type MessageKey } from "./i18n";
+import { fmt, getLanguage, t, type MessageKey } from "./i18n";
 
 // A file the agent changed in a turn, from the diffs its edit/write tool
 // calls reported: the real edits, not a guess from the working tree.
@@ -200,6 +200,35 @@ export function toolLabel(item: Extract<Item, { kind: "tool" }>): { verb: string
   }
   arg = arg.replace(/^`+([^`]*)`+$/, "$1");
   return { verb, arg, mono: MONO.has(category) };
+}
+
+// ---- What an agent sends over ACP -------------------------------------------
+
+// The stop reasons the protocol names; an unknown one is shown as it came.
+const STOP_REASONS: Record<string, MessageKey> = {
+  cancelled: "chat.stop.cancelled",
+  max_tokens: "chat.stop.max_tokens",
+  max_turn_requests: "chat.stop.max_turn_requests",
+  refusal: "chat.stop.refusal",
+};
+
+export const stopReasonText = (reason: string): string => (STOP_REASONS[reason] ? t(STOP_REASONS[reason]) : reason);
+
+// The plain names agents give a permission option of each kind.
+const PERMISSION_NAMES: Record<string, { key: MessageKey; names: string[] }> = {
+  allow_once: { key: "chat.permission.allow_once", names: ["allow", "allow once"] },
+  allow_always: { key: "chat.permission.allow_always", names: ["always allow", "allow always"] },
+  reject_once: { key: "chat.permission.reject_once", names: ["reject", "reject once", "deny"] },
+  reject_always: { key: "chat.permission.reject_always", names: ["always reject", "reject always"] },
+};
+
+// An option's label: the agent's own words, translated only when they are the
+// plain name of its kind. A name that says more ("Always allow all edits") is
+// what the person is asked to allow, so it stays.
+export function permissionLabel(o: { kind: string; name: string }): string {
+  const known = PERMISSION_NAMES[o.kind];
+  if (getLanguage() === "en" || !known?.names.includes(o.name.trim().toLowerCase())) return o.name;
+  return t(known.key);
 }
 
 // ---- Turn status line -------------------------------------------------------

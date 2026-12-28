@@ -159,7 +159,7 @@ export const pt = {
   "statusbar.server.connecting": "conectando",
   "statusbar.server.connected": "conectado",
   "statusbar.server.reconnecting": "reconectando",
-  "statusbar.server.offline": "offline",
+  "statusbar.server.offline": "sem conexão",
   "statusbar.server.summary": "{connected}/{total} servidores",
   "statusbar.server.label": "Servidor {name}: {state}. Ver as sessões",
   "statusbar.server.label_reason": "Servidor {name}: {state}, {reason}. Ver as sessões",

@@ -43,11 +43,13 @@ import * as telemetry from "./parts/telemetry";
 //   Trash → Papelera · Finder → Finder · browser → navegador
 //   start page → página de inicio · share → compartir · tunnel → túnel
 //   note → nota · graph → grafo · skill → skill
-//   token, URL, commit, diff, hunk, push, pull → igual
+//   token, URL, commit, diff, push, pull → igual · hunk → bloque
 //   branch → rama · staged → preparados · stage → preparar
 //   unstage → quitar de preparados · discard → descartar
 //   untracked → sin seguimiento · working tree → árbol de trabajo
-//   run (de orch) → run · blocked → bloqueada · in progress → en curso
+//   run (de orch) → ejecución · blocked → bloqueada · in progress → en curso
+//   done → hecha · add → agregar · merge → fusionar, fusión
+//   la computadora de la app → este Mac · una remota → servidor
 export const es = {
   ...common.es,
   ...chat.es,

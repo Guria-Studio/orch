@@ -208,7 +208,7 @@ export const es = {
   "settings.usage.switch": "Uso de {name}",
   "settings.usage.live": "Uso de Claude en vivo",
   "settings.usage.live_hint":
-    "Lee el token de tu sesión de Claude del Llavero de macOS / las credenciales de ~/.claude y le pide a Anthropic tus cifras de uso (5 horas y semana); el token se queda en este Mac y orch nunca lo muestra ni lo guarda. Usa un endpoint no documentado, como mucho una vez por minuto. Apagado por defecto.",
+    "Lee el token de tu sesión de Claude del Llavero de macOS / las credenciales de ~/.claude y le pide a Anthropic tus cifras de uso (5 horas y semana); el token se queda en este Mac y orch nunca lo muestra ni lo guarda. Usa una dirección no documentada, como mucho una vez por minuto. Apagado por defecto.",
   "settings.usage.percentages":
     "Hay porcentajes para Codex (leídos de su log de sesión), para Claude (en vivo, si lo activas arriba, o lo que orch vio al despachar) y para Muse una vez que orch le despachó trabajo. Las demás no exponen límites en este Mac, y su tarjeta lo dice.",
   "settings.usage.spend":
@@ -250,7 +250,7 @@ export const es = {
   "settings.cli.not_on_path_hint": "Una terminal no encuentra orch (la app usa el suyo). Instala la CLI con: curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/install.sh | sh",
   "settings.cli.recheck": "Volver a comprobar",
   "settings.cli.skills": "Skills de orch para agentes",
-  "settings.cli.skills_hint": "El manual de orch y el pipeline de planificación como skills que cargan tus agentes (orch install-skills). Claude Code y Codex las guardan en tu carpeta personal; para OpenCode o Cursor ejecuta orch install-skills --target en un proyecto.",
+  "settings.cli.skills_hint": "El manual de orch y el proceso de planificación como skills que cargan tus agentes (orch install-skills). Claude Code y Codex las guardan en tu carpeta personal; para OpenCode o Cursor ejecuta orch install-skills --target en un proyecto.",
   "settings.cli.skills_installed": "{name}: instaladas",
   "settings.cli.skills_missing": "{name}: no instaladas",
   "settings.cli.skills_different": "{name}: copia editada o anterior",
@@ -371,7 +371,7 @@ export const pt = {
   "settings.usage.switch": "Uso do {name}",
   "settings.usage.live": "Uso do Claude ao vivo",
   "settings.usage.live_hint":
-    "Lê o token do seu login do Claude nas Chaves do macOS / nas credenciais de ~/.claude e pede à Anthropic seus números de uso (5 horas e semana); o token fica neste Mac e o orch nunca o mostra nem o guarda. Usa um endpoint não documentado, no máximo uma vez por minuto. Desligado por padrão.",
+    "Lê o token do seu login do Claude nas Chaves do macOS / nas credenciais de ~/.claude e pede à Anthropic seus números de uso (5 horas e semana); o token fica neste Mac e o orch nunca o mostra nem o guarda. Usa um endereço não documentado, no máximo uma vez por minuto. Desligado por padrão.",
   "settings.usage.percentages":
     "Há porcentagens para o Codex (lidas do log de sessão dele), para o Claude (ao vivo, se ativado acima, ou o que o orch viu ao despachar) e para o Muse depois que o orch despachou para ele. As outras não expõem limites neste Mac, e o cartão delas diz isso.",
   "settings.usage.spend":
@@ -413,7 +413,7 @@ export const pt = {
   "settings.cli.not_on_path_hint": "Um terminal não encontra o orch (o app usa o seu). Instale a CLI com: curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/install.sh | sh",
   "settings.cli.recheck": "Verificar de novo",
   "settings.cli.skills": "Skills do orch para agentes",
-  "settings.cli.skills_hint": "O manual do orch e o pipeline de planejamento como skills que seus agentes carregam (orch install-skills). Claude Code e Codex as guardam na sua pasta pessoal; para OpenCode ou Cursor rode orch install-skills --target num projeto.",
+  "settings.cli.skills_hint": "O manual do orch e o processo de planejamento como skills que seus agentes carregam (orch install-skills). Claude Code e Codex as guardam na sua pasta pessoal; para OpenCode ou Cursor rode orch install-skills --target num projeto.",
   "settings.cli.skills_installed": "{name}: instaladas",
   "settings.cli.skills_missing": "{name}: não instaladas",
   "settings.cli.skills_different": "{name}: cópia editada ou anterior",

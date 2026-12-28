@@ -219,13 +219,13 @@ export const es = {
   "code.remote.install_failed":
     "orch no pudo instalar su parte en el servidor: {detail}. Corrige la causa indicada y conecta de nuevo.",
   "code.remote.no_space":
-    "No queda espacio en el servidor para instalar orch. Libera disco en la carpeta home y conecta de nuevo.",
+    "No queda espacio en el servidor para instalar orch. Libera disco en la carpeta personal y conecta de nuevo.",
   "code.remote.home_not_writable":
-    "orch no puede escribir en la carpeta home del servidor. Revisa sus permisos (o la cuota de disco) y conecta de nuevo.",
+    "orch no puede escribir en la carpeta personal del servidor. Revisa sus permisos (o la cuota de disco) y conecta de nuevo.",
   "code.remote.noexec":
-    "La carpeta home del servidor está montada sin permiso para ejecutar programas (noexec), así que orch no puede arrancar ahí. Pídele al administrador que lo permita, o usa otra cuenta.",
+    "La carpeta personal del servidor está montada sin permiso para ejecutar programas (noexec), así que orch no puede arrancar ahí. Pídele al administrador que lo permita, o usa otra cuenta.",
   "code.remote.checksum":
-    "El archivo enviado al servidor no coincidió con su checksum. Conecta de nuevo para enviarlo otra vez; si sigue pasando, revisa la red entre este Mac y el servidor.",
+    "El archivo enviado al servidor no coincidió con su suma de verificación. Conecta de nuevo para enviarlo otra vez; si sigue pasando, revisa la red entre este Mac y el servidor.",
   "code.remote.no_server_binary":
     "Esta versión de orch no incluye un programa para ese servidor. Actualiza orch a una versión que lo incluya y conecta de nuevo.",
   "code.remote.offline":
@@ -410,17 +410,17 @@ export const pt = {
   "code.remote.install_failed":
     "O orch não conseguiu instalar sua parte no servidor: {detail}. Corrija a causa indicada e conecte de novo.",
   "code.remote.no_space":
-    "Não há espaço no servidor para instalar o orch. Libere disco na pasta home e conecte de novo.",
+    "Não há espaço no servidor para instalar o orch. Libere disco na pasta pessoal e conecte de novo.",
   "code.remote.home_not_writable":
-    "O orch não consegue escrever na pasta home do servidor. Verifique as permissões (ou a cota de disco) e conecte de novo.",
+    "O orch não consegue escrever na pasta pessoal do servidor. Verifique as permissões (ou a cota de disco) e conecte de novo.",
   "code.remote.noexec":
-    "A pasta home do servidor está montada sem permissão para executar programas (noexec), então o orch não consegue iniciar ali. Peça ao administrador para permitir, ou use outra conta.",
+    "A pasta pessoal do servidor está montada sem permissão para executar programas (noexec), então o orch não consegue iniciar ali. Peça ao administrador para permitir, ou use outra conta.",
   "code.remote.checksum":
-    "O arquivo enviado ao servidor não bateu com o checksum. Conecte de novo para enviá-lo outra vez; se continuar, verifique a rede entre você e o servidor.",
+    "O arquivo enviado ao servidor não bateu com a soma de verificação. Conecte de novo para enviá-lo outra vez; se continuar, verifique a rede entre você e o servidor.",
   "code.remote.no_server_binary":
     "Esta versão do orch não traz um programa para esse servidor. Atualize o orch para uma versão que o inclua e conecte de novo.",
   "code.remote.offline":
-    "{server} está offline ({state} desde {since}). Reconecte pela lista de servidores quando ele estiver acessível; seus terminais de lá serão oferecidos de novo.",
+    "{server} está sem conexão ({state} desde {since}). Reconecte pela lista de servidores quando ele estiver acessível; seus terminais de lá serão oferecidos de novo.",
   "code.remote.timeout":
     "O servidor demorou demais para responder. Verifique a conexão e tente de novo.",
   "code.remote.busy":
@@ -464,7 +464,7 @@ export const pt = {
   "remote.servers.state.connecting": "Conectando",
   "remote.servers.state.connected": "Conectado",
   "remote.servers.state.reconnecting": "Reconectando",
-  "remote.servers.state.offline": "Offline",
+  "remote.servers.state.offline": "Sem conexão",
   "remote.servers.terminal": "{name} (início)",
   "code.remote.foreign_orch":
     "Outro orch (versão {version}) roda a partir de {path} no servidor, fora de ~/.orch/bin/current. Num terminal de lá, essa cópia pode responder no lugar da que este app instalou, então os comandos podem se comportar diferente do IDE. O app sempre inicia a própria cópia e deixa a sua como está; remova ou mova a outra se quiser um único orch.",
@@ -524,7 +524,7 @@ export const pt = {
   "remote.terminal.exit.closed": "O terminal foi fechado.",
   "remote.terminal.exit.daemon_restarted": "O orch do servidor reiniciou, então este terminal terminou. Abra um novo.",
   "remote.terminal.exit.server_restarted": "O servidor reiniciou, então este terminal terminou. Abra um novo.",
-  "remote.offline.notice": "{server} está offline desde {since}. As ações nele ficam em pausa até reconectar.",
+  "remote.offline.notice": "{server} está sem conexão desde {since}. As ações nele ficam em pausa até reconectar.",
   "remote.notices.title": "Avisos de {name}",
   "remote.host.local": "Este Mac",
   "remote.host.server": "Servidor {server}",
@@ -572,11 +572,11 @@ export const pt = {
   "remote.run.output.empty": "Ainda não há saída da execução.",
   "remote.run.output.skipped": "{bytes} bytes de saída anterior foram omitidos",
   "remote.offline.marker": "Últimos dados de {since}",
-  "remote.offline.page": "Offline: mostrando os últimos dados de {server} ({since}). Você pode ler, mas não alterar nada até reconectar.",
+  "remote.offline.page": "Sem conexão: mostrando os últimos dados de {server} ({since}). Você pode ler, mas não alterar nada até reconectar.",
   "remote.chat.reattaching": "Reconectando ao chat em {server}…",
   "remote.chat.permission_replayed": "Este pedido ainda estava esperando por você em {server}. Permita ou negue para o agente continuar.",
-  "remote.chat.composer_offline": "{server} está offline. Você pode ler este chat, mas não enviar até reconectar.",
-  "remote.chat.resume_offline": "{server} está offline, então este chat ainda não pode ser retomado. Ele será oferecido de novo quando o servidor reconectar.",
+  "remote.chat.composer_offline": "{server} está sem conexão. Você pode ler este chat, mas não enviar até reconectar.",
+  "remote.chat.resume_offline": "{server} está sem conexão, então este chat ainda não pode ser retomado. Ele será oferecido de novo quando o servidor reconectar.",
   "remote.chat.open_terminal": "Abrir um terminal em {server}",
   "remote.agents.heading": "Agentes em {server}",
 } satisfies Shape<typeof en>;

@@ -26,5 +26,5 @@ export const pt = {
   "projects.warning": "Não foi possível ler este projeto",
   "projects.stale.note": "Último conhecido · {since}",
   "projects.stale.label": "Dados conhecidos de {since}: as linhas de {server} não estão atualizadas",
-  "projects.stale.warning": "O servidor está offline: este projeto mostra suas últimas linhas conhecidas",
+  "projects.stale.warning": "O servidor está sem conexão: este projeto mostra suas últimas linhas conhecidas",
 } satisfies Shape<typeof en>;
