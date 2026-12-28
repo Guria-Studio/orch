@@ -409,3 +409,54 @@ func TestCheckAsksForModelsInTheProject(t *testing.T) {
 		t.Errorf("problems = %q", g)
 	}
 }
+
+// #1062: the commands claude's rules do not let the project's checks run are
+// said before the run, as a warning with the commands.
+func TestCheckClaudeCommands(t *testing.T) {
+	for name, c := range map[string]struct {
+		commands []string
+		settings string
+		route    string
+		want     []string // "code commands"
+	}{
+		"not allowed": {[]string{"pnpm install && pnpm test"}, "", "claude/sonnet",
+			[]string{"claude_commands_missing pnpm install, pnpm test"}},
+		"allowed by the person": {[]string{"pnpm test"}, `{"permissions":{"allow":["Bash(pnpm:*)"]}}`, "claude/sonnet", []string{}},
+		"refused": {[]string{"pnpm test"}, `{"permissions":{"deny":["Bash(pnpm:*)"]}}`, "claude/sonnet",
+			[]string{"claude_commands_refused pnpm test"}},
+		"one orch adds no rule for": {[]string{"npx playwright test"}, "", "claude/sonnet",
+			[]string{"claude_commands_manual npx playwright test"}},
+		"credentials in a command": {[]string{"git ls-remote https://u:hunter2@example.com/r"}, "", "claude/sonnet",
+			[]string{"claude_commands_missing git ls-remote https://example.com/r"}},
+		"no task for claude": {[]string{"pnpm test"}, "", "opencode/listed", []string{}},
+		"no commands":        {nil, "", "claude/sonnet", []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+			fakeCLIs(t, map[string]string{"claude": "exit 0", "opencode": lists})
+			if c.settings != "" {
+				if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(c.settings), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			src := source(todo("T-1", c.route))
+			src.Root = t.TempDir()
+			src.Config.Verify.Commands = c.commands
+			said := []string{}
+			for _, p := range Check(context.Background(), src) {
+				said = append(said, p.Code+" "+strings.Join(p.Commands, ", "))
+				if p.Route != "" || p.Detail == "" || strings.Contains(p.Detail, "hunter2") {
+					t.Errorf("problem = %+v", p)
+				}
+			}
+			if !slices.Equal(said, c.want) {
+				t.Errorf("Check = %q, want %q", said, c.want)
+			}
+		})
+	}
+}

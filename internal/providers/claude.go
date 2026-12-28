@@ -2,6 +2,7 @@ package providers
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -120,7 +121,7 @@ func (c ClaudeProvider) Parse(exitCode int, output []byte) Result {
 		Text:                asString(env["result"]),
 		ErrorMessage:        errMsg,
 		ErrorStructured:     !success,
-		PermissionDenials:   claudeDenials(env),
+		PermissionDenials:   claudeDenials(env, claudeCwd(text)),
 		Quota:               claudeQuota(text),
 	}
 	res.QuotaExhausted, res.QuotaResetsAt = claudeExhausted(text)
@@ -186,8 +187,10 @@ func claudeQuota(output string) []QuotaWindow {
 
 // claudeDenials reads `permission_denials`: one object per refused call, with
 // `tool_name` and the `tool_input` it was refused. A Bash call names its
-// command, because "Bash" alone does not say what to allow.
-func claudeDenials(env map[string]any) []string {
+// command and a file call its file, because "Bash" or "Edit" alone does not
+// say what to allow (#1035). Nothing else of the input is kept: never what was
+// to be written.
+func claudeDenials(env map[string]any, cwd string) []string {
 	list, _ := env["permission_denials"].([]any)
 	var out []string
 	for _, item := range list {
@@ -199,11 +202,54 @@ func claudeDenials(env map[string]any) []string {
 		if input, ok := asObject(d["tool_input"]); ok {
 			if cmd := asString(input["command"]); cmd != "" {
 				name += "(" + cmd + ")"
+			} else if file := claudeDeniedFile(name, input, cwd); file != "" {
+				name += "(" + file + ")"
 			}
 		}
 		out = append(out, name)
 	}
 	return out
+}
+
+// claudeDeniedFile is the file a refused file tool was asked for: relative to
+// cwd, the folder the agent ran in, when inside it, else as claude gave it. ""
+// for a tool that is not one of them, or names none.
+func claudeDeniedFile(tool string, input map[string]any, cwd string) string {
+	key := "file_path"
+	switch tool {
+	case "Read", "Edit", "Write", "MultiEdit":
+	case "NotebookEdit":
+		key = "notebook_path"
+	default:
+		return ""
+	}
+	file := asString(input[key])
+	if file == "" {
+		return ""
+	}
+	file = filepath.Clean(file)
+	if cwd != "" && filepath.IsAbs(file) {
+		if rel, err := filepath.Rel(cwd, file); err == nil && rel != "." && filepath.IsLocal(rel) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return file
+}
+
+// claudeCwd is the folder of the last run in the output, as its stream-json
+// `init` line says it; "" when there is none.
+func claudeCwd(output string) string {
+	cwd := ""
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.Contains(line, `"init"`) {
+			continue
+		}
+		obj, ok := decodeObject([]byte(strings.TrimSpace(line)))
+		if ok && asString(obj["type"]) == "system" && asString(obj["subtype"]) == "init" {
+			cwd = asString(obj["cwd"])
+		}
+	}
+	return cwd
 }
 
 // claudeErrorMessage ports the `err = api_error_status or terminal_reason or ""`

@@ -71,7 +71,7 @@ func TestCheckReviewer(t *testing.T) {
 			cfg: reviewCfg("agy"), writers: []string{"claude"},
 			onPath: installed("claude", "gemini", "agy"), status: StatusWarn,
 			detail: []string{"verify.reviewer is agy", "read-only", "claude's tasks by gemini"},
-			fix:    "Set verify.reviewer to another provider",
+			fix:    "Set verify.reviewer to claude, gemini, codex or opencode",
 		},
 		// It says what it knows and no more: all of #1002's reviewers were
 		// installed, and none reviewed.
@@ -85,6 +85,36 @@ func TestCheckReviewer(t *testing.T) {
 			onPath: installed("claude"), status: StatusWarn,
 			detail: []string{"claude's tasks", "merge unreviewed"},
 			fix:    "Install one of gemini, codex, opencode",
+		},
+		// #1069: a reviewer orch cannot use is said also when it wrote every
+		// task, so that nobody is "replaced".
+		"a reviewer orch cannot use, which wrote every task": {
+			cfg: reviewCfg("muse"), writers: []string{"muse"},
+			onPath: installed("claude", "muse"), status: StatusWarn,
+			detail: []string{"verify.reviewer is muse", "cannot review with", "claude, gemini, codex or opencode", "muse's tasks by claude"},
+			fix:    "Set verify.reviewer to claude, gemini, codex or opencode",
+		},
+		"a reviewer orch cannot use, not installed either": {
+			cfg: reviewCfg("muse"), writers: []string{"muse"},
+			onPath: installed("claude"), status: StatusWarn,
+			detail: []string{"cannot review with", "muse's tasks by claude"},
+			fix:    "Set verify.reviewer to claude",
+		},
+		"a reviewer orch cannot use, and nobody to review": {
+			cfg: reviewCfg("muse"), writers: []string{"muse"},
+			onPath: installed("muse"), status: StatusWarn,
+			detail: []string{"cannot review with", "can review muse's tasks", "merge unreviewed"},
+			fix:    "Install one of claude",
+		},
+		"a reviewer orch cannot use, with no task yet": {
+			cfg: reviewCfg("muse"), writers: nil,
+			onPath: installed("codex", "muse"), status: StatusWarn,
+			detail: []string{"cannot review with", "codex reviews in its place"},
+		},
+		"a reviewer orch cannot use, with no task and nobody": {
+			cfg: reviewCfg("muse"), writers: nil,
+			onPath: installed("muse"), status: StatusWarn,
+			detail: []string{"cannot review with", "no installed provider can review in its place"},
 		},
 		// A configured reviewer that wrote the task gives way to another
 		// installed one, as verify does (#539).

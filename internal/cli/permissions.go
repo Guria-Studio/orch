@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
@@ -163,9 +164,22 @@ func warnMissingToolchain(w io.Writer, root string, cfg config.Config, used []st
 		return
 	}
 	gaps := doctor.ToolchainGaps(root, cfg)
-	if len(gaps.Missing) > 0 {
+	// The commands whose rule orch never writes are said apart.
+	var rules, manual []string
+	for _, rule := range gaps.Missing {
+		if doctor.IsBlanketRule(rule) {
+			manual = append(manual, "`"+strings.TrimSuffix(strings.TrimPrefix(rule, "Bash("), ")")+"`")
+		} else {
+			rules = append(rules, rule)
+		}
+	}
+	if len(rules) > 0 {
 		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: %s not allowed; `%s` adds them.\n",
-			printable(gaps.Missing), doctor.ClaudePermissionsCommand)
+			printable(rules), doctor.ClaudePermissionsCommand)
+	}
+	if len(manual) > 0 {
+		_, _ = fmt.Fprintf(w, "note: claude agents are not allowed to run %s, and orch adds no rule for it (add it to .claude/settings.json and approve it, or change the check).\n",
+			printable(manual))
 	}
 	if len(gaps.Refused) > 0 {
 		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: refused %s; remove the deny or ask rule, or change the check.\n",

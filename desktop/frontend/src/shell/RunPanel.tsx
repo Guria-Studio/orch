@@ -312,6 +312,11 @@ export function RunPanel({
               void start(options);
             }}
             onCancel={() => setReviewing("")}
+            asked={preRun.asked}
+            onPermissions={() => {
+              setReviewing("");
+              preRun.show();
+            }}
           />
         </Suspense>
       )}

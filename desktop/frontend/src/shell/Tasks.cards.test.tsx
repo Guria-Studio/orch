@@ -133,6 +133,18 @@ describe("a card whose CLI refused tool calls", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("leaves a rule for one file unticked in Allow…", async () => {
+    h.files.ClaudeAllowProposal.mockResolvedValue(["Bash(cat:*)", "Read(./.env)", "Edit(src/a.ts)"]);
+    await mount([task("F1.3.T1", "done", { permission_denials: { backend: "claude", calls, at: "" } })], "Kanban");
+    await lazyChunks();
+    fireEvent.click(await screen.findByRole("button", { name: "Allow…" }));
+    await lazyChunks();
+    const dialog = screen.getByRole("dialog");
+    await within(dialog).findByRole("button", { name: "Allow 1 rule" });
+    const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((b) => [b.name, b.checked])).toEqual([["Bash(cat:*)", true], ["Read(./.env)", false], ["Edit(src/a.ts)", false]]);
+  });
+
   it("says nothing when an older orch has no route to note the rules in", async () => {
     h.files.ClaudeAllowProposal.mockResolvedValue(["Bash(cat:*)"]);
     h.files.AllowClaude.mockResolvedValue(["Bash(cat:*)"]);

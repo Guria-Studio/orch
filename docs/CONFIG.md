@@ -467,7 +467,12 @@ not a wall around it.
 
 For a project on a server, the record is the server user's, on the server.
 Refused calls are logged and land
-in the outcome event's `permission_denials`. A minimal allow-list for
+in the outcome event's `permission_denials`: a `Bash` call with its command, a
+`Read`, `Edit`, `Write` or `NotebookEdit` call with its file (relative to the
+agent's folder when inside it, never what was to be written). The rule orch
+proposes for a refused file names that file alone (`Edit(...)` for any change,
+`Read(...)`), and none for a path a rule would read as a pattern. claude keeps
+some files to itself, so it may still refuse one the rule names. A minimal allow-list for
 dispatched agents:
 
 ```json
@@ -1270,7 +1275,9 @@ a note and verifies nothing.
    run's summary and `orch status` say how many tasks that happened to, and
    the most common reason. `orch doctor` (`verify.reviewer`) and `orch run`,
    before the first dispatch, warn about what can be known by then: a
-   `reviewer` that is not installed or that orch cannot run read-only, and a
+   `reviewer` that is not installed or that orch cannot review with (anything
+   but `claude`, `gemini`, `codex`, `opencode` and `ocr`; also when it wrote
+   every task), saying who reviews in its place or that nobody does, and a
    provider whose tasks only it could review (#624). A login or a budget that
    fails, or a provider turned off, is known when the reviewer is asked.
    The review's spend is recorded like

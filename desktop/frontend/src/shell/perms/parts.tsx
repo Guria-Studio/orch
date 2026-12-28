@@ -211,6 +211,7 @@ export function Cut({ text, max = 80 }: { text: string; max?: number }) {
 const NOTES: Record<string, MessageKey> = {
   "orch already runs this command to check each task": "perms.note.orch_runs",
   "the same check with other options, for example a single test": "perms.note.other_options",
+  "claude may still refuse some files, even with this rule": "perms.note.may_refuse",
 };
 
 export function useNote() {
