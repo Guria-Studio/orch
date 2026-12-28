@@ -126,8 +126,9 @@ export function Tasks({
   const done = p.tasks.filter((x) => x.status === "done").length;
   const host = parseRoot(workspace.root).host;
   const root = workspace.root;
+  const unread = p.staleSince === ""; // nothing was ever read: nothing to count
   const summary = [
-    t("tasks.summary.done", { done, total: p.tasks.length }),
+    unread ? "" : t("tasks.summary.done", { done, total: p.tasks.length }),
     p.in_progress ? t("tasks.summary.running", { count: p.in_progress }) : "",
     p.blocked ? t("tasks.summary.blocked", { count: p.blocked }) : "",
   ]
@@ -200,10 +201,13 @@ export function Tasks({
         </div>
       </div>
       </div>
+      {p.staleSince && <Stale since={p.staleSince} />}
       {/* A project's own: this view is kept when the project beside it changes, the panel (its output, state and questions) is not. */}
       <RunArea key={root} root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} tasks={p.tasks} onBoardStale={onChanged} />
       <div className="min-h-0 flex-1">
-        {p.tasks.length === 0 ? (
+        {p.tasks.length === 0 && unread ? (
+          <p role="status" className="p-8 text-center text-sm text-muted-fg">{t("tasks.unread")}</p>
+        ) : p.tasks.length === 0 ? (
           <Empty title={t("tasks.empty.title")}>
             <p>{t("tasks.empty.body")}</p>
             {onPlan && (
@@ -241,6 +245,17 @@ export function Tasks({
         </Suspense>
       )}
     </div>
+  );
+}
+
+// What is shown is a copy: the line says how old, until a read succeeds.
+function Stale({ since }: { since: string }) {
+  const t = useT();
+  const recent = Date.now() - Date.parse(since) < 60_000;
+  return (
+    <p role="status" className="shrink-0 border-b border-line bg-amber-500/10 px-5 py-1 text-2xs text-amber-300 @max-[420px]:px-2">
+      {recent ? t("tasks.stale.now") : t("tasks.stale", { age: ago(since) })}
+    </p>
   );
 }
 
