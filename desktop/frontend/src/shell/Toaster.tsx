@@ -5,7 +5,9 @@ import { useT } from "../i18n";
 import { detailText, hasDetail, paramsOf, toasts, type Toast, type ToastKind, type ToastStore } from "../toasts";
 
 // The window's system messages (src/toasts.ts), drawn once at the app's root:
-// a compact stack in the bottom-right corner, above the status bar. An error
+// a compact stack at the right, in a strip of its own above the status bar. It
+// takes that room from the window rather than floating over it, so a message
+// that stays never covers a button or a text box. An error
 // is announced at once (assertive) and stays until dismissed; the rest are
 // polite and go by themselves. "Details" opens what the translated text
 // hides: the Go side's code, English message and params, with a copy button.
@@ -23,7 +25,8 @@ export function Toaster({ store = toasts, children }: { store?: ToastStore; chil
   return (
     <section
       aria-label={t("toast.region")}
-      className="pointer-events-none fixed right-3 bottom-[calc(var(--statusbar-h)+0.5rem)] z-[60] flex w-[360px] max-w-[calc(100vw-1.5rem)] flex-col items-stretch gap-2"
+      // relative and z: still in front of a dialog's backdrop.
+      className="pointer-events-none relative z-[60] flex max-h-[40%] w-[372px] max-w-full shrink-0 flex-col items-stretch gap-2 self-end overflow-y-auto px-1.5 py-1.5 empty:hidden *:shrink-0"
     >
       {children}
       {visible.map((toast) => (
