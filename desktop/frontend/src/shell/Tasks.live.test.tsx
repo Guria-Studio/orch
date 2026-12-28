@@ -70,3 +70,65 @@ describe("a last-known copy", () => {
     expect(screen.queryByText("No tasks yet")).toBeNull();
   });
 });
+
+const pr = "https://github.com/o/r/pull/7";
+const waiting = task("T2", "done", { pr_url: pr, ci_status: "pending" });
+const liveRun = () =>
+  vi.stubGlobal("fetch", async (url: string) => {
+    const bodies = { "/api/now": { run: { run_id: "r1", status: "live" } }, "/api/events": { events: [] }, "/api/estimate": { tasks: [], cost_usd: 0, wall_s: 0 } };
+    const body = Object.entries(bodies).find(([path]) => String(url).includes(path))?.[1];
+    return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 });
+  });
+const column = (status: string) => document.querySelector(`[data-column="${status}"]`) as HTMLElement;
+const open = (status: string) => column(status).querySelector("button")?.getAttribute("aria-expanded") === "true";
+
+describe("the run panel of a live run", () => {
+  beforeEach(liveRun);
+  const panel = () => screen.getByRole("region", { name: "Run" });
+
+  it("says running with a task in progress, whatever waits", async () => {
+    await mount(project([task("T1", "in-progress"), waiting]));
+    expect(await within(panel()).findByText("Running")).toBeTruthy();
+    expect(within(panel()).queryByRole("button", { name: /Waiting for checks/ })).toBeNull();
+  });
+
+  it("says it waits for checks with none in progress", async () => {
+    await mount(project([waiting, task("T3", "done", { pr_url: pr, ci_status: "pending" })]));
+    expect(await within(panel()).findByRole("button", { name: "Waiting for checks (2)" })).toBeTruthy();
+    expect(within(panel()).queryByText("Running")).toBeNull();
+  });
+
+  it("stays plain between tasks, and with an orch that sends no CI state", async () => {
+    await mount(project([task("T1", "todo"), task("T2", "done", { pr_url: pr })]));
+    expect(await within(panel()).findByText("Running")).toBeTruthy();
+    expect(within(panel()).queryByText(/Waiting for checks/)).toBeNull();
+  });
+
+  it("takes the person to the card, opening the column they had folded, without saving it", async () => {
+    localStorage.setItem("orch.tasks.folds", JSON.stringify({ "column:done": "folded" }));
+    await mount(project([task("T1", "todo"), task("T0", "done"), waiting]), "List");
+    fireEvent.click(await screen.findByRole("button", { name: "Waiting for checks (1)" }));
+    expect(open("done")).toBe(true);
+    const card = document.querySelector('[data-task-card="T2"]') as HTMLElement;
+    expect(document.activeElement).toBe(card.querySelector("button"));
+    expect(card.className).toContain("ring-2");
+    expect(JSON.parse(localStorage.getItem("orch.tasks.folds") as string)).toEqual({ "column:done": "folded" });
+    fireEvent.click(column("done").querySelector("button")!);
+    expect(open("done")).toBe(false);
+  });
+});
+
+describe("the column of a card waiting for its checks", () => {
+  it("says so on its folded strip", async () => {
+    localStorage.setItem("orch.tasks.folds", JSON.stringify({ "column:done": "folded" }));
+    await mount(project([waiting]));
+    expect(open("done")).toBe(false);
+    const mark = within(column("done")).getByTitle("Waiting for checks (1)");
+    expect(column("done").querySelector("button")!.getAttribute("aria-describedby")).toContain(mark.id);
+  });
+
+  it("lists the waiting cards first", async () => {
+    await mount(project([task("T0", "done"), waiting]));
+    expect([...column("done").querySelectorAll("[data-task-card]")].map((c) => c.getAttribute("data-task-card"))).toEqual(["T2", "T0"]);
+  });
+});
