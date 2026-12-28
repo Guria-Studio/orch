@@ -167,11 +167,67 @@ func TestRefusedFileInTheProjectsProposal(t *testing.T) {
 		got = append(got, strings.Join([]string{r.Rule, r.Action, r.Group, r.Note}, "|"))
 	}
 	want := []string{
-		"Edit(./.npmrc)|change .npmrc|other|" + NoteMayRefuse,
+		"Edit(./.npmrc)|change .npmrc|secret|" + NoteMayRefuse,
 		"Edit(src/a.ts)|change src/a.ts|edit|" + NoteMayRefuse,
 		"Read(//srv/x.toml)|read /srv/x.toml|outside|",
 	}
 	if !slices.Equal(got, want) || len(rest) != 0 {
 		t.Errorf("rules = %q, rest = %q, want %q", got, rest, want)
+	}
+}
+
+// A rule made from a refused call hands the agent what claude held back, so
+// none of those for one file arrives ticked, and one for a file that may hold
+// secrets or settings is risky to read as to change.
+func TestOneFileRulesNeverArriveTicked(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	cfg := config.Config{Guard: config.Guard{ProtectedPaths: []string{"deploy/"}}}
+	want := map[string]string{
+		"Read(.env)":                       "secret|risky",
+		"Read(apps/web/.env)":              "secret|risky",
+		"Edit(apps/web/.env)":              "secret|risky",
+		"Read(pkg/.npmrc)":                 "secret|risky",
+		"Read(certs/server.pem)":           "secret|risky",
+		"Read(.claude/settings.json)":      "secret|risky",
+		"Read(sub/.claude/settings.json)":  "secret|risky",
+		"Write(sub/.claude/settings.json)": "secret|risky",
+		"Read(deploy/prod.yml)":            "secret|risky",
+		"Read(src/a.ts)":                   "file|decide",
+		"Edit(src/a.ts)":                   "edit|decide",
+		"Read(/srv/x.toml)":                "outside|risky",
+	}
+	for call, groupRisk := range want {
+		rules, _ := DeniedPermissions(root, cfg, []string{call})
+		if len(rules) != 1 {
+			t.Errorf("%s: rules = %v, want one", call, rules)
+			continue
+		}
+		if got := rules[0].Group + "|" + string(rules[0].Risk); got != groupRisk {
+			t.Errorf("%s: %s = %s, want %s", call, rules[0].Rule, got, groupRisk)
+		}
+		if got := RuleRisk(root, cfg, rules[0].Rule); got == RiskRecommended {
+			t.Errorf("%s: %s is recommended", call, rules[0].Rule)
+		}
+		for _, g := range Proposal(root, cfg, []string{call}) {
+			for _, r := range g.Rules {
+				if r.Rule == rules[0].Rule && g.Checked {
+					t.Errorf("%s: %s arrives ticked in %q", call, r.Rule, g.ID)
+				}
+			}
+		}
+	}
+	// A pattern is the project's own rule, and keeps its group.
+	for _, rule := range []string{"Read(./**)", "Read(./src/**)", "Grep(./src/**)"} {
+		if group, risk := groupOf(rule); group != "read" || risk != RiskRecommended {
+			t.Errorf("%s = %s|%s, want read|recommended", rule, group, risk)
+		}
+	}
+	// A dot folder anywhere in the path, whatever the tool that changes it.
+	for _, rule := range []string{"Edit(sub/.claude/**)", "Edit(apps/.github/workflows/**)", "Write(apps/web/.env)"} {
+		if _, risk := groupOf(rule); risk != RiskRisky {
+			t.Errorf("%s = %s, want risky", rule, risk)
+		}
 	}
 }

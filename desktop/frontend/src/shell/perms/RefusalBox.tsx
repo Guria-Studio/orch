@@ -7,7 +7,7 @@ import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction, 
 import { RowList } from "./RowList";
 import { ident } from "./answered";
 import { useModal } from "./modal";
-import { commandsOf, level, ruleRow, type Row } from "./rows";
+import { commandsOf, level, ruleRow, type Row, isFileRule } from "./rows";
 
 // One notice per refused task: what its agent was refused, in plain words, and
 // "Allow and try again". One click when nothing in it is risky, else the
@@ -47,7 +47,8 @@ export function RefusalBox({
 
   const { rules } = notice;
   const behind = useBehind(project) || problem?.code === "claude.server_unsupported";
-  const risky = rules.some((r) => level(r.risk) === 2 && !r.granted);
+  // What is risky, or hands over a file claude held back, is reviewed first.
+  const review = rules.some((r) => (level(r.risk) === 2 || isFileRule(r.rule)) && !r.granted);
   const granted = rules.every((r) => r.granted);
 
   const run = async (chosen: Rule[]) => {
@@ -114,12 +115,12 @@ export function RefusalBox({
   const unknown = (r: Rule) => (r.group === "other" ? /^Bash\(([^ :)]+)/.exec(r.rule)?.[1] : undefined);
   // With settings that cannot be written, no button could work: the line says what to do.
   const offered = notice.grantable && rules.length > 0 && !(problem && !granted) && !behind;
-  const label = t(granted ? "perms.notice.retry" : risky ? "perms.notice.choose" : "perms.notice.allow");
+  const label = t(granted ? "perms.notice.retry" : review ? "perms.notice.choose" : "perms.notice.allow");
   // The board's card is narrow: a word shows, the whole label is its name.
   const short = compact && !granted && !busy;
   const act = offered && (
-    <button type="button" aria-label={short ? label : undefined} disabled={busy} onClick={() => (risky ? setChoosing(true) : void run(rules))} className={primary}>
-      {busy ? t("perms.working") : short ? t(risky ? "perms.notice.choose_short" : "perms.notice.allow_short") : label}
+    <button type="button" aria-label={short ? label : undefined} disabled={busy} onClick={() => (review ? setChoosing(true) : void run(rules))} className={primary}>
+      {busy ? t("perms.working") : short ? t(review ? "perms.notice.choose_short" : "perms.notice.allow_short") : label}
     </button>
   );
   const trouble = (
@@ -200,13 +201,14 @@ export function RefusalBox({
   );
 }
 
-// A risky refusal is reviewed once: the refused commands, a checkbox per rule
-// (the risky ones unticked) and one button. Cancel has the focus, so Enter
+// A refusal to review: the refused commands, a checkbox per rule (the risky
+// ones and those for a file unticked) and one button. Cancel has the focus, so Enter
 // allows nothing; Escape and a click outside are Cancel.
 function Choice({ task, rules, calls, busy, onAllow, onClose }: { task: string; rules: Rule[]; calls: string[]; busy: boolean; onAllow: (chosen: Rule[]) => void; onClose: () => void }) {
   const t = useT();
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
-  const ticked = (r: Row) => r.level < 2 !== flipped.has(r.key);
+  const held = new Set(rules.filter((r) => isFileRule(r.rule) && !r.granted).map((r) => r.rule));
+  const ticked = (r: Row) => (r.level < 2 && !held.has(r.item.rule ?? "")) !== flipped.has(r.key);
   const { box, first } = useModal(onClose);
   const rows = rules.map((r, i) => ({ ...ruleRow(r), key: `${i} ${ident(r)}` }));
   const chosen = rules.filter((_, i) => ticked(rows[i]));

@@ -14,6 +14,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/grants"
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // The claude permissions a project is missing, in groups a person can say yes
@@ -81,8 +82,13 @@ var permissionGroups = []PermissionGroup{
 		Warning: "An agent could send what it reads to any address."},
 	{ID: "edit", Risk: RiskDecide, Title: "Edit files in this project",
 		Detail: "Create and change files in the folders named."},
+	{ID: "file", Risk: RiskDecide, Title: "Read one file",
+		Detail: "Open the file named."},
 	{ID: "revoked", Risk: RiskDecide, Title: "Permissions you took back",
 		Detail: "You refused or revoked these. Allowing one again is your choice."},
+	{ID: "secret", Risk: RiskRisky, Title: "Files that may hold secrets or settings",
+		Detail:  "Open or change the file named.",
+		Warning: "What an agent reads is sent to its model, and settings can change what runs."},
 	{ID: "other", Risk: RiskRisky, Title: "Other programs and tools",
 		Detail:  "Programs and tools orch does not vouch for: they can run other programs or change files.",
 		Warning: "An agent allowed one of these may be able to do anything your user can."},
@@ -142,11 +148,18 @@ func groupOf(rule string) (group string, risk Risk) {
 	if !ok {
 		tool, spec, has := strings.Cut(rule, "(")
 		spec = strings.TrimSuffix(spec, ")")
+		// The path when the rule names one outright, whatever its tool.
+		_, file, one := oneFileRule("Read(" + spec + ")")
 		switch {
 		case !fileTools[tool] || !has:
 			return "other", RiskRisky
 		case widePath(spec):
 			return "outside", RiskRisky
+		case one && (guard.SecretFile(file) || dotted(file)):
+			return "secret", RiskRisky
+		case one && tool == "Read":
+			// It may be the file claude has just refused: never ticked.
+			return "file", RiskDecide
 		case tool == "Read" || tool == "Grep" || tool == "Glob":
 			return "read", RiskRecommended
 		case narrowPath(spec):
@@ -214,10 +227,19 @@ func widePath(spec string) bool {
 
 // narrowPath reports whether an edit rule's path, one widePath lets pass, names
 // a file or folder of the project's own content: its first part is spelled out,
-// and is not where the settings of the agent, git or orch's scripts live.
+// no part is where the settings of the agent or git live, and it is not orch's
+// scripts.
 func narrowPath(spec string) bool {
 	first, _, _ := strings.Cut(strings.TrimPrefix(spec, "./"), "/")
-	return first != "" && !strings.ContainsAny(first, "*?[{") && !strings.HasPrefix(first, ".") && !strings.EqualFold(first, "scripts")
+	return first != "" && !strings.ContainsAny(first, "*?[{") && !dotted(spec) && !strings.EqualFold(first, "scripts")
+}
+
+// dotted reports whether a part of path starts with a dot: a settings file or
+// folder, wherever it sits.
+func dotted(path string) bool {
+	return slices.ContainsFunc(strings.Split(strings.TrimPrefix(path, "./"), "/"), func(part string) bool {
+		return strings.HasPrefix(part, ".")
+	})
 }
 
 // checkRule is a rule for one command the project's checks run.
@@ -289,7 +311,7 @@ func classify(root string, cfg config.Config) (order []string, rules map[string]
 	st, _ := claudeState(root)
 	// Taking a rule back never lowers what it risks.
 	for _, rule := range st.Refused {
-		own := ruleInfo(rule, rules)
+		own := ruleInfo(rule, rules, cfg.Guard.ProtectedPaths)
 		c := checkRule{group: own.Group, risk: own.Risk, action: rules[rule].action, note: own.Note, at: st.RefusedAt[rule]}
 		if c.risk != RiskRisky {
 			c.group, c.risk = "revoked", RiskDecide
@@ -465,13 +487,13 @@ func settingAction(key, value string) string {
 	return "change claude's " + key + " setting"
 }
 
-func claudeItem(it grants.Item, checks map[string]checkRule) ClaudeItem {
+func claudeItem(it grants.Item, checks map[string]checkRule, protected []string) ClaudeItem {
 	out := ClaudeItem{ID: it.ID, Kind: it.Kind, Rule: it.Rule, Key: it.Key, Value: it.Value}
 	if it.Kind != grants.KindRule {
 		out.Action, out.Risk, out.Group = settingAction(it.Key, it.Value), RiskRisky, "outside"
 		return out
 	}
-	info := ruleInfo(it.Rule, checks)
+	info := ruleInfo(it.Rule, checks, protected)
 	out.Action, out.Risk, out.Group = info.Action, info.Risk, info.Group
 	// What names no program, or cannot be read, can do anything.
 	if it.Reason != "" {
@@ -483,7 +505,7 @@ func claudeItem(it grants.Item, checks map[string]checkRule) ClaudeItem {
 // RuleRisk is what a proposal says rule risks in the project.
 func RuleRisk(root string, cfg config.Config, rule string) Risk {
 	_, checks := classify(root, cfg)
-	return ruleInfo(rule, checks).Risk
+	return ruleInfo(rule, checks, cfg.Guard.ProtectedPaths).Risk
 }
 
 // Unapproved are the items of the project's settings that wait for the person.
@@ -495,7 +517,7 @@ func Unapproved(root string, cfg config.Config) []UnapprovedRule {
 	_, checks := classify(root, cfg)
 	var out []UnapprovedRule
 	for _, p := range st.Pending {
-		out = append(out, UnapprovedRule{ClaudeItem: claudeItem(p.Item, checks), Source: p.Source,
+		out = append(out, UnapprovedRule{ClaudeItem: claudeItem(p.Item, checks, cfg.Guard.ProtectedPaths), Source: p.Source,
 			Approvable: p.Approvable, Reason: p.Reason, Unblockable: p.Unblockable})
 	}
 	return out
@@ -510,12 +532,12 @@ func Approved(root string, cfg config.Config) []ApprovedItem {
 	_, checks := classify(root, cfg)
 	var out []ApprovedItem
 	for _, a := range st.Entries {
-		out = append(out, ApprovedItem{ClaudeItem: claudeItem(a.Item, checks), At: a.At, Via: a.Via})
+		out = append(out, ApprovedItem{ClaudeItem: claudeItem(a.Item, checks, cfg.Guard.ProtectedPaths), At: a.At, Via: a.Via})
 	}
 	// orch's own, which need no approval: listed so they can be taken back.
 	for _, rule := range st.Own {
 		if !slices.Contains(st.Approved, rule) {
-			it := claudeItem(grants.Item{ID: rule, Kind: grants.KindRule, Rule: rule}, checks)
+			it := claudeItem(grants.Item{ID: rule, Kind: grants.KindRule, Rule: rule}, checks, cfg.Guard.ProtectedPaths)
 			it.Action = NoteOwn
 			out = append(out, ApprovedItem{ClaudeItem: it, Via: "orch"})
 		}
@@ -604,7 +626,7 @@ func asked(denied []string) (order []string, count map[string]int, examples map[
 	return order, count, examples, rest
 }
 
-func ruleInfo(rule string, checks map[string]checkRule) PermissionRule {
+func ruleInfo(rule string, checks map[string]checkRule, protected []string) PermissionRule {
 	out := PermissionRule{ID: grants.RuleID(rule), Rule: rule, Action: actionOf(rule)}
 	if c, ok := checks[rule]; ok {
 		out.Group, out.Risk, out.Note, out.At = c.group, c.risk, c.note, c.at
@@ -614,8 +636,13 @@ func ruleInfo(rule string, checks map[string]checkRule) PermissionRule {
 		return out
 	}
 	out.Group, out.Risk = groupOf(rule)
-	if tool, _, ok := oneFileRule(rule); ok && tool == "Edit" {
+	tool, file, one := oneFileRule(rule)
+	if one && tool == "Edit" {
 		out.Note = NoteMayRefuse
+	}
+	// What the project protects (guard.protected_paths) is as a secret file.
+	if one && out.Group != "outside" && slices.ContainsFunc(protected, func(g string) bool { return guard.MatchPath(g, file) }) {
+		out.Group, out.Risk = "secret", RiskRisky
 	}
 	// A tool of the server is no more orch's than the server.
 	if c, ok := checks["mcp__orch"]; ok && strings.HasPrefix(rule, "mcp__orch__") && out.Risk == RiskRecommended {
@@ -652,7 +679,7 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 			continue
 		}
 		seen[rule] = true
-		r := ruleInfo(rule, checks)
+		r := ruleInfo(rule, checks, cfg.Guard.ProtectedPaths)
 		r.Asked, r.Examples = count[rule], examples[rule]
 		r.BlockedBy = blockedBy(ask, deny, rule, r.Examples)
 		byGroup[r.Group] = append(byGroup[r.Group], r)
@@ -674,7 +701,7 @@ func DeniedPermissions(root string, cfg config.Config, denied []string) (rules [
 	order, count, examples, rest := asked(denied)
 	allow, ask, deny := claudeRules(root)
 	for _, rule := range order {
-		r := ruleInfo(rule, checks)
+		r := ruleInfo(rule, checks, cfg.Guard.ProtectedPaths)
 		r.Asked, r.Examples = count[rule], examples[rule]
 		r.Granted = ruleAllowed(allow, rule)
 		r.BlockedBy = blockedBy(ask, deny, rule, r.Examples)

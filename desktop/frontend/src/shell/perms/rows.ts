@@ -5,6 +5,8 @@ import { ident, informs, textOf } from "./answered";
 // what is missing, each thing once. Risk is the engine's.
 
 /** 0 comes ticked, 1 is the person's to decide, 2 is risky: so is a value we do not know. */
+/** A rule for a file: what a refused call gets, and it never comes ticked. */
+export const isFileRule = (rule = "") => /^(Read|Edit)\(/.test(rule);
 export const level = (risk: Risk): 0 | 1 | 2 => (risk === "recommended" ? 0 : risk === "decide" ? 1 : 2);
 
 export type Row = {

@@ -2,14 +2,15 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { useT } from "../i18n";
 import { toast, toastError } from "../toasts";
+import { isFileRule } from "./perms/rows";
 
 const SETTINGS = ".claude/settings.json";
 
 // The question before a task's refused tool calls are allowed (Tasks.tsx's
 // Allow…): the calls claude refused, as the run recorded them, and the rules
 // orch proposes for them (desktop/claudeperms.go: one `Bash(<program>:*)` per
-// program, other tools by name, never a blanket rule), each checked, for the
-// person to uncheck. Allow adds the ones still checked to permissions.allow
+// program, a file alone, other tools by name, never a blanket rule), each checked
+// but those for a file, for the person to decide. Allow adds the ones still checked to permissions.allow
 // in the folder's .claude/settings.json — on its server, for a server's
 // folder — keeping everything else. Cancel, Escape or a click outside writes
 // nothing; Cancel has the focus, so Enter writes nothing either.
@@ -23,7 +24,11 @@ export function AllowClaudeDialog({ root, taskId, calls, onAllowed, onClose }: {
   useEffect(() => {
     let live = true;
     Files.ClaudeAllowProposal(calls).then(
-      (r) => live && setRules(r ?? []),
+      (r) => {
+        if (!live) return;
+        setOff(new Set((r ?? []).filter(isFileRule)));
+        setRules(r ?? []);
+      },
       (err) => {
         if (!live) return;
         toastError(err, t("tasks.allow.failed"));
