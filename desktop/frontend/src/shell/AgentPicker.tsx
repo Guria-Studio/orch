@@ -314,7 +314,7 @@ function Details({
           {models.length > 6 && (
             <div className="flex items-center gap-1.5 px-2 py-1">
               <Search className="size-3.5 text-muted-fg" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`${t("chat.picker.search_models")} · ${name}`} aria-label={t("chat.picker.search_models")} className="w-full bg-transparent text-xs outline-none placeholder:text-muted-fg" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`${t("chat.picker.search_models")} · ${name}`} aria-label={t("chat.picker.search_models")} className="w-full rounded bg-transparent text-xs outline-none placeholder:text-muted-fg focus-visible:bg-white/8" />
             </div>
           )}
           <div className="px-2 pt-1 text-2xs text-muted-fg">{t("chat.picker.models")}</div>
@@ -408,7 +408,7 @@ export function AgentPicker({
     <div ref={box} className={`z-50 w-80 rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/50 ${className}`}>
       <div className="flex items-center gap-1.5 px-2 py-1">
         <Search className="size-3.5 text-muted-fg" />
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder={t("chat.picker.search")} aria-label={t("chat.picker.search")} className="w-full bg-transparent py-0.5 text-[13px] outline-none placeholder:text-muted-fg" />
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder={t("chat.picker.search")} aria-label={t("chat.picker.search")} className="w-full rounded bg-transparent py-0.5 text-[13px] outline-none placeholder:text-muted-fg focus-visible:bg-white/8" />
       </div>
       <div className="mt-1 border-t border-line pt-1">
         <AgentMenu

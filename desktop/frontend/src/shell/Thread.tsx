@@ -1033,7 +1033,7 @@ export function NewThread({
 
   const header = (
     <div className="relative flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-2xs text-muted-fg">
-      <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none">
+      <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
         {!project && <option value={root}>{parseRoot(root).path.split("/").pop()}</option>}
         {workspaces.map((w) => (
           <option key={w.root} value={w.root}>
@@ -1049,7 +1049,7 @@ export function NewThread({
         disabled={!project}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={() => setChoosing((c) => !c)}
-        className="group/agent flex max-w-72 items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-fg outline-none hover:bg-muted disabled:opacity-50"
+        className="group/agent flex max-w-72 items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent/60 hover:bg-muted disabled:opacity-50"
       >
         {agentId ? <AgentLogo id={agentId} className="size-3.5" /> : null}
         <span className="truncate">{agentId ? brandFor(agentId).name : agents === null ? "…" : t("chat.picker.choose")}</span>
