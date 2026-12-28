@@ -240,7 +240,7 @@ func gitRead(root string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommands; a ref or a path is one argument
 	cmd.Dir = root
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
-	cmd.Env = append(cmd.Env, GitAsStored...)
+	cmd.Env = NoMonitor(append(cmd.Env, GitAsStored...))
 	out, err := cmd.Output()
 	return string(out), err
 }

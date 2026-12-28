@@ -388,3 +388,18 @@ func TestTheJudgeIsNotSentADependencysSecretOrProtectedFile(t *testing.T) {
 		})
 	}
 }
+
+// What verify reads of the worktree it reads without the repository's file
+// system monitor.
+func TestVerifyRunsNoFSMonitor(t *testing.T) {
+	d := newDepended(t)
+	d.work()
+	mark := filepath.Join(t.TempDir(), "ran")
+	gitIn(t, d.wt, "config", "core.fsmonitor", "touch '"+mark+"'; false")
+	if _, res := d.reviewed(verify.Verifier{Cfg: config.Verify{Commands: []string{"true"}}, Rules: true}); res.Failure != "" {
+		t.Fatal(res.Failure)
+	}
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Errorf("the monitor ran (%v)", err)
+	}
+}

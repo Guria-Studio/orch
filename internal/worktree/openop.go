@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // operationStates are the files in a worktree's git dir that say an operation
@@ -374,6 +376,7 @@ func (m *Manager) ignoredIn(taskID, gitDir, rules, paths string) (map[string]boo
 	defer cancel()
 	args := []string{"-C", rules, "--git-dir=" + gitDir, "--work-tree=" + rules, "check-ignore", "-z", "--stdin", "--no-index"}
 	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommand on the task's own git dir
+	cmd.Env = guard.NoMonitor(os.Environ())
 	cmd.Stdin = strings.NewReader(strings.TrimRight(paths, "\x00") + "\x00")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

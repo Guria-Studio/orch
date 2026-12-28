@@ -800,7 +800,7 @@ func (v Verifier) baseRef(ctx context.Context, dir string) string {
 // show another change.
 func gitAsStored(ctx context.Context, dir, command string) (string, error) {
 	quiet := "git " + strings.Join(guard.GitAsStoredArgs, " ") + " "
-	return run(ctx, dir, append(os.Environ(), guard.GitAsStored...), quiet+command, time.Minute)
+	return run(ctx, dir, guard.NoMonitor(append(os.Environ(), guard.GitAsStored...)), quiet+command, time.Minute)
 }
 
 // scope keeps the packages a change touches (#498): each changed file

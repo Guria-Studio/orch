@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-// orch merges with its own settings, not the repository's: the content is
-// merged in an empty repository that shares the objects, so no merge driver
+// MergeTree merges with orch's own settings, not the repository's: the content
+// is merged in an empty repository that shares the objects, so no merge driver
 // configured in this one takes part. Git's configuration outside the
 // repository applies as usual.
 
@@ -24,8 +24,6 @@ type Merge struct {
 	// Attrs is the commit whose .gitattributes choose among git's own drivers
 	// (union, binary).
 	Attrs string
-	// TheirsLabel names Theirs on a conflict marker; "" is the commit's name.
-	TheirsLabel string
 }
 
 // Merged is what a Merge made.
@@ -33,16 +31,12 @@ type Merged struct {
 	Tree string
 	// Conflicts are the paths that conflict, Tree holding their markers.
 	Conflicts []string
-	// stages is `git update-index --index-info` input that leaves those paths
-	// unmerged.
-	stages string
 }
 
 // mergeSettings are the repository's settings the merge keeps: values that say
 // how to merge, none of which names a program.
 var mergeSettings = []string{
-	"core.sharedRepository", "diff.renames", "merge.conflictStyle",
-	"merge.directoryRenames", "merge.renameLimit", "merge.renames",
+	"core.sharedRepository", "diff.renames", "merge.directoryRenames", "merge.renameLimit", "merge.renames",
 }
 
 // MergeTree merges m without a checkout, in the repository dir belongs to. It
@@ -117,26 +111,14 @@ func mergeTreeClean(ctx context.Context, dir string, m Merge) (Merged, error) {
 			args = append(args, "-c", key+"="+strings.TrimSpace(v))
 		}
 	}
-	// Conflict markers name the sides as they are given: refs of the empty
-	// repository give them their names.
-	sides := []string{"HEAD", theirs}
-	if _, err := gitIn(ctx, bare, env, "update-ref", "--no-deref", "HEAD", ours); err != nil {
-		return Merged{}, err
-	}
-	if m.TheirsLabel != "" {
-		if _, err := gitIn(ctx, bare, env, "update-ref", "refs/heads/"+m.TheirsLabel, theirs); err != nil {
-			return Merged{}, err
-		}
-		sides[1] = m.TheirsLabel
-	}
-	out, err = gitIn(ctx, bare, env, append(args, "merge-tree", "--write-tree", "--no-messages", "-z", sides[0], sides[1])...)
+	out, err = gitIn(ctx, bare, env, append(args, "merge-tree", "--write-tree", "--no-messages", "-z", ours, theirs)...)
 	fields := strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
 	var exit *exec.ExitError
 	switch {
 	case err == nil && len(fields) > 0:
 		return Merged{Tree: fields[0]}, nil
 	case errors.As(err, &exit) && exit.ExitCode() == 1 && len(fields) > 1:
-		return conflicted(fields[0], fields[1:], len(ours)), nil
+		return conflicted(fields[0], fields[1:]), nil
 	}
 	return Merged{}, fmt.Errorf("worktree: merging %s into %s: %w", m.Theirs, m.Ours, err)
 }
@@ -156,21 +138,13 @@ func checkoutAttributes(ctx context.Context, dir string, env []string, commit st
 }
 
 // conflicted reads merge-tree's "<mode> <object> <stage>\t<path>" entries.
-func conflicted(tree string, entries []string, hashLen int) Merged {
+func conflicted(tree string, entries []string) Merged {
 	got := Merged{Tree: tree}
-	var removed, staged strings.Builder
 	for _, e := range entries {
-		_, path, ok := strings.Cut(e, "\t")
-		if !ok {
-			continue
-		}
-		if !slices.Contains(got.Conflicts, path) {
+		if _, path, ok := strings.Cut(e, "\t"); ok && !slices.Contains(got.Conflicts, path) {
 			got.Conflicts = append(got.Conflicts, path)
-			removed.WriteString("0 " + strings.Repeat("0", hashLen) + "\t" + path + "\x00")
 		}
-		staged.WriteString(e + "\x00")
 	}
-	got.stages = removed.String() + staged.String()
 	return got
 }
 

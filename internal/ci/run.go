@@ -255,7 +255,7 @@ func diff(ctx context.Context, dir string, against ...string) (string, error) {
 	args = append(append(args, against...), "--")
 	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git arguments; base is one of them, before `--`
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), guard.GitAsStored...)
+	cmd.Env = guard.NoMonitor(append(os.Environ(), guard.GitAsStored...))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -8,9 +8,8 @@ import (
 	"testing"
 )
 
-// orch merges with its own settings: the repository's merge drivers take no
-// part, whoever set them, and the repository's hooks, filters, attributes and
-// message do as before.
+// orch lands a task and looks for conflicts with its own settings: the
+// repository's merge drivers take no part in them, whoever set them.
 
 // merging is a repository with a file of eight lines, and ran, the log its
 // configured commands write to.
@@ -82,7 +81,6 @@ func (r *merging) log() string {
 	return string(b)
 }
 
-// noDriver takes the driver off the file, for the test's own commits.
 func (r *merging) at(ref string) string { return runGit(r.t, r.root, "show", ref+":file.txt") }
 
 func TestLandUsesNoRepositoryDriver(t *testing.T) {
@@ -151,5 +149,27 @@ func TestMergeTreeInAPartialClone(t *testing.T) {
 	got, err := MergeTree(context.Background(), clone, Merge{Ours: "origin/main", Theirs: "origin/side", Attrs: "origin/main"})
 	if err != nil || got.Tree == "" || len(got.Conflicts) > 0 {
 		t.Errorf("MergeTree = %+v, %v", got, err)
+	}
+}
+
+// git's status is read without the repository's file system monitor, which
+// only says where to look.
+func TestOrchRunsNoFSMonitor(t *testing.T) {
+	r := newMerging(t)
+	wt := r.task("T-1")
+	runGit(t, wt, "config", "core.fsmonitor", "echo fsmonitor >> '"+r.ran+"'; false")
+	r.write(wt, "file.txt", "task\n")
+	if dirty, err := r.m.Uncommitted("T-1"); err != nil || !dirty {
+		t.Fatalf("Uncommitted = %v, %v", dirty, err)
+	}
+	if _, err := r.m.CommitPending("T-1", "work"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.LandLocally("T-1", "main", "land"); err != nil {
+		t.Fatal(err)
+	}
+	r.task("T-2")
+	if r.log() != "" {
+		t.Errorf("ran %q", r.log())
 	}
 }

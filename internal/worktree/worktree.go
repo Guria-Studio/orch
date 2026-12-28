@@ -33,6 +33,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/vcs"
 )
 
@@ -228,7 +229,7 @@ func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, 
 	// credential helper) can stop to ask on one; and the timeout takes the
 	// whole group, or a child still holding the pipes keeps Run waiting.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd.Env = guard.NoMonitor(append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...))
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 
