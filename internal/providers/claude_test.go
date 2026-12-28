@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,6 +174,23 @@ func TestClaude2_1_270ParseReportsPermissionDenials(t *testing.T) {
 	}
 	if got := (ClaudeProvider{}).Parse(0, readFixture(t, "claude", "2.1.269", "success.json")).PermissionDenials; len(got) != 0 {
 		t.Errorf("an empty permission_denials gave %q", got)
+	}
+}
+
+// #1035: a refused file call names its file, relative to the folder the agent
+// ran in when inside it, and never what it was to write. Synthetic: the
+// denial's shape is 2.1.270's, the inputs' keys and the init line 2.1.301's.
+func TestClaudeParseNamesTheFileOfARefusedCall(t *testing.T) {
+	res := ClaudeProvider{}.Parse(0, readFixture(t, "claude", "synthetic", "file-denials.jsonl"))
+	want := []string{
+		"Edit(.npmrc)", "Write(src/config/env.ts)", "NotebookEdit(notes/a.ipynb)",
+		"Read(/work/shared/settings.toml)", "Write(/work/project.worktrees/T-1-other/x.txt)", "Edit",
+	}
+	if !slices.Equal(res.PermissionDenials, want) {
+		t.Errorf("PermissionDenials = %q, want %q", res.PermissionDenials, want)
+	}
+	if got := strings.Join(res.PermissionDenials, "\n"); strings.Contains(got, "never-recorded") {
+		t.Errorf("a file's content was recorded: %q", got)
 	}
 }
 

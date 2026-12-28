@@ -329,6 +329,12 @@ func actionOf(rule string) string {
 	case "Bash(scripts/task-block.sh:*)":
 		return "report a task blocked"
 	}
+	if tool, file, ok := oneFileRule(rule); ok {
+		if tool == "Read" {
+			return "read " + file
+		}
+		return "change " + file
+	}
 	if p, ok := rulePrefix(rule); ok {
 		switch {
 		case p == "git":
@@ -608,6 +614,9 @@ func ruleInfo(rule string, checks map[string]checkRule) PermissionRule {
 		return out
 	}
 	out.Group, out.Risk = groupOf(rule)
+	if tool, _, ok := oneFileRule(rule); ok && tool == "Edit" {
+		out.Note = NoteMayRefuse
+	}
 	// A tool of the server is no more orch's than the server.
 	if c, ok := checks["mcp__orch"]; ok && strings.HasPrefix(rule, "mcp__orch__") && out.Risk == RiskRecommended {
 		out.Group, out.Risk = c.group, c.risk

@@ -467,7 +467,12 @@ not a wall around it.
 
 For a project on a server, the record is the server user's, on the server.
 Refused calls are logged and land
-in the outcome event's `permission_denials`. A minimal allow-list for
+in the outcome event's `permission_denials`: a `Bash` call with its command, a
+`Read`, `Edit`, `Write` or `NotebookEdit` call with its file (relative to the
+agent's folder when inside it, never what was to be written). The rule orch
+proposes for a refused file names that file alone (`Edit(...)` for any change,
+`Read(...)`), and none for a path a rule would read as a pattern. claude keeps
+some files to itself, so it may still refuse one the rule names. A minimal allow-list for
 dispatched agents:
 
 ```json
