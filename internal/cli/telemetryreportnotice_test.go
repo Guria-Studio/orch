@@ -73,7 +73,7 @@ func TestReportNoticeNeedsADestination(t *testing.T) {
 	personHome(t)
 	t.Setenv("CI", "")
 	if got := noticeRun(t, "", true, "status"); got != "" {
-		t.Errorf("no build has a collector yet: %q", got)
+		t.Errorf("a test build has no collector: %q", got)
 	}
 }
 
