@@ -58,6 +58,29 @@ describe("RunReview", () => {
     expect(onStart).toHaveBeenCalledWith({ small: true, stop_after_s: 7200 });
   });
 
+  // #1062
+  const gap = { "/api/preflight": [{ code: "claude_commands_missing", route: "", detail: "", commands: ["pnpm test"] }] };
+
+  it("names claude's missing commands and opens the permissions, starting nothing", async () => {
+    serve(gap);
+    const onPermissions = vi.fn();
+    const onStart = vi.fn();
+    const onCancel = vi.fn();
+    render(<RunReview base="/p/app" onStart={onStart} onCancel={onCancel} onPermissions={onPermissions} asked={async () => []} />);
+    await screen.findByText(/not allowed to run pnpm test/);
+    fireEvent.click(screen.getByRole("button", { name: "Project permissions" }));
+    expect(onPermissions).toHaveBeenCalledTimes(1);
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it("leaves to the permissions card what it is about to ask", async () => {
+    serve(gap);
+    render(<RunReview base="/p/app" onStart={vi.fn()} onCancel={vi.fn()} onPermissions={vi.fn()} asked={async () => ["Bash(pnpm test)"]} />);
+    await screen.findByText("2 tasks");
+    expect(screen.queryByText(/not allowed to run/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Project permissions" })).toBeNull();
+  });
+
   it("says when nothing is ready", async () => {
     serve({ "/api/estimate": { ...estimate, tasks: [] }, "/api/preflight": [] });
     mount();

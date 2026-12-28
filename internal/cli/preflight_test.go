@@ -33,6 +33,15 @@ func TestPreflightLines(t *testing.T) {
 	}
 }
 
+// #1062: `orch run`'s toolchain note says these already.
+func TestPreflightLinesLeaveClaudeCommandsOut(t *testing.T) {
+	var out strings.Builder
+	writePreflight(&out, []preflight.Problem{{Code: preflight.CodeClaudeCommandsMissing, Detail: "d", Commands: []string{"pnpm test"}}})
+	if out.String() != "" {
+		t.Errorf("lines = %q, want none", out.String())
+	}
+}
+
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(b []byte) (int, error) { return f(b) }

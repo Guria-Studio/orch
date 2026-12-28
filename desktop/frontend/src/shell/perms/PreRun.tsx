@@ -63,6 +63,17 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
   // With nothing to ask, the run starts even if the panel is gone by now.
   const gate = useCallback((): true | Promise<boolean> => (base ? look().then((what) => (what ? ask(what) : true)) : true), [base, look, ask]);
 
+  // The rules that card would ask about now.
+  const asked = useCallback(
+    () =>
+      look().then((what) => {
+        if (!what) return [];
+        const news = shownBy(what.perms, what.seen);
+        return [...rowsOf(news, what.perms).map((r) => r.item.rule ?? ""), ...news.unapproved.map((r) => r.rule ?? "")];
+      }),
+    [look],
+  );
+
   const project = usePermissions(base ?? "", "");
   useEffect(() => {
     if (base) void reloadPermissions(base);
@@ -94,5 +105,5 @@ export function usePreRun(root: string, base: string | undefined, { tasks, back 
       {open && base ? <RunCard root={root} base={base} open={open} tasks={tasks} back={back} onChange={(perms) => setOpen((o) => o && { ...o, perms })} onAnswer={answer} /> : null}
     </>
   );
-  return { gate, look, ask, card, left, show };
+  return { gate, look, ask, asked, card, left, show };
 }

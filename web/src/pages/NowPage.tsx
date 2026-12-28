@@ -15,7 +15,7 @@ import { useFindings } from "@/hooks/useFindings"
 import { flowStep, useFlow } from "@/hooks/useFlow"
 import { useOnboarding, useReceipt } from "@/hooks/useReceipt"
 import { useMilestones } from "@/hooks/useMilestones"
-import { useEstimate, useNow, useTicker, type Estimate, type Now, type NowAttentionItem, type NowDispatch, type NowRun, type NowWaiting } from "@/hooks/useNow"
+import { useEstimate, useNow, usePreflight, useTicker, type Estimate, type Now, type NowAttentionItem, type NowDispatch, type NowRun, type NowWaiting, type PreflightProblem } from "@/hooks/useNow"
 import { useTasks } from "@/hooks/useTasks"
 import { fmt, t, type MessageKey } from "@/i18n"
 import { moveTask } from "@/lib/api"
@@ -372,7 +372,25 @@ function BudgetGauge({ row, now }: { row: BudgetRow; now: number }) {
 
 // What the next `orch run` would take, shown while nothing runs (#357), and
 // the Run that starts it once the operator confirms that estimate (#548).
-function NextRun({ e, canRun, onRan }: { e: Estimate; canRun: boolean; onRan: () => void }) {
+const CLAUDE_COMMANDS: Record<string, MessageKey> = {
+  claude_commands_missing: "now.claude_missing",
+  claude_commands_manual: "now.claude_manual",
+  claude_commands_refused: "now.claude_refused",
+}
+
+/** The commands claude agents are not let run (#1062). It only warns. */
+function ClaudeCommands({ problems }: { problems: PreflightProblem[] }) {
+  return problems
+    .filter((p) => Object.hasOwn(CLAUDE_COMMANDS, p.code))
+    .map((p) => (
+      <div key={p.code} className="w-full min-w-0 text-xs [overflow-wrap:anywhere]">
+        <p className="text-status-blocked">{t(CLAUDE_COMMANDS[p.code], { commands: (p.commands ?? []).join(", ") })}</p>
+        {p.code === "claude_commands_missing" ? <CopyCommand command="orch claude-permissions" className="mt-1" /> : null}
+      </div>
+    ))
+}
+
+function NextRun({ e, problems, canRun, onRan }: { e: Estimate; problems: PreflightProblem[]; canRun: boolean; onRan: () => void }) {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -408,6 +426,7 @@ function NextRun({ e, canRun, onRan }: { e: Estimate; canRun: boolean; onRan: ()
             {t("now.run")}
           </Button>
         ) : null}
+        <ClaudeCommands problems={problems} />
       </div>
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent>
@@ -416,6 +435,7 @@ function NextRun({ e, canRun, onRan }: { e: Estimate; canRun: boolean; onRan: ()
             <DialogDescription>{t("now.run_confirm_detail")}</DialogDescription>
           </DialogHeader>
           <p className="tabular-nums">{line}</p>
+          <ClaudeCommands problems={problems} />
           {error ? <p className="whitespace-pre-wrap text-status-failed">{error}</p> : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setConfirming(false)}>
@@ -441,6 +461,7 @@ export function NowPage() {
   const onboarding = useOnboarding()
   const idle = !!data && data.working.length === 0 && data.run?.status !== "live"
   const { data: estimate } = useEstimate(idle)
+  const { data: problems } = usePreflight(idle)
   const { data: flow, refetch: refetchFlow } = useFlow()
 
   if (isLoading) {
@@ -603,7 +624,7 @@ export function NowPage() {
           </section>
 
           {idle && estimate && estimate.tasks.length > 0 ? (
-            <NextRun e={estimate} canRun={!!flow && !flow.running} onRan={() => void refetchFlow()} />
+            <NextRun e={estimate} problems={problems ?? []} canRun={!!flow && !flow.running} onRan={() => void refetchFlow()} />
           ) : null}
         </div>
 
