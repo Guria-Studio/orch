@@ -169,3 +169,71 @@ describe("ago", () => {
     expect(ago("", now)).toBe("");
   });
 });
+
+// What the window shows when a read fails, or answers with an older copy.
+describe("loadAll, last known", () => {
+  const SID = "ab12cd34";
+  const t1 = { id: "T1", status: "in-progress" };
+  const row = (root: string, more = {}) => ({ project_id: "a", project_name: "a", root, available: true, in_progress: 0, blocked: 0, done: 0, ...more });
+  type Answers = Record<string, unknown>;
+  // A url answers its value, null when it has none; offline marks those the
+  // bridge served from its cache.
+  const deps = (answers: Answers, offline: Record<string, string> = {}, asked: string[] = []): LoadDeps => ({
+    get: async <T,>(url: string, _signal?: AbortSignal, onOffline?: (since: string) => void) => {
+      asked.push(url);
+      if (offline[url]) onOffline?.(offline[url]);
+      return (answers[url] ?? null) as T | null;
+    },
+    deadline: () => new AbortController().signal,
+    saved: async () => ({ paths: ["/c/a"] }),
+  });
+  const local = (tasks: unknown[] | null): Answers => ({
+    "/api/portfolio": { projects: [row("/c/a", { in_progress: 3, blocked: 2, done: 1 })] },
+    ...(tasks && { "/p/a/api/tasks": { tasks } }),
+  });
+  const remote = (tasks: unknown[]): Answers => ({ [`/r/${SID}/api/portfolio`]: { projects: [row(`remote://${SID}/srv/a`)] }, [`/r/${SID}/p/a/api/tasks`]: { tasks } });
+
+  it("counts from the tasks the cards are drawn from", async () => {
+    const got = await loadAll([], deps(local([t1, { id: "T2", status: "done" }])));
+    expect(got.projects[0]).toMatchObject({ in_progress: 1, blocked: 0, done: 1 });
+    expect(got.projects[0].staleSince).toBeUndefined();
+  });
+
+  it("keeps the last tasks when their read fails, with when they were read", async () => {
+    const first = await loadAll([], deps(local([t1])));
+    const next = await loadAll([], deps(local(null)), first);
+    expect(next.projects[0].tasks).toEqual([t1]);
+    expect(next.projects[0]).toMatchObject({ in_progress: 1, staleSince: first.projects[0].readAt });
+    const again = await loadAll([], deps(local([t1])), next);
+    expect(again.projects[0].staleSince).toBeUndefined();
+  });
+
+  it("says nothing is known of tasks never read, and counts none", async () => {
+    const got = await loadAll([], deps(local(null)));
+    expect(got.projects[0]).toMatchObject({ tasks: [], in_progress: 0, blocked: 0, staleSince: "" });
+  });
+
+  it("keeps the last rows of a server, or of this Mac, whose portfolio read fails", async () => {
+    const first = await loadAll([SID], deps({ ...local([t1]), ...remote([t1]) }));
+    const next = await loadAll([SID], deps({}), first);
+    expect(next.projects.map((p) => [p.root, p.tasks.length, typeof p.staleSince])).toEqual([
+      ["/c/a", 1, "string"],
+      [`remote://${SID}/srv/a`, 1, "string"],
+    ]);
+  });
+
+  it("dates a copy the bridge kept from when the server went", async () => {
+    const since = "2026-12-28T10:00:00Z";
+    const got = await loadAll([SID], deps(remote([t1]), { [`/r/${SID}/p/a/api/tasks`]: since }));
+    expect(got.projects[0].staleSince).toBe(since);
+  });
+
+  it("asks a server only for the tasks of this Mac's folders", async () => {
+    const asked: string[] = [];
+    const answers = {
+      [`/r/${SID}/api/portfolio`]: { projects: [row(`remote://${SID}/srv/a`), { ...row(`remote://${SID}/srv/other`), project_id: "other" }] },
+    };
+    await loadAll([SID], deps(answers, {}, asked), undefined, [`remote://${SID}/srv/a`]);
+    expect(asked.filter((u) => u.endsWith("/api/tasks"))).toEqual([`/r/${SID}/p/a/api/tasks`]);
+  });
+});

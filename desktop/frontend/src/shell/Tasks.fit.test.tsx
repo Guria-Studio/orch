@@ -180,3 +180,27 @@ describe("the list in a narrow window", () => {
     expect(title.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+describe("a waiting card in a narrow window, in Portuguese", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    [340, false],
+    [560, true],
+  ])("at %d px is marked or open, and the run panel's line stays whole", async (w, open) => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      String(url).includes("/api/now") ? new Response(JSON.stringify({ run: { run_id: "r1", status: "live" } }), { status: 200 }) : new Response("{}", { status: 404 }),
+    );
+    setLanguage("pt");
+    width = w;
+    const waits = [task("B1", "backlog"), task("T1", "todo"), task("X1", "blocked"), task("D1", "done", { pr_url: "https://github.com/o/r/pull/7", ci_status: "pending" })];
+    render(<Tasks workspace={{ root, name: "app", project: { ...project, in_progress: 0, tasks: waits } }} selected="" onSelect={() => {}} onInit={() => {}} />);
+    await act(() => vi.dynamicImportSettled());
+    fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
+    expect(folded().includes("done")).toBe(!open);
+    const line = await screen.findAllByRole("button", { name: "Aguardando CI (1)" });
+    expect(classes(line[0])).not.toContain("truncate");
+    expect(classes(line[0].parentElement)).not.toContain("flex");
+    if (!open) expect(document.querySelector('[data-column="done"] [title="Aguardando CI (1)"]')).toBeTruthy();
+  });
+});
