@@ -43,7 +43,7 @@ import { AttachButton, ContextRing, ModelPill, ModeShield } from "./composerCont
 import { checkoutKind, type CheckoutInfo } from "../sessionOptions";
 import { canSend, pendingPermission } from "../chat";
 import type { ServerInfo, ServersState } from "../servers";
-import { hostLabel, parseRoot } from "../hosts";
+import { hostLabel, parseRoot, placeText } from "../hosts";
 import { canAct } from "../servers";
 import { ShowItem } from "./show/ShowItem";
 import { ShowActionsContext, type ShowActions } from "./show/actions";
@@ -308,9 +308,9 @@ function ItemView({ item, conversation, onOpenFile, onCode, hold }: { item: Item
     case "plan":
       return <PlanList entries={item.entries} />;
     case "note":
-      return <div className="text-xs break-words text-muted-fg">{item.text}</div>;
+      return <div className="text-xs break-words text-muted-fg">{placeText(item.text)}</div>;
     case "error":
-      return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs break-words text-red-300">{item.text}</div>;
+      return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs break-words text-red-300">{placeText(item.text)}</div>;
   }
 }
 
@@ -938,20 +938,22 @@ function Footer({ conversation }: { conversation: Conversation }) {
   const folder = conversation.root.replace(/\/+$/, "").split("/").pop() || conversation.root;
   const kind = checkoutKind(checkout);
   return (
-    <div className="mt-1.5 flex items-center gap-4 px-2 text-2xs text-muted-fg select-text">
+    // Each item keeps what it needs and goes to the next line when it does not
+    // fit, so none is drawn over another and each shortens only on its own.
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-0.5 px-2 text-2xs text-muted-fg select-text">
       {machine && (
-        <span className="flex min-w-0 items-center gap-1">
+        <span className="flex max-w-full min-w-0 items-center gap-1" title={machine}>
           <Monitor className="size-3 shrink-0" />
           <span className="truncate">{machine}</span>
         </span>
       )}
-      <span className="flex min-w-0 items-center gap-1" title={conversation.root}>
+      <span className="flex max-w-full min-w-0 items-center gap-1" title={placeText(conversation.root)}>
         <FolderOpen className="size-3 shrink-0" />
         <span className="truncate">{folder}</span>
         {kind && <span className="shrink-0 rounded bg-muted/70 px-1 text-muted-fg">{t(kind === "worktree" ? "chat.footer.worktree" : "chat.footer.main")}</span>}
       </span>
       {checkout?.branch && (
-        <span className="flex min-w-0 items-center gap-1">
+        <span className="flex max-w-full min-w-0 items-center gap-1" title={checkout.branch}>
           <GitBranch className="size-3 shrink-0" />
           <span className="truncate">{checkout.branch}</span>
         </span>
@@ -1084,7 +1086,7 @@ export function NewThread({
     <div className="flex h-full flex-col justify-end">
       <div className="mx-auto mb-6 max-w-3xl px-6 text-center">
         <h2 className="text-2xl font-semibold tracking-tight">{t("chat.new.title")}</h2>
-        <p className="mt-1 text-sm text-muted-fg">{withPlace(t("chat.new.works_in"), project ? <span className="font-mono">{project.root}</span> : t("chat.new.the_project"))}</p>
+        <p className="mt-1 text-sm text-muted-fg">{withPlace(t("chat.new.works_in"), project ? <span className="font-mono">{placeText(project.root)}</span> : t("chat.new.the_project"))}</p>
       </div>
       <Composer
         busy={busy}

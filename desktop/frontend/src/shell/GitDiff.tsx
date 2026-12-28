@@ -261,41 +261,44 @@ export function GitDiffView({
   const canStage = !!diff && diff.status !== "";
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
-        <span className={`w-4 text-center font-mono text-2xs ${diff ? statusColor(diff.status) : ""}`} title={diff?.status ? statusName(diff.status) : undefined}>
-          {diff?.status ? statusLetter(diff.status) : ""}
-        </span>
-        <span className="min-w-0 truncate font-mono text-xs" title={path}>
-          {diff?.origPath ? `${diff.origPath} → ${path}` : path}
-        </span>
-        <span className="shrink-0 rounded border border-line-strong px-1 text-3xs text-muted-fg">{staged ? t("scm.diff.staged") : t("scm.diff.working")}</span>
-        {diff && (
-          <span className="shrink-0 font-mono text-2xs">
-            <span className="text-emerald-400">+{diff.added}</span> <span className="text-red-400">−{diff.deleted}</span>
+      {/* In a narrow pane the actions go to more lines: none is ever cut off. */}
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1 border-b border-line px-2 py-1">
+        <div className="flex min-w-0 flex-1 basis-48 items-center gap-1">
+          <span className={`w-4 text-center font-mono text-2xs ${diff ? statusColor(diff.status) : ""}`} title={diff?.status ? statusName(diff.status) : undefined}>
+            {diff?.status ? statusLetter(diff.status) : ""}
           </span>
-        )}
-        <span className="ml-auto" />
-        <IconButton label={t("scm.diff.prev")} onClick={() => go(-1)}>
-          <ChevronUp className="size-4" strokeWidth={1.75} />
-        </IconButton>
-        <IconButton label={t("scm.diff.next")} onClick={() => go(1)}>
-          <ChevronDown className="size-4" strokeWidth={1.75} />
-        </IconButton>
-        <IconButton label={t("scm.diff.collapse")} active={collapse} onClick={() => setCollapse((c) => !c)}>
-          <ChevronsDownUp className="size-4" strokeWidth={1.75} />
-        </IconButton>
-        <div role="group" aria-label={t("scm.diff.view")} className="mx-1 flex overflow-hidden rounded-md border border-line-strong text-2xs">
-          {(["unified", "split"] as const).map((m) => (
-            <button key={m} type="button" aria-pressed={mode === m} onClick={() => pick(m)} className={`px-2 py-1 ${mode === m ? "bg-white/12 text-fg" : "text-muted-fg hover:bg-white/8"}`}>
-              {m === "unified" ? t("scm.diff.unified") : t("scm.diff.split")}
-            </button>
-          ))}
+          <span className="min-w-0 truncate font-mono text-xs" title={path}>
+            {diff?.origPath ? `${diff.origPath} → ${path}` : path}
+          </span>
+          <span className="shrink-0 rounded border border-line-strong px-1 text-3xs text-muted-fg">{staged ? t("scm.diff.staged") : t("scm.diff.working")}</span>
+          {diff && (
+            <span className="shrink-0 font-mono text-2xs">
+              <span className="text-emerald-400">+{diff.added}</span> <span className="text-red-400">−{diff.deleted}</span>
+            </span>
+          )}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          <IconButton label={t("scm.diff.prev")} onClick={() => go(-1)}>
+            <ChevronUp className="size-4" strokeWidth={1.75} />
+          </IconButton>
+          <IconButton label={t("scm.diff.next")} onClick={() => go(1)}>
+            <ChevronDown className="size-4" strokeWidth={1.75} />
+          </IconButton>
+          <IconButton label={t("scm.diff.collapse")} active={collapse} onClick={() => setCollapse((c) => !c)}>
+            <ChevronsDownUp className="size-4" strokeWidth={1.75} />
+          </IconButton>
+          <div role="group" aria-label={t("scm.diff.view")} className="mx-1 flex overflow-hidden rounded-md border border-line-strong text-2xs">
+            {(["unified", "split"] as const).map((m) => (
+              <button key={m} type="button" aria-pressed={mode === m} onClick={() => pick(m)} className={`px-2 py-1 ${mode === m ? "bg-white/12 text-fg" : "text-muted-fg hover:bg-white/8"}`}>
+                {m === "unified" ? t("scm.diff.unified") : t("scm.diff.split")}
+              </button>
+            ))}
         </div>
         <button
           type="button"
           disabled={!canStage || acting}
           onClick={() => void stageFile()}
-          className="flex items-center gap-1 rounded-md border border-line-strong px-2 py-1 text-2xs hover:bg-white/8 disabled:opacity-40"
+          className="flex items-center gap-1 rounded-md border border-line-strong px-2 py-1 text-2xs whitespace-nowrap hover:bg-white/8 disabled:opacity-40"
         >
           {staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
           {staged ? t("scm.diff.unstage_file") : t("scm.diff.stage_file")}
@@ -309,6 +312,7 @@ export function GitDiffView({
         <IconButton label={t("common.refresh")} onClick={() => void load()}>
           <RefreshCw className="size-4" strokeWidth={1.75} />
         </IconButton>
+        </div>
       </div>
       {banner}
       <div className="sr-only" aria-live="polite">

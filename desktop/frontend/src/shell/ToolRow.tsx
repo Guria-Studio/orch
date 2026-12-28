@@ -106,7 +106,7 @@ export function Diff({ path, oldText, newText }: { path: string; oldText: string
   const lines = hunks(lineDiff(oldText, newText));
   return (
     <div className="overflow-hidden rounded-md border border-line">
-      <div className="truncate bg-muted/60 px-2 py-1 font-mono text-2xs text-muted-fg">{path}</div>
+      <div className="truncate bg-muted/60 px-2 py-1 font-mono text-2xs text-muted-fg" title={path}>{path}</div>
       <pre className="max-h-80 overflow-auto font-mono text-2xs leading-5">
         {lines.map((l, i) =>
           l === null ? (

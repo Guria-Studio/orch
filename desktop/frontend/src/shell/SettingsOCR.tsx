@@ -8,6 +8,7 @@ import { errorText, postJSON } from "../taskApi";
 import { useLatest, useOnReturn } from "../reread";
 import { Press, button } from "./Press";
 import { SettingsGroup, StatusBadge } from "./settingsRows";
+import { placeText } from "../hosts";
 
 // Open Code Review in Settings, the one place for it: optional, what there is
 // of it on this Mac, and its commands. Nothing is installed or configured but
@@ -114,7 +115,7 @@ function Approval({ ocr, held, onApprove }: { ocr: PersonalOCR; held: boolean; o
   return (
     <>
       <p className="break-words select-text">{t("personal.ocr_sentence", { provider, model: ocr.model })}</p>
-      <p className="text-xs break-all text-muted-fg select-text">{t("personal.folder", { folder: ocr.folder })}</p>
+      <p className="text-xs break-all text-muted-fg select-text">{t("personal.folder", { folder: placeText(ocr.folder) })}</p>
       <p className="text-xs break-all text-muted-fg select-text">{t("personal.origin", { origin: ocr.origin || t("personal.no_origin") })}</p>
       <StatusBadge tone={ocr.approved ? "ok" : "warn"}>{t(ocr.approved ? "personal.approved" : "personal.waiting")}</StatusBadge>
       <Press disabled={ocr.approved || held} onPress={() => onApprove(ocr)}>
