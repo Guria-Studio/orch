@@ -8,8 +8,26 @@ the truth and this page is the bug.
 
 ## Error reports
 
-**No published build has a collector yet**, so nothing is sent unless you name
-your own.
+**Published builds from v0.43.0 on carry a collector**,
+[the orch collector](#the-orch-collector). A build you make yourself (`make
+build`, `go install`) carries none, and a pre-release such as `v0.43.0-rc1`
+never reports. Nothing leaves before you have seen the [notice](#the-notice),
+and then only under the conditions in [When](#when).
+
+### The orch collector
+
+The orch maintainers run it: a [GlitchTip](https://glitchtip.com) on their own
+server. Reports are deleted after about 90 days. Your install number, with
+nothing attached to it, can stay in the collector's database longer; ask and we
+delete that too.
+
+For a question, or to have your reports deleted, write to privacy@tryorch.us.
+Send your install number, which every report carries: `orch telemetry status`
+and the app's Settings show it, and a server has its own. It names an
+installation, not a person. Copy it **before** you turn telemetry off, which
+deletes it, or reset it, which makes a new one. Without it, nothing in a report
+says it is yours: one can only be deleted if you can tell which it was, by its
+time, orch's version and the kind of failure.
 
 ### What is sent
 

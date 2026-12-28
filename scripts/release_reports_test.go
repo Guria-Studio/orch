@@ -5,12 +5,15 @@ package scripts
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"text/template"
 
+	"github.com/Guria-Studio/orch/internal/update"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,7 +21,7 @@ const (
 	reportsFlag = "-X github.com/Guria-Studio/orch/internal/telemetry/choice.destination="
 	// What the workflows give the variable: a tag's build, or nothing.
 	reportsCLI     = "${{ startsWith(github.ref, 'refs/tags/v') && vars.ORCH_REPORTS_DSN || '' }}"
-	reportsDesktop = "${{ steps.v.outputs.is_tag == 'true' && vars.ORCH_REPORTS_DSN || '' }}"
+	reportsDesktop = "${{ (steps.v.outputs.is_tag == 'true' || steps.v.outputs.reports == 'true') && vars.ORCH_REPORTS_DSN || '' }}"
 )
 
 func readRepo(t *testing.T, name string) string {
@@ -136,11 +139,20 @@ func TestReportsAddressInTheApp(t *testing.T) {
 	if !strings.Contains(first.Run, "go run ./scripts/reportsdsn") || bundle.If != "" {
 		t.Error("a check does not run")
 	}
+	if want := "steps.v.outputs.is_tag == 'true' || steps.v.outputs.reports == 'true'"; first.If != want {
+		t.Errorf("the address is checked if %q, want %q", first.If, want)
+	}
+	for _, s := range []workflowStep{first, bundle} {
+		if got := s.Env["REPORTS"]; got != "${{ steps.v.outputs.reports }}" {
+			t.Errorf("%s: REPORTS is %q", s.Name, got)
+		}
+	}
 	for _, want := range []string{
 		`lipo "$app/Contents/MacOS/orch" -thin x86_64`, `lipo "$app/Contents/MacOS/orch" -thin arm64`,
 		`"$thin/app-x86_64" "$thin/app-arm64"`,
 		"orch_darwin_amd64.gz", "orch_darwin_arm64.gz", "orch_linux_amd64.gz", "orch_linux_arm64.gz",
-		`reportsdsn -run "$server/orch_darwin_$arch.gz"`,
+		`reportsdsn -run $dev "$server/orch_darwin_$arch.gz"`,
+		"dev=\"\"\n", `if [ "$REPORTS" = true ]; then dev=-dev; fi`,
 	} {
 		if !strings.Contains(bundle.Run, want) {
 			t.Errorf("the bundle's check lacks %q", want)
@@ -175,5 +187,118 @@ func TestReportsAddressNowhereElse(t *testing.T) {
 		if filepath.Base(path) == "Makefile" && strings.Contains(string(b), "choice.destination") {
 			t.Error("make builds with an address")
 		}
+	}
+}
+
+// The dry run with the address: off unless asked for, never published, and its
+// version is no release, so what it builds reports nothing. The step's script
+// is run as the runner would, in a repository of its own.
+func TestReportsDryRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a POSIX shell")
+	}
+	var on struct {
+		On struct {
+			Dispatch struct {
+				Inputs map[string]struct {
+					Type    string
+					Default any
+				}
+			} `yaml:"workflow_dispatch"`
+		}
+	}
+	if err := yaml.Unmarshal([]byte(readRepo(t, ".github/workflows/release-desktop.yml")), &on); err != nil {
+		t.Fatal(err)
+	}
+	if in := on.On.Dispatch.Inputs["reports"]; in.Type != "boolean" || in.Default != false {
+		t.Errorf("the reports input is %+v, want a boolean that is off", in)
+	}
+	wf := readReleaseWorkflow(t)
+	if got := wf.Jobs["publish"].If; !strings.Contains(got, "!inputs.reports &&") {
+		t.Errorf("the publish job can run for a reports build: %q", got)
+	}
+	if got := wf.Jobs["missing"].If; !strings.Contains(got, "inputs.publish && !inputs.reports") {
+		t.Errorf("a refused reports run opens an issue for a missing app: %q", got)
+	}
+	_, version := wf.step(t, "Version")
+	if got := version.Env["REPORTS_INPUT"]; got != "${{ inputs.reports }}" {
+		t.Errorf("REPORTS_INPUT is %q", got)
+	}
+
+	repo := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "c"},
+		{"-c", "tag.gpgsign=false", "tag", "v1.2.3"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run := func(event, ref, publish, reports string) (map[string]string, string, error) {
+		t.Helper()
+		output := filepath.Join(t.TempDir(), "output")
+		cmd := exec.Command("bash", "-c", version.Run)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GITHUB_OUTPUT="+output, "GITHUB_REF=refs/tags/v1.2.3",
+			"EVENT="+event, "REF_INPUT="+ref, "PUBLISH_INPUT="+publish, "REPORTS_INPUT="+reports)
+		log, err := cmd.CombinedOutput()
+		values := map[string]string{}
+		b, _ := os.ReadFile(output)
+		for _, line := range strings.Split(string(b), "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				values[k] = v
+			}
+		}
+		return values, string(log), err
+	}
+
+	for _, ref := range []string{"", "v1.2.3"} {
+		got, log, err := run("workflow_dispatch", ref, "true", "true")
+		if err == nil || !strings.Contains(log, "never published") || len(got) != 0 {
+			t.Errorf("publish and reports, ref %q: %v, %v\n%s", ref, err, got, log)
+		}
+		got, log, err = run("workflow_dispatch", ref, "false", "true")
+		if err != nil || got["reports"] != "true" || got["publish"] != "false" || got["is_tag"] != "false" {
+			t.Errorf("reports, ref %q: %v, %v\n%s", ref, err, got, log)
+		}
+		if v := got["version"]; !strings.HasPrefix(v, "v1.2.3-0-g") || update.IsRelease(v) {
+			t.Errorf("reports, ref %q: version %q would report as a release", ref, v)
+		}
+	}
+	for _, c := range []struct{ event, ref, publish, reports string }{
+		{"workflow_dispatch", "", "false", "false"}, {"workflow_dispatch", "v1.2.3", "true", "false"},
+		{"push", "", "", "true"}, {"pull_request", "", "", "true"},
+	} {
+		got, log, err := run(c.event, c.ref, c.publish, c.reports)
+		if err != nil || got["reports"] != "false" {
+			t.Errorf("%+v: %v, reports %q\n%s", c, err, got["reports"], log)
+		}
+		if c.event != "push" && c.ref == "" && got["is_tag"] != "false" {
+			t.Errorf("%+v: counts as a tag, so it would get the address", c)
+		}
+	}
+
+	// Asked for and not there: the run stops, where a tag's only warns.
+	_, check := wf.step(t, "Check the collector's address")
+	for _, address := range []string{"", "https://k@collector.example/1"} {
+		cmd := exec.Command("bash", "-c", check.Run)
+		cmd.Dir = t.TempDir() // no scripts/reportsdsn
+		cmd.Env = append(os.Environ(), "REPORTS=true", "ORCH_REPORTS_DSN="+address)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "::error::reports needs") {
+			t.Errorf("address %q, no check in the ref: %v\n%s", address, err, out)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "scripts", "reportsdsn"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", check.Run)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "REPORTS=true", "ORCH_REPORTS_DSN=")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "::error::reports needs") {
+		t.Errorf("reports with no address: %v\n%s", err, out)
 	}
 }

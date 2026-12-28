@@ -124,7 +124,7 @@ shows it, with nothing around it: no quotes, spaces or line break. The key is
 letters and digits, at most 64.
 
 It is compiled in (`-X …/internal/telemetry/choice.destination`) only by the
-build of a `v*` tag:
+build of a `v*` tag, and by the app's `reports` [dry run](#dry-run):
 
 | Program | Where |
 |---|---|
@@ -132,7 +132,7 @@ build of a `v*` tag:
 | The desktop app | `desktop/build/darwin/Taskfile.yml`, fed by `release-desktop.yml` |
 | The four server builds inside the app | `desktop/Taskfile.yml` (`build:server`) |
 
-Pull requests, the dry runs, forks (they do not get the repository's
+Pull requests, the other dry runs, forks (they do not get the repository's
 variables), `make build`, `go install` and development builds have none.
 
 **What the release checks** (`scripts/reportsdsn`), before publishing:
@@ -152,10 +152,40 @@ The checks show that a program carries the address, not that the collector
 takes reports there. Before the first release with an address, send one and
 look at it in the collector: no IP address, no machine name.
 
-**The release that first has an address also changes
-[TELEMETRY.md](TELEMETRY.md)**: the sentence *No published build has a
-collector yet* stops being true. Set the variable and merge that change before
-tagging.
+[TELEMETRY.md](TELEMETRY.md#the-orch-collector) says that published builds from
+v0.43.0 on carry the address, who runs the collector, how long it keeps reports
+and where to write. When one of those changes, change the page before tagging.
+
+**Deleting one installation's reports.** The collector's screen cannot do it:
+there is no delete for one event, and an issue groups many people's, so deleting
+it removes theirs too. It takes SQL in the collector's Postgres, typed in
+`psql` (`-c` does not expand the variable). This is read from GlitchTip 7.0.3's
+source and has **not been run on a live one**. Look first:
+
+```sql
+\set n 'INSTALL_NUMBER'
+SELECT
+  (SELECT count(*) FROM issue_events_issueevent WHERE data->'user'->>'id' = :'n') AS events,
+  (SELECT count(*) FROM issue_events_issuetag WHERE tag_value_id IN
+     (SELECT id FROM issue_events_tagvalue WHERE value = :'n')) AS tag_rows,
+  (SELECT count(*) FROM issue_events_tagvalue WHERE value = :'n') AS tag_values;
+```
+
+Then delete, in one transaction:
+
+```sql
+BEGIN;
+DELETE FROM issue_events_issueevent WHERE data->'user'->>'id' = :'n';
+DELETE FROM issue_events_issuetag WHERE tag_value_id IN
+  (SELECT id FROM issue_events_tagvalue WHERE value = :'n');
+DELETE FROM issue_events_tagvalue WHERE value = :'n';
+COMMIT;
+```
+
+Retention drops events and tag rows but not `issue_events_tagvalue`, so run it
+when asked even if the reports are older than that. It does not reach database
+backups, nor the archived copies GlitchTip makes if
+`GLITCHTIP_ENABLE_DUCKDB` is on (it is off by default).
 
 ## Desktop app (macOS)
 
@@ -428,6 +458,22 @@ and leaves the same files as the run's artifact (14 days); nothing is uploaded
 and, for a branch, no secret is read. With `ref` set to an existing tag and
 `publish` on, it (re)attaches that tag's assets, replacing those of the same
 name (a tag older than the in-app update gets the DMG only) (`gh workflow run release-desktop.yml -f ref=v0.31.0 -f publish=true`).
+
+**With the collector's address** (`reports`, off by default), to see before a
+tag that the app and its four server builds take `ORCH_REPORTS_DSN`:
+
+```sh
+gh workflow run release-desktop.yml --ref develop -f reports=true -f publish=false
+```
+
+The workflow file must be on `main` for the command to exist; `--ref develop`
+runs `develop`'s copy and builds it (or `-f ref=<branch or tag>`). With
+`publish` on too the run fails at once. The build is stamped with
+`git describe --tags --long` (e.g. `v0.42.0-12-gabc1234`, or `v0.43.0-0-gabc1234`
+on a tagged commit): no release, so it **carries the address and sends
+nothing** (`orch telemetry status` says `dev-build`, which the run checks). It
+is not signed and not published; its artifact holds the address, as every
+published program does. A missing variable fails the run.
 
 ### Turning on signing and notarization
 

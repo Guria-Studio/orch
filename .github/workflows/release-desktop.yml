@@ -23,6 +23,8 @@ name: Release desktop app
 # Release desktop app > Run workflow, with `publish` off (the default), is a
 # dry run too; with `ref` set to an existing tag and `publish` on, the DMG is
 # (re)attached to that tag's release, replacing an asset of the same name.
+# With `reports` on it is a dry run that compiles the collector's address in
+# (docs/RELEASING.md): never a tag's version, never signed, never published.
 #
 # Desktop lives on `develop` until it reaches `main`; tags are cut on `main`,
 # and a tag push runs the workflow file of the tagged commit, so this runs
@@ -53,6 +55,10 @@ on:
         default: ''
       publish:
         description: 'Attach the DMG to the release of `ref` (must be a v* tag). Off: dry run, artifact only.'
+        type: boolean
+        default: false
+      reports:
+        description: 'Dry run with the collector''s address compiled in. Never publishes: needs publish off.'
         type: boolean
         default: false
 
@@ -90,9 +96,11 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF_INPUT: ${{ inputs.ref }}
           PUBLISH_INPUT: ${{ inputs.publish }}
+          REPORTS_INPUT: ${{ inputs.reports }}
         run: |
           set -eu
           is_tag=false
+          reports=false
           if [ "$EVENT" = push ]; then
             version="${GITHUB_REF#refs/tags/}"; is_tag=true; publish=true
           elif [ "$EVENT" = pull_request ]; then
@@ -102,7 +110,16 @@ jobs:
             version="$(git describe --tags --always)"; publish=false
           else
             publish="$PUBLISH_INPUT"
-            if [ -n "$REF_INPUT" ] && git rev-parse -q --verify "refs/tags/$REF_INPUT" >/dev/null; then
+            if [ "$REPORTS_INPUT" = true ]; then
+              if [ "$publish" = true ]; then
+                echo "::error::reports is a dry run with the collector's address and is never published: turn publish off, or reports off"
+                exit 1
+              fi
+              # Never the tag, so never signed. --long keeps the version from
+              # being a release even on a tagged commit: it reports nothing.
+              reports=true
+              version="$(git describe --tags --long --always)"
+            elif [ -n "$REF_INPUT" ] && git rev-parse -q --verify "refs/tags/$REF_INPUT" >/dev/null; then
               version="$REF_INPUT"; is_tag=true
             else
               version="$(git describe --tags --always)"
@@ -124,6 +141,7 @@ jobs:
             echo "version=$version"
             echo "is_tag=$is_tag"
             echo "publish=$publish"
+            echo "reports=$reports"
           } >> "$GITHUB_OUTPUT"
           echo "::notice::orch desktop $version (tag: $is_tag, publish: $publish)"
 
@@ -141,14 +159,20 @@ jobs:
             web/pnpm-lock.yaml
             desktop/frontend/pnpm-lock.yaml
       # Where published programs send error reports: a repository variable, and
-      # only for a tag (docs/RELEASING.md). A wrong one stops before the build;
-      # none is a warning.
+      # only for a tag or a `reports` dry run (docs/RELEASING.md). A wrong one
+      # stops before the build; none is a warning on a tag, an error for the
+      # dry run that asked for it.
       - name: Check the collector's address
-        if: steps.v.outputs.is_tag == 'true'
+        if: steps.v.outputs.is_tag == 'true' || steps.v.outputs.reports == 'true'
         env:
-          ORCH_REPORTS_DSN: ${{ steps.v.outputs.is_tag == 'true' && vars.ORCH_REPORTS_DSN || '' }}
+          ORCH_REPORTS_DSN: ${{ (steps.v.outputs.is_tag == 'true' || steps.v.outputs.reports == 'true') && vars.ORCH_REPORTS_DSN || '' }}
+          REPORTS: ${{ steps.v.outputs.reports }}
         run: |
           set -eu
+          if [ "$REPORTS" = true ] && { [ -z "$ORCH_REPORTS_DSN" ] || [ ! -d scripts/reportsdsn ]; }; then
+            echo "::error::reports needs the repository variable ORCH_REPORTS_DSN and a ref that has scripts/reportsdsn"
+            exit 1
+          fi
           if [ ! -d scripts/reportsdsn ]; then
             echo "::notice::this ref predates the built-in collector"
             exit 0
@@ -164,7 +188,7 @@ jobs:
       - name: Package orch.app (universal)
         env:
           ORCH_DESKTOP_VERSION: ${{ steps.v.outputs.version }}
-          ORCH_REPORTS_DSN: ${{ steps.v.outputs.is_tag == 'true' && vars.ORCH_REPORTS_DSN || '' }}
+          ORCH_REPORTS_DSN: ${{ (steps.v.outputs.is_tag == 'true' || steps.v.outputs.reports == 'true') && vars.ORCH_REPORTS_DSN || '' }}
         run: cd desktop && wails3 task darwin:package:universal
 
       - name: Check the bundle carries the version
@@ -207,7 +231,8 @@ jobs:
       # app is only read, never run.
       - name: Check the bundle carries the collector's address
         env:
-          ORCH_REPORTS_DSN: ${{ steps.v.outputs.is_tag == 'true' && vars.ORCH_REPORTS_DSN || '' }}
+          ORCH_REPORTS_DSN: ${{ (steps.v.outputs.is_tag == 'true' || steps.v.outputs.reports == 'true') && vars.ORCH_REPORTS_DSN || '' }}
+          REPORTS: ${{ steps.v.outputs.reports }}
         run: |
           set -eu
           if [ -z "$ORCH_REPORTS_DSN" ] || [ ! -d scripts/reportsdsn ]; then
@@ -223,7 +248,10 @@ jobs:
             "$server/orch_linux_amd64.gz" "$server/orch_linux_arm64.gz"
           arch=$(uname -m)
           [ "$arch" = x86_64 ] && arch=amd64
-          go run ./scripts/reportsdsn -run "$server/orch_darwin_$arch.gz"
+          # A tag's build must count as a release, a `reports` one must not.
+          dev=""
+          if [ "$REPORTS" = true ]; then dev=-dev; fi
+          go run ./scripts/reportsdsn -run $dev "$server/orch_darwin_$arch.gz"
 
       # Only a tag's build sees the secrets. Without them the app stays
       # ad-hoc signed and the DMG is published as _UNSIGNED.
@@ -358,7 +386,7 @@ jobs:
     needs: package
     # Also after a failed zip step, which leaves `package` red with its DMG
     # made. A failed signature or notarization makes no DMG: nothing goes up.
-    if: ${{ !cancelled() && needs.package.outputs.publish == 'true' && needs.package.outputs.dmg != '' }}
+    if: ${{ !cancelled() && !inputs.reports && needs.package.outputs.publish == 'true' && needs.package.outputs.dmg != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -422,7 +450,7 @@ jobs:
     needs: [package, publish]
     if: >-
       ${{ always()
-      && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+      && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.reports))
       && !endsWith(inputs.ref || github.ref, '-py')
       && (needs.package.result != 'success' || needs.publish.result != 'success') }}
     runs-on: ubuntu-latest

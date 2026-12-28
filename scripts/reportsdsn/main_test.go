@@ -18,14 +18,14 @@ const dsn = "https://public@collector.example/7"
 
 func TestAddressAlone(t *testing.T) {
 	var out bytes.Buffer
-	if err := check("", nil, false, &out); err != nil || !strings.HasPrefix(out.String(), "::warning::") {
+	if err := check("", nil, false, false, &out); err != nil || !strings.HasPrefix(out.String(), "::warning::") {
 		t.Errorf("no address: %q, %v; want a warning and no failure", out.String(), err)
 	}
-	if err := check(dsn, nil, false, &out); err != nil {
+	if err := check(dsn, nil, false, false, &out); err != nil {
 		t.Errorf("%q refused: %v", dsn, err)
 	}
 	for _, bad := range []string{dsn + "\n", "http://public@localhost/7", "https://collector.example/7", "hunter2"} {
-		err := check(bad, nil, false, &out)
+		err := check(bad, nil, false, false, &out)
 		if err == nil || strings.Contains(err.Error(), bad) {
 			t.Errorf("%q: %v; want a failure that does not repeat it", bad, err)
 		}
@@ -80,7 +80,7 @@ func TestBuiltProgram(t *testing.T) {
 	good := build("good", "-trimpath", "-ldflags="+flags)
 
 	var out bytes.Buffer
-	if err := check(dsn, []string{good}, true, &out); err != nil {
+	if err := check(dsn, []string{good}, true, false, &out); err != nil {
 		t.Fatalf("a release's program: %v", err)
 	}
 	program, err := os.ReadFile(good)
@@ -99,13 +99,13 @@ func TestBuiltProgram(t *testing.T) {
 	if err := os.WriteFile(gz, packed.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(dsn, []string{gz}, true, &out); err != nil {
+	if err := check(dsn, []string{gz}, true, false, &out); err != nil {
 		t.Errorf("the same, gzipped: %v", err)
 	}
 
 	refused := func(name, address, file string, run bool, want string) {
 		t.Helper()
-		if err := check(address, []string{file}, run, &out); err == nil || !strings.Contains(err.Error(), want) {
+		if err := check(address, []string{file}, run, false, &out); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v; want a failure saying %q", name, err, want)
 		}
 	}
@@ -115,8 +115,17 @@ func TestBuiltProgram(t *testing.T) {
 	renamed := strings.Replace(flags, "choice.destination=", "choice.gone=", 1)
 	refused("no such variable", dsn, build("renamed", "-trimpath", "-ldflags="+renamed), false, "does not carry")
 	rc := build("rc", "-trimpath", "-ldflags="+releaseLDFlags(t, "v9.9.9-rc1", dsn))
-	if err := check(dsn, []string{rc}, true, &out); err != nil {
+	if err := check(dsn, []string{rc}, true, false, &out); err != nil {
 		t.Errorf("a pre-release: %v", err)
+	}
+	// A `reports` dry run of release-desktop.yml stamps `git describe --long`:
+	// it carries the address and, by -dev, is proven to send nothing.
+	dry := build("dry", "-trimpath", "-ldflags="+releaseLDFlags(t, "v9.9.9-0-gabc1234", dsn))
+	if err := check(dsn, []string{dry}, true, true, &out); err != nil {
+		t.Errorf("a dry run's program: %v", err)
+	}
+	if err := check(dsn, []string{good}, true, true, &out); err == nil || !strings.Contains(err.Error(), "could send") {
+		t.Errorf("a release taken for a dry run: %v", err)
 	}
 	// Carried, and yet not a release: only running it tells.
 	refused("not a release", dsn, build("dev", "-trimpath", "-ldflags="+releaseLDFlags(t, "dev", dsn)), true, "dev-build")
