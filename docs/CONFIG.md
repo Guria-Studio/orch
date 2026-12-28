@@ -627,9 +627,9 @@ route it escalated to leaves `model_router.yaml`, the task blocks.
 Every retry the reaper queues — a retry, an escalation, a rate-limit
 failover, a timed-out agent that was still working — tells the next attempt
 why the last one failed (#540): its prompt carries the failure class, the
-message, the last 40 lines of the attempt's log and, when the local verify's
-last rejection still stands, its review findings. CI retries and verify
-send-backs already leave theirs in the feedback file.
+message and the last 40 lines of the attempt's log. CI retries and verify
+send-backs already leave theirs in the feedback file. What the local verify
+last rejected is in every later attempt's prompt too (see `verify`).
 
 `conflict` is the one class outside the reaper: a PR the CI poller finds
 conflicting with its base (#438). Only `max_attempts` is read. **A config
@@ -1548,12 +1548,24 @@ worktree, with the failure in `.orch-ci-feedback.md` and the prompt telling it
 to read that file first. After `max_attempts` send-backs (it counts send-backs, not tries), the task is blocked
 with the failure as its reason. Each failed attempt is a `verify_failed` event
 (`sent_back: false` on the one that blocked the task), with the review's
-findings uncut under `findings` (`severity`, `file`, `line`, `title`, `detail`);
+findings uncut under `findings` (`severity`, `file`, `line`, `title`, `detail`)
+and the rejected commit under `head_sha`;
 each passed attempt is a `verify_passed` event with the `commands` that ran,
 their `duration_s`, and the `reviewer` and `review_model`. Both carry
 `review_duration_s` when a review was asked for, every try included and
 completed or not. The dashboard's Changes tab and `orch report summary` read
 them.
+
+Every new attempt of the task gets the last `verify_failed` in its prompt, also
+after a person resets it or orch is restarted, until a `verify_passed`, a PR is
+opened for the task, or it was done and a person takes it up again. A
+send-back whose `.orch-ci-feedback.md` already says all of it gets one line
+pointing there instead. The prompt has the blocking findings with their detail (2000 characters each, 12000
+in all; every finding is named), and whether the rejected commit is in its
+worktree or on which salvage branch. A failed command has no findings: the
+prompt gets the reason the event keeps, its first 500 characters. Work set
+aside for a secret or a protected file is not quoted. The block reason names
+the blocking findings by title and points at `orch events <task> --json`.
 
 Before either, a `verify_started` event marks the moment the agent exited and
 the verify began, with `agent_exited_at` and `agent_duration_s` (#992). What the

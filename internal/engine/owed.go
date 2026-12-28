@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -42,7 +41,6 @@ func (s *Scheduler) owedRetry(ctx context.Context, taskID string) (string, bool,
 		return "", false, nil
 	}
 	var why, cause, class, verify string
-	var findings any
 	owed := false
 	for _, e := range events[last+1:] {
 		reason, _ := e.Extra["reason"].(string)
@@ -54,7 +52,7 @@ func (s *Scheduler) owedRetry(ctx context.Context, taskID string) (string, bool,
 			// that made it, so the next run does too.
 			asks = cause != "" && cause != causeAttempt
 		case EventVerifyFailed:
-			verify, findings = reason, e.Extra["findings"]
+			verify = reason
 			asks, _ = e.Extra["sent_back"].(bool)
 		case EventTimeout:
 			asks = true
@@ -71,7 +69,7 @@ func (s *Scheduler) owedRetry(ctx context.Context, taskID string) (string, bool,
 		}
 	}
 	if owed {
-		why = owedNote(why, cause, class, verify, findings)
+		why = owedNote(why, cause, class, verify)
 	}
 	return why, owed, nil
 }
@@ -79,7 +77,7 @@ func (s *Scheduler) owedRetry(ctx context.Context, taskID string) (string, bool,
 // owedNote is what the next agent reads of the last attempt, as far as its
 // events hold what the same run would have given it. A verify's own words go
 // before the hand-over's one line of them.
-func owedNote(why, cause, class, verify string, findings any) string {
+func owedNote(why, cause, class, verify string) string {
 	// Work set aside is not quoted, as in the same run.
 	if strings.Contains(why, setAsideNote) {
 		return why
@@ -90,17 +88,10 @@ func owedNote(why, cause, class, verify string, findings any) string {
 		}
 		return why
 	}
-	var b strings.Builder
 	if cause == causeVerify {
-		b.WriteString("local verify still failing after the agent's retries.\n")
+		return "local verify still failing after the agent's retries.\n" + verify
 	}
-	b.WriteString(verify)
-	// The list comes back from the database as plain JSON values.
-	var list []VerifyFinding
-	if raw, err := json.Marshal(findings); err == nil && json.Unmarshal(raw, &list) == nil {
-		writeFindings(&b, list)
-	}
-	return b.String()
+	return verify
 }
 
 // owedWorktree is the worktree of a task whose retry an earlier run queued:

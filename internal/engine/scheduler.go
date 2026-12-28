@@ -957,6 +957,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		FeedbackFile:   feedbackFileIn(workdir),
 		PackageDiff:    s.packageDiff(ctx, task, workdir),
 		LastFailure:    s.lastFailure[task.ID],
+		Rejected:       s.lastRejection(ctx, task.ID, salvageBranch, workdir),
 		Conflict:       s.conflictRetry[task.ID],
 		SalvageBranch:  salvageBranch,
 		Knowledge:      lessons,
