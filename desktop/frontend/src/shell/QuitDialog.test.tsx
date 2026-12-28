@@ -49,6 +49,12 @@ afterEach(() => {
 });
 
 describe("the quit question", () => {
+  it("names a conversation's server folder by its server and path", () => {
+    open({ chats: [{ agent: "claude", folder: "remote://s1/home/demo/api" }] }).show();
+    expect(screen.getByRole("alertdialog").textContent).toContain("s1: /home/demo/api");
+    expect(screen.getByRole("alertdialog").textContent).not.toContain("remote://");
+  });
+
   it("acks once it is on screen, and again for a new round", () => {
     const h = open({ chats: [chat] });
     expect(h.api.Ack).not.toHaveBeenCalled();
@@ -135,7 +141,7 @@ describe("the quit question over the window", () => {
     h.show();
     const overlay = screen.getByRole("alertdialog", { name: "Quit orch?" }).parentElement!;
     const conflict = document.body.lastElementChild!.firstElementChild!;
-    const toasts = document.querySelector('[class*="pointer-events-none fixed"]')!;
+    const toasts = screen.getByRole("region", { name: "Notifications" });
     expect(z(conflict)).toBe(50);
     expect(z(overlay)).toBeGreaterThan(z(conflict));
     expect(z(overlay)).toBeLessThan(z(toasts));
