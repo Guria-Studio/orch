@@ -63,6 +63,25 @@ describe("the status bar", () => {
   });
 });
 
+describe("Home's servers in a narrow window", () => {
+  const server = { id: "a", name: "build.example.com", target: "demo@build.example.com", state: "connected", step: "" };
+  const mount = () => render(<HomeServers servers={[server as never]} onConnect={vi.fn()} onManage={vi.fn()} onAdd={vi.fn()} />);
+
+  it("keeps each action of the title whole", () => {
+    mount();
+    for (const name of ["Add server", "Manage"]) expect(screen.getByRole("button", { name }).className).toContain("whitespace-nowrap");
+    expect(screen.getByRole("button", { name: "Add server" }).parentElement!.className).toContain("flex-wrap");
+  });
+
+  it("puts a state that moves to a second line under the name, not under the dot", () => {
+    mount();
+    const lines = screen.getByText("Connected").parentElement!;
+    expect(lines).toBe(screen.getByText("build.example.com").parentElement);
+    expect(lines.className).toContain("flex-wrap");
+    expect(lines.querySelector("[aria-hidden]")).toBeNull(); // the dot is beside the two lines
+  });
+});
+
 describe("the folded notices' item", () => {
   it("is outside the row that moves things into More", async () => {
     const { toasts } = await import("../toasts");

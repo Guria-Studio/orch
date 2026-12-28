@@ -276,7 +276,7 @@ const SERVER_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connect
 // opens the add dialog there.
 export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: ServerInfo[]; onConnect: (id: string) => void; onManage: () => void; onAdd: () => void }) {
   const t = useT();
-  const link = "rounded px-1.5 py-0.5 text-xs text-muted-fg hover:bg-white/5 hover:text-fg";
+  const link = "whitespace-nowrap rounded px-1.5 py-0.5 text-xs text-muted-fg hover:bg-white/5 hover:text-fg";
   if (servers.length === 0) {
     return (
       <section aria-label={t("home.servers.title")}>
@@ -288,7 +288,7 @@ export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: 
   }
   return (
     <section aria-label={t("home.servers.title")}>
-      <div className="mb-1.5 flex items-center gap-1">
+      <div className="mb-1.5 flex flex-wrap items-center gap-1">
         <h2 className="mr-auto text-xs font-medium text-muted-fg">{t("home.servers.title")}</h2>
         <button type="button" onClick={onAdd} className={link}>
           {t("remote.servers.add")}
@@ -304,12 +304,15 @@ export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: 
           return (
             <li key={s.id} className="flex min-h-8 flex-wrap items-center gap-x-3 px-3 py-1">
               <span className={`size-1.5 shrink-0 rounded-full ${SERVER_DOT[hostTone(s.state)]}`} aria-hidden />
-              <span className="w-40 max-w-[calc(100%-1.125rem)] truncate font-medium" title={`${name} · ${s.target}`}>
-                {name}
-              </span>
-              <span className="text-muted-fg">
-                {state}
-                {needsAnswer(s) && <span className="text-amber-300"> · {t("home.servers.waiting")}</span>}
+              {/* Name and state wrap together, so a second line starts under the name. */}
+              <span className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-3">
+                <span className="w-40 max-w-full truncate font-medium" title={`${name} · ${s.target}`}>
+                  {name}
+                </span>
+                <span className="text-muted-fg">
+                  {state}
+                  {needsAnswer(s) && <span className="text-amber-300"> · {t("home.servers.waiting")}</span>}
+                </span>
               </span>
               <span className="ml-auto flex shrink-0 gap-1">
                 {needsAnswer(s) && (
