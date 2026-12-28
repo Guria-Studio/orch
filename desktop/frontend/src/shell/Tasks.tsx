@@ -56,7 +56,7 @@ const tabs: { id: Tab; label: MessageKey; icon: typeof Columns3 }[] = [
 ];
 
 const statusBorder: Record<string, string> = {
-  "in-progress": "border-yellow-500/50",
+  "in-progress": "border-yellow-500",
   done: "border-emerald-500/40",
   blocked: "border-red-500/50",
   todo: "border-line-strong",
@@ -362,7 +362,7 @@ function TaskCard({ task, project, selected, revealed, onSelect, actions }: { ta
   const blocked = decision ? null : blockedLine(task);
   const den = denials(task);
   const [busy, setBusy] = useState(false);
-  const border = selected ? "border-accent" : awaitingCI(task) ? "border-sky-500/50" : statusBorder[task.status];
+  const border = selected ? "border-accent" : awaitingCI(task) ? "border-dashed border-sky-500" : statusBorder[task.status];
   const unblock = async () => {
     setBusy(true);
     await actions.unblock(task);
@@ -374,6 +374,7 @@ function TaskCard({ task, project, selected, revealed, onSelect, actions }: { ta
     <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border} ${revealed ? "ring-2 ring-accent" : ""}`}>
       <button type="button" onClick={() => onSelect(task.id)} className="block w-full px-2 py-1.5 text-left">
         <div className="flex items-center gap-2 font-mono text-3xs text-muted-fg">
+          {task.status === "in-progress" && <StatusDot status={task.status} named />}
           <span className="shrink-0">{task.id}</span>
           {task.model && <ModelName task={task} />}
           <span className="ml-auto shrink-0">{ago(task.last_updated)}</span>

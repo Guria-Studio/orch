@@ -132,3 +132,19 @@ describe("the column of a card waiting for its checks", () => {
     expect([...column("done").querySelectorAll("[data-task-card]")].map((c) => c.getAttribute("data-task-card"))).toEqual(["T2", "T0"]);
   });
 });
+
+// Told apart without colour: a running card has the pulsing dot, with its
+// name; a waiting one a dashed border and its chip.
+describe("a card's state at a glance", () => {
+  const card = (id: string) => document.querySelector(`[data-task-card="${id}"]`) as HTMLElement;
+  const classes = (el: Element) => el.className.split(/\s+/);
+
+  it("marks the running one with a named, pulsing dot that stops with reduced motion", async () => {
+    await mount(project([task("T1", "in-progress"), waiting]));
+    const dot = within(card("T1")).getByRole("img", { name: "In progress" });
+    expect(classes(dot.firstElementChild!)).toEqual(expect.arrayContaining(["animate-pulse", "motion-reduce:animate-none"]));
+    expect(classes(card("T1"))).toContain("border-yellow-500");
+    expect(within(card("T2")).queryByRole("img")).toBeNull();
+    expect(classes(card("T2"))).toEqual(expect.arrayContaining(["border-dashed", "border-sky-500"]));
+  });
+});
