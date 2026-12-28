@@ -2,6 +2,8 @@
 // other way. What does it on an element around the control, or is not a
 // control, is listed here with why.
 import { describe, expect, it } from "vitest";
+// @ts-ignore: no Node types in this project
+import { readFileSync } from "node:fs";
 
 const sources = import.meta.glob("../**/*.tsx", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const bare = /(?<![\w:-])outline-none/;
@@ -54,5 +56,16 @@ describe("focus marks", () => {
 
   it("marks a search box from around it", () => {
     expect(sources["./composerControls.tsx"]).toContain("focus-within:border-accent");
+  });
+
+  // A control without a mark of its own gets the app's purple, not the
+  // browser's blue. In the base layer, so every utility on a control wins.
+  it("gives every other control the app's own mark", () => {
+    const css: string = readFileSync("src/index.css", "utf8");
+    expect(css).toMatch(/@layer base \{\s*:focus-visible \{\s*outline: 2px solid var\(--color-accent\);\s*outline-offset: 1px;/);
+  });
+
+  it("keeps a list row's mark inside the row, off the badges under it", () => {
+    expect(sources["./Tasks.tsx"]).toMatch(/<button type="button" title=\{x\.title\} className="[^"]*focus-visible:-outline-offset-2/);
   });
 });

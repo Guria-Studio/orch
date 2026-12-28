@@ -29,6 +29,15 @@
   --text-3xs: 0.625rem;
 }
 
+/* The focus mark of a control that has none of its own, native selects
+   included: the app's purple instead of the browser's blue. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
 /*
  * Series colours of the chat's charts (shell/show/SpendChart.tsx), read as
  * var(--color-chart-N) from SVG, so always emitted. The first is the accent;
