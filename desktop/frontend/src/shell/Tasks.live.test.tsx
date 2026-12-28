@@ -24,12 +24,12 @@ const project = (tasks: Task[], more: Partial<ProjectTasks> = {}): ProjectTasks 
 });
 
 async function mount(p: ProjectTasks, view: "List" | "Kanban" = "Kanban") {
-  const at = (p: ProjectTasks) => <Tasks workspace={{ root, name: "app", project: p }} selected="" onSelect={() => {}} onInit={() => {}} />;
+  const at = (p: ProjectTasks, selected = "") => <Tasks workspace={{ root, name: "app", project: p }} selected={selected} onSelect={() => {}} onInit={() => {}} />;
   const r = render(at(p));
   await act(() => vi.dynamicImportSettled()); // the run panel
   const tab = { en: view, es: view, pt: view }.en;
   fireEvent.click(screen.getByRole("button", { name: tab }));
-  return { again: (p: ProjectTasks) => r.rerender(at(p)) };
+  return { again: (p: ProjectTasks, selected?: string) => r.rerender(at(p, selected)) };
 }
 
 beforeEach(() => {
@@ -119,6 +119,41 @@ describe("the run panel of a live run", () => {
     expect(JSON.parse(localStorage.getItem("orch.tasks.folds") as string)).toEqual({ "column:done": "folded" });
     fireEvent.click(column("done").querySelector("button")!);
     expect(open("done")).toBe(false);
+  });
+
+  const card = (id: string) => document.querySelector(`[data-task-card="${id}"]`) as HTMLElement;
+  const button = (id: string) => card(id).querySelector("button")!;
+  const ringed = (id: string) => card(id).className.includes("ring-2");
+  const show = async () => fireEvent.click(await screen.findByRole("button", { name: "Waiting for checks (1)" }));
+
+  it("gives the revealed card one solid outline", async () => {
+    await mount(project([waiting]));
+    expect(card("T2").className).toContain("border-dashed");
+    await show();
+    expect(card("T2").className).toContain("border-accent");
+    expect(card("T2").className).not.toContain("border-dashed");
+    expect(card("T2").className).not.toContain("border-sky-500");
+  });
+
+  it("drops the ring once a card is selected or left, keeping the column, until asked again", async () => {
+    localStorage.setItem("orch.tasks.folds", JSON.stringify({ "column:done": "folded" }));
+    const tasks = [task("T1", "todo"), task("T0", "done"), waiting];
+    const v = await mount(project(tasks));
+    const leave = [
+      () => fireEvent.click(button("T2")),
+      () => fireEvent.click(button("T1")),
+      () => act(() => button("T0").focus()), // the keyboard moves on
+      () => fireEvent.click(column("todo")),
+      () => v.again(project(tasks), "T1"), // opened from outside the board
+    ];
+    for (const go of leave) {
+      await show();
+      expect(ringed("T2")).toBe(true);
+      expect(document.activeElement).toBe(button("T2"));
+      go();
+      expect(ringed("T2")).toBe(false);
+      expect(open("done")).toBe(true);
+    }
   });
 });
 

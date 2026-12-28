@@ -357,14 +357,15 @@ function DeniedChip({ task }: { task: Task }) {
 // most, why it is blocked in one (all of it on hover), then the chips and the
 // actions that fix what they show — Unblock for a blocked task, Allow… for
 // calls claude refused. A done task still waiting on its PR's CI keeps a
-// border that does not read as done.
+// border that does not read as done. A revealed one has the one outline of a
+// selected card, ringed.
 function TaskCard({ task, project, selected, revealed, onSelect, actions }: { task: Task; project: ProjectTasks; selected: boolean; revealed: boolean; onSelect: (id: string) => void; actions: CardActions }) {
   const t = useT();
   const decision = useDecision(taskBase(project, task.id), task);
   const blocked = decision ? null : blockedLine(task);
   const den = denials(task);
   const [busy, setBusy] = useState(false);
-  const border = selected ? "border-accent" : awaitingCI(task) ? "border-dashed border-sky-500" : statusBorder[task.status];
+  const border = selected || revealed ? "border-accent" : awaitingCI(task) ? "border-dashed border-sky-500" : statusBorder[task.status];
   const unblock = async () => {
     setBusy(true);
     await actions.unblock(task);
@@ -523,8 +524,10 @@ function BlockedHint({ task, project }: { task: Task; project: ProjectTasks }) {
 // All five columns, always in view and never scrolled sideways: the open ones
 // share the width, and those that do not fit fold by themselves (fitColumns).
 // Cards waiting for their checks lead their column, and its folded strip says
-// there are some. reveal opens its card's column, for now and unsaved, and
-// puts the keyboard on the card.
+// there are some. reveal opens its card's column, for now and unsaved, puts
+// the keyboard on the card and rings it. The ring goes with the next card
+// selected or the next thing done on the board; the column stays open until
+// folded, so nothing moves under the pointer.
 function Kanban({ project, tasks, selected, onSelect, actions, reveal, onRevealed }: ViewProps & { project: ProjectTasks; actions: CardActions; reveal: string | null; onRevealed: () => void }) {
   const cols = kanban(tasks);
   cols.done.sort((a, b) => Number(awaitingCI(b)) - Number(awaitingCI(a)));
@@ -534,11 +537,16 @@ function Kanban({ project, tasks, selected, onSelect, actions, reveal, onReveale
   const [board, setBoard] = useState<HTMLDivElement | null>(null);
   const [last, setLast] = useState<TaskStatus>(); // the column asked for last
   const [shown, setShown] = useState<{ id: string; status: TaskStatus }>();
+  const [ringed, setRinged] = useState<string>();
+  // A card opened from outside the board. Before the reveal below, which a
+  // board mounting for it must not undo.
+  useEffect(() => setRinged(undefined), [selected]);
   useEffect(() => {
     if (!reveal) return;
     const task = tasks.find((x) => x.id === reveal);
     if (task) {
       setShown({ id: task.id, status: task.status });
+      setRinged(task.id);
       setLast(task.status);
     }
     onRevealed();
@@ -560,11 +568,16 @@ function Kanban({ project, tasks, selected, onSelect, actions, reveal, onReveale
     choose(`column:${status}`, to);
   };
   return (
-    <div ref={(el) => (measure(el), setBoard(el))} className="flex h-full gap-1.5 overflow-hidden p-2">
+    <div
+      ref={(el) => (measure(el), setBoard(el))}
+      onClickCapture={() => setRinged(undefined)}
+      onFocusCapture={(e) => e.target.closest("[data-task-card]")?.getAttribute("data-task-card") !== ringed && setRinged(undefined)}
+      className="flex h-full gap-1.5 overflow-hidden p-2"
+    >
       {COLUMNS.map(({ status }) => (
         <Column key={status} status={status} count={cols[status].length} waiting={waiting(status)} folded={folded.has(status)} choose={(to) => fold(status, to)} sign={(id) => <JudgeColumnSign id={id} tasks={cols[status]} project={project} />}>
           {cols[status].map((x) => (
-            <TaskCard key={x.id} task={x} project={project} selected={selected === x.id} revealed={shown?.id === x.id} onSelect={onSelect} actions={actions} />
+            <TaskCard key={x.id} task={x} project={project} selected={selected === x.id} revealed={ringed === x.id} onSelect={onSelect} actions={actions} />
           ))}
         </Column>
       ))}
