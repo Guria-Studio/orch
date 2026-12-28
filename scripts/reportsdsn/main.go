@@ -2,10 +2,11 @@
 // address that ORCH_REPORTS_DSN names and the programs built with it
 // (docs/RELEASING.md). With no files it checks the address alone.
 //
-//	go run ./scripts/reportsdsn [-run] [file...]
+//	go run ./scripts/reportsdsn [-run [-dev]] [file...]
 //
 // A file may be gzipped. -run also asks each program, which must run here,
-// what it would do. The desktop app is never given to -run.
+// what it would do; -dev says they are dry-run builds, which must count as no
+// release and so send nothing. The desktop app is never given to -run.
 package main
 
 import (
@@ -37,14 +38,15 @@ const variable = "ORCH_REPORTS_DSN"
 
 func main() {
 	run := flag.Bool("run", false, "also run each file, which must be an orch built for this computer")
+	dev := flag.Bool("dev", false, "with -run: each file must count as a development build, which sends nothing")
 	flag.Parse()
-	if err := check(os.Getenv(variable), flag.Args(), *run, os.Stdout); err != nil {
+	if err := check(os.Getenv(variable), flag.Args(), *run, *dev, os.Stdout); err != nil {
 		fmt.Printf("::error::%v\n", err)
 		os.Exit(1)
 	}
 }
 
-func check(dsn string, files []string, run bool, out io.Writer) error {
+func check(dsn string, files []string, run, dev bool, out io.Writer) error {
 	if dsn == "" {
 		_, err := fmt.Fprintf(out, "::warning::%s is not set: this release has no collector for error reports (docs/RELEASING.md)\n", variable)
 		return err
@@ -58,7 +60,7 @@ func check(dsn string, files []string, run bool, out io.Writer) error {
 		return err
 	}
 	for _, file := range files {
-		if err := checkFile(dsn, file, run); err != nil {
+		if err := checkFile(dsn, file, run, dev); err != nil {
 			return fmt.Errorf("%s: %w", file, err)
 		}
 		if _, err := fmt.Fprintf(out, "%s carries the collector's address\n", file); err != nil {
@@ -68,7 +70,7 @@ func check(dsn string, files []string, run bool, out io.Writer) error {
 	return nil
 }
 
-func checkFile(dsn, file string, run bool) error {
+func checkFile(dsn, file string, run, dev bool) error {
 	data, err := os.ReadFile(file) // #nosec G304 -- the release names its own artifacts
 	if err != nil {
 		return err
@@ -97,14 +99,14 @@ func checkFile(dsn, file string, run bool) error {
 	if !run {
 		return nil
 	}
-	return ask(data)
+	return ask(data, dev)
 }
 
 // ask runs the program as a person who has just installed it: an empty HOME
 // and nothing in the environment. All that may hold its first report back is
 // the notice it has not shown yet; with no address, or one it refuses, it says
-// so instead.
-func ask(program []byte) error {
+// so instead. With dev it must say it is a development build.
+func ask(program []byte, dev bool) error {
 	home, err := os.MkdirTemp("", "reportsdsn-*")
 	if err != nil {
 		return err
@@ -134,6 +136,12 @@ func ask(program []byte) error {
 	}
 	if err := json.Unmarshal(body, &status); err != nil {
 		return fmt.Errorf("orch telemetry status: %w", err)
+	}
+	if dev {
+		if status.Reason != telemetry.ReasonDevBuild {
+			return fmt.Errorf("orch telemetry status gives the reason %q, want %q: this build could send reports", status.Reason, telemetry.ReasonDevBuild)
+		}
+		return nil
 	}
 	// A tag with a suffix (v1.2.3-rc1) counts as no release, so it reports
 	// nothing; it must not stop that pre-release.

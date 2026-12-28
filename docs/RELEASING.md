@@ -124,7 +124,7 @@ shows it, with nothing around it: no quotes, spaces or line break. The key is
 letters and digits, at most 64.
 
 It is compiled in (`-X …/internal/telemetry/choice.destination`) only by the
-build of a `v*` tag:
+build of a `v*` tag, and by the app's `reports` [dry run](#dry-run):
 
 | Program | Where |
 |---|---|
@@ -132,7 +132,7 @@ build of a `v*` tag:
 | The desktop app | `desktop/build/darwin/Taskfile.yml`, fed by `release-desktop.yml` |
 | The four server builds inside the app | `desktop/Taskfile.yml` (`build:server`) |
 
-Pull requests, the dry runs, forks (they do not get the repository's
+Pull requests, the other dry runs, forks (they do not get the repository's
 variables), `make build`, `go install` and development builds have none.
 
 **What the release checks** (`scripts/reportsdsn`), before publishing:
@@ -458,6 +458,22 @@ and leaves the same files as the run's artifact (14 days); nothing is uploaded
 and, for a branch, no secret is read. With `ref` set to an existing tag and
 `publish` on, it (re)attaches that tag's assets, replacing those of the same
 name (a tag older than the in-app update gets the DMG only) (`gh workflow run release-desktop.yml -f ref=v0.31.0 -f publish=true`).
+
+**With the collector's address** (`reports`, off by default), to see before a
+tag that the app and its four server builds take `ORCH_REPORTS_DSN`:
+
+```sh
+gh workflow run release-desktop.yml --ref develop -f reports=true -f publish=false
+```
+
+The workflow file must be on `main` for the command to exist; `--ref develop`
+runs `develop`'s copy and builds it (or `-f ref=<branch or tag>`). With
+`publish` on too the run fails at once. The build is stamped with
+`git describe --tags --long` (e.g. `v0.42.0-12-gabc1234`, or `v0.43.0-0-gabc1234`
+on a tagged commit): no release, so it **carries the address and sends
+nothing** (`orch telemetry status` says `dev-build`, which the run checks). It
+is not signed and not published; its artifact holds the address, as every
+published program does. A missing variable fails the run.
 
 ### Turning on signing and notarization
 

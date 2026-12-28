@@ -443,11 +443,12 @@ func TestDesktopReleaseWorkflow(t *testing.T) {
 }
 
 type workflowStep struct {
-	Name string `yaml:"name"`
-	ID   string `yaml:"id"`
-	If   string `yaml:"if"`
-	Uses string `yaml:"uses"`
-	Run  string `yaml:"run"`
+	Name string            `yaml:"name"`
+	ID   string            `yaml:"id"`
+	If   string            `yaml:"if"`
+	Uses string            `yaml:"uses"`
+	Run  string            `yaml:"run"`
+	Env  map[string]string `yaml:"env"`
 }
 
 type releaseWorkflow struct {
