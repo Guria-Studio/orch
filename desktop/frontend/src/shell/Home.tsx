@@ -290,12 +290,15 @@ export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: 
     <section aria-label={t("home.servers.title")}>
       <div className="mb-1.5 flex flex-wrap items-center gap-1">
         <h2 className="mr-auto text-xs font-medium text-muted-fg">{t("home.servers.title")}</h2>
-        <button type="button" onClick={onAdd} className={link}>
-          {t("remote.servers.add")}
-        </button>
-        <button type="button" onClick={onManage} className={link}>
-          {t("home.servers.manage")}
-        </button>
+        {/* Together, so that neither is left alone on a line of its own. */}
+        <div className="ml-auto flex flex-wrap justify-end gap-1">
+          <button type="button" onClick={onAdd} className={link}>
+            {t("remote.servers.add")}
+          </button>
+          <button type="button" onClick={onManage} className={link}>
+            {t("home.servers.manage")}
+          </button>
+        </div>
       </div>
       <ul className="divide-y divide-line rounded-lg border border-line bg-card">
         {servers.map((s) => {

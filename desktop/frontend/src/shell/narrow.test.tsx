@@ -87,7 +87,9 @@ describe("Home's servers in a narrow window", () => {
   it("keeps each action of the title whole", () => {
     mount();
     for (const name of ["Add server", "Manage"]) expect(screen.getByRole("button", { name }).className).toContain("whitespace-nowrap");
-    expect(screen.getByRole("button", { name: "Add server" }).parentElement!.className).toContain("flex-wrap");
+    const actions = screen.getByRole("button", { name: "Add server" }).parentElement!;
+    expect(actions.contains(screen.getByRole("button", { name: "Manage" }))).toBe(true);
+    expect(actions.parentElement!.className).toContain("flex-wrap");
   });
 
   it("puts a state that moves to a second line under the name, not under the dot", () => {
