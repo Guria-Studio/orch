@@ -6,6 +6,7 @@ import { useT, type MessageKey } from "../i18n";
 import { optionsFor, stateOf, type Choice, type ListState, type Recipe } from "../recipes";
 import { errorToast, toasts } from "../toasts";
 import { RecipePicker } from "./RecipePicker";
+import { placeText } from "../hosts";
 
 // What `orch init` writes, shown before it runs: it changes the person's
 // repository, so nothing is written without their yes.
@@ -111,7 +112,7 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
             <h2 id="init-title" className="text-base font-semibold tracking-tight">
               {t(phase === "done" ? "shell.init.done_title" : "shell.init.title", { name: workspace.name })}
             </h2>
-            <p className="truncate font-mono text-2xs text-muted-fg">{workspace.root}</p>
+            <p className="truncate font-mono text-2xs text-muted-fg">{placeText(workspace.root)}</p>
           </div>
           {!busy && (
             <button type="button" aria-label={t("common.close")} title={t("common.close")} onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">

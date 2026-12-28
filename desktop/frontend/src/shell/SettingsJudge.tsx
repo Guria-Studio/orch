@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ProjectTasks } from "../api";
-import { hostLabel, parseRoot } from "../hosts";
+import { hostLabel, parseRoot, placeText } from "../hosts";
 import type { ServerInfo } from "../servers";
 import { getLocale, useT, type MessageKey } from "../i18n";
 import "../i18n/judge";
@@ -799,7 +799,7 @@ function Consent({ shown, server, busy, onApprove, onCancel }: { shown: Shown; s
       <p className="max-w-full [overflow-wrap:anywhere] select-text">{shown.destination === "9router" ? t("judge.consent_9router", { address: shown.address, model: shown.model }) : t("judge.consent", { destination: receiver(shown.destination, shown.model), address: shown.address, model: shown.model })}</p>
       {server && <p className="font-medium">{t("judge.server_sends", { server })}</p>}
       {inClear(shown.address) && <p className="font-medium text-amber-300">{t("judge.consent_clear")}</p>}
-      <p className="text-xs break-all text-muted-fg select-text">{t("judge.folder", { folder: shown.folder })}</p>
+      <p className="text-xs break-all text-muted-fg select-text">{t("judge.folder", { folder: placeText(shown.folder) })}</p>
       <p className="text-xs break-all text-muted-fg select-text">{t("judge.origin", { origin: shown.origin || t("judge.no_origin") })}</p>
       <div className="flex flex-wrap gap-2">
         <Press tone="primary" disabled={busy || !settled} onPress={() => onApprove(shown)}>

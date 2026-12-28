@@ -4,7 +4,7 @@ import { Search } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { causeOf } from "../coded";
 import { codedToast, toasts } from "../toasts";
 import { refusalText, scopeRefusal } from "../gitStatus";
-import { hostOf, scopeLabel as remoteScopeLabel } from "../hosts";
+import { hostOf, scopeLabel as remoteScopeLabel, placeText } from "../hosts";
 import { useT } from "../i18n";
 import type { ServerInfo } from "../servers";
 import { requestReveal } from "../reveal";
@@ -160,7 +160,7 @@ export function SearchPanel({
   return (
     <div className="flex h-full flex-col text-sm">
       {root && (
-        <div className="shrink-0 truncate px-3 pt-2 text-xs font-semibold text-muted-fg/80" title={root}>
+        <div className="shrink-0 truncate px-3 pt-2 text-xs font-semibold text-muted-fg/80" title={placeText(root)}>
           {(hostOf(root) !== "local" ? remoteScopeLabel(root, servers) : scopeLabel) || root.split("/").filter(Boolean).pop() || root}
         </div>
       )}

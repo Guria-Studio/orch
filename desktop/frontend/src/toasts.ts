@@ -1,4 +1,5 @@
 import { causeOf, codedText, errorText, type CodeParams } from "./coded";
+import { placeText } from "./hosts";
 
 // The app's system messages: what an operation reports (a save that failed, a
 // server that would not connect, a run that did not start) shows as a toast in
@@ -88,7 +89,8 @@ export function createToastStore({ scheduler = realScheduler, max = MAX_VISIBLE,
     listeners.forEach((l) => l());
   };
 
-  function push(input: ToastInput): number {
+  function push(shown: ToastInput): number {
+    const input = { ...shown, text: placeText(shown.text), detail: shown.detail && placeText(shown.detail) };
     const last = list.find((x) => x.id === lastId);
     if (last && same(last, input)) {
       list = list.map((x) => (x.id === last.id ? { ...x, count: x.count + 1 } : x));
@@ -176,7 +178,7 @@ export function detailText(t: Pick<ToastInput, "detail" | "code" | "params">): s
   if (t.detail) lines.push(`message: ${t.detail}`);
   const p = paramsOf(t.params);
   if (p.length) lines.push(`params: ${JSON.stringify(Object.fromEntries(p))}`);
-  return lines.join("\n");
+  return placeText(lines.join("\n"));
 }
 
 /** A toast's params as [name, value] pairs, those with a value, sorted by name. */

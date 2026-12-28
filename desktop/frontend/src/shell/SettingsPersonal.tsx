@@ -8,6 +8,7 @@ import { errorText } from "../taskApi";
 import { Press, button } from "./Press";
 import { OCRSection } from "./SettingsOCR";
 import { Select, SettingsGroup, SettingsPage, SettingsRow, StatusBadge } from "./settingsRows";
+import { placeText } from "../hosts";
 
 // Settings > Review and hooks: the person's consent. An approval sends back
 // what is on screen, and the Go side refuses it if that is no longer there.
@@ -74,7 +75,7 @@ export function PersonalSettings({ folders, root, onTerminal }: { folders: { roo
         <p className="text-sm text-muted-fg">{t("personal.no_project")}</p>
       ) : (
         <SettingsGroup>
-          <SettingsRow title={t("personal.project")} hint={<span className="font-mono break-all select-text">{folder}</span>}>
+          <SettingsRow title={t("personal.project")} hint={<span className="font-mono break-all select-text">{placeText(folder)}</span>}>
             <Select value={folder} options={folders.map((f) => ({ value: f.root, label: f.name }))} onChange={setPicked} />
             <button type="button" onClick={() => void read()} className={button}>
               {t("common.refresh")}
