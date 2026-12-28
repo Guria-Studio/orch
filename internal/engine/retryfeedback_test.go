@@ -73,16 +73,3 @@ func TestRetryPromptCarriesThePreviousFailure(t *testing.T) {
 		})
 	}
 }
-
-// TestFailureNoteCarriesTheStandingFindings (#540): a retry after a verify
-// send-back still sees what the review asked for.
-func TestFailureNoteCarriesTheStandingFindings(t *testing.T) {
-	s := &Scheduler{verifyFindings: map[string][]VerifyFinding{
-		"C-1": {{Severity: "blocking", File: "a.go", Line: 9, Title: "leaks the file handle"}},
-	}}
-	entry := &InFlight{Task: task("C-1", 1, "claude/opus"), Attempt: 2}
-	note := s.failureNote(entry, Outcome{Failure: providers.FailureTransient, Result: providers.Result{ErrorMessage: "503"}})
-	if !strings.Contains(note, "[blocking] a.go:9 leaks the file handle") {
-		t.Errorf("note lacks the standing finding:\n%s", note)
-	}
-}

@@ -111,6 +111,11 @@ func (a managerAdapter) Head(_ context.Context, taskID string) (string, error) {
 	return a.m.Tip(taskID)
 }
 
+// Holds implements holder.
+func (a managerAdapter) Holds(_ context.Context, taskID, commit string) (bool, string) {
+	return a.m.Holds(taskID, commit)
+}
+
 func (a managerAdapter) Reopen(_ context.Context, taskID, baseBranch string, setupEnv []string) (string, error) {
 	return a.m.Reopen(taskID, baseBranch, setupEnv)
 }

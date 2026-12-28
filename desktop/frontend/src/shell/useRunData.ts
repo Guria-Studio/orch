@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { projectBase, type ProjectRef } from "../api";
 import type { RunEvent } from "../runFeed";
 import type { RunEstimate, RunNow } from "../runSummary";
@@ -9,7 +9,9 @@ import type { RunEstimate, RunNow } from "../runSummary";
 // count of tasks in progress, or /api/now's run.status), once more when it
 // stops; /api/estimate, heavier (it reads every spend row), only
 // when the run or its count of done tasks changes. A failed read keeps what
-// the panel had. No project (a test, a folder orch has not described yet):
+// the panel had, and a run last known live is read again, each failure in a
+// row doubling the wait up to a minute. A hidden window reads nothing on a
+// timer. No project (a test, a folder orch has not described yet):
 // nothing is read, and the feed is the log's alone.
 
 export type RunData = { now: RunNow | null; events: RunEvent[]; estimate: RunEstimate | null };
@@ -23,27 +25,40 @@ async function getJSON<T>(url: string): Promise<T | null> {
   }
 }
 
+const MAX_WAIT = 60_000;
+
 export function useRunData(project: ProjectRef | undefined, running: boolean, every = 5_000): RunData {
   const base = project ? projectBase(project) : "";
   const [now, setNow] = useState<RunNow | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [estimate, setEstimate] = useState<RunEstimate | null>(null);
 
+  // The last answer's: a run waiting on CI or a budget has no task in
+  // progress. Kept when the count changes, or a read that fails then would end
+  // the reads with the run still shown as live.
+  const live = useRef({ base: "", live: false });
+
   useEffect(() => {
     if (!base) return;
+    if (live.current.base !== base) live.current = { base, live: false };
     let cancelled = false;
     let timer: number | undefined;
-    // The last answer's: a run waiting on CI or a budget has no task in progress.
-    let live = false;
+    let failed = 0; // reads in a row
+    const next = () => {
+      if (!running && !live.current.live) return;
+      const wait = failed ? Math.min(every * 2 ** (failed - 1), MAX_WAIT) : every;
+      timer = window.setTimeout(() => (document.visibilityState === "hidden" ? next() : void read()), wait);
+    };
     const read = async () => {
       const [n, e] = await Promise.all([getJSON<RunNow>(`${base}/api/now`), getJSON<{ events?: RunEvent[] }>(`${base}/api/events?limit=1000`)]);
       if (cancelled) return;
       if (n) {
         setNow(n);
-        live = n.run?.status === "live";
+        live.current.live = n.run?.status === "live";
       }
       if (e) setEvents(e.events ?? []);
-      if (running || live) timer = window.setTimeout(read, every);
+      failed = n && e ? 0 : failed + 1;
+      next();
     };
     void read();
     return () => {

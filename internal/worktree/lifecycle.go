@@ -228,6 +228,22 @@ func (m *Manager) isAncestor(taskID, a, b string) bool {
 	return err == nil
 }
 
+// Holds says where commit, work of an earlier attempt at taskID, is now: on
+// the task's branch, or else on its newest salvage branch that has it, "" when
+// none does.
+func (m *Manager) Holds(taskID, commit string) (bool, string) {
+	if m.isAncestor(taskID, commit, "refs/heads/"+m.BranchName(taskID)) {
+		return true, ""
+	}
+	// Salvage names sort in the order they were made.
+	out, err := m.run(taskID, "git", "for-each-ref", "--count=1", "--sort=-refname", "--contains="+commit,
+		"--format=%(refname:short)", "refs/heads/"+m.BranchName(taskID)+SalvageMarker+"*")
+	if err != nil {
+		return false, ""
+	}
+	return false, strings.TrimSpace(out)
+}
+
 // Continue is Create over the branch an earlier attempt left, here or on
 // origin, whichever has the newer commits: false when neither is there. When
 // each has commits the other lacks nothing is moved and it is an error. The
@@ -435,12 +451,24 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 	if _, err := m.run(taskID, "git", "worktree", "add", wtPath, "-b", m.BranchName(taskID), start); err != nil {
 		return "", "", errors.Join(err, cleanupErr)
 	}
+	merged := false
 	for _, dep := range deps {
-		if err := m.mergeDependency(taskID, wtPath, dep); err != nil {
+		did, err := m.mergeDependency(taskID, wtPath, dep)
+		if err != nil {
 			// Leave nothing half-merged behind: the task blocks with the
 			// reason, and its next dispatch starts from a clean slate.
 			return "", "", errors.Join(err, m.Remove(taskID), cleanupErr)
 		}
+		merged = merged || did
+	}
+	// What the review leaves out: read before the setup and the agent.
+	depsCommit := ""
+	if merged {
+		out, err := m.run(taskID, "git", "-C", wtPath, "rev-parse", "HEAD")
+		if err != nil {
+			return "", "", errors.Join(err, m.Remove(taskID), cleanupErr)
+		}
+		depsCommit = strings.TrimSpace(out)
 	}
 	if err := m.runSetup(taskID, wtPath, setupEnv); err != nil {
 		return "", "", errors.Join(err, m.Remove(taskID), cleanupErr)
@@ -462,6 +490,11 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 	m.mu.Lock()
 	m.active[taskID] = wtPath
 	m.start[taskID] = head
+	if depsCommit == "" {
+		delete(m.deps, taskID)
+	} else {
+		m.deps[taskID] = depsCommit
+	}
 	m.setupEnv[taskID] = setupEnv
 	m.mu.Unlock()
 	return wtPath, salvage, nil
@@ -782,7 +815,8 @@ func (m *Manager) adoptable(taskID, definition string) (wt, start string, err er
 	return wt, start, nil
 }
 
-// mergeDependency brings dep's branch into taskID's fresh worktree.
+// mergeDependency brings dep's branch into taskID's fresh worktree, and says
+// whether it made a merge.
 //
 // A dependency is "done" the moment its agent says so, which is before its PR
 // is merged — and its dependents are ready right then. Branching them from the
@@ -802,17 +836,17 @@ func (m *Manager) adoptable(taskID, definition string) (wt, start string, err er
 // A merge that conflicts is returned as an error naming the dependency: the
 // dependency's own PR conflicts with the base too, and that is for a person
 // to resolve before the dependent can meaningfully run.
-func (m *Manager) mergeDependency(taskID, wtPath, dep string) error {
+func (m *Manager) mergeDependency(taskID, wtPath, dep string) (bool, error) {
 	ref, why := m.dependencyRef(taskID, dep)
 	if ref == "" {
 		slog.Info("worktree: not merging the dependency's branch; its work is taken to be in the base",
 			"task_id", taskID, "dependency", dep, "reason", why)
-		return nil
+		return false, nil
 	}
 	if _, err := m.run(taskID, "git", "-C", wtPath, "merge-base", "--is-ancestor", ref, "HEAD"); err == nil {
 		slog.Debug("worktree: the base already contains the dependency's branch",
 			"task_id", taskID, "dependency", dep, "ref", ref)
-		return nil
+		return false, nil
 	}
 	if _, err := m.run(taskID, "git", "-C", wtPath,
 		"-c", "user.email=orch@local", "-c", "user.name=orch",
@@ -822,9 +856,9 @@ func (m *Manager) mergeDependency(taskID, wtPath, dep string) error {
 		if abortErr := m.runBestEffort(taskID, abort...); abortErr != nil {
 			logGitWarning(taskID, abort, abortErr)
 		}
-		return fmt.Errorf("worktree: merging dependency %s (%s) into the worktree of %s: %w", dep, ref, taskID, err)
+		return false, fmt.Errorf("worktree: merging dependency %s (%s) into the worktree of %s: %w", dep, ref, taskID, err)
 	}
-	return nil
+	return true, nil
 }
 
 // dependencyRef is the freshest ref holding dep's work, or "" and why there

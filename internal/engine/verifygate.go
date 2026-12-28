@@ -93,6 +93,7 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		SkipReview:   skipReview,
 		Withhold:     s.withholdSecrets(d),
 		BaseCommit:   s.reviewBase(ctx, d.Req.TaskID),
+		DepsCommit:   s.depsCommit(d.Req.TaskID), // restored by reviewBase above
 
 		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
 	}
@@ -238,6 +239,9 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 		}
 	}
 	e2eExtra(extra, *res)
+	if res.Failure != "" {
+		s.noteRejected(ctx, id, extra)
+	}
 	if res.ScopeUnchecked != "" {
 		extra["scope_unchecked"] = res.ScopeUnchecked
 	}
@@ -445,7 +449,7 @@ func (s *Scheduler) sendBack(ctx context.Context, entry *InFlight, out Outcome) 
 	id := entry.Task.ID
 	s.verifyAttempts[id]++
 	s.keepRejection(id, out)
-	if err := writeFeedback(entry.Dispatch.Cwd, "Local verify failed — please fix", out.VerifyFailure); err != nil {
+	if err := writeFeedback(entry.Dispatch.Cwd, verifyFeedbackHeading, out.VerifyFailure); err != nil {
 		s.logger().Error("writing the verify feedback failed; the retry runs without it", "task", id, "err", err)
 	}
 	s.retryWorktree[id] = entry.Dispatch.Cwd

@@ -88,4 +88,27 @@ describe("useSidebar, stale hosts", () => {
     expect(g.stale).toBe(true);
     expect(g.projects[0].worktrees.map(fields)).toEqual(saved);
   });
+
+  // A snapshot over its 5 s brought back the rows an earlier run of the app
+  // saved: an agent long finished showed as working.
+  it("a server that is late keeps this session's rows, not the ones saved before", () => {
+    const task = (status: string) => ({ id: "T7", title: "t", model: "claude/x", status, phase: 1, description: "", dependencies: [], files: [], last_updated: "2026-01-01T00:00:00Z" });
+    const withTask = (status: string, ok: boolean): In => {
+      const project = { project_id: "app", project_name: "app", root: REMOTE, server: "devbox", available: true, in_progress: status === "in-progress" ? 1 : 0, blocked: 0, done: 0, tasks: [task(status)] };
+      return { ...input("connected", ok), workspaces: [ws(LOCAL), { ...ws(REMOTE), project } as Workspace] };
+    };
+    const working = (m: unknown) => JSON.stringify((m as { groups: { host: string }[] }).groups.find((g) => g.host === "devbox")).includes('"working":true');
+
+    const before = renderHook((p: In) => useSidebar(p), { initialProps: withTask("in-progress", true) });
+    expect(working(before.result.current.model)).toBe(true);
+    before.unmount();
+
+    const { result, rerender } = renderHook((p: In) => useSidebar(p), { initialProps: withTask("done", true) });
+    expect(working(result.current.model)).toBe(false);
+    vi.setSystemTime(new Date("2026-01-02T00:05:00Z"));
+    rerender(withTask("done", false));
+    expect(devbox(result.current.model).stale).toBe(true);
+    expect(working(result.current.model)).toBe(false);
+    expect(devbox(result.current.model).since).toBe("2026-01-02T00:00:00.000Z");
+  });
 });

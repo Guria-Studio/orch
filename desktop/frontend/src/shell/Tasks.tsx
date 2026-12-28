@@ -1,4 +1,4 @@
-import { lazy, Suspense, useId, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useState, type ComponentProps, type ReactNode } from "react";
 import { CircleCheck, CircleX, Columns3, GitFork, GitMerge, Hourglass, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { ago, canInitOrch, type ProjectTasks, type Task, type TaskStatus, type Workspace } from "../api";
 import { onceLoader } from "../chunkLoad";
@@ -56,7 +56,7 @@ const tabs: { id: Tab; label: MessageKey; icon: typeof Columns3 }[] = [
 ];
 
 const statusBorder: Record<string, string> = {
-  "in-progress": "border-yellow-500/50",
+  "in-progress": "border-yellow-500",
   done: "border-emerald-500/40",
   blocked: "border-red-500/50",
   todo: "border-line-strong",
@@ -93,6 +93,7 @@ export function Tasks({
   const t = useT();
   const [tab, setTab] = useState<Tab>("list");
   const [allowing, setAllowing] = useState<Task | null>(null);
+  const [reveal, setReveal] = useState<string | null>(null); // the card the board is to show
   if (!workspace) return <Empty title={t("tasks.no_folder.title")}>{t("tasks.no_folder.body")}</Empty>;
   const p = workspace.project;
   if (!p) {
@@ -126,8 +127,9 @@ export function Tasks({
   const done = p.tasks.filter((x) => x.status === "done").length;
   const host = parseRoot(workspace.root).host;
   const root = workspace.root;
+  const unread = p.staleSince === ""; // nothing was ever read: nothing to count
   const summary = [
-    t("tasks.summary.done", { done, total: p.tasks.length }),
+    unread ? "" : t("tasks.summary.done", { done, total: p.tasks.length }),
     p.in_progress ? t("tasks.summary.running", { count: p.in_progress }) : "",
     p.blocked ? t("tasks.summary.blocked", { count: p.blocked }) : "",
   ]
@@ -200,10 +202,13 @@ export function Tasks({
         </div>
       </div>
       </div>
+      {p.staleSince && <Stale since={p.staleSince} />}
       {/* A project's own: this view is kept when the project beside it changes, the panel (its output, state and questions) is not. */}
-      <RunArea key={root} root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} tasks={p.tasks} onBoardStale={onChanged} />
+      <RunArea key={root} root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} tasks={p.tasks} onBoardStale={onChanged} onShowTask={(id) => (setTab("kanban"), setReveal(id))} />
       <div className="min-h-0 flex-1">
-        {p.tasks.length === 0 ? (
+        {p.tasks.length === 0 && unread ? (
+          <p role="status" className="p-8 text-center text-sm text-muted-fg">{t("tasks.unread")}</p>
+        ) : p.tasks.length === 0 ? (
           <Empty title={t("tasks.empty.title")}>
             <p>{t("tasks.empty.body")}</p>
             {onPlan && (
@@ -220,7 +225,7 @@ export function Tasks({
         ) : tab === "list" ? (
           <TaskTable project={p} tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : tab === "kanban" ? (
-          <Kanban project={p} tasks={p.tasks} selected={selected} onSelect={onSelect} actions={actions} />
+          <Kanban project={p} tasks={p.tasks} selected={selected} onSelect={onSelect} actions={actions} reveal={reveal} onRevealed={() => setReveal(null)} />
         ) : tab === "phases" ? (
           <Phases tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : (
@@ -240,6 +245,19 @@ export function Tasks({
           />
         </Suspense>
       )}
+    </div>
+  );
+}
+
+// What is shown is a copy: the line says how old, until a read succeeds.
+function Stale({ since }: { since: string }) {
+  const t = useT();
+  const recent = Date.now() - Date.parse(since) < 60_000;
+  return (
+    <div className="@container shrink-0">
+      <p role="status" className="border-b border-line bg-amber-500/10 px-5 py-1 text-2xs text-amber-300 @max-[420px]:px-2">
+        {recent ? t("tasks.stale.now") : t("tasks.stale", { age: ago(since) })}
+      </p>
     </div>
   );
 }
@@ -339,14 +357,15 @@ function DeniedChip({ task }: { task: Task }) {
 // most, why it is blocked in one (all of it on hover), then the chips and the
 // actions that fix what they show — Unblock for a blocked task, Allow… for
 // calls claude refused. A done task still waiting on its PR's CI keeps a
-// border that does not read as done.
-function TaskCard({ task, project, selected, onSelect, actions }: { task: Task; project: ProjectTasks; selected: boolean; onSelect: (id: string) => void; actions: CardActions }) {
+// border that does not read as done. A revealed one has the one outline of a
+// selected card, ringed.
+function TaskCard({ task, project, selected, revealed, onSelect, actions }: { task: Task; project: ProjectTasks; selected: boolean; revealed: boolean; onSelect: (id: string) => void; actions: CardActions }) {
   const t = useT();
   const decision = useDecision(taskBase(project, task.id), task);
   const blocked = decision ? null : blockedLine(task);
   const den = denials(task);
   const [busy, setBusy] = useState(false);
-  const border = selected ? "border-accent" : awaitingCI(task) ? "border-sky-500/50" : statusBorder[task.status];
+  const border = selected || revealed ? "border-accent" : awaitingCI(task) ? "border-dashed border-sky-500" : statusBorder[task.status];
   const unblock = async () => {
     setBusy(true);
     await actions.unblock(task);
@@ -355,9 +374,10 @@ function TaskCard({ task, project, selected, onSelect, actions }: { task: Task; 
   const btn = "h-5 rounded border border-line-strong px-1.5 text-3xs hover:bg-muted disabled:opacity-40";
   const chips = delivery(task) || isSmall(task) || adviceLines(task).length > 0;
   return (
-    <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border}`}>
+    <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border} ${revealed ? "ring-2 ring-inset ring-accent" : ""}`}>
       <button type="button" onClick={() => onSelect(task.id)} className="block w-full px-2 py-1.5 text-left">
         <div className="flex items-center gap-2 font-mono text-3xs text-muted-fg">
+          {task.status === "in-progress" && <StatusDot status={task.status} named />}
           <span className="shrink-0">{task.id}</span>
           {task.model && <ModelName task={task} />}
           <span className="ml-auto shrink-0">{ago(task.last_updated)}</span>
@@ -503,26 +523,61 @@ function BlockedHint({ task, project }: { task: Task; project: ProjectTasks }) {
 
 // All five columns, always in view and never scrolled sideways: the open ones
 // share the width, and those that do not fit fold by themselves (fitColumns).
-function Kanban({ project, tasks, selected, onSelect, actions }: ViewProps & { project: ProjectTasks; actions: CardActions }) {
+// Cards waiting for their checks lead their column, and its folded strip says
+// there are some. reveal opens its card's column, for now and unsaved, puts
+// the keyboard on the card and rings it. The ring goes with the next card
+// selected or the next thing done on the board; the column stays open until
+// folded, so nothing moves under the pointer.
+function Kanban({ project, tasks, selected, onSelect, actions, reveal, onRevealed }: ViewProps & { project: ProjectTasks; actions: CardActions; reveal: string | null; onRevealed: () => void }) {
   const cols = kanban(tasks);
+  cols.done.sort((a, b) => Number(awaitingCI(b)) - Number(awaitingCI(a)));
+  const waiting = (status: TaskStatus) => cols[status].filter(awaitingCI).length;
   const [choices, choose] = useFolds(COLUMNS.map((c) => `column:${c.status}`));
   const [measure, width] = useWidth();
+  const [board, setBoard] = useState<HTMLDivElement | null>(null);
   const [last, setLast] = useState<TaskStatus>(); // the column asked for last
+  const [shown, setShown] = useState<{ id: string; status: TaskStatus }>();
+  const [ringed, setRinged] = useState<string>();
+  // A card opened from outside the board. Before the reveal below, which a
+  // board mounting for it must not undo.
+  useEffect(() => setRinged(undefined), [selected]);
+  useEffect(() => {
+    if (!reveal) return;
+    const task = tasks.find((x) => x.id === reveal);
+    if (task) {
+      setShown({ id: task.id, status: task.status });
+      setRinged(task.id);
+      setLast(task.status);
+    }
+    onRevealed();
+  }, [reveal]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!shown || !board) return;
+    const button = [...board.querySelectorAll("[data-task-card]")].find((c) => c.getAttribute("data-task-card") === shown.id)?.querySelector("button");
+    button?.scrollIntoView?.({ block: "nearest" });
+    button?.focus();
+  }, [shown, board]);
   const folded = fitColumns(
     width,
-    COLUMNS.map(({ status }) => ({ status, count: cols[status].length, choice: choices[`column:${status}`] })),
+    COLUMNS.map(({ status }) => ({ status, count: cols[status].length, choice: shown?.status === status ? "open" : choices[`column:${status}`], waiting: waiting(status) > 0 })),
     last,
   );
   const fold = (status: TaskStatus, to: Fold) => {
     if (to === "open") setLast(status);
+    if (shown?.status === status) setShown(undefined);
     choose(`column:${status}`, to);
   };
   return (
-    <div ref={measure} className="flex h-full gap-1.5 overflow-hidden p-2">
+    <div
+      ref={(el) => (measure(el), setBoard(el))}
+      onClickCapture={() => setRinged(undefined)}
+      onFocusCapture={(e) => e.target.closest("[data-task-card]")?.getAttribute("data-task-card") !== ringed && setRinged(undefined)}
+      className="flex h-full gap-1.5 overflow-hidden p-2"
+    >
       {COLUMNS.map(({ status }) => (
-        <Column key={status} status={status} count={cols[status].length} folded={folded.has(status)} choose={(to) => fold(status, to)} sign={(id) => <JudgeColumnSign id={id} tasks={cols[status]} project={project} />}>
+        <Column key={status} status={status} count={cols[status].length} waiting={waiting(status)} folded={folded.has(status)} choose={(to) => fold(status, to)} sign={(id) => <JudgeColumnSign id={id} tasks={cols[status]} project={project} />}>
           {cols[status].map((x) => (
-            <TaskCard key={x.id} task={x} project={project} selected={selected === x.id} onSelect={onSelect} actions={actions} />
+            <TaskCard key={x.id} task={x} project={project} selected={selected === x.id} revealed={ringed === x.id} onSelect={onSelect} actions={actions} />
           ))}
         </Column>
       ))}
@@ -531,10 +586,12 @@ function Kanban({ project, tasks, selected, onSelect, actions }: ViewProps & { p
 }
 
 // One column, its header the button that folds and unfolds it.
-function Column({ status, count, folded, choose, sign, children }: { status: TaskStatus; count: number; folded: boolean; choose: (fold: Fold) => void; sign: (id: string) => ReactNode; children: ReactNode }) {
+function Column({ status, count, waiting, folded, choose, sign, children }: { status: TaskStatus; count: number; waiting: number; folded: boolean; choose: (fold: Fold) => void; sign: (id: string) => ReactNode; children: ReactNode }) {
   const t = useT();
   const name = statusLabel(status);
   const signId = useId();
+  const waitId = useId();
+  const waits = folded && waiting > 0 ? t("tasks.run.waiting_ci", { count: waiting }) : "";
   return (
     <section data-column={status} className={`flex flex-col rounded-lg bg-card/60 ${folded ? "w-8 shrink-0" : "min-w-0 flex-1 basis-0"}`}>
       <h3 className={folded ? "flex min-h-0 flex-1" : "shrink-0"}>
@@ -542,13 +599,19 @@ function Column({ status, count, folded, choose, sign, children }: { status: Tas
           type="button"
           aria-expanded={!folded}
           aria-label={t("tasks.board.column", { name, count })}
-          aria-describedby={folded ? signId : undefined}
+          aria-describedby={folded ? (waits ? `${signId} ${waitId}` : signId) : undefined}
           onClick={() => choose(folded ? "open" : "folded")}
           className={`flex rounded-lg text-xs font-semibold text-muted-fg hover:bg-white/5 hover:text-fg ${folded ? "w-full flex-col items-center gap-2 py-2" : "w-full items-center gap-2 px-3 py-2"}`}
         >
           <StatusDot status={status} />
           <span className={folded ? "[writing-mode:vertical-rl]" : "truncate"}>{name}</span>
           <span className={`tabular-nums text-muted-fg/70 ${folded ? "" : "ml-auto"}`}>{count}</span>
+          {waits && (
+            <span id={waitId} title={waits} className="text-sky-300">
+              <Hourglass className="size-3.5" strokeWidth={1.75} aria-hidden />
+              <span className="sr-only">{waits}</span>
+            </span>
+          )}
           {folded && sign(signId)}
         </button>
       </h3>

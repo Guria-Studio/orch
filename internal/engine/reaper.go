@@ -384,7 +384,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	case verifyFailed && len(needsPerson) > 0:
 		return s.blockTask(ctx, entry, s.needsPersonReason(entry.Task.ID, needsPerson, notRun), out)
 	case verifyFailed:
-		return s.blockTask(ctx, entry, verifyBlockReason(out.VerifyFailure), out)
+		return s.blockTask(ctx, entry, s.verifyBlocked(entry.Task.ID, out), out)
 	case guardBlocked:
 		return s.blockTask(ctx, entry, truncateReason(out.GuardBlock), out)
 	case failingOver:
