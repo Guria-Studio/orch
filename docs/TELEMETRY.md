@@ -64,8 +64,7 @@ From the desktop app:
 - File paths, project names or ids, hostnames, user names.
 - Flags and arguments.
 
-As for any request, the collector sees your IP address. The orch collector is
-set not to store it.
+As for any request, the collector sees your IP address.
 
 ### When
 
