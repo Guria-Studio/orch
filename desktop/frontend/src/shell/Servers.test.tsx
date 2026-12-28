@@ -111,6 +111,23 @@ describe("Servers", () => {
   });
 
 
+  it("keeps the keyboard in the remove question and gives it back", async () => {
+    h.api.List.mockResolvedValue([info()]);
+    render(<Servers onTerminal={() => {}} openCounts={() => ({ terminals: 2, folders: 1 })} />);
+    await screen.findByText("devbox");
+    const from = screen.getByRole("button", { name: "Remove" });
+    from.focus();
+    fireEvent.click(from);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.keyDown(document.activeElement!, { key: "Tab" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(from);
+    expect(h.api.Remove).not.toHaveBeenCalled();
+  });
+
   it("asks before removing, and Cancel keeps the server", async () => {
     h.api.List.mockResolvedValue([info()]);
     render(<Servers onTerminal={() => {}} openCounts={() => ({ terminals: 2, folders: 1 })} />);

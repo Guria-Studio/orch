@@ -6,6 +6,7 @@ import { causeOf, errorText } from "../coded";
 import { useT } from "../i18n";
 import type { ServerInfo } from "../servers";
 import { toastError } from "../toasts";
+import { useModal } from "./useModal";
 import { RemoteFolderPicker } from "./RemoteFolderPicker";
 
 // The "Add project" menu, after Orca's: a title with the target it adds to
@@ -326,6 +327,8 @@ export function RepoDialog({ mode, target, servers, onClose, onDone }: { mode: "
     cancelled.current = true;
     pending.current?.cancel?.();
   };
+  // Escape is Cancel, which also stops a clone on its way.
+  const { box } = useModal<HTMLFormElement>(cancel);
 
   const choose = async () => {
     if (target) return setPicking(true);
@@ -353,12 +356,12 @@ export function RepoDialog({ mode, target, servers, onClose, onDone }: { mode: "
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <form
+        ref={box}
         role="dialog"
         aria-modal="true"
         aria-labelledby="addproject-title"
         aria-busy={busy}
         onSubmit={(e) => void submit(e)}
-        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), cancel())}
         className="flex w-[480px] max-w-[92vw] flex-col gap-3 rounded-xl border border-line-strong bg-card p-4 shadow-2xl"
       >
         <div>

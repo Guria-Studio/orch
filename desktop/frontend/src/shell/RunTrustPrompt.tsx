@@ -1,9 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { visible } from "../agentTrust";
 import { parseRoot } from "../hosts";
 import { useT } from "../i18n";
 import "../i18n/runfeed";
 import { DETECTED, type RunTrustAsk } from "../runTrust";
+import { useModal } from "./useModal";
 
 /**
  * The run panel's question, one at a time: ask shows it and resolves with the
@@ -54,18 +55,12 @@ export function useRunTrust(root: string) {
 // Cancel too.
 export function RunTrustPrompt({ question: q, where, onAnswer }: { question: RunTrustAsk; where: string; onAnswer: (allow: boolean) => void }) {
   const t = useT();
-  const cancel = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => cancel.current?.focus(), [q]); // before the question is seen: no key reaches what is behind it
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      onAnswer(false);
-    }
-  };
+  const { box, first: cancel } = useModal(() => onAnswer(false));
+  useLayoutEffect(() => cancel.current?.focus(), [q, cancel]); // before the question is seen: no key reaches what is behind it
   const count = q.commands.filter((c) => c.command).length;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && onAnswer(false)}>
-      <div role="alertdialog" aria-modal="true" aria-labelledby="run-trust-title" aria-describedby="run-trust-body" onKeyDown={onKeyDown} className="w-[560px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 text-xs shadow-2xl">
+      <div ref={box} role="alertdialog" aria-modal="true" aria-labelledby="run-trust-title" aria-describedby="run-trust-body" className="w-[560px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 text-xs shadow-2xl">
         <h2 id="run-trust-title" className="text-sm font-semibold">
           {t("runtrust.title")}
         </h2>
