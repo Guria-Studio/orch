@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLanguage } from "../i18n";
 import RunReview from "./RunReview";
@@ -79,6 +79,24 @@ describe("RunReview", () => {
     await screen.findByText("2 tasks");
     expect(screen.queryByText(/not allowed to run/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Project permissions" })).toBeNull();
+  });
+
+  it("shows the review when the permissions' read fails", async () => {
+    serve(gap);
+    render(<RunReview base="/p/app" onStart={vi.fn()} onCancel={vi.fn()} onPermissions={vi.fn()} asked={() => Promise.reject(new Error("offline"))} />);
+    expect(await screen.findByText("2 tasks")).toBeTruthy();
+    expect(screen.getByText(/not allowed to run/)).toBeTruthy();
+  });
+
+  it("does not wait for a slow permissions' read, and drops what it then names", async () => {
+    serve(gap);
+    let answer: (rules: string[]) => void = () => {};
+    const slow = new Promise<string[]>((resolve) => (answer = resolve));
+    render(<RunReview base="/p/app" onStart={vi.fn()} onCancel={vi.fn()} onPermissions={vi.fn()} asked={() => slow} />);
+    expect(await screen.findByText("2 tasks")).toBeTruthy();
+    expect(screen.getByText(/not allowed to run/)).toBeTruthy();
+    await act(async () => answer(["Bash(pnpm test)"]));
+    expect(screen.queryByText(/not allowed to run/)).toBeNull();
   });
 
   it("says when nothing is ready", async () => {

@@ -30,7 +30,22 @@ export default function RunReview({ base, onStart, onCancel, onPermissions, aske
   useEffect(() => {
     let stale = false;
     setReview(null);
-    void Promise.all([readReview(base, small), asked?.() ?? []]).then(([r, rules]) => !stale && setReview({ ...r, problems: notAsked(r.problems, rules) }));
+    // The review never waits for what the permissions card will ask: until
+    // that is read, and when it cannot be, nothing is asked.
+    let read: Review | null = null;
+    let rules: readonly string[] = [];
+    const show = () => !stale && read && setReview({ ...read, problems: notAsked(read.problems, rules) });
+    void readReview(base, small).then((r) => {
+      read = r;
+      show();
+    });
+    void asked?.().then(
+      (r) => {
+        rules = r;
+        show();
+      },
+      () => {},
+    );
     return () => {
       stale = true;
     };
