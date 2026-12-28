@@ -47,7 +47,7 @@ export const es = {
   "addproject.title": "Agregar proyecto",
   "addproject.target": "Agregar en {target}",
   "addproject.targets": "Dónde agregar el proyecto",
-  "addproject.this_mac": "Mac local",
+  "addproject.this_mac": "Este Mac",
   "addproject.browse": "Buscar carpeta…",
   "addproject.clone": "Clonar desde URL…",
   "addproject.create": "Crear proyecto nuevo…",

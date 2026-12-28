@@ -59,7 +59,7 @@ export const es = {
   "skills.state.missing": "no instalada",
   "skills.state.different": "distinta",
 
-  "skills.add.title": "Añadir skill",
+  "skills.add.title": "Agregar skill",
   "skills.add.warning": "Inspecciona antes de instalar.",
   "skills.add.placeholder": "/ruta/absoluta/a/la/carpeta-de-la-skill",
   "skills.add.path_label": "Ruta de la carpeta de la skill",

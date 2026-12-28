@@ -51,15 +51,15 @@ export const en = {
 };
 
 export const es = {
-  "quality.tab.tests": "Tests",
+  "quality.tab.tests": "Pruebas",
 
-  "tests.loading": "Leyendo las corridas E2E…",
-  "tests.failed": "No se pudieron leer las corridas E2E: {error}",
-  "tests.report_loading": "Leyendo el reporte de esta corrida…",
-  "tests.report_failed": "No se pudo leer el reporte de esta corrida: {error}",
-  "tests.empty_title": "Todavía no hay corridas E2E",
+  "tests.loading": "Leyendo las ejecuciones E2E…",
+  "tests.failed": "No se pudieron leer las ejecuciones E2E: {error}",
+  "tests.report_loading": "Leyendo el reporte de esta ejecución…",
+  "tests.report_failed": "No se pudo leer el reporte de esta ejecución: {error}",
+  "tests.empty_title": "Todavía no hay ejecuciones E2E",
   "tests.empty_body": "Aparecen aquí cuando el verify local de orch corre tu suite E2E. Actívalo en .orchestrator/config.yaml:",
-  "tests.runs": "Corridas",
+  "tests.runs": "Ejecuciones",
   "tests.suite_smoke": "Flujos smoke",
   "tests.suite_full": "Suite completa",
   "tests.attempt": "intento {n}",
@@ -73,7 +73,7 @@ export const es = {
   "tests.status.failed": "Falló",
   "tests.status.flaky": "Inestable",
   "tests.status.skipped": "Omitido",
-  "tests.run_errors": "La corrida misma falló",
+  "tests.run_errors": "La ejecución misma falló",
   "tests.last_step": "Último paso",
   "tests.steps": "Pasos",
   "tests.screenshot": "Captura",
@@ -83,7 +83,7 @@ export const es = {
   "tests.copy_command": "Copiar el comando",
   "tests.error_context": "Contexto del error",
   "tests.retries": { one: "{count} reintento", other: "{count} reintentos" },
-  "tests.no_tests": "Esta corrida no tiene tests.",
+  "tests.no_tests": "Esta ejecución no tiene pruebas.",
 
   "evidence.title": "Evidencia",
   "evidence.verdict.passed": "Pasó",

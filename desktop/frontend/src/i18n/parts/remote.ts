@@ -209,7 +209,7 @@ export const es = {
   "code.ssh.dns":
     "No se pudo resolver el nombre {host}. Revisa que esté bien escrito, tu red o VPN, o el HostName de ~/.ssh/config.",
   "code.ssh.unreachable":
-    "No se pudo alcanzar {host}. Comprueba que la máquina esté encendida, que el puerto 22 (o el Port de ~/.ssh/config) esté abierto y que tu red o VPN lo permita.",
+    "No se pudo alcanzar {host}. Comprueba que el servidor esté encendido, que el puerto 22 (o el Port de ~/.ssh/config) esté abierto y que tu red o VPN lo permita.",
   "code.ssh.timeout":
     "{host} no respondió a tiempo. Revisa tu red o VPN y que el servidor esté activo, y prueba de nuevo.",
   "code.ssh.failed":
@@ -217,7 +217,7 @@ export const es = {
   "code.remote.unsupported_platform":
     "El servidor corre {os}/{arch}, que orch no soporta. Los servidores soportados son linux/amd64, linux/arm64, darwin/amd64 y darwin/arm64. Elige o prepara un servidor con uno de esos pares.",
   "code.remote.install_failed":
-    "orch no pudo instalar su servidor en la máquina: {detail}. Corrige la causa indicada y conecta de nuevo.",
+    "orch no pudo instalar su parte en el servidor: {detail}. Corrige la causa indicada y conecta de nuevo.",
   "code.remote.no_space":
     "No queda espacio en el servidor para instalar orch. Libera disco en la carpeta home y conecta de nuevo.",
   "code.remote.home_not_writable":
@@ -227,7 +227,7 @@ export const es = {
   "code.remote.checksum":
     "El archivo enviado al servidor no coincidió con su checksum. Conecta de nuevo para enviarlo otra vez; si sigue pasando, revisa la red entre este Mac y el servidor.",
   "code.remote.no_server_binary":
-    "Esta versión de orch no trae servidor para esa máquina. Actualiza orch a una versión que lo incluya y conecta de nuevo.",
+    "Esta versión de orch no incluye un programa para ese servidor. Actualiza orch a una versión que lo incluya y conecta de nuevo.",
   "code.remote.offline":
     "{server} está sin conexión ({state} desde {since}). Reconecta desde la lista de servidores cuando sea alcanzable; tus terminales de ahí se ofrecerán de nuevo.",
   "code.remote.timeout":
@@ -245,7 +245,7 @@ export const es = {
   "code.remote.bad_target": "{target} no es un servidor ni una carpeta remota válidos. Para un servidor, pon un alias o host de ssh, opcionalmente como usuario@host o con :puerto (1-65535), sin espacios ni comillas; para una carpeta, corrige la ruta o elige una que exista en un servidor guardado.",
   "code.remote.linger_needed":
     "Para mantener tus terminales vivas al desconectarte, el servidor necesita lingering para {user}. Ejecuta loginctl enable-linger {user} en él (como root) y conecta de nuevo.",
-  "code.run.options_unsupported": "Este orch es muy viejo para arrancar una corrida con opciones, así que no se arrancó nada. Actualízalo.",
+  "code.run.options_unsupported": "Este orch es muy viejo para arrancar una ejecución con opciones, así que no se arrancó nada. Actualízalo.",
   "code.init.recipe_unsupported": "Este orch es muy viejo para las recetas. Actualízalo.",
   "code.init.recipe_value": "{field} no válido: {value}",
   "code.remote.not_a_folder":
@@ -265,7 +265,7 @@ export const es = {
   "remote.servers.title": "Servidores",
   "remote.servers.target": "usuario@host o alias de ssh",
   "remote.servers.name": "Nombre (opcional)",
-  "remote.servers.add": "Añadir servidor",
+  "remote.servers.add": "Agregar servidor",
   "remote.servers.connect": "Conectar",
   "remote.servers.disconnect": "Desconectar",
   "remote.servers.open_terminal": "Abrir terminal",
@@ -289,14 +289,14 @@ export const es = {
     "{agent} está instalado en el servidor pero no tiene la sesión iniciada ahí. Ejecuta {command} en una terminal de ese servidor para iniciarla y prueba de nuevo.",
   "code.agent.not_installed":
     "{agent} no está instalado en el servidor. Instálalo ahí y prueba de nuevo.",
-  "remote.servers.add_title": "Añadir un servidor",
+  "remote.servers.add_title": "Agregar un servidor",
   "remote.servers.add_hint": "orch usa tu configuración de ssh tal como está (~/.ssh/config, ssh-agent, known_hosts). No se contacta nada hasta que conectes.",
   "remote.servers.target_examples": "Ejemplos: devbox, me@100.64.0.7:2222",
   "remote.servers.name_hint": "Cómo se muestra el servidor en la lista. Déjalo vacío para usar el destino.",
   "remote.servers.cancel": "Cancelar",
   "remote.servers.rename": "Renombrar",
   "remote.servers.remove": "Quitar",
-  "remote.servers.empty": "Todavía no hay servidores. Añade uno para trabajar en una máquina remota.",
+  "remote.servers.empty": "Todavía no hay servidores. Agrega uno para trabajar en él.",
   "remote.servers.step.dialing": "Llamando a {server}",
   "remote.servers.step.authenticating": "Autenticando",
   "remote.servers.step.approving": "Esperando tu aprobación",
@@ -340,8 +340,8 @@ export const es = {
   "remote.host.status": "{server}: {state}",
   "remote.host.connect": "Conectarse a {server}",
   "remote.scope": "{server}: {path}",
-  "remote.folder.add": "Añadir una carpeta en {server}",
-  "remote.folder.picker.title": "Añadir una carpeta en {server}",
+  "remote.folder.add": "Agregar una carpeta en {server}",
+  "remote.folder.picker.title": "Agregar una carpeta en {server}",
   "remote.folder.picker.browse": "Explorar carpetas en {server}",
   "remote.folder.picker.home": "Inicio",
   "remote.folder.picker.up": "Subir una carpeta",
@@ -351,7 +351,7 @@ export const es = {
   "remote.folder.picker.path_hint": "Escribe una ruta absoluta, por ejemplo /srv/app, o elige una de la lista.",
   "remote.folder.picker.path_invalid": "Escribe una ruta absoluta que empiece con /.",
   "remote.folder.picker.missing": "{path} no existe en {server}. Revisa la ruta o elige una carpeta de la lista.",
-  "remote.folder.picker.add": "Añadir carpeta",
+  "remote.folder.picker.add": "Agregar carpeta",
   "remote.folder.picker.cancel": "Cancelar",
   "remote.folder.picker.choose": "Elegir",
   "remote.folder.picker.choose_here": "Elegir esta carpeta",
@@ -400,7 +400,7 @@ export const pt = {
   "code.ssh.dns":
     "Não foi possível resolver o nome {host}. Confira a grafia, sua rede ou VPN, ou o HostName do ~/.ssh/config.",
   "code.ssh.unreachable":
-    "Não foi possível alcançar {host}. Verifique se a máquina está ligada, se a porta 22 (ou o Port do ~/.ssh/config) está aberta e se sua rede ou VPN permite.",
+    "Não foi possível alcançar {host}. Verifique se o servidor está ligado, se a porta 22 (ou o Port do ~/.ssh/config) está aberta e se sua rede ou VPN permite.",
   "code.ssh.timeout":
     "{host} não respondeu a tempo. Verifique sua rede ou VPN e se o servidor está no ar, e tente de novo.",
   "code.ssh.failed":
@@ -408,7 +408,7 @@ export const pt = {
   "code.remote.unsupported_platform":
     "O servidor roda {os}/{arch}, que o orch não suporta. Os servidores suportados são linux/amd64, linux/arm64, darwin/amd64 e darwin/arm64. Escolha ou prepare um servidor com um desses pares.",
   "code.remote.install_failed":
-    "O orch não conseguiu instalar seu servidor na máquina: {detail}. Corrija a causa indicada e conecte de novo.",
+    "O orch não conseguiu instalar sua parte no servidor: {detail}. Corrija a causa indicada e conecte de novo.",
   "code.remote.no_space":
     "Não há espaço no servidor para instalar o orch. Libere disco na pasta home e conecte de novo.",
   "code.remote.home_not_writable":
@@ -418,7 +418,7 @@ export const pt = {
   "code.remote.checksum":
     "O arquivo enviado ao servidor não bateu com o checksum. Conecte de novo para enviá-lo outra vez; se continuar, verifique a rede entre você e o servidor.",
   "code.remote.no_server_binary":
-    "Esta versão do orch não traz servidor para essa máquina. Atualize o orch para uma versão que o inclua e conecte de novo.",
+    "Esta versão do orch não traz um programa para esse servidor. Atualize o orch para uma versão que o inclua e conecte de novo.",
   "code.remote.offline":
     "{server} está offline ({state} desde {since}). Reconecte pela lista de servidores quando ele estiver acessível; seus terminais de lá serão oferecidos de novo.",
   "code.remote.timeout":
@@ -487,7 +487,7 @@ export const pt = {
   "remote.servers.cancel": "Cancelar",
   "remote.servers.rename": "Renomear",
   "remote.servers.remove": "Remover",
-  "remote.servers.empty": "Ainda não há servidores. Adicione um para trabalhar numa máquina remota.",
+  "remote.servers.empty": "Ainda não há servidores. Adicione um para trabalhar nele.",
   "remote.servers.step.dialing": "Chamando {server}",
   "remote.servers.step.authenticating": "Autenticando",
   "remote.servers.step.approving": "Aguardando sua aprovação",

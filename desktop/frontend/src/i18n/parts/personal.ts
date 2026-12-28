@@ -64,7 +64,7 @@ export const en = {
 
 export const es: Shape<typeof en> = {
   "personal.nav": "Revisión y hooks",
-  "personal.title": "Revisión y hooks en esta Mac",
+  "personal.title": "Revisión y hooks en este Mac",
   "personal.project": "Proyecto",
   "personal.no_project": "No hay proyecto para mostrar. Primero agrega una carpeta.",
   "personal.loading": "Leyendo tu configuración…",
@@ -87,7 +87,7 @@ export const es: Shape<typeof en> = {
   "personal.ocr_install": "Instalar",
   "personal.ocr_download": "Página de descarga",
   "personal.ocr_key": "Configurar la clave",
-  "personal.ocr_key_note": "La clave la escribes en la terminal; orch nunca la ve. Guárdala en la configuración de OCR: una clave exportada en .zshrc no llega a las corridas iniciadas desde el IDE. Sirve cualquier modelo de esa lista: orch indica el suyo en cada revisión. Una clave que ya tengas en OCR para otros usos es aparte de esta.",
+  "personal.ocr_key_note": "La clave la escribes en la terminal; orch nunca la ve. Guárdala en la configuración de OCR: una clave exportada en .zshrc no llega a las ejecuciones iniciadas desde el IDE. Sirve cualquier modelo de esa lista: orch indica el suyo en cada revisión. Una clave que ya tengas en OCR para otros usos es aparte de esta.",
   "personal.ocr_key_note_server": "La clave la escribes en esa terminal; orch nunca la ve. Sirve cualquier modelo de esa lista: orch indica el suyo en cada revisión. Una clave que ya tengas en OCR para otros usos es aparte de esta.",
   "personal.ocr_test": "Probar la conexión",
   "personal.ocr_test_note": "La prueba envía un mensaje corto al proveedor y puede costar una fracción de centavo. Así sabes que la clave funciona.",
@@ -114,7 +114,7 @@ export const es: Shape<typeof en> = {
   "personal.command": "Comando, un argumento por línea",
   "personal.covers": "La aprobación también cubre el contenido de",
   "personal.timeout": "Tiempo límite: {seconds} s",
-  "personal.last": "Última corrida: {result}, {when}",
+  "personal.last": "Última ejecución: {result}, {when}",
   "personal.never": "Nunca corrió",
   "personal.error": "No se pudo leer tu configuración: {error}",
   "personal.server": "El proyecto está en un servidor. Ejecuta allí: {command}",
