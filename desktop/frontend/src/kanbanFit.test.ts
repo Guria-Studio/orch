@@ -51,3 +51,20 @@ describe("fitColumns", () => {
     }
   });
 });
+
+// A done task whose PR's checks still run is not finished.
+describe("a column with a card waiting for its checks", () => {
+  const cols = (waiting: boolean) => (["backlog", "todo", "in-progress", "blocked", "done"] as const).map((status) => ({ status, count: status === "in-progress" ? 0 : 1, waiting: waiting && status === "done" }));
+
+  it("does not give way while a column nobody waits on can", () => {
+    expect([...fitColumns(560, cols(false))]).toContain("done");
+    const folded = fitColumns(560, cols(true));
+    expect([...folded]).not.toContain("done");
+    expect([...folded]).not.toContain("blocked");
+  });
+
+  it("stays folded when the person folded it", () => {
+    const chosen = cols(true).map((c) => (c.status === "done" ? { ...c, choice: "folded" as const } : c));
+    expect([...fitColumns(1200, chosen)]).toContain("done");
+  });
+});

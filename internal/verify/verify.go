@@ -53,6 +53,9 @@ type Verifier struct {
 	Base string
 	// commit is the request's BaseCommit, set by Verify.
 	commit string
+	// deps is the request's DepsCommit and own what comes of it, set by check.
+	deps string
+	own  ownChange
 	// RequireTests sends back a change that touches no test file, unless it
 	// is documentation alone (dispatch.tdd).
 	RequireTests bool
@@ -106,7 +109,7 @@ type Verifier struct {
 // counted as reviewed either (#539). A gate that blocks on its own breakage
 // teaches people to turn it off.
 func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
-	v.commit = req.BaseCommit
+	v.commit, v.deps = req.BaseCommit, req.DepsCommit
 	res := v.check(ctx, req)
 	// What was checked, for the task's evidence (#520), passed or not.
 	res.HeadSHA, res.BaseSHA, res.Diff = v.describe(ctx, req.TaskID, req.Dir)
@@ -122,9 +125,16 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) (result
 	if res, stop := v.guardTests(ctx, req); stop {
 		return res
 	}
-	changed := v.changedFiles(ctx, req.TaskID, req.Dir)
+	v.own = v.ownChange(ctx, req.TaskID, req.Dir)
+	// changed is what the branch changes, which the checks run on; mine what
+	// the task itself did, which is what it answers for.
+	changed := v.changedFiles(ctx, req.TaskID, req.Dir, "")
+	mine := changed
+	if v.own.from != "" {
+		mine = v.changedFiles(ctx, req.TaskID, req.Dir, v.own.from)
+	}
 	if v.RequireTests {
-		if failure := requireTests(changed); failure != "" {
+		if failure := requireTests(mine); failure != "" {
 			return contract.VerifyResult{Failure: failure}
 		}
 	}
@@ -166,7 +176,7 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) (result
 	if v.Cfg.Reviewer == reviewerOCR {
 		review = v.ocrReview
 	}
-	rules, refused := v.rules(req.TaskID, req.Dir, changed, v.checkout(ctx, req.Dir))
+	rules, refused := v.rules(req.TaskID, req.Dir, mine, v.checkout(ctx, req.Dir))
 	leftOut(&res, refused...)
 	res.Failure = review(ctx, req, timeout, &res, rules)
 	return res
@@ -520,7 +530,13 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	}
 	brief, noSpec := v.taskBrief(req)
 	if req.Withhold != nil {
-		if why := req.Withhold(ctx, diff, brief); why != "" {
+		checked, err := v.screened(ctx, dir, diff)
+		if err != nil {
+			res.ReviewUnavailable = "the change could not be read for the review"
+			slog.Warn("verify: reading the diff failed; the work is not reviewed", "task", taskID, "err", err)
+			return ""
+		}
+		if why := req.Withhold(ctx, checked, brief); why != "" {
 			res.ReviewUnavailable = why
 			slog.Warn("verify: the work is not reviewed", "task", taskID, "reason", why)
 			return ""
@@ -529,7 +545,7 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	diff, cut := ci.TruncateDiff(diff, maxDiffBytes)
 	list, noList := checklist(dir, v.Cfg.Checklist, v.checkout(ctx, dir))
 	leftOut(res, append(noSpec, noList...)...)
-	prompt := ci.BuildPromptFor(brief, withRules(list, rules), diff, cut)
+	prompt := ci.BuildPromptFor(brief, withRules(list, rules), diff, cut, v.own.note)
 	now := v.Now
 	if now == nil {
 		now = time.Now
@@ -754,8 +770,12 @@ func briefOf(req contract.VerifyRequest, section string) string {
 // maxSpecBytes bounds the spec section the reviewer is shown.
 const maxSpecBytes = 20_000
 
-// diff is what the task changed, against its base.
+// diff is what the task changed, against its base and, where they can be
+// taken out, its dependencies (ownChange).
 func (v Verifier) diff(ctx context.Context, dir string) (string, error) {
+	if v.own.from != "" {
+		return ci.DiffFrom(ctx, dir, v.own.from)
+	}
 	return ci.Diff(ctx, dir, v.baseRef(ctx, dir))
 }
 
@@ -874,10 +894,15 @@ func (v Verifier) emptyChange(ctx context.Context, req contract.VerifyRequest) s
 	return "the task has commits, but they change nothing against its base"
 }
 
-// changedFiles is what the task changed against its base, as git prints the
-// paths; nil when nothing changed or the change cannot be listed.
-func (v Verifier) changedFiles(ctx context.Context, taskID, dir string) []string {
-	out, err := gitAsStored(ctx, dir, "diff --name-only --no-renames --merge-base "+shellQuote(v.baseRef(ctx, dir))+" --")
+// changedFiles is what the branch changes against from, or against its base
+// when from is "", as git prints the paths; nil when nothing changed or the
+// change cannot be listed.
+func (v Verifier) changedFiles(ctx context.Context, taskID, dir, from string) []string {
+	against := shellQuote(from)
+	if from == "" {
+		against = "--merge-base " + shellQuote(v.baseRef(ctx, dir))
+	}
+	out, err := gitAsStored(ctx, dir, "diff --name-only --no-renames "+against+" --")
 	if err != nil {
 		slog.Warn("verify: listing the changed files failed; checking every package, and not for tests", "task", taskID, "err", err)
 		return nil

@@ -301,3 +301,49 @@ func TestALandTakenOffTheBranchIsNotFollowed(t *testing.T) {
 		}
 	}
 }
+
+// Where the dependencies' merges left the branch is kept through the retries
+// and the run that takes it over, as the start is not (#1068).
+func TestTheDependenciesCommitOutlivesTheWorktree(t *testing.T) {
+	repo := newTestRepo(t)
+	m := NewManager(repo, false)
+	dep, _, err := m.Create("A", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh(t, dep, "echo a > a; git add a; git commit -qm A")
+	wt, _, err := m.Create("B", "main", "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := strings.TrimSpace(runGit(t, wt, "rev-parse", "HEAD"))
+	sh(t, wt, "echo b > b; git add b; git commit -qm B")
+	if _, found, err := m.Continue("B", "main", nil); err != nil || !found {
+		t.Fatalf("Continue: %v %v", found, err)
+	}
+	if got := m.DepsCommit("B"); got != merged {
+		t.Errorf("after going on: DepsCommit = %q, want %q", got, merged)
+	}
+	if got := m.DepsCommit("A"); got != "" {
+		t.Errorf("a task with no dependency: DepsCommit = %q", got)
+	}
+
+	next := NewManager(repo, false)
+	next.RestoreDepsCommit("B", merged)
+	if got := next.DepsCommit("B"); got != merged {
+		t.Errorf("restored DepsCommit = %q, want %q", got, merged)
+	}
+	next.Forget("B")
+	if got := next.DepsCommit("B"); got != "" {
+		t.Errorf("after a reset: DepsCommit = %q", got)
+	}
+
+	// Made again from a base that has the dependency: nothing is merged.
+	runGit(t, repo, "merge", "-q", "--ff-only", "orch/A")
+	if _, _, err := m.Create("B", "main", "A"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.DepsCommit("B"); got != "" {
+		t.Errorf("nothing merged: DepsCommit = %q", got)
+	}
+}

@@ -152,8 +152,7 @@ const (
 )
 
 // failureNote is why entry's attempt failed, for the retry's prompt (#540):
-// the class, the message, the end of the attempt's log, and the findings of
-// the local verify's last rejection when one is still standing.
+// the class, the message and the end of the attempt's log.
 func (s *Scheduler) failureNote(entry *InFlight, out Outcome) string {
 	var b strings.Builder
 	// The log and the message may quote what was set aside.
@@ -167,23 +166,7 @@ func (s *Scheduler) failureNote(entry *InFlight, out Outcome) string {
 	if tail := logTail(ReadLog(out.LogPath)); tail != "" {
 		fmt.Fprintf(&b, "\nThe end of its log:\n\n```\n%s\n```\n", tail)
 	}
-	writeFindings(&b, s.verifyFindings[entry.Task.ID])
 	return b.String()
-}
-
-// writeFindings lists what the local verify's review still asks for.
-func writeFindings(b *strings.Builder, findings []VerifyFinding) {
-	if len(findings) == 0 {
-		return
-	}
-	b.WriteString("\nThe local verify's review still asks for:\n")
-	for _, f := range findings {
-		where := f.File
-		if f.Line > 0 {
-			where = fmt.Sprintf("%s:%d", f.File, f.Line)
-		}
-		fmt.Fprintf(b, "- [%s] %s %s\n", f.Severity, where, f.Title)
-	}
 }
 
 // logTail is the last logTailLines lines of log, at most logTailBytes.

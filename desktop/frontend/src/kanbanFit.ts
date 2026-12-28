@@ -1,7 +1,8 @@
 import type { TaskStatus } from "./api";
 import { columnFolded, type Fold } from "./viewFold";
 
-export type FitColumn = { status: TaskStatus; count: number; choice?: Fold };
+// waiting: it holds a done task whose PR's checks still run.
+export type FitColumn = { status: TaskStatus; count: number; choice?: Fold; waiting?: boolean };
 
 // The board's sizes in px, as Kanban's classes draw them: an open column's
 // readable minimum (columns share the room, so this is not a CSS min-width), a
@@ -24,7 +25,8 @@ const GIVES_WAY: TaskStatus[] = ["done", "backlog", "todo", "in-progress", "bloc
  * Past that, the columns nobody chose fold in GIVES_WAY order until the open
  * ones have OPEN_MIN each. The ones opened by hand stay while each has
  * OPEN_FLOOR, then fold in the same order, `last` (the one asked for last) the
- * last of all. One stays open. Nothing here is saved: with room again, what
+ * last of all. A waiting column gives way only after those nothing waits on
+ * (before running and blocked). One stays open. Nothing here is saved: with room again, what
  * folded opens again.
  */
 export function fitColumns(width: number, columns: readonly FitColumn[], last?: TaskStatus): Set<TaskStatus> {
@@ -39,7 +41,10 @@ export function fitColumns(width: number, columns: readonly FitColumn[], last?: 
       if (short(min) && columns.some((c) => c.status === status && which(c))) folded.add(status);
     }
   };
-  fold(OPEN_MIN, (c) => !c.choice, GIVES_WAY);
-  fold(OPEN_FLOOR, (c) => c.choice === "open", [...GIVES_WAY.filter((s) => s !== last), ...(last ? [last] : [])]);
+  const waiting = columns.filter((c) => c.waiting).map((c) => c.status);
+  const order = GIVES_WAY.filter((s) => !waiting.includes(s));
+  order.splice(order.indexOf("in-progress"), 0, ...waiting);
+  fold(OPEN_MIN, (c) => !c.choice, order);
+  fold(OPEN_FLOOR, (c) => c.choice === "open", [...order.filter((s) => s !== last), ...(last ? [last] : [])]);
   return folded;
 }

@@ -138,6 +138,9 @@ func RecordStart(ctx context.Context, b state.Backend, runID string, d Dispatch,
 	if d.StartCommit != "" {
 		extra["start_commit"] = d.StartCommit
 	}
+	if d.DepsCommit != "" {
+		extra["deps_commit"] = d.DepsCommit
+	}
 	if err := b.AppendEvent(ctx, runID, state.Event{
 		RunID:     runID,
 		EventType: EventDispatch,

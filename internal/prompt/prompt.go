@@ -136,9 +136,13 @@ type Options struct {
 	PackageDiff string
 
 	// LastFailure is why the previous attempt failed — its class, message,
-	// log tail and standing review findings — for a retry the retry policy
+	// and log tail — for a retry the retry policy
 	// queued (#540). Empty, the block is not rendered.
 	LastFailure string
+
+	// Rejected is what the local verify's last check rejected, while no later
+	// one passed. Nil, the block is not rendered.
+	Rejected *Rejection
 
 	// Conflict is the merge of the base a conflict retry stopped on (#438).
 	// Nil, the block is not rendered.
@@ -275,7 +279,7 @@ func Render(task model.Task, completedDeps []model.Task, specRef string, opts Op
 		"knowledge_block": knowledgeBlock(opts.Knowledge),
 		"notes_block":     renderNotesBlock(opts.OperatorNotes),
 		"review_block":    reviewBlock(opts.ReviewComments),
-		"feedback_block":  feedbackBlock(opts.FeedbackFile) + lastFailureBlock(opts.LastFailure) + packageBlock(opts.PackageDiff),
+		"feedback_block":  feedbackBlock(opts.FeedbackFile) + lastFailureBlock(opts.LastFailure) + rejectionBlock(opts.Rejected, task.ID) + packageBlock(opts.PackageDiff),
 		"conflict_block":  conflictBlock(opts.Conflict),
 		"salvage_block":   salvageBlock(opts.SalvageBranch, task.ID),
 		"model":           task.Model,
