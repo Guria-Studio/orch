@@ -4,6 +4,7 @@ import { actionMessage, SETTINGS, type Group, type Item, type Problem, type Risk
 import { codedText } from "../../coded";
 import { fmt, hasKey, useLanguage, useT, type MessageKey } from "../../i18n";
 import { textOf } from "./answered";
+import { flagged, noteOf, READS_OUTSIDE, SHOWS_CONTENTS } from "./rows";
 import "../../i18n/perms";
 
 // The pieces the permission cards share: rules in plain words, their exact
@@ -120,11 +121,11 @@ export function Groups({ groups, checked, onToggle, disabled }: { groups: readon
               <Actions rules={g.rules} nameOf={(r) => names(ruleItem(r))} />
             </div>
             {g.rules
-              .filter((r) => r.secrets)
+              .filter(flagged)
               .map((r) => (
                 <p key={r.rule} className="text-amber-300 [overflow-wrap:anywhere]">
-                  {say(r.note ?? "")}
-                  {r.examples?.[0] && <span className="block font-mono text-2xs break-all text-fg select-text">{visible(r.examples[0])}</span>}
+                  {say(noteOf(r) ?? "")}
+                  {r.secrets && r.examples?.[0] && <span className="block font-mono text-2xs break-all text-fg select-text">{visible(r.examples[0])}</span>}
                 </p>
               ))}
             <Exact rules={g.rules} />
@@ -223,6 +224,8 @@ const NOTES: Record<string, MessageKey> = {
   "claude may still refuse some files, even with this rule": "perms.note.may_refuse",
   "a refused command behind this rule names a file which may hold secrets or settings": "perms.note.secrets_named",
   "a refused command behind this rule may read a file which may hold secrets or settings": "perms.note.secrets_unknown",
+  [READS_OUTSIDE]: "perms.note.reads_outside",
+  [SHOWS_CONTENTS]: "perms.note.shows_contents",
 };
 
 export function useNote() {

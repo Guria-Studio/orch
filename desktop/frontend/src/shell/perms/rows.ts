@@ -10,13 +10,31 @@ export const level = (risk: Risk): 0 | 1 | 2 => (risk === "recommended" ? 0 : ri
 /** A rule for a file: what a refused call gets, and it never comes ticked. */
 export const isFileRule = (rule = "") => /^(Read|Edit)\(/.test(rule);
 
+/** Why a rule for a program that reads what files hold is not ticked, as the engine words it. */
+export const READS_OUTSIDE = "it also lets the agents read files outside this project";
+export const SHOWS_CONTENTS = "it shows what files hold, past versions included";
+const ORCH_RUNS = "orch already runs this command to check each task";
+
+// The engine's list, kept here too: an older orch calls these recommended.
+const CONTENTS = /^Bash\((?:(cat|head|tail|grep|diff|cmp|cut|jq|column|comm|nl)|git (diff|show|log|blame))[ :)]/;
+
 /**
- * A rule no dialog ticks: one for a file, or one from a refused command which
- * reaches secrets. An orch from before `secrets` judged none, so there it is
- * any rule for a command that was refused.
+ * A rule no dialog ticks: one for a file, one from a refused command which
+ * reaches secrets, or one for a program that reads what files hold (unless
+ * orch already runs that very command). An orch from before `secrets` judged
+ * none, so there it is any rule for a command that was refused.
  */
-export const isHeld = (r: { rule?: string; secrets?: string; asked?: number }) =>
-  isFileRule(r.rule) || (r.secrets === undefined ? (r.asked ?? 0) > 0 && /^Bash\(/.test(r.rule ?? "") : r.secrets !== "");
+export const isHeld = (r: { rule?: string; secrets?: string; asked?: number; note?: string }) =>
+  isFileRule(r.rule) || r.note === READS_OUTSIDE || r.note === SHOWS_CONTENTS || (CONTENTS.test(r.rule ?? "") && r.note !== ORCH_RUNS) || (r.secrets === undefined ? (r.asked ?? 0) > 0 && /^Bash\(/.test(r.rule ?? "") : r.secrets !== "");
+
+/** A rule's note: the engine's, else why a content-reading rule is not ticked. */
+export const noteOf = (r: { rule?: string; note?: string }) => {
+  const found = /(:\*| \*)\)$/.test(r.rule ?? "") ? CONTENTS.exec(r.rule ?? "") : null;
+  return r.note || (found ? (found[1] ? READS_OUTSIDE : SHOWS_CONTENTS) : undefined);
+};
+
+/** Whether the note is said on the row itself, not behind Details. */
+export const flagged = (r: { rule?: string; secrets?: string; note?: string }) => !!r.secrets || noteOf(r) === READS_OUTSIDE || noteOf(r) === SHOWS_CONTENTS;
 
 export type Row = {
   key: string; // of this line alone
@@ -36,7 +54,7 @@ export type Row = {
 
 export function ruleRow(r: Rule): Row {
   const item: Item = { id: r.id, kind: "rule", rule: r.rule, action: r.action, risk: r.risk, group: r.group };
-  return { key: ident(item), id: r.id, item, found: false, approvable: true, level: levelOf(r), at: r.at, examples: r.examples, blocked_by: r.blocked_by, note: r.note, flagged: !!r.secrets };
+  return { key: ident(item), id: r.id, item, found: false, approvable: true, level: levelOf(r), at: r.at, examples: r.examples, blocked_by: r.blocked_by, note: noteOf(r), flagged: flagged(r) };
 }
 
 // What was taken back is never pre-ticked, whatever its risk.
@@ -60,7 +78,7 @@ export function rowsOf(perms: Perms, all: Perms = perms): Row[] {
   const rows: Row[] = [];
   for (const r of perms.unapproved) {
     if (informs(r)) continue;
-    rows.push({ key: ident(r), id: r.id, item: r, found: true, approvable: r.approvable && !r.reason, at: r.at, level: !r.approvable || r.reason || r.kind === "setting" ? 2 : levelOf(r), reason: r.reason, unblockable: r.unblockable, note: r.note, flagged: !!r.secrets, examples: r.example ? [r.example] : undefined });
+    rows.push({ key: ident(r), id: r.id, item: r, found: true, approvable: r.approvable && !r.reason, at: r.at, level: !r.approvable || r.reason || r.kind === "setting" ? 2 : levelOf(r), reason: r.reason, unblockable: r.unblockable, note: noteOf(r), flagged: flagged(r), examples: r.example ? [r.example] : undefined });
   }
   // What is missing is often what the files already ask for: one line then.
   for (const r of perms.groups.flatMap((g) => g.rules)) {

@@ -7,7 +7,7 @@ import { button, Exact, GroupNotes, primary, ProblemLine, RiskBadge, useAction, 
 import { RowList } from "./RowList";
 import { ident } from "./answered";
 import { useModal } from "./modal";
-import { commandsOf, level, ruleRow, type Row, isHeld } from "./rows";
+import { commandsOf, level, ruleRow, type Row, isHeld, noteOf } from "./rows";
 
 // One notice per refused task: what its agent was refused, in plain words, and
 // "Allow and try again". One click when nothing in it is risky, else the
@@ -171,7 +171,7 @@ export function RefusalBox({
                     {level(r.risk) === 2 && <RiskBadge risk={r.risk} />}
                     {unknown(r) && <span className="block text-muted-fg">{t("perms.explain.other", { program: visible(unknown(r)!) })}</span>}
                     {r.at && <span className="block text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(r.at) })}</span>}
-                    {r.note && <span className="block text-muted-fg">{say(r.note)}</span>}
+                    {noteOf(r) && <span className="block text-muted-fg">{say(noteOf(r)!)}</span>}
                     {r.secrets && r.examples?.[0] && <span className="block font-mono text-2xs break-all select-text">{visible(r.examples[0])}</span>}
                     {r.blocked_by && <span className="block text-amber-300">{t("perms.blocked_by", { rule: visible(r.blocked_by) })}</span>}
                   </li>

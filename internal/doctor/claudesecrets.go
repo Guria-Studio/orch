@@ -77,7 +77,7 @@ func (s reachedSecrets) mark(r *PermissionRule) {
 		if r.Risk != RiskRisky {
 			r.Group, r.Risk = "secret", RiskRisky
 		}
-	case r.Risk == RiskRecommended:
+	case r.Risk == RiskRecommended || r.Group == "contents":
 		r.Group, r.Risk = "unread", RiskDecide
 	}
 	// The command that made it so comes first, so that it is seen.

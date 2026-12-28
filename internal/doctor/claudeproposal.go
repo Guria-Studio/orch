@@ -91,6 +91,8 @@ var permissionGroups = []PermissionGroup{
 		Detail: "Open the file named."},
 	{ID: "unread", Risk: RiskDecide, Title: "Commands whose files cannot be told",
 		Detail: "A refused command behind these may read files it does not name, files which may hold secrets among them."},
+	{ID: "contents", Risk: RiskDecide, Title: "Read what files hold",
+		Detail: "Allowing one lets the agents read what files hold: the programs, files outside this project too; git, past versions too."},
 	{ID: "revoked", Risk: RiskDecide, Title: "Permissions you took back",
 		Detail: "You refused or revoked these. Allowing one again is your choice."},
 	{ID: "secret", Risk: RiskRisky, Title: "Files that may hold secrets or settings",
@@ -116,15 +118,28 @@ func words(s string) map[string]bool {
 }
 
 var (
-	readPrograms   = words("cat ls head tail grep wc diff stat du which pwd basename dirname realpath readlink cmp cut tr jq echo column comm nl")
-	deletePrograms = words("rm rmdir shred unlink truncate")
-	outside        = words("curl wget ssh scp sftp rsync nc ncat telnet ftp docker podman kubectl helm gh glab aws gcloud az terraform mysql psql " +
+	// readPrograms name, count or echo; contentPrograms read what files hold,
+	// any file the rule's arguments reach, so a rule for one is not recommended.
+	readPrograms    = words("ls wc tr stat du which pwd basename dirname realpath readlink echo")
+	contentPrograms = words("cat head tail grep diff cmp cut jq column comm nl")
+	deletePrograms  = words("rm rmdir shred unlink truncate")
+	outside         = words("curl wget ssh scp sftp rsync nc ncat telnet ftp docker podman kubectl helm gh glab aws gcloud az terraform mysql psql " +
 		"kill pkill killall chmod chown chgrp dd mkfs launchctl systemctl brew apt apt-get osascript open security crontab defaults")
 	// projectGit are the git subcommands that stay on this machine and
 	// discard nothing.
 	projectGit = []string{"status", "diff", "log", "show", "add", "commit", "ls-files", "rev-parse", "blame", "merge-base"}
-	// readBaseline is offered before anything was ever refused.
-	readBaseline = []string{"cat", "ls", "head", "tail", "grep", "rg", "wc", "diff"}
+	// contentGit are those of them that show what files hold.
+	contentGit = []string{"diff", "log", "show", "blame"}
+	// readBaseline is offered before anything was ever refused. No program that
+	// reads what files hold: the person would be asked for what claude runs by
+	// itself inside the project.
+	readBaseline = []string{"ls", "rg", "wc"}
+)
+
+// Why a rule for a program that reads what files hold does not come ticked.
+const (
+	NoteReadsOutside  = "it also lets the agents read files outside this project"
+	NoteShowsContents = "it shows what files hold, past versions included"
 )
 
 // claudeStrips are the wrappers claude itself removes before it matches a
@@ -198,9 +213,13 @@ func groupOf(rule string) (group string, risk Risk) {
 		switch {
 		case sub == "" || sub == "push":
 			return "outside", RiskRisky
+		case cmd[0] == "git" && !wrapped && slices.Contains(contentGit, sub):
+			return "contents", RiskDecide
 		case cmd[0] == "git" && !wrapped && slices.Contains(projectGit, sub):
 			return "project", RiskRecommended
 		}
+	case contentPrograms[cmd[0]] && !wrapped:
+		return "contents", RiskDecide
 	case readPrograms[cmd[0]] && !wrapped:
 		return "read", RiskRecommended
 	}
@@ -534,6 +553,9 @@ func Unapproved(root string, cfg config.Config, denied ...string) []UnapprovedRu
 		it := claudeItem(p.Item, checks, cfg.Guard.ProtectedPaths)
 		if it.Kind == grants.KindRule {
 			r := PermissionRule{Rule: it.Rule, Group: it.Group, Risk: it.Risk}
+			if it.Group == "contents" {
+				r.Note = ruleInfo(it.Rule, checks, cfg.Guard.ProtectedPaths).Note
+			}
 			secrets.mark(&r)
 			it.Group, it.Risk, it.Secrets, it.Note = r.Group, r.Risk, r.Secrets, r.Note
 			if len(r.Examples) > 0 {
@@ -659,6 +681,13 @@ func ruleInfo(rule string, checks map[string]checkRule, protected []string) Perm
 		return out
 	}
 	out.Group, out.Risk = groupOf(rule)
+	// True of a rule that takes any arguments, not of one command as written.
+	if prefix, ok := rulePrefix(rule); ok && out.Group == "contents" && (strings.HasSuffix(rule, ":*)") || strings.HasSuffix(rule, " *)")) {
+		out.Note = NoteReadsOutside
+		if strings.HasPrefix(prefix, "git ") {
+			out.Note = NoteShowsContents
+		}
+	}
 	tool, file, one := oneFileRule(rule)
 	if one && tool == "Edit" {
 		out.Note = NoteMayRefuse
@@ -688,6 +717,9 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 	want = append(want, toolRules...)
 	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 		for _, sub := range projectGit {
+			if slices.Contains(contentGit, sub) {
+				continue
+			}
 			want = append(want, "Bash(git "+sub+":*)")
 		}
 	}

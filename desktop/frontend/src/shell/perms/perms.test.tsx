@@ -206,14 +206,14 @@ describe("a refused task's notice", () => {
 
   it("asks again when the rules changed since they were shown", async () => {
     const card = await board();
-    server.perms = view({ tasks: [refused([ffmpeg, rule("Bash(jq:*)", "read")])] });
+    server.perms = view({ tasks: [refused([ffmpeg, rule("Bash(wc:*)", "read")])] });
     await click(allowButton(card));
     expect(h.files.AllowClaude).not.toHaveBeenCalled();
     expect(server.posts).toHaveLength(0);
     expect(within(card).getByText("This changed. Check it and allow again.")).toBeTruthy();
-    expect(within(card).getByText("It was refused: ffmpeg, jq")).toBeTruthy();
+    expect(within(card).getByText("It was refused: ffmpeg, wc")).toBeTruthy();
     await click(allowButton(card));
-    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(ffmpeg:*)", "Bash(jq:*)"]);
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(ffmpeg:*)", "Bash(wc:*)"]);
   });
 
   it("allowed but not queued: says so, and trying again does not grant again", async () => {
@@ -351,7 +351,7 @@ describe("a refused task's page", () => {
 });
 
 describe("the card before a run", () => {
-  const groups = groupsOf([rule("Bash(cat:*)", "read"), rule("WebSearch", "web", "decide"), rm]);
+  const groups = groupsOf([rule("Bash(wc:*)", "read"), rule("WebSearch", "web", "decide"), rm]);
   async function start() {
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
@@ -365,9 +365,9 @@ describe("the card before a run", () => {
     await start();
     expect(h.projects.StartRun).not.toHaveBeenCalled();
     const boxes = within(card()).getAllByRole("checkbox") as HTMLInputElement[];
-    expect(boxes.map((b) => [b.name, b.checked])).toEqual([["Bash(cat:*)", true], ["WebSearch", false], ["Bash(rm:*)", false]]);
+    expect(boxes.map((b) => [b.name, b.checked])).toEqual([["Bash(wc:*)", true], ["WebSearch", false], ["Bash(rm:*)", false]]);
     await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
-    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)"]);
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(wc:*)"]);
     expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -402,7 +402,7 @@ describe("the card before a run", () => {
   it("shows the new list instead of granting one that changed", async () => {
     server.perms = view({ groups });
     await start();
-    server.perms = view({ groups: groupsOf([rule("Bash(cat:*)", "read"), rule("Bash(ls:*)", "read")]) });
+    server.perms = view({ groups: groupsOf([rule("Bash(wc:*)", "read"), rule("Bash(ls:*)", "read")]) });
     await click(within(card()).getByRole("button", { name: /^Allow the .* and start$/ }));
     expect(h.files.AllowClaude).not.toHaveBeenCalled();
     expect(within(card()).getByText("This changed. Check it and allow again.")).toBeTruthy();
@@ -462,14 +462,14 @@ describe("the card in the chat", () => {
   });
 
   it("with nothing refused, offers what is missing", async () => {
-    server.perms = view({ groups: groupsOf([rule("Bash(cat:*)", "read")]) });
+    server.perms = view({ groups: groupsOf([rule("Bash(wc:*)", "read")]) });
     await chat();
     h.files.AllowClaude.mockImplementation(async () => {
       server.perms = view();
       return [];
     });
     await click(screen.getByRole("button", { name: "Allow" }));
-    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)"]);
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(wc:*)"]);
     expect(screen.getByText("Agents have what they need.")).toBeTruthy();
   });
 });
@@ -545,10 +545,44 @@ describe("a rule from a refused command that may reach secrets", () => {
     const card = await board();
     expect(within(card).getByRole("button", { name: /^Try again/ })).toBeTruthy();
   });
+  const outside = "it also lets the agents read files outside this project";
+  const shows = "it shows what files hold, past versions included";
+
+  // An orch from before this calls them recommended, refused or not.
+  it.each([
+    ["Bash(grep:*)", outside],
+    ["Bash(git diff:*)", shows],
+  ])("never ticks %s before a run, and says why on the row", async (r, why) => {
+    server.perms = view({ groups: groupsOf([rule(r, "read", "recommended", { asked: 0, secrets: undefined }), rule("Bash(ls:*)", "project", "recommended", { asked: 0 })]) });
+    const card = await beforeRun();
+    expect(boxes(card).sort()).toEqual([[r, false], ["Bash(ls:*)", true]].sort());
+    expect(within(card).getByText(why)).toBeTruthy();
+  });
+
+  it("is reviewed before it is allowed, though nothing in it reaches secrets", async () => {
+    server.perms = view({ tasks: [refused([ffmpeg, rule("Bash(jq:*)", "contents", "decide", { note: outside })])] });
+    const card = await board();
+    await click(within(card).getByRole("button", { name: "Review and allow" }));
+    const dialog = screen.getByRole("dialog");
+    expect(boxes(dialog)).toEqual([["Bash(ffmpeg:*)", true], ["Bash(jq:*)", false]]);
+    expect(within(dialog).getByText(outside)).toBeTruthy();
+  });
+
+  it("is not ticked in a form the window does not recognise, when the engine says it reads files", async () => {
+    server.perms = view({ tasks: [refused([rule("Bash(timeout 60 cat:*)", "contents", "decide", { note: outside })])] });
+    await click(within(await board()).getByRole("button", { name: "Review and allow" }));
+    expect(boxes(screen.getByRole("dialog"))).toEqual([["Bash(timeout 60 cat:*)", false]]);
+  });
+
+  it("stays ticked for a check orch already runs", async () => {
+    server.perms = view({ groups: groupsOf([rule("Bash(git diff --exit-code)", "project", "recommended", { note: "orch already runs this command to check each task" })]) });
+    const card = await beforeRun();
+    expect(boxes(card)).toEqual([["Bash(git diff --exit-code)", true]]);
+  });
 });
 
 describe("the card before a run, once answered", () => {
-  const cat = rule("Bash(cat:*)", "read");
+  const cat = rule("Bash(wc:*)", "read");
   const web = rule("WebSearch", "web", "decide");
   const card = () => screen.queryByRole("dialog", { name: "Before the agents start" });
   const names = () => (within(card()!).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => b.name);
@@ -587,9 +621,9 @@ describe("the card before a run, once answered", () => {
 
   it("shows a changed rule, and only that", async () => {
     await skipFirst({ groups: groupsOf([cat, web]) });
-    server.perms = view({ groups: groupsOf([rule("Bash(cat -n:*)", "read"), web]) });
+    server.perms = view({ groups: groupsOf([rule("Bash(wc -n:*)", "read"), web]) });
     await start();
-    expect(names()).toEqual(["Bash(cat -n:*)"]);
+    expect(names()).toEqual(["Bash(wc -n:*)"]);
   });
 
   it("shows a found rule that was not shown before, and only that", async () => {
@@ -631,7 +665,7 @@ describe("the card before a run, once answered", () => {
     expect(within(dialog).getAllByRole("checkbox")).toHaveLength(2);
     h.projects.StartRun.mockClear();
     await click(within(dialog).getByRole("button", { name: "Allow the ticked one" }));
-    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)"]);
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(wc:*)"]);
     expect(h.projects.StartRun).not.toHaveBeenCalled();
   });
 
@@ -710,7 +744,7 @@ describe("what the project comes with", () => {
 
 describe("what the person leaves out", () => {
   const item = (id: string, more: object = {}) => ({ id, kind: "rule", rule: `Bash(${id}:*)`, action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
-  const cat = { ...rule("Bash(cat:*)", "read"), id: "g1" };
+  const cat = { ...rule("Bash(wc:*)", "read"), id: "g1" };
   const web = { ...rule("WebSearch", "web", "decide"), id: "g2" };
   const card = () => screen.getByRole("dialog", { name: "Before the agents start" });
   const press = (name: string) => click(within(card()).getByRole("button", { name }));
@@ -764,7 +798,7 @@ describe("what the person leaves out", () => {
   ])("starts nothing when what was left out cannot be saved on %s, and tries again", async (_where, at) => {
     h.files.LeaveClaudeRules.mockRejectedValueOnce(new Error("read-only"));
     await startAt(at, all);
-    fireEvent.click(within(card()).getByRole("checkbox", { name: "use cat" }));
+    fireEvent.click(within(card()).getByRole("checkbox", { name: "use wc" }));
     const before = ticks();
     await press("Start without allowing any");
     expect(h.projects.StartRun).not.toHaveBeenCalled();
@@ -790,7 +824,7 @@ describe("what the person leaves out", () => {
     await press("Allow the 2 ticked and start");
     expect(h.projects.StartRun).not.toHaveBeenCalled();
     expect(within(card()).getByRole("alert").textContent).toContain(lost);
-    expect(within(card()).getByText("Saved: use u1 and use cat.")).toBeTruthy();
+    expect(within(card()).getByText("Saved: use u1 and use wc.")).toBeTruthy();
     await press("Try again");
     expect(h.files.LeaveClaudeRules).toHaveBeenLastCalledWith(at, ["g2"]);
     expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
@@ -941,7 +975,7 @@ describe("a server whose part of the app is old", () => {
 describe("a settings file under git", () => {
   const line = "The settings file is in git: what you allow here goes to whoever clones the project.";
   it.each([[true, 1], [false, 0], [undefined, 0]])("settings_tracked %s shows %s line in the card", async (tracked, n) => {
-    server.perms = view({ groups: groupsOf([rule("Bash(cat:*)", "read")]), settings_tracked: tracked });
+    server.perms = view({ groups: groupsOf([rule("Bash(wc:*)", "read")]), settings_tracked: tracked });
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
     const ask = screen.queryByRole("alertdialog");
@@ -971,7 +1005,7 @@ describe("a retry the engine refuses", () => {
 
 describe("one list before a run", () => {
   const item = (id: string, more: object = {}) => ({ id, kind: "rule", rule: `Bash(${id}:*)`, action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
-  const cat = { ...rule("Bash(cat:*)", "read"), id: "g1" };
+  const cat = { ...rule("Bash(wc:*)", "read"), id: "g1" };
   const make = { ...rule("Bash(make:*)", "other"), id: "make" };
   const del = { ...rule("Bash(rm:*)", "delete", "risky"), id: "g3" };
   const dirs = item("u2", { kind: "setting", rule: undefined, key: "permissions.additionalDirectories", value: '"/data"' });
@@ -992,7 +1026,7 @@ describe("one list before a run", () => {
 
   it("mixes what is missing with what the project has, the same thing once", async () => {
     await start(all);
-    expect(boxes().map((b) => b.name)).toEqual(["Bash(make:*)", "Bash(cat:*)", "permissions.additionalDirectories: \"/data\"", "Bash(rm:*)"]);
+    expect(boxes().map((b) => b.name)).toEqual(["Bash(make:*)", "Bash(wc:*)", "permissions.additionalDirectories: \"/data\"", "Bash(rm:*)"]);
     expect(within(card()).getAllByText("use make")).toHaveLength(1);
     expect(within(card()).getAllByText("already in the project")).toHaveLength(2);
     expect(within(card()).queryByRole("button", { name: /^(Approve|Refuse)/ })).toBeNull();
@@ -1001,9 +1035,9 @@ describe("one list before a run", () => {
 
   it("keeps the exact text behind Details", async () => {
     await start(all);
-    expect(within(card()).queryByText("Bash(cat:*)")).toBeNull();
-    fireEvent.click(within(card()).getByRole("button", { name: "Details: use cat" }));
-    expect(within(card()).getByText("Bash(cat:*)")).toBeTruthy();
+    expect(within(card()).queryByText("Bash(wc:*)")).toBeNull();
+    fireEvent.click(within(card()).getByRole("button", { name: "Details: use wc" }));
+    expect(within(card()).getByText("Bash(wc:*)")).toBeTruthy();
   });
 
   it("ticks what is not risky, and keeps the risky apart and unticked", async () => {
@@ -1031,7 +1065,7 @@ describe("one list before a run", () => {
   it("is just Start with nothing ticked", async () => {
     await start(all);
     tick("use make");
-    tick("use cat");
+    tick("use wc");
     expect(within(card()).queryByRole("button", { name: "Start without allowing any" })).toBeNull();
     await press("Start");
     expect(h.files.AllowClaude).not.toHaveBeenCalled();
@@ -1104,7 +1138,7 @@ describe("a refused task, on its card and on its page", () => {
 });
 
 describe("only what orch recommends comes ticked", () => {
-  const cat = { ...rule("Bash(cat:*)", "read"), id: "g1" };
+  const cat = { ...rule("Bash(wc:*)", "read"), id: "g1" };
   const web = { ...rule("WebSearch", "web", "decide"), id: "u1" };
   const odd = { ...rule("Bash(odd:*)", "other", "brand-new" as "risky"), id: "g3" };
   const found = { id: "u1", kind: "rule", rule: "WebSearch", action: "search the web", risk: "decide", group: "web", source: "project", approvable: true };
@@ -1122,7 +1156,7 @@ describe("only what orch recommends comes ticked", () => {
 
   it("leaves a web rule the project already has for the person to decide", async () => {
     await start({ groups: groupsOf([cat, web, odd]), unapproved: [found] });
-    expect(ticks(card())).toEqual([["Bash(cat:*)", true], ["WebSearch", false], ["Bash(odd:*)", false]]);
+    expect(ticks(card())).toEqual([["Bash(wc:*)", true], ["WebSearch", false], ["Bash(odd:*)", false]]);
     expect(ticks(section("You decide"))).toEqual([["WebSearch", false]]);
     expect(ticks(section("Risky: tick only what you need"))).toEqual([["Bash(odd:*)", false]]);
     await click(within(card()).getByRole("button", { name: "Allow the ticked one and start" }));
@@ -1152,7 +1186,7 @@ describe("only what orch recommends comes ticked", () => {
   });
 });
 
-const sure = { ...rule("Bash(cat:*)", "read"), id: "g1" };
+const sure = { ...rule("Bash(wc:*)", "read"), id: "g1" };
 const danger = { ...rule("Bash(rm:*)", "delete", "risky"), id: "g3" };
 const open = { ...rule("WebFetch", "web", "decide"), id: "g2" };
 const found = (more: object = {}) => ({ id: "u1", kind: "rule", rule: "Bash(make:*)", action: "x", risk: "recommended", group: "other", source: "project", approvable: true, ...more });
@@ -1241,7 +1275,7 @@ describe("the card keeps the keyboard", () => {
 
   it("gives focus back to the line that opened it", async () => {
     server.perms = view({ groups: groupsOf([sure]) });
-    localStorage.setItem(`orch.perms.answered:${root}`, JSON.stringify({ groups: { read: [JSON.stringify(["rule", "g1", "Bash(cat:*)"])] }, found: [] }));
+    localStorage.setItem(`orch.perms.answered:${root}`, JSON.stringify({ groups: { read: [JSON.stringify(["rule", "g1", "Bash(wc:*)"])] }, found: [] }));
     render(<RunPanel root={root} server="" running={false} project={project([])} />);
     await settle();
     const line = screen.getByRole("button", { name: "1 optional permission not allowed" });
@@ -1433,7 +1467,7 @@ describe("what the engine adds: editing, what was taken back, orch's own", () =>
   });
 
   it("never ticks what was taken back, and says when if the date comes", async () => {
-    await show({ groups: [group("revoked", "Permissions you took back", [{ ...ask("Bash(cat:*)", "revoked", "x", "recommended"), at: "2020-01-02T12:00:00Z" }, ask("Bash(make:*)", "revoked")])] });
+    await show({ groups: [group("revoked", "Permissions you took back", [{ ...ask("Bash(wc:*)", "revoked", "x", "recommended"), at: "2020-01-02T12:00:00Z" }, ask("Bash(make:*)", "revoked")])] });
     expect((within(card()).getAllByRole("checkbox") as HTMLInputElement[]).map((b) => b.checked)).toEqual([false, false]);
     expect(within(card()).getByText(/^You took this back on \S/)).toBeTruthy();
     expect(within(card()).getAllByText(/^You took this back/)).toHaveLength(1);
@@ -1571,7 +1605,7 @@ describe("what the card and the lists read like", () => {
     ["pt", "Há 4 permissões para revisar: 1 recomendada já marcada, 2 para você decidir e 1 com risco."],
   ] as const)("counts in %s what there is to review", async (lang, words) => {
     setLanguage(lang);
-    await start({ groups: groupsOf([rule("Bash(cat:*)", "read"), rule("WebSearch", "web", "decide"), rule("WebFetch", "web", "decide"), rm]) });
+    await start({ groups: groupsOf([rule("Bash(wc:*)", "read"), rule("WebSearch", "web", "decide"), rule("WebFetch", "web", "decide"), rm]) });
     expect(screen.getByRole("dialog").textContent).toContain(words);
   });
 
@@ -1817,7 +1851,7 @@ describe("a run asked for on a server's folder", () => {
   it("starts after the permissions card, with the server list read since the panel opened", async () => {
     const remote = "remote://ab12cd34/srv/demo";
     h.servers.List.mockResolvedValue([{ id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" }]);
-    server.perms = view({ groups: groupsOf([rule("Bash(cat:*)", "read")]) });
+    server.perms = view({ groups: groupsOf([rule("Bash(wc:*)", "read")]) });
     render(<RunPanel root={remote} server="Lab" running={false} project={{ ...project([]), id: "demo", root: remote } as ProjectTasks} confirmRun />);
     await settle();
     await click(within(screen.getByRole("dialog", { name: "Before the agents start" })).getByRole("button", { name: "Start without allowing any" }));
@@ -1888,7 +1922,7 @@ describe("taken back and not deniable", () => {
   });
 
   it("is never in the card before a run", async () => {
-    server.perms = view({ undenied: [held], groups: groupsOf([rule("Bash(cat:*)", "read")]) });
+    server.perms = view({ undenied: [held], groups: groupsOf([rule("Bash(wc:*)", "read")]) });
     render(<Tasks workspace={{ root, name: "app", project: project([task({ status: "todo", permission_denials: undefined })]) }} selected="" onSelect={() => {}} onInit={() => {}} confirmRun />);
     await settle();
     const card = screen.getByRole("dialog", { name: "Before the agents start" });

@@ -185,9 +185,13 @@ func itemText(it doctor.ClaudeItem) string {
 	return approvals.Printable(what) + "  " + approvals.Printable(it.Action)
 }
 
-// secretsText is why an item of the project's files is not recommended.
-func secretsText(note, example string) string {
-	return note + "; refused: " + approvals.Printable(example)
+// noteText is why an item of the project's files is not recommended, with the
+// refused command that made it so, if one did.
+func noteText(note, example string) string {
+	if example != "" {
+		note += "; refused: " + approvals.Printable(example)
+	}
+	return note
 }
 
 var reasonText = map[string]string{
@@ -227,8 +231,8 @@ func offerUnapproved(in *bufio.Reader, out io.Writer, items []doctor.UnapprovedR
 	var safe []string
 	for _, r := range items {
 		say("  %s", itemText(r.ClaudeItem))
-		if r.Secrets != "" {
-			say("    %s", secretsText(r.Note, r.Example))
+		if r.Secrets != "" || r.Note == doctor.NoteReadsOutside || r.Note == doctor.NoteShowsContents {
+			say("    %s", noteText(r.Note, r.Example))
 		}
 		if r.Approvable && r.Risk == doctor.RiskRecommended {
 			safe = append(safe, r.ID)
