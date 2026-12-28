@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, FolderSearch, Link2, RefreshCw, Search, TerminalSquare } from "lucide-react";
 import { Skills } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { InstallResult, Inspection, SkillList, SkillRow } from "../models";
 import { t as tr, useT } from "../i18n";
 import { toast, toastError, toasts } from "../toasts";
+import { useLatest, useOnReturn } from "../reread";
 import { countBySource, filterSkills, formatSize, installMessage, SOURCES, stateLabel, type SourceFilter } from "./skillsFilter";
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
@@ -27,17 +28,34 @@ export function SkillsView() {
   const [source, setSource] = useState<SourceFilter>("all");
   const [query, setQuery] = useState("");
 
-  const load = useCallback(() => {
-    setFailed(false);
-    return Skills.List().then(
-      (l) => {
-        setList(l);
-        for (const w of l.warnings ?? []) toasts.push({ kind: "warning", text: tr("skills.read_failed", { source: w.source, message: w.message }) });
-      },
-      (err) => (setFailed(true), toastError(err)),
-    );
-  }, []);
+  const latest = useLatest();
+  const warned = useRef(new Set<string>());
+  // quiet: a read nobody asked for. Its failure leaves the list and says
+  // nothing, and a warning already said is not said again.
+  const load = useCallback(
+    (quiet = false) => {
+      if (!quiet) setFailed(false);
+      const take = latest.ask();
+      return Skills.List().then(
+        (l) => {
+          if (!take()) return;
+          setList(l);
+          setFailed(false);
+          for (const w of l.warnings ?? []) {
+            const text = tr("skills.read_failed", { source: w.source, message: w.message });
+            if (!quiet || !warned.current.has(text)) toasts.push({ kind: "warning", text });
+            warned.current.add(text);
+          }
+        },
+        (err) => {
+          if (!quiet) (setFailed(true), toastError(err));
+        },
+      );
+    },
+    [latest],
+  );
   useEffect(() => void load(), [load]);
+  useOnReturn(() => void load(true));
 
   const rows = list?.skills ?? [];
   const counts = useMemo(() => countBySource(rows), [rows]);

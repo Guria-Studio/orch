@@ -383,7 +383,7 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
             value={task.status}
             disabled={running}
             onChange={(e) => void move(e.target.value)}
-            className="h-[26px] min-w-0 flex-1 cursor-pointer rounded-md bg-transparent px-1 text-[13px] outline-none disabled:cursor-default"
+            className="h-[26px] min-w-0 flex-1 cursor-pointer rounded-md bg-transparent px-1 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent/60 disabled:cursor-default"
           >
             {running && <option value={task.status}>{statusLabel("in-progress")}</option>}
             {MOVABLE.map((s) => (

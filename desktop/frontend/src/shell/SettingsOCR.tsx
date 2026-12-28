@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Browser } from "@wailsio/runtime";
 import { Personal } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { PersonalOCR, PersonalOCRTool } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { projectBase, type ProjectTasks } from "../api";
 import { useT } from "../i18n";
 import { errorText, postJSON } from "../taskApi";
+import { useLatest, useOnReturn } from "../reread";
 import { Press, button } from "./Press";
 import { SettingsGroup, StatusBadge } from "./settingsRows";
 
@@ -129,18 +130,24 @@ const Note = ({ children }: { children: ReactNode }) => <p className="text-xs te
 function ThisMac({ onRun }: { onRun: (command: string) => void }) {
   const t = useT();
   const [found, setFound] = useState<{ tool: PersonalOCRTool } | { error: string } | null>(null);
-  const asked = useRef(0);
-  const check = useCallback(async () => {
-    const n = ++asked.current;
-    setFound(null);
-    try {
-      const tool = await Personal.OCRTool();
-      if (n === asked.current) setFound({ tool });
-    } catch (err) {
-      if (n === asked.current) setFound({ error: errorText(err) });
-    }
-  }, []);
+  const latest = useLatest();
+  // quiet: a read nobody asked for. It does not say it is checking, and its
+  // failure keeps what was found.
+  const check = useCallback(
+    async (quiet = false) => {
+      const take = latest.ask();
+      if (!quiet) setFound(null);
+      try {
+        const tool = await Personal.OCRTool();
+        if (take()) setFound({ tool });
+      } catch (err) {
+        if (!quiet && take()) setFound({ error: errorText(err) });
+      }
+    },
+    [latest],
+  );
   useEffect(() => void check(), [check]);
+  useOnReturn(() => void check(true));
 
   const tool = found && "tool" in found ? found.tool : null;
   // Another program called ocr gets no command of ours.

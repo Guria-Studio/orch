@@ -256,3 +256,24 @@ describe("a task a person decided about", () => {
     expect(screen.getByText("needs ffmpeg")).toBeTruthy();
   });
 });
+
+// The keyboard: a row opens as a board card and a phase row do, by a native
+// button (Enter and Space), and the table stays a table.
+describe("the list's rows by keyboard", () => {
+  it("has a button named by the title in each row, which opens the task once", async () => {
+    const onSelect = vi.fn();
+    const project: ProjectTasks = { project_id: "app", project_name: "app", root, available: true, in_progress: 0, blocked: 0, done: 0, tasks: [task("T1", "todo")] };
+    render(<Tasks workspace={{ root, name: "app", project }} selected="" onSelect={onSelect} onInit={() => {}} />);
+    await act(() => vi.dynamicImportSettled());
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const open = within(screen.getByRole("table")).getByRole("button", { name: "Title of T1" });
+    expect(open.tagName).toBe("BUTTON"); // Enter and Space are the browser's
+    expect(open.className).not.toContain("outline-none");
+    open.focus();
+    expect(document.activeElement).toBe(open);
+    fireEvent.click(open);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith("T1");
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2);
+  });
+});

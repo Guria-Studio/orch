@@ -1,3 +1,4 @@
+import { useModal } from "./useModal";
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Clipboard, Events } from "@wailsio/runtime";
 import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, RefreshCw, Search, X } from "lucide-react";
@@ -689,18 +690,14 @@ export function ConfirmDiscard({ name, onConfirm, onCancel }: { name: string; on
 // A destructive action's confirmation: Cancel has the focus, Esc cancels.
 function ConfirmDialog({ title, body, action, onConfirm, onCancel }: { title: string; body: string; action: string; onConfirm: () => void; onCancel: () => void }) {
   const t = useT();
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onCancel]);
+  const { box, first } = useModal(onCancel);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onMouseDown={onCancel}>
-      <div role="alertdialog" aria-modal="true" aria-label={action} onMouseDown={(e) => e.stopPropagation()} className="w-80 rounded-lg border border-line-strong bg-sidebar p-4 shadow-xl shadow-black/50">
+      <div ref={box} role="alertdialog" aria-modal="true" aria-label={action} onMouseDown={(e) => e.stopPropagation()} className="w-80 rounded-lg border border-line-strong bg-sidebar p-4 shadow-xl shadow-black/50">
         <div className="text-sm font-medium">{title}</div>
         <p className="mt-1 text-xs text-muted-fg">{body}</p>
         <div className="mt-4 flex justify-end gap-2 text-xs">
-          <button type="button" autoFocus onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1 hover:bg-white/5">
+          <button ref={first} type="button" onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1 hover:bg-white/5">
             {t("common.cancel")}
           </button>
           <button type="button" onClick={onConfirm} className="rounded-md bg-red-500/90 px-3 py-1 text-white hover:bg-red-500">

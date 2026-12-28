@@ -11,6 +11,7 @@ import { RemoteFolderPicker } from "./RemoteFolderPicker";
 import { RemoteSessions } from "./RemoteSessions";
 import { ServerDialog } from "./ServerDialog";
 import { UpgradeConfirm } from "./UpgradeConfirm";
+import { useModal } from "./useModal";
 
 // Settings > Servers (C12): saved servers with their state, step, install
 // progress and last contact; add (ServerDialog), rename, remove after a
@@ -302,8 +303,8 @@ function RenameField({ initial, onSave, onDone }: { initial: string; onSave: (na
 function RemoveConfirm({ server, counts, onConfirm, onClose }: { server: ServerInfo; counts: OpenCounts; onConfirm: () => Promise<unknown>; onClose: () => void }) {
   const t = useT();
   const [working, setWorking] = useState(false);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => cancel.current?.focus(), []);
+  // Not while it is being removed: that cannot be interrupted.
+  const { box, first: cancel } = useModal(() => !working && onClose());
   const name = nameOf(server);
   const go = async () => {
     setWorking(true);
@@ -317,7 +318,7 @@ function RemoveConfirm({ server, counts, onConfirm, onClose }: { server: ServerI
   };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && !working && onClose()}>
-      <div role="alertdialog" aria-modal="true" aria-labelledby="server-remove-title" aria-describedby="server-remove-body" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose())} className="w-[420px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
+      <div ref={box} role="alertdialog" aria-modal="true" aria-labelledby="server-remove-title" aria-describedby="server-remove-body" className="w-[420px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
         <h2 id="server-remove-title" className="text-sm font-semibold">
           {t("remote.servers.remove_confirm.title", { name })}
         </h2>
