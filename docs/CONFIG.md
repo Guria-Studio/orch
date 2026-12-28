@@ -516,11 +516,40 @@ with the base goes back to its agent with the base merged in
 that moved cleanly while the task worked is merged into its worktree before
 the verify, and one that moves during the verify (another task landed) is
 merged in and the checks run again, without the LLM review, before anything
-lands (#522): what lands is what was verified. A failure there is a normal
+lands (#522; see [how orch merges](#how-orch-merges) for when the review runs
+too): what lands is what was verified. A failure there is a normal
 verify send-back, its `verify_failed` event marked `base_moved`. `orch init` writes `local`
 when the repository has no remote or `gh` is not on PATH; a project without
 the key keeps `github`. Moving to GitHub later: push the base branch, set
 `provider: github`. See the manual's "Starting without GitHub".
+
+### How orch merges
+
+**Landing a task** (`provider: local`) and the checks for conflicts (with the
+base, between two tasks' branches, and whether a pushed branch was taken) do not
+run a merge driver configured in the repository's own git config, `.git/config`.
+They use:
+
+- drivers in your global or system git config;
+- `.gitattributes` files **committed** to the repository, which choose git's own
+  drivers (`merge=union`, `binary`) and your global ones. `.git/info/attributes`
+  and uncommitted attribute files are not read;
+- the repository's rename settings and `core.sharedRepository`; no other merge
+  setting of its `.git/config` (`merge.renormalize`, line endings).
+
+**The merges inside a task's worktree** (a dependency's branch, and the base)
+are plain `git merge`, with everything the repository has: its drivers, hooks,
+filters and settings.
+
+So with a lockfile driver in the repository's config, only landing and the
+conflict checks change: a file that needs the driver there counts as a conflict,
+so the task goes back to its agent with the base merged in, or blocks naming the
+files. To have the driver everywhere, define it in your global git config.
+
+Where a base merge in the worktree holds other content than the merge above
+would, the verify that follows includes the LLM review, also where it would
+otherwise run the checks alone. Without `verify.enabled` or `verify.review`
+nothing is reviewed, as you chose.
 
 ### `github`
 
@@ -649,7 +678,7 @@ not a rebase, since orch squash-merges PRs. A clean merge is pushed and CI is
 polled again, with no agent and without spending an attempt. With
 `verify.enabled` the clean merge is verified first (#522): the checks and the
 E2E run on the merged worktree, off the run loop and without the LLM review,
-which already read the agent's diff; a pass is pushed, a failure goes to the
+which already read the agent's diff (but see [how orch merges](#how-orch-merges)); a pass is pushed, a failure goes to the
 agent with the failure in its feedback file — an attempt of this budget, the
 `ci_conflict_retry` event carrying `verify_failed: true` — and past
 `max_attempts` blocks the task naming the failing check. A merge that stops
@@ -1287,9 +1316,9 @@ is left, its edits to the dependency's files included; the reviewer is told in
 one line that the dependency's work is there. The checks still run on the
 whole branch, and `ORCH_CHANGED_FILES` lists all of it. The rules that keep a
 secret or a protected file from a reviewer also still read all the branch adds
-over the base. The merge made to compare with uses none of the repository's git
-settings, its merge drivers and attributes included. Where the two cannot be
-told apart (they conflict, git is older than 2.38, or the agent rewrote the
+over the base. The dependencies' merges are made again for the comparison, as
+[a land is merged](#how-orch-merges), so whatever the worktree's own merge did
+besides is reviewed as the task's. Where the two cannot be told apart (they conflict, git is older than 2.38, or the agent rewrote the
 history with a squash or a rebase), the whole diff is reviewed and the
 reviewer is told which files the dependency changed; `dispatch.tdd` and the
 rules then count them too. A task dispatched by an older orch is reviewed as
@@ -2237,7 +2266,9 @@ merges the queue **one PR at a time**:
   **not** the LLM review, which already read the agent's diff (decision 5) —
   and the merged branch is pushed; CI runs again and the PR merges at a later
   poll, against the base it was verified on. With `reverify: never`, or
-  without `verify.enabled`, the merge is pushed and CI alone judges it.
+  without `verify.enabled`, the merge is pushed and CI alone judges it. A merge
+  the repository's settings made other than [orch's own](#how-orch-merges) is
+  verified with the review, `reverify: never` included.
 - **Serial**: while the head's CI runs again, nothing behind it merges.
 - **Out of the queue**: a head whose base merge conflicts goes the
   `retry.conflict` way (#438); a re-verify that fails, or a `semantic_checks`

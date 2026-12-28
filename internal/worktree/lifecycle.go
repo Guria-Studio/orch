@@ -1475,6 +1475,9 @@ type MergeResult struct {
 	Conflicts []string
 	// Commits are the base's commits that touched them, "<hash> <subject>".
 	Commits []string
+	// Unlike: the committed merge does not hold what orch's own merge of the
+	// two commits does, so whoever reviewed them has not read it.
+	Unlike bool
 }
 
 // MergeBase merges the freshly fetched base into taskID's worktree (#438).
@@ -1513,7 +1516,8 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 			m.mu.Unlock()
 		}
 		m.noteBase(taskID, baseBranch, false)
-		return MergeResult{Moved: after != before}, nil
+		unlike := after != before && m.unlike(taskID, wt, strings.TrimSpace(before), ref)
+		return MergeResult{Moved: after != before, Unlike: unlike}, nil
 	}
 	out, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only", "-z", "--diff-filter=U")
 	files := strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
@@ -1539,6 +1543,33 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 		}
 	}
 	return MergeResult{Moved: true, Conflicts: files, Commits: commits}, nil
+}
+
+// unlike reports whether the merge of ref that `git merge` just committed on
+// before holds other content than orch's own merge of the same two commits
+// (MergeTree). A fast-forward made no merge. One that cannot be compared
+// counts as unlike.
+func (m *Manager) unlike(taskID, wt, before, ref string) bool {
+	out, err := m.run(taskID, "git", "-C", wt, "rev-list", "--parents", "--max-count=1", "HEAD")
+	c := strings.Fields(out)
+	if err == nil && len(c) > 0 {
+		var theirs string
+		theirs, err = m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", ref+"^{commit}")
+		if err == nil && c[0] == strings.TrimSpace(theirs) {
+			return false
+		}
+	}
+	if err != nil || len(c) != 3 || c[1] != before {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
+	defer cancel()
+	own, err := MergeTree(ctx, wt, Merge{Ours: c[1], Theirs: c[2], Attrs: c[2]})
+	if err != nil || len(own.Conflicts) > 0 {
+		return true
+	}
+	tree, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", c[0]+"^{tree}")
+	return err != nil || strings.TrimSpace(tree) != own.Tree
 }
 
 // RemoveAll removes every tracked worktree, once a branch holds what is in it:

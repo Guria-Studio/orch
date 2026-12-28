@@ -173,3 +173,33 @@ func TestOrchRunsNoFSMonitor(t *testing.T) {
 		t.Errorf("ran %q", r.log())
 	}
 }
+
+// A merge made in the worktree with the repository's settings says when it is
+// not the one orch's own make, so what follows can have it reviewed.
+func TestMergeBaseSaysWhenTheMergeIsNotOrchs(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		driver        bool
+		ahead, unlike bool
+	}{
+		{"a plain merge", false, true, false},
+		{"a driver changed the content", true, true, true},
+		{"a fast-forward", true, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newMerging(t)
+			wt := r.task("T-1")
+			if tt.ahead {
+				r.swap(wt, "a", "task")
+			}
+			r.swap(r.root, "h", "person")
+			if tt.driver {
+				r.driver(wt)
+			}
+			res, err := r.m.MergeBase("T-1", "main")
+			if err != nil || !res.Moved || len(res.Conflicts) > 0 || res.Unlike != tt.unlike {
+				t.Errorf("MergeBase = %+v, %v; want Unlike %v", res, err, tt.unlike)
+			}
+		})
+	}
+}
