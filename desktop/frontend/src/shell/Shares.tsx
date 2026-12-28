@@ -74,9 +74,9 @@ export function ShareRow({ share, onStop }: { share: Share; onStop: (id: string)
   const failed = share.state === "failed";
   return (
     <li className="rounded-lg border border-red-500/40 bg-red-500/5 p-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[13px]">localhost:{share.port}</span>
-        <span className="truncate text-xs text-muted-fg">{share.process}</span>
+        <span className="min-w-0 flex-1 basis-24 truncate text-xs text-muted-fg" title={share.process}>{share.process}</span>
         <span className={`ml-auto flex shrink-0 items-center gap-1 text-2xs ${failed ? "text-red-300" : "text-fg/70"}`}>
           {share.state === "starting" && <LoaderCircle className="size-3 animate-spin" />}
           {STATE_LABEL[share.state] ? t(STATE_LABEL[share.state]) : share.state}

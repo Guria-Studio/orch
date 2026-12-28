@@ -112,7 +112,7 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
             <h2 id="init-title" className="text-base font-semibold tracking-tight">
               {t(phase === "done" ? "shell.init.done_title" : "shell.init.title", { name: workspace.name })}
             </h2>
-            <p className="truncate font-mono text-2xs text-muted-fg">{placeText(workspace.root)}</p>
+            <p className="truncate font-mono text-2xs text-muted-fg" title={placeText(workspace.root)}>{placeText(workspace.root)}</p>
           </div>
           {!busy && (
             <button type="button" aria-label={t("common.close")} title={t("common.close")} onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">
@@ -151,7 +151,7 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
                     )}
                   </span>
                   <span className={`w-52 shrink-0 font-mono text-2xs ${state === "todo" && busy ? "text-muted-fg" : "text-fg/90"}`}>{path}</span>
-                  <span className="truncate text-2xs text-muted-fg">{t(what)}</span>
+                  <span className="truncate text-2xs text-muted-fg" title={t(what)}>{t(what)}</span>
                 </li>
               );
             })}

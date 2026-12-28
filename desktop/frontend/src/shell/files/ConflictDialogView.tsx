@@ -72,7 +72,7 @@ export function ConflictDialogView({ conflicts, remote, onDone }: { conflicts: T
           {t("files.conflict.title", { name: baseName(c.existing) })}
         </span>
         <span id={`${id}-incoming`}>{t("files.conflict.incoming", { name: label(c.item, c.itemDir) })}</span>
-        <span>{t("files.conflict.existing", { name: label(c.existing, c.existingDir) })}</span>
+        <span className="[overflow-wrap:anywhere]">{t("files.conflict.existing", { name: label(c.existing, c.existingDir) })}</span>
         {more && (
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />

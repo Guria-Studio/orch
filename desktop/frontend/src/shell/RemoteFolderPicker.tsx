@@ -113,7 +113,7 @@ export function RemoteFolderPicker({
           <ul>
             {dirs?.map((d) => (
               <li key={d} className="flex items-center gap-1">
-                <button type="button" className={`${link} flex-1 truncate text-left`} onClick={() => setTarget(joinPath(at ?? "", d))}>
+                <button type="button" title={d} className={`${link} min-w-0 flex-1 truncate text-left`} onClick={() => setTarget(joinPath(at ?? "", d))}>
                   {d}
                 </button>
                 <button type="button" aria-label={`${t(rowAction)}: ${d}`} className={`${link} text-xs`} onClick={() => void add(joinPath(at ?? "", d))}>

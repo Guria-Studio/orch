@@ -32,7 +32,7 @@ export function AgentTrustPrompt({ store = trustPrompt }: { store?: TrustStore }
           {t("chat.trust.title")}
         </h2>
         <div id="agent-trust-body" className="mt-2 space-y-2 text-xs">
-          <p className="break-all text-muted-fg">{t("chat.trust.body", { folder: visible(placeText(q.folder)), agent: visible(q.agent) })}</p>
+          <p className="[overflow-wrap:anywhere] text-muted-fg">{t("chat.trust.body", { folder: visible(placeText(q.folder)), agent: visible(q.agent) })}</p>
           {q.shadows ? <p className="rounded-md border border-amber-600/50 bg-amber-600/10 p-2 text-fg">{t("chat.trust.shadows", { agent: visible(q.agent), name: visible(q.shadows) })}</p> : null}
           <p className="text-muted-fg">{t("chat.trust.command")}</p>
           <pre className="max-h-40 overflow-auto rounded-md border border-line bg-bg p-2 font-mono text-[11px] whitespace-pre-wrap break-all text-fg select-text">{visible(q.command)}</pre>
