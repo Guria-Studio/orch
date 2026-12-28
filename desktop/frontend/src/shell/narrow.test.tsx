@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import { createToastStore } from "../toasts";
 import { Home, HomeServers } from "./Home";
+import { AgentPicker } from "./AgentPicker";
 import { FitRow } from "./statusbar/FitRow";
 import { Toaster } from "./Toaster";
 
@@ -44,6 +45,13 @@ describe("Home in a narrow window", () => {
     expect(shortens(within(row).getByText("Offline"), row)).toBe(false);
     expect(row.className).toContain("flex-wrap");
     expect(within(row).getByText("servidor-de-testes-antigo").title).toContain("servidor-de-testes-antigo");
+  });
+});
+
+describe("the agent picker of a new conversation", () => {
+  it("is never wider than the pane it opens in", () => {
+    const { container } = render(<AgentPicker root="" defaultSpec="" onClose={vi.fn()} onChat={vi.fn()} />);
+    expect((container.firstElementChild as HTMLElement).className).toContain("max-w-[calc(100%-1rem)]");
   });
 });
 

@@ -405,7 +405,7 @@ export function AgentPicker({
     } else if (action === "terminal" && p.agent?.terminal) onTerminal?.(p.agent);
   };
   return (
-    <div ref={box} className={`z-50 w-80 rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/50 ${className}`}>
+    <div ref={box} className={`z-50 w-80 max-w-[calc(100%-1rem)] rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/50 ${className}`}>
       <div className="flex items-center gap-1.5 px-2 py-1">
         <Search className="size-3.5 text-muted-fg" />
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder={t("chat.picker.search")} aria-label={t("chat.picker.search")} className="w-full bg-transparent py-0.5 text-[13px] outline-none placeholder:text-muted-fg" />
