@@ -111,3 +111,19 @@ describe("the open diff follows its file", () => {
     expect(h.Diff).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("the diff's toolbar in a narrow pane", () => {
+  it("wraps to more lines, so that no action is cut off", async () => {
+    h.Diff.mockResolvedValue(first);
+    mount();
+    await settle();
+    const stage = screen.getByRole("button", { name: "Stage file" });
+    const actions = stage.parentElement!;
+    for (const name of ["Previous change", "Next change", "Open file", "Refresh"]) expect(actions.contains(screen.getByRole("button", { name }))).toBe(true);
+    for (const box of [actions, actions.parentElement!]) {
+      expect(box.className).toContain("flex-wrap");
+      expect(box.className).not.toMatch(/(^|\s)h-9(\s|$)/);
+    }
+    expect(stage.className).toContain("whitespace-nowrap");
+  });
+});
