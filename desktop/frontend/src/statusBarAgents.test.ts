@@ -31,7 +31,7 @@ describe("agentsFoundRemote", () => {
 
 describe("agentsLabel", () => {
   it("names how many are found and how many are not", () => {
-    expect(agentsLabel(agentsFound([cli("claude")]), t)).toBe("Agent CLIs: 1 found, 6 not found");
+    expect(agentsLabel(agentsFound([cli("claude")]), t)).toBe("Agent CLIs: 1 found, 6 agents not found");
   });
 });
 

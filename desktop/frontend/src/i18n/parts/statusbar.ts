@@ -13,7 +13,7 @@ export const en = {
   "statusbar.quota.label_level": "{name} quota: {detail}, {level}",
   "statusbar.quota.label_none": "{name} quota: no data",
 
-  "statusbar.agents.not_found": { one: "{count} not found", other: "{count} not found" },
+  "statusbar.agents.not_found": { one: "{count} agent not found", other: "{count} agents not found" },
   "statusbar.agents.one_not_found": "{name} not found",
   "statusbar.agents.label": "Agent CLIs: {found} found, {missing}",
 
@@ -79,7 +79,7 @@ export const es = {
   "statusbar.quota.label_level": "Cuota de {name}: {detail}, {level}",
   "statusbar.quota.label_none": "Cuota de {name}: sin datos",
 
-  "statusbar.agents.not_found": { one: "{count} no encontrado", other: "{count} no encontrados" },
+  "statusbar.agents.not_found": { one: "{count} agente no encontrado", other: "{count} agentes no encontrados" },
   "statusbar.agents.one_not_found": "{name} no encontrado",
   "statusbar.agents.label": "CLIs de agentes: {found} encontrados, {missing}",
 
@@ -145,7 +145,7 @@ export const pt = {
   "statusbar.quota.label_level": "Cota de {name}: {detail}, {level}",
   "statusbar.quota.label_none": "Cota de {name}: sem dados",
 
-  "statusbar.agents.not_found": { one: "{count} não encontrado", other: "{count} não encontrados" },
+  "statusbar.agents.not_found": { one: "{count} agente não encontrado", other: "{count} agentes não encontrados" },
   "statusbar.agents.one_not_found": "{name} não encontrado",
   "statusbar.agents.label": "CLIs de agentes: {found} encontrados, {missing}",
 
