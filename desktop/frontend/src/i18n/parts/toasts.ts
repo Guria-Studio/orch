@@ -13,6 +13,8 @@ export const en = {
   "toast.params": "Params",
   "toast.repeated": { one: "Shown {count} time", other: "Shown {count} times" },
   "toast.waiting": { one: "+{count} more", other: "+{count} more" },
+  "toast.notices": { one: "{count} notice", other: "{count} notices" },
+  "toast.close_all": "Close all",
 };
 
 export const es = {
@@ -26,6 +28,8 @@ export const es = {
   "toast.params": "Parámetros",
   "toast.repeated": { one: "Mostrado {count} vez", other: "Mostrado {count} veces" },
   "toast.waiting": { one: "+{count} más", other: "+{count} más" },
+  "toast.notices": { one: "{count} aviso", other: "{count} avisos" },
+  "toast.close_all": "Cerrar todos",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -39,4 +43,6 @@ export const pt = {
   "toast.params": "Parâmetros",
   "toast.repeated": { one: "Mostrado {count} vez", other: "Mostrado {count} vezes" },
   "toast.waiting": { one: "+{count} a mais", other: "+{count} a mais" },
+  "toast.notices": { one: "{count} aviso", other: "{count} avisos" },
+  "toast.close_all": "Fechar todos",
 } satisfies Shape<typeof en>;

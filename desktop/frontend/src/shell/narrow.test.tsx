@@ -2,11 +2,10 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
-import { createToastStore } from "../toasts";
 import { Home, HomeServers } from "./Home";
 import { AgentPicker } from "./AgentPicker";
 import { FitRow } from "./statusbar/FitRow";
-import { Toaster } from "./Toaster";
+import { StatusBar } from "./StatusBar";
 
 // What a narrow window (900 px, both panels open) rests on: jsdom lays nothing
 // out, so these hold the rules the layout depends on. A state is never inside
@@ -64,11 +63,14 @@ describe("the status bar", () => {
   });
 });
 
-describe("the error notices", () => {
-  it("take their own room in the window instead of floating over its controls", () => {
-    render(<Toaster store={createToastStore()} />);
-    const region = screen.getByRole("region", { name: "Notifications" });
-    expect(region.className).not.toMatch(/\bfixed\b|\babsolute\b/);
-    expect(region.className).toContain("shrink-0");
+describe("the folded notices' item", () => {
+  it("is outside the row that moves things into More", async () => {
+    const { toasts } = await import("../toasts");
+    toasts.push({ kind: "error", text: "one" });
+    toasts.setOpen(true);
+    toasts.setOpen(false);
+    render(<StatusBar projects={[]} root="" localTerminals={0} actions={{} as never} />);
+    expect(screen.getByRole("button", { name: "1 notice" }).closest("[data-fit-row]")).toBeNull();
+    toasts.clear();
   });
 });

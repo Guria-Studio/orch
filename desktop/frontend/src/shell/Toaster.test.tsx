@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createToastStore, errorToast, type Scheduler } from "../toasts";
-import { Toaster } from "./Toaster";
+import { createToastStore, errorToast, FOLD_AFTER, type Scheduler } from "../toasts";
+import { NoticesItem, Toaster } from "./Toaster";
 
 const clip = vi.hoisted(() => ({ setText: vi.fn(() => Promise.resolve()) }));
 vi.mock("@wailsio/runtime", async (original) => ({ ...(await original<object>()), Clipboard: { SetText: clip.setText } }));
@@ -86,5 +86,92 @@ describe("Toaster", () => {
     });
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.getByText("+1 more")).toBeTruthy();
+  });
+});
+
+describe("folded notices", () => {
+  function folding(child?: string) {
+    vi.useFakeTimers();
+    const store = createToastStore();
+    render(
+      <>
+        <Toaster store={store}>{child && <div data-testid="card">{child}</div>}</Toaster>
+        <button type="button">elsewhere</button>
+        <NoticesItem store={store} />
+      </>,
+    );
+    return store;
+  }
+  const wait = (ms = FOLD_AFTER) => act(() => void vi.advanceTimersByTime(ms));
+  const push = (store: ReturnType<typeof createToastStore>, ...texts: string[]) => act(() => texts.forEach((text) => void store.push({ kind: "error", text })));
+  const item = () => screen.queryByRole("button", { name: /notices?$/ });
+
+  afterEach(() => vi.useRealTimers());
+
+  it("folds an error into the status bar item after 10 seconds, saying nothing new", () => {
+    const store = folding("telemetry");
+    push(store, "one");
+    expect(item()).toBeNull();
+    wait();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(item()!.textContent).toBe("1 notice");
+    expect(item()!.closest("[aria-live]")).toBeNull();
+    push(store, "two");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    wait();
+    expect(item()!.textContent).toBe("2 notices");
+    expect(screen.getByTestId("card").textContent).toBe("telemetry"); // not a notice: never folds
+  });
+
+  it("does not fold while the pointer or the focus is on it", () => {
+    const store = folding();
+    push(store, "one");
+    const card = screen.getByRole("alert");
+    fireEvent.pointerEnter(card);
+    wait(FOLD_AFTER * 2);
+    act(() => screen.getByRole("button", { name: "Dismiss" }).focus());
+    fireEvent.pointerLeave(card);
+    wait(FOLD_AFTER * 2);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    act(() => screen.getByRole("button", { name: "elsewhere" }).focus());
+    wait();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("lists what folded without announcing it, and closes one or all", () => {
+    const store = folding();
+    push(store, "one", "two", "three");
+    wait();
+    fireEvent.click(item()!);
+    expect(item()!.getAttribute("aria-expanded")).toBe("true");
+    for (const text of ["one", "two", "three"]) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("one").closest("[aria-live]")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]);
+    expect(screen.queryByText("one")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close all" }));
+    expect(screen.queryByText("two")).toBeNull();
+    expect(item()).toBeNull();
+    expect(store.snapshot().folded).toHaveLength(0);
+  });
+
+  it("closes the list on Escape and on a click outside, giving the focus back to the item", () => {
+    const store = folding();
+    push(store, "one");
+    wait();
+    fireEvent.click(item()!);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByText("one")).toBeNull();
+    expect(document.activeElement).toBe(item());
+
+    fireEvent.click(item()!);
+    fireEvent.mouseDown(screen.getByText("one"));
+    expect(screen.getByText("one")).toBeTruthy(); // inside
+    act(() => (document.activeElement as HTMLElement).blur());
+    fireEvent.mouseDown(document.body);
+    wait(50);
+    expect(screen.queryByText("one")).toBeNull();
+    expect(document.activeElement).toBe(item());
   });
 });

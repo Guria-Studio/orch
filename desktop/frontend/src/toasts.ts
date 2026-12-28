@@ -7,12 +7,13 @@ import { placeText } from "./hosts";
 // keeps its message beside the field; that is not a toast.
 //
 // One store for the window (`toasts`), rendered once by shell/Toaster.tsx.
-// Errors stay until dismissed; info and success go by themselves, warnings a
-// little later. An identical toast pushed again while the last one is still
-// up bumps its count instead of stacking a copy. At most `max` show at once:
-// a new one pushes out the oldest that is not an error, and when every one up
-// is an error the new one waits until one is dismissed. Timing goes through an
-// injected scheduler, so tests run on a fake clock.
+// Errors stay until dismissed: they float for FOLD_AFTER, then fold into the
+// list behind the status bar's item. Info and success go by themselves,
+// warnings a little later. An identical toast pushed again while the last one
+// is still up bumps its count instead of stacking a copy, and floats again. At
+// most `max` float at once: a new one pushes out the oldest that is not an
+// error, and when every one floating is an error the new one waits. Timing goes
+// through an injected scheduler, so tests run on a fake clock.
 
 export type ToastKind = "error" | "warning" | "info" | "success";
 
@@ -21,8 +22,11 @@ export type ToastInput = { kind: ToastKind; text: string; detail?: string; code?
 
 export type Toast = ToastInput & { id: number; count: number };
 
-/** What the Toaster draws: the toasts up, oldest first, and how many wait behind them. */
-export type ToastState = { visible: readonly Toast[]; waiting: number };
+/**
+ * What the Toaster draws: the toasts floating, oldest first, how many wait
+ * behind them, those folded into the list and whether the list is open.
+ */
+export type ToastState = { visible: readonly Toast[]; waiting: number; folded: readonly Toast[]; open: boolean };
 
 /** Runs fn after ms; the returned function cancels it. */
 export type Scheduler = { after: (ms: number, fn: () => void) => () => void };
@@ -35,6 +39,8 @@ export const realScheduler: Scheduler = {
 };
 
 export const MAX_VISIBLE = 4;
+/** How long a toast that stays floats before it folds, in ms. */
+export const FOLD_AFTER = 10_000;
 /** How long each kind stays up, in ms; null stays until dismissed. */
 export const LIFETIME: Record<ToastKind, number | null> = { error: null, warning: 8000, info: 5000, success: 5000 };
 
@@ -43,6 +49,12 @@ export type ToastStore = {
   push: (input: ToastInput) => number;
   dismiss: (id: number) => void;
   clear: () => void;
+  /** Stops a toast's folding clock while the pointer or the focus is on it; releasing starts it again. */
+  hold: (id: number, on: boolean) => void;
+  /** Opens or closes the list; opening folds into it every toast that stays. */
+  setOpen: (open: boolean) => void;
+  /** Dismisses everything the list shows. */
+  dismissFolded: () => void;
   snapshot: () => ToastState;
   subscribe: (listener: () => void) => () => void;
 };
@@ -56,36 +68,57 @@ function paramsKey(params: CodeParams): string {
   return JSON.stringify(keys.map((k) => [k, params[k] ?? null]));
 }
 
-export function createToastStore({ scheduler = realScheduler, max = MAX_VISIBLE, lifetime = LIFETIME }: { scheduler?: Scheduler; max?: number; lifetime?: Record<ToastKind, number | null> } = {}): ToastStore {
+export function createToastStore({
+  scheduler = realScheduler,
+  max = MAX_VISIBLE,
+  lifetime = LIFETIME,
+  foldAfter = FOLD_AFTER,
+}: { scheduler?: Scheduler; max?: number; lifetime?: Record<ToastKind, number | null>; foldAfter?: number | null } = {}): ToastStore {
   let list: Toast[] = [];
   let next = 1;
   let lastId = 0;
   const timers = new Map<number, () => void>();
   const listeners = new Set<() => void>();
-  let state: ToastState = { visible: [], waiting: 0 };
+  const folded = new Set<number>();
+  const held = new Set<number>();
+  let open = false;
+  let state: ToastState = { visible: [], waiting: 0, folded: [], open: false };
 
+  const floating = () => list.filter((x) => !folded.has(x.id));
+  const stays = (toast: Toast) => lifetime[toast.kind] == null;
   const disarm = (id: number) => {
     timers.get(id)?.();
     timers.delete(id);
   };
+  const forget = (id: number) => {
+    disarm(id);
+    folded.delete(id);
+    held.delete(id);
+  };
   // A toast's clock starts when it shows: one waiting behind sticky errors
-  // keeps its whole time for when it is seen.
+  // keeps its whole time for when it is seen. A toast that stays folds at the
+  // end of its clock; the others go.
   const arm = () => {
-    for (const toast of list.slice(0, max)) {
-      const ms = lifetime[toast.kind];
-      if (ms == null || timers.has(toast.id)) continue;
+    for (const toast of floating().slice(0, max)) {
+      const ms = lifetime[toast.kind] ?? foldAfter;
+      if (ms == null || timers.has(toast.id) || (stays(toast) && held.has(toast.id))) continue;
       timers.set(
         toast.id,
         scheduler.after(ms, () => {
           timers.delete(toast.id);
-          dismiss(toast.id);
+          if (!stays(toast)) return dismiss(toast.id);
+          folded.add(toast.id);
+          changed();
         }),
       );
     }
   };
   const changed = () => {
     arm();
-    state = { visible: list.slice(0, max), waiting: Math.max(0, list.length - max) };
+    const up = floating();
+    const kept = list.filter((x) => folded.has(x.id));
+    open = open && kept.length > 0;
+    state = { visible: up.slice(0, max), waiting: Math.max(0, up.length - max), folded: kept, open };
     listeners.forEach((l) => l());
   };
 
@@ -95,18 +128,20 @@ export function createToastStore({ scheduler = realScheduler, max = MAX_VISIBLE,
     if (last && same(last, input)) {
       list = list.map((x) => (x.id === last.id ? { ...x, count: x.count + 1 } : x));
       disarm(last.id); // its time starts again
+      folded.delete(last.id);
       changed();
       return last.id;
     }
     const toast: Toast = { ...input, id: next++, count: 1 };
     lastId = toast.id;
     list = [...list, toast];
-    if (list.length > max) {
-      // Room for the new one: the oldest up that is not an error goes.
-      const i = list.findIndex((x, k) => k < max && x.kind !== "error");
-      if (i >= 0) {
-        disarm(list[i].id);
-        list = list.filter((_, k) => k !== i);
+    const up = floating();
+    if (up.length > max) {
+      // Room for the new one: the oldest floating that is not an error goes.
+      const out = up.slice(0, max).find((x) => x.kind !== "error");
+      if (out) {
+        forget(out.id);
+        list = list.filter((x) => x !== out);
       }
     }
     changed();
@@ -115,15 +150,48 @@ export function createToastStore({ scheduler = realScheduler, max = MAX_VISIBLE,
 
   function dismiss(id: number) {
     if (!list.some((x) => x.id === id)) return;
-    disarm(id);
+    forget(id);
     list = list.filter((x) => x.id !== id);
     changed();
   }
 
   function clear() {
     for (const id of [...timers.keys()]) disarm(id);
+    folded.clear();
+    held.clear();
+    open = false;
     list = [];
     lastId = 0;
+    changed();
+  }
+
+  function hold(id: number, on: boolean) {
+    if (on === held.has(id) || !list.some((x) => x.id === id && stays(x))) return;
+    if (on) {
+      held.add(id);
+      disarm(id);
+    } else {
+      held.delete(id);
+      arm();
+    }
+  }
+
+  function setOpen(to: boolean) {
+    open = to;
+    if (to)
+      for (const toast of list.filter(stays)) {
+        disarm(toast.id);
+        held.delete(toast.id);
+        folded.add(toast.id);
+      }
+    changed();
+  }
+
+  function dismissFolded() {
+    for (const id of [...folded]) {
+      forget(id);
+      list = list.filter((x) => x.id !== id);
+    }
     changed();
   }
 
@@ -131,6 +199,9 @@ export function createToastStore({ scheduler = realScheduler, max = MAX_VISIBLE,
     push,
     dismiss,
     clear,
+    hold,
+    setOpen,
+    dismissFolded,
     snapshot: () => state,
     subscribe(listener) {
       listeners.add(listener);

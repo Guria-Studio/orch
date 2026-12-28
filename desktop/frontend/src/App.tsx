@@ -1162,9 +1162,6 @@ export default function App() {
             />
           )}
         </div>
-        <Toaster>
-          <TelemetryCard />
-        </Toaster>
         <StatusBar
           projects={list}
           root={activeRoot}
@@ -1217,6 +1214,9 @@ export default function App() {
         )}
         {quickOpen && <QuickOpen root={activeRoot} servers={servers.servers} label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
         {addChoice && <AddProjectFlow choice={addChoice} servers={servers.servers} onClose={() => setAddChoice(null)} onAdded={(root, r) => void projectAdded(root, r)} />}
+        <Toaster>
+          <TelemetryCard />
+        </Toaster>
       </div>
     </AddProjectContext.Provider>
   );
