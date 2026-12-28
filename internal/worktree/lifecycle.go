@@ -228,6 +228,22 @@ func (m *Manager) isAncestor(taskID, a, b string) bool {
 	return err == nil
 }
 
+// Holds says where commit, work of an earlier attempt at taskID, is now: on
+// the task's branch, or else on its newest salvage branch that has it, "" when
+// none does.
+func (m *Manager) Holds(taskID, commit string) (bool, string) {
+	if m.isAncestor(taskID, commit, "refs/heads/"+m.BranchName(taskID)) {
+		return true, ""
+	}
+	// Salvage names sort in the order they were made.
+	out, err := m.run(taskID, "git", "for-each-ref", "--count=1", "--sort=-refname", "--contains="+commit,
+		"--format=%(refname:short)", "refs/heads/"+m.BranchName(taskID)+SalvageMarker+"*")
+	if err != nil {
+		return false, ""
+	}
+	return false, strings.TrimSpace(out)
+}
+
 // Continue is Create over the branch an earlier attempt left, here or on
 // origin, whichever has the newer commits: false when neither is there. When
 // each has commits the other lacks nothing is moved and it is an error. The

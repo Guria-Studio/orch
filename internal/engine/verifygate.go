@@ -238,6 +238,9 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 		}
 	}
 	e2eExtra(extra, *res)
+	if res.Failure != "" {
+		s.noteRejected(ctx, id, extra)
+	}
 	if res.ScopeUnchecked != "" {
 		extra["scope_unchecked"] = res.ScopeUnchecked
 	}

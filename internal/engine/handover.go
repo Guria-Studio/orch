@@ -207,7 +207,7 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	id := entry.Task.ID
 	why := truncateReason(out.Result.ErrorMessage)
 	if cause == causeVerify {
-		why = verifyBlockReason(out.VerifyFailure)
+		why = s.verifyBlocked(id, out)
 		if s.setAside[id] {
 			why = withSetAside(why)
 		}
