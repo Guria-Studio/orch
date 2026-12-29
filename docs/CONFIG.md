@@ -201,10 +201,36 @@ Two conditions, or **`orch run` refuses to start** (`orch doctor`,
 (`worktree_mode`), and the git common directory is not under a path the agent
 writes anyway (`/tmp`, `$TMPDIR`, `~/.cache`, a `sandbox_allow` entry).
 
-What stays outside the sandbox: hooks stay on in orch's git, so a hook or a
-`verify.commands` entry that calls a script of the project runs the agent's copy
-of it unconfined. What is left of an agent's process group is stopped when it
-ends; a child that started a session of its own is not.
+With the sandbox on, orch also does less in a task's worktree:
+
+- When a base merge changes a lockfile, `worktree_setup` is not run again
+  there, so the dependencies may be old. The run's log says so.
+- Its diffs against the worktree, the reviewer's and a curation's included, do
+  not look for uncommitted changes inside a submodule.
+
+**The desktop app and a server's daemon run no git in a task's folder** of a
+project with the sandbox on. The task's diff shows its branch and says that the
+live changes are not shown. The git panel on that folder shows one sentence
+instead of changes, so there is no staging, committing or discarding there.
+Search and the file list of that folder ask git too, so they fail with the same
+refusal. Terminals and agent sessions you open in the folder run their own git,
+which orch does not control. The app and the daemon read the setting from the
+project's `.orchestrator/config.yaml`: a run that turns the sandbox on in
+another config file, or a config that cannot be read, gets no refusal.
+
+- **After you turn the sandbox off**, a folder a sandboxed task left is treated
+  like any other: orch, the app and the daemon run git in it again, with no
+  check. Look at what is in it, or delete it, first.
+- **An older app with a newer daemon** gets the refusal from the daemon, and
+  shows its sentence in English.
+- **A newer app with an older daemon** gets no refusal: the daemon runs git in
+  the folder as it did before. Update the daemon.
+
+**What the sandbox does not cover.** `verify.commands`, `worktree_setup` and
+git hooks run your project's scripts as you, unconfined, and an agent can edit
+the scripts they call. What is left of an agent's process group is stopped when
+it ends; a child that started a session of its own is not, and it can change a
+file between orch checking it and git using it.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
