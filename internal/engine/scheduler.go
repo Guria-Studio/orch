@@ -1025,7 +1025,18 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Env:        d.Env,
 	}
 	if s.Opts.Cfg.Dispatch.Sandbox {
-		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath, runnerPath)
+		gitDir, err := s.sandboxLaunch(workdir, promptPath)
+		if err != nil {
+			closeRunner()
+			release()
+			s.logger().Error("sandboxed dispatch refused", "task", task.ID, "err", err)
+			s.blockAtDispatch(ctx, task, route, err.Error())
+			return false, nil
+		}
+		sr.Sandbox = s.sandboxPolicy(route.Backend, workdir, gitDir, promptPath, runnerPath)
+		// Git's housekeeping writes what the agent may not.
+		sr.Env = guard.GitConfig(sr.Env, "gc.auto", "0", "maintenance.auto", "false")
+		d.Env = sr.Env
 	}
 	d.BaseCommit, d.StartCommit = s.dispatchCommits(task.ID) // before the agent can move a ref
 	d.DepsCommit = s.depsCommit(task.ID)

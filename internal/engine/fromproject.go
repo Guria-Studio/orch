@@ -271,6 +271,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	if r.worktreeMode {
 		wm := worktree.NewManager(paths.Root, !r.noPush)
 		wm.Setup = cfg.Dispatch.WorktreeSetup
+		wm.Sandboxed = cfg.Dispatch.Sandbox
 		wm.ApprovedOrigin = approvedOrigin(paths.Root)
 		wtManager = NewWorktreeManager(wm)
 		scheduler.Worktree = wtManager
