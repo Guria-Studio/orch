@@ -82,7 +82,7 @@ func TestConfinedBlockNamesOnlyItsOwnFolder(t *testing.T) {
 	if _, _, err := m.Create("T2", "main"); err != nil {
 		t.Fatal(err)
 	}
-	common := filepath.Join(root, ".git")
+	common := realPath(filepath.Join(root, ".git"))
 	put(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(common, "worktrees", "T2")+"\n")
 	err := m.ClearFinished("T1")
 	if err == nil || strings.Contains(err.Error(), "delete "+filepath.Join(common, "worktrees", "T2")) ||
