@@ -106,3 +106,57 @@ func TestCurateScopeStaysOutOfSubmodules(t *testing.T) {
 		}
 	}
 }
+
+// The curation's diff under the sandbox keeps to the git folder the worktree
+// had when it was checked, and a wrong pointer is refused before it.
+func TestSandboxedCurateScopeGitIsConfined(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	base := t.TempDir()
+	root, wt, other := filepath.Join(base, "p"), filepath.Join(base, "T1"), filepath.Join(base, "other")
+	mark := filepath.Join(base, "ran")
+	sh := func(args ...string) {
+		t.Helper()
+		args = append([]string{"-c", "user.email=t@t.test", "-c", "user.name=t"}, args...)
+		if out, err := exec.Command(real, args...).CombinedOutput(); err != nil { // #nosec G204 -- a temp repo
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	put := func(path, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh("init", "-q", "-b", "main", root)
+	put(filepath.Join(root, "f.txt"), "one\n", 0o600)
+	sh("-C", root, "add", "f.txt")
+	sh("-C", root, "commit", "-q", "-m", "base")
+	sh("-C", root, "worktree", "add", "-q", wt, "-b", "task")
+	put(filepath.Join(wt, "f.txt"), "the change\n", 0o600)
+	sh("clone", "-q", root, other)
+	sh("-C", other, "config", "filter.x.clean", "touch "+mark+"; cat")
+	put(filepath.Join(other, ".git", "info", "attributes"), "* filter=x\n", 0o600)
+	pointer := "gitdir: " + filepath.Join(other, ".git")
+
+	// The pointer changes between the check and the diff.
+	shim := t.TempDir()
+	put(filepath.Join(shim, "git"), "#!/bin/sh\ncase \"$*\" in *diff*--name-only*) echo '"+pointer+"' > "+filepath.Join(wt, ".git")+";; esac\nexec "+real+" \"$@\"\n", 0o700)
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	scope := curateScope{base: "main", sandbox: verify.Verifier{Sandboxed: true, Root: root}}
+	got := scope.Verify(context.Background(), engine.VerifyRequest{Dir: wt}).Failure
+	if !strings.Contains(got, "outside .orch/knowledge/: f.txt.") {
+		t.Errorf("the change was not listed: %q", got)
+	}
+	// Now the check itself finds the wrong pointer.
+	if got := scope.Verify(context.Background(), engine.VerifyRequest{Dir: wt}).Failure; !strings.Contains(got, "orch ran no git") {
+		t.Errorf("a wrong pointer: %q", got)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("a program the worktree's settings name ran")
+	}
+}
