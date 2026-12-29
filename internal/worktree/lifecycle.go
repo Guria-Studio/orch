@@ -1061,8 +1061,11 @@ func (m *Manager) marked(taskID, dir, base, tip string, to []string, byBase bool
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.run(taskID, append([]string{"git", "-C", dir, "diff", "--name-only", "-z", "--diff-filter=d",
-		strings.TrimSpace(from)}, to...)...)
+	args := []string{"git", "-C", dir, "diff", "--name-only", "-z", "--diff-filter=d"}
+	if m.Sandboxed {
+		args = append(args, "--ignore-submodules=dirty") // a submodule's settings are the agent's
+	}
+	out, err := m.run(taskID, append(append(args, strings.TrimSpace(from)), to...)...)
 	if err != nil {
 		return nil, err
 	}

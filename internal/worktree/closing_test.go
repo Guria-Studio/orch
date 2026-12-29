@@ -186,3 +186,25 @@ func TestSandboxedFileLeftUnstagedDoesNotBlock(t *testing.T) {
 		t.Errorf("nothing was left unstaged: %q", left)
 	}
 }
+
+// Marked's diff says on its command line not to look inside a submodule.
+func TestSandboxedMarkedStaysOutOfSubmodules(t *testing.T) {
+	m, _, _ := confinedRepo(t, true)
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+	script := "#!/bin/sh\necho \"$*\" >> " + log + "\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0o700); err != nil { // #nosec G306 -- a test's script
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := m.Marked("T1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(log) // #nosec G304 -- the test's own log
+	if err != nil || !strings.Contains(string(got), "--diff-filter=d --ignore-submodules=dirty") {
+		t.Errorf("git ran: %s (%v)", got, err)
+	}
+}
