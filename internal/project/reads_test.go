@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/guard"
 )
 
@@ -102,5 +103,22 @@ func TestPartialCloneReadFetchesOnlyWithTheSandboxOff(t *testing.T) {
 	})
 	if got, err := ReadAtRef(clone, "HEAD~1", "f"); err != nil || got != "old\n" {
 		t.Errorf("sandbox off: %q %v", got, err)
+	}
+}
+
+// Opening a sandboxed project, as the dashboard does for each of a portfolio,
+// sets how this process's git reads.
+func TestOpeningASandboxedProjectSetsHowGitReads(t *testing.T) {
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
+	t.Cleanup(func() { guard.Sandbox(false) })
+	root := t.TempDir()
+	var cfg config.Config
+	cfg.Dispatch.Sandbox = true
+	p, err := OpenWith(context.Background(), config.Paths{Root: root}, cfg)
+	if err == nil {
+		t.Cleanup(func() { _ = p.Close() })
+	}
+	if len(guard.ReadOnly(nil)) == 0 {
+		t.Errorf("the switch is off (open: %v)", err)
 	}
 }
