@@ -116,7 +116,7 @@ func Check(ctx context.Context, src Source) []Problem {
 	}
 	base := cmp.Or(src.Config.Dispatch.BaseBranch, "main")
 	if src.WorktreeMode && src.Config.VCS.Provider == config.VCSProviderLocal {
-		wg.Go(func() { dirtyAt = worktree.DirtyCheckout(ctx, src.Root, base) })
+		wg.Go(func() { dirtyAt = worktree.DirtyCheckout(ctx, src.Root, base, src.Config.Dispatch.Sandbox) })
 	}
 	wg.Wait()
 

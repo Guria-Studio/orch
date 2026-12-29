@@ -82,7 +82,7 @@ func (s *Server) integration(ctx context.Context, cfg config.Config) (integratio
 		Files:  []string{},
 		Tasks:  []integrationTask{},
 	}
-	got.CheckedOutDirty = worktree.DirtyCheckout(ctx, s.paths.Root, got.Base) != ""
+	got.CheckedOutDirty = worktree.DirtyCheckout(ctx, s.paths.Root, got.Base, cfg.Dispatch.Sandbox) != ""
 
 	base, onto := "refs/heads/"+got.Base, "refs/remotes/origin/"+got.PRBase
 	if !exists(onto) {
