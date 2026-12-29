@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -24,6 +25,7 @@ const maxAttachmentBytes = 100 << 20
 type E2EReport struct {
 	// root is Playwright's rootDir in the repository, which File is under.
 	root       string
+	sandboxed  bool      // dispatch.sandbox: attachments stay inside the worktree
 	TaskID     string    `json:"task_id"`
 	StartedAt  time.Time `json:"started_at"`
 	DurationMS int64     `json:"duration_ms"`
@@ -142,8 +144,8 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // run in worktree wrote, copies its attachments into artifactsDir and writes
 // the report there as ReportFile. The source report is removed: it is orch's
 // to read, not the task's to commit.
-func collectE2E(reportPath, worktree, artifactsDir, taskID, appURL string) (*E2EReport, error) {
-	b, err := os.ReadFile(reportPath) // #nosec G304 -- verify.e2e_report, inside the task's worktree
+func collectE2E(reportPath, worktree, artifactsDir, taskID, appURL string, sandboxed bool) (*E2EReport, error) {
+	b, err := readE2E(worktree, reportPath, sandboxed)
 	if err != nil {
 		return nil, fmt.Errorf("reading the E2E report: %w", err)
 	}
@@ -160,6 +162,7 @@ func collectE2E(reportPath, worktree, artifactsDir, taskID, appURL string) (*E2E
 		DurationMS: int64(pw.Stats.Duration),
 		AppURL:     appURL,
 		Tests:      []E2ETest{},
+		sandboxed:  sandboxed,
 	}
 	for _, e := range pw.Errors {
 		rep.Errors = append(rep.Errors, strings.TrimSpace(ansi.ReplaceAllString(e.Message, "")))
@@ -210,7 +213,7 @@ func (r *E2EReport) walk(s pwSuite, titles []string, worktree, artifactsDir stri
 				}
 				dir := attachmentDir(len(r.Tests))
 				for _, a := range res.Attachments {
-					test.Attachments = append(test.Attachments, copyAttachment(a.Name, a.ContentType, a.Path, worktree, artifactsDir, dir))
+					test.Attachments = append(test.Attachments, copyAttachment(a.Name, a.ContentType, a.Path, worktree, artifactsDir, dir, r.sandboxed))
 				}
 			}
 			switch test.Status {
@@ -248,32 +251,67 @@ func testStatus(pw string) string {
 // directory: by index, as titles make poor file names.
 func attachmentDir(i int) string { return fmt.Sprintf("t%03d", i+1) }
 
-func copyAttachment(name, contentType, src, worktree, artifactsDir, dir string) E2EAttachment {
+func copyAttachment(name, contentType, src, worktree, artifactsDir, dir string, sandboxed bool) E2EAttachment {
 	a := E2EAttachment{Name: name, ContentType: contentType, Source: relTo(worktree, src)}
 	if src == "" {
 		return a
 	}
-	info, err := os.Stat(src)
+	in, err := openE2E(worktree, src, sandboxed)
+	if err != nil {
+		return a
+	}
+	defer func() { _ = in.Close() }()
+	info, err := in.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxAttachmentBytes {
 		return a
 	}
 	rel := filepath.Join(dir, filepath.Base(src))
-	if err := copyFile(src, filepath.Join(artifactsDir, rel)); err != nil {
+	if err := copyFile(in, filepath.Join(artifactsDir, rel)); err != nil {
 		return a
 	}
 	a.Path = filepath.ToSlash(rel)
 	return a
 }
 
-func copyFile(src, dst string) error {
+// openE2E opens a file the E2E run left. Under the sandbox only one inside
+// worktree, reached through no link that leaves it, and the open does not wait
+// on a pipe.
+func openE2E(worktree, path string, sandboxed bool) (*os.File, error) {
+	if !sandboxed {
+		return os.Open(path) // #nosec G304 -- a file Playwright wrote for this run
+	}
+	rel, err := filepath.Rel(worktree, path)
+	if real, rerr := filepath.EvalSymlinks(worktree); rerr == nil && (err != nil || !filepath.IsLocal(rel)) {
+		rel, err = filepath.Rel(real, path) // Playwright names files by their resolved path
+	}
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(worktree)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
+// readE2E is the report openE2E opens at path.
+func readE2E(worktree, path string, sandboxed bool) ([]byte, error) {
+	f, err := openE2E(worktree, path, sandboxed)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return io.ReadAll(f)
+}
+
+func copyFile(in io.Reader, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return err
 	}
-	in, err := os.Open(src) // #nosec G304 -- an attachment Playwright wrote in the task's worktree
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304 -- under orch's own state dir
 	if err != nil {
 		return err

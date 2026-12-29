@@ -301,7 +301,7 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	if report == "" || len(commands) == 0 {
 		return res
 	}
-	rep, err := collectE2E(report, req.Dir, req.ArtifactsDir, req.TaskID, appURL)
+	rep, err := collectE2E(report, req.Dir, req.ArtifactsDir, req.TaskID, appURL, v.Sandboxed)
 	if err != nil {
 		slog.Warn("verify: the E2E report could not be read; keeping the command's verdict", "task", req.TaskID, "err", err)
 		if res.E2ERan {
