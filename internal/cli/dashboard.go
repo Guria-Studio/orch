@@ -509,7 +509,7 @@ func projectDashboardOptions(p *project.Project, static http.Handler, portal fs.
 		Releases:  dashboardReleases(),
 		CLILatest: cliLatest(cfg),
 		Steer: &project.Steer{Backend: backend, StateDir: paths.StateDir(), VCS: vcs.Config{Provider: cfg.VCS.Provider, Host: cfg.VCS.Host},
-			Root: paths.Root, BaseBranch: cfg.Dispatch.BaseBranch, TasksJSON: paths.TasksJSON(), Guard: cfg.Guard},
+			Root: paths.Root, BaseBranch: cfg.Dispatch.BaseBranch, TasksJSON: paths.TasksJSON(), Guard: cfg.Guard, Sandboxed: cfg.Dispatch.Sandbox},
 		Editor:    &project.TaskEditor{TasksJSON: paths.TasksJSON(), StateDir: paths.StateDir(), Routes: routerKeys(paths), Backend: backend, Source: "dashboard"},
 		Knowledge: &knowledge.Editor{Root: paths.Root, Events: backend, Source: "dashboard"},
 		// The same Filer `orch findings send` files through.

@@ -19,6 +19,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // RunLockFile is the file under a project's state directory that one `orch
@@ -59,6 +60,16 @@ type Steer struct {
 	// local mode, as `orch task salvage --accept` does, and what it will not
 	// tell the operator to push.
 	Guard config.Guard
+	// Sandboxed is dispatch.sandbox: git in a task's worktree runs as
+	// worktree.Confine says.
+	Sandboxed bool
+}
+
+// worktrees is the manager of the tasks' worktrees of s.Root.
+func (s Steer) worktrees() *worktree.Manager {
+	m := worktree.NewManager(s.Root, false)
+	m.Sandboxed = s.Sandboxed
+	return m
 }
 
 // Providers are the backends orch has an adapter for, the names
