@@ -27,7 +27,8 @@ func sandboxedTask(dir string) bool {
 		if err != nil {
 			continue
 		}
-		if res, err := config.Load(paths.ConfigYAML, paths.Root); err == nil && res.Config.Dispatch.Sandbox {
+		// A config that does not load may be the one that says sandbox.
+		if res, err := config.Load(paths.ConfigYAML, paths.Root); err != nil || res.Config.Dispatch.Sandbox {
 			return true
 		}
 	}

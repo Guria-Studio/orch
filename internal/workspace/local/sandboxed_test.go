@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
@@ -87,5 +88,50 @@ func TestSandboxOffTaskFolderIsLive(t *testing.T) {
 	}
 	if src := g.TaskSource(proj, "T1"); src.Kind != "worktree" || src.LiveOff {
 		t.Errorf("TaskSource = %+v", src)
+	}
+}
+
+// Search and the file list of a sandboxed task's folder walk it, with no git.
+func TestSandboxedTaskFolderIsStillListedAndSearched(t *testing.T) {
+	roots, proj, wt := taskFixture(t)
+	if err := os.WriteFile(filepath.Join(wt, "note.txt"), []byte("needle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setConfig(t, proj, "dispatch:\n  sandbox: true\n")
+	admit := func(ctx context.Context, root string) (*os.Root, error) { return Admit(ctx, roots, root) }
+	git := NewGit(GitOptions{Admit: admit, Roots: roots})
+	s := NewSearch(SearchOptions{Admit: admit, Git: git})
+	list, err := s.Paths(context.Background(), wt)
+	if err != nil || list.Source != "walk" || !slices.Contains(list.Paths, "note.txt") {
+		t.Errorf("Paths = %+v, %v", list, err)
+	}
+	done := make(chan SearchEvent, 16)
+	if err := s.Start(context.Background(), "1", wt, "needle", true, func(e SearchEvent) { done <- e }); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for e := range done {
+		found += len(e.Files)
+		if e.Done {
+			if e.Error != "" || e.ErrorCode != "" {
+				t.Errorf("search: %s %s", e.ErrorCode, e.Error)
+			}
+			break
+		}
+	}
+	if found == 0 {
+		t.Error("the search found nothing")
+	}
+}
+
+// A config that is there and does not load may be the one that says sandbox.
+func TestConfigThatDoesNotLoadCountsAsSandboxed(t *testing.T) {
+	_, proj, wt := taskFixture(t)
+	if sandboxedTask(wt) {
+		t.Error("a project with no sandbox is refused")
+	}
+	setConfig(t, proj, "dispatch:\n  sandbox: true\n  max_parallel: [\n")
+	if !sandboxedTask(wt) {
+		t.Error("a config that does not load reads as sandbox off")
 	}
 }
