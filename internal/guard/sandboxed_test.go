@@ -35,3 +35,40 @@ func TestSandboxedGitReadStartsNothing(t *testing.T) {
 		t.Error("the transport ran")
 	}
 }
+
+// Under the sandbox a read of the history checks no signature, which is a
+// program the repository's settings name.
+func TestSandboxedReadChecksNoSignature(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
+	dir, mark := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	sh := func(stdin string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- a temp repo
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	sh("", "init", "-q")
+	tree := sh("", "write-tree")
+	id := sh("tree "+tree+"\nauthor a <a@t> 1 +0000\ncommitter a <a@t> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----\n\nm\n",
+		"hash-object", "-t", "commit", "-w", "--stdin")
+	program := filepath.Join(t.TempDir(), "gpg")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\ntouch "+mark+"\n"), 0o700); err != nil { // #nosec G306 -- a test's script
+		t.Fatal(err)
+	}
+	sh("", "config", "log.showSignature", "true")
+	sh("", "config", "gpg.program", program)
+	Sandbox(true)
+	t.Cleanup(func() { Sandbox(false) })
+	if _, err := gitRead(dir, "log", "-1", "--format=%s", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("the signature program ran")
+	}
+}

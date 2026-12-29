@@ -24,5 +24,5 @@ func ReadOnly(env []string) []string {
 	if !sandboxed.Load() {
 		return env
 	}
-	return NoMonitor(append(env, "GIT_ALLOW_PROTOCOL=none"))
+	return GitConfig(append(env, "GIT_ALLOW_PROTOCOL=none"), "core.fsmonitor", "false", "log.showSignature", "false")
 }
