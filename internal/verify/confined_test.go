@@ -12,6 +12,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // taskRepo is a repository under base with a task worktree holding one
@@ -176,5 +177,58 @@ func TestSandboxedVerifyThroughALinkIsConfined(t *testing.T) {
 	}
 	if !slices.ContainsFunc(linkTold, func(a string) bool { return strings.Contains(a, "diff") }) {
 		t.Error("no diff was told the git folder")
+	}
+}
+
+// The reviewer's brief and the merge of the task's own commits are told the
+// git folder as the rest of verify is.
+func TestConfinedBriefAndMergeAreToldTheFolder(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, wt := taskRepo(t, base)
+	v := Verifier{Base: "main", Root: root, Sandboxed: true}
+	ctx, err := v.Confined(context.Background(), wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+	script := "#!/bin/sh\nprintf '%s\\t%s\\t%s\\n' \"$(pwd -P)\" \"${GIT_DIR:-unset}\" \"$*\" >> " + log + "\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0o700); err != nil { // #nosec G306 -- a test's script
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for name, run := range map[string]func(){
+		"brief": func() { v.taskBrief(ctx, contract.VerifyRequest{TaskID: "T1", Dir: wt}) },
+		"merge": func() {
+			if _, err := worktree.MergeTree(ctx, wt, worktree.Merge{Ours: "main", Theirs: "task", Attrs: "main"}); err != nil {
+				t.Error(err)
+			}
+		},
+	} {
+		_ = os.Remove(log)
+		run()
+		raw, err := os.ReadFile(log) // #nosec G304 -- the test's own log
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := 0
+		for line := range strings.Lines(string(raw)) {
+			// The reader of repository files takes no environment.
+			if f := strings.SplitN(line, "\t", 3); len(f) == 3 && f[0] == wt && !strings.Contains(f[2], "--literal-pathspecs") {
+				seen++
+				if f[1] == "unset" {
+					t.Errorf("%s: not told: %s", name, f[2])
+				}
+			}
+		}
+		if seen == 0 {
+			t.Errorf("%s ran no git in the worktree", name)
+		}
 	}
 }
