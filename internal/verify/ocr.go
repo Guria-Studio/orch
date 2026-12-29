@@ -106,7 +106,7 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 	}
 	// Asked before any reviewer is chosen, so it is asked once.
 	if req.Withhold != nil {
-		brief, _ := v.taskBrief(req) // what it leaves out, a reviewer that reads it says
+		brief, _ := v.taskBrief(ctx, req) // what it leaves out, a reviewer that reads it says
 		checked, err := v.screened(ctx, req.Dir, diff)
 		if err != nil {
 			res.ReviewUnavailable = "the change could not be read for the review"

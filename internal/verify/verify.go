@@ -547,7 +547,7 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		res.ReviewUnavailable = v.emptyChange(ctx, req)
 		return ""
 	}
-	brief, noSpec := v.taskBrief(req)
+	brief, noSpec := v.taskBrief(ctx, req)
 	if req.Withhold != nil {
 		checked, err := v.screened(ctx, dir, diff)
 		if err != nil {
@@ -741,8 +741,8 @@ func (v Verifier) checkout(ctx context.Context, dir string) guard.Checkout {
 
 // taskBrief is what the reviewer checks the change against: the task's title,
 // description and its section of the spec, read from the task's worktree.
-func (v Verifier) taskBrief(req contract.VerifyRequest) (string, []contract.UnreadFile) {
-	section, err := project.SpecSection(req.Dir, v.SpecRoot, req.SpecRef, v.checkout(context.Background(), req.Dir))
+func (v Verifier) taskBrief(ctx context.Context, req contract.VerifyRequest) (string, []contract.UnreadFile) {
+	section, err := project.SpecSection(req.Dir, v.SpecRoot, req.SpecRef, v.checkout(ctx, req.Dir))
 	var refused []contract.UnreadFile
 	if err != nil {
 		slog.Warn("verify: reading the task's spec failed; reviewing without it", "task", req.TaskID, "err", err)
