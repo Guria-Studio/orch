@@ -41,11 +41,16 @@ func Confine(root, wt string) (Confined, error) {
 		err = checkWorktreeConfig(root, common, gitDir)
 	}
 	if err != nil {
-		where := filepath.Join(common, "worktrees", filepath.Base(wt))
-		if gitDir != "" {
-			where = gitDir
+		// A folder is named for deletion only when it says it is this
+		// worktree's: the pointer that led there is the agent's.
+		drop := ""
+		for _, dir := range []string{gitDir, filepath.Join(common, "worktrees", filepath.Base(wt))} {
+			if back, berr := pointer(filepath.Join(dir, "gitdir"), ""); dir != "" && berr == nil && back == filepath.Join(realPath(wt), ".git") {
+				drop = ", delete " + dir
+				break
+			}
 		}
-		return c, fmt.Errorf("worktree: orch ran no git in %s: %w. Copy what you need from it, move it away, delete %s, and set the task to todo", wt, err, where)
+		return c, fmt.Errorf("worktree: orch ran no git in %s: %w. Copy what you need from it, move it away%s, and set the task to todo", wt, err, drop)
 	}
 	c = Confined{Common: common, GitDir: gitDir, Config: hooksConfig(root),
 		Env: []string{"GIT_DIR=" + gitDir, "GIT_COMMON_DIR=" + common, "GIT_WORK_TREE=" + wt}}
