@@ -8,12 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/guard"
@@ -119,9 +121,25 @@ func realPath(p string) string {
 	return filepath.Clean(p)
 }
 
+// readSmall reads a short regular file. The open does not wait on a pipe, the
+// check is made on what was opened and the read is bounded, so a file swapped
+// while orch reads it can neither hang it nor fill its memory.
+func readSmall(file string) ([]byte, error) {
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0) // #nosec G304 G703 -- a file of the worktree's git folder, checked below
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<16 {
+		return nil, fmt.Errorf("%s is not a small regular file", file)
+	}
+	return io.ReadAll(io.LimitReader(f, 1<<16))
+}
+
 // pointer reads a one-line file naming a path, relative to the file's folder.
 func pointer(file, prefix string) (string, error) {
-	data, err := readRegular(file)
+	data, err := readSmall(file)
 	if err != nil {
 		return "", err
 	}
@@ -183,7 +201,7 @@ func checkWorktreeConfig(root, common, gitDir string) error {
 	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if _, err := readRegular(file); err != nil {
+	if _, err := readSmall(file); err != nil {
 		return err
 	}
 	var main []string
