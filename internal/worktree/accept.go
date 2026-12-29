@@ -56,11 +56,18 @@ func (m *Manager) Preview(taskID string) (string, error) {
 		return "", fmt.Errorf("worktree: previewing %s: %w", taskID, err)
 	}
 	staged := func(args ...string) (string, error) {
+		full, dirs, config, err := m.confine(taskID, append([]string{"git", "-C", wt}, args...))
+		if err != nil {
+			return "", err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 		defer cancel()
 		// #nosec G204 -- fixed git subcommands on the task's own worktree.
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", wt}, args...)...)
+		cmd := exec.CommandContext(ctx, "git", full[1:]...)
 		cmd.Env = guard.NoMonitor(append(os.Environ(), "GIT_INDEX_FILE="+copied))
+		if m.Sandboxed {
+			cmd.Env = guard.GitConfig(append(cmd.Env, dirs...), config...)
+		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

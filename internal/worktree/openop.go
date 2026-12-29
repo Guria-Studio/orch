@@ -377,6 +377,13 @@ func (m *Manager) ignoredIn(taskID, gitDir, rules, paths string) (map[string]boo
 	args := []string{"-C", rules, "--git-dir=" + gitDir, "--work-tree=" + rules, "check-ignore", "-z", "--stdin", "--no-index"}
 	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommand on the task's own git dir
 	cmd.Env = guard.NoMonitor(os.Environ())
+	if m.Sandboxed {
+		common, err := CommonDir(m.root)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Env = append(cmd.Env, "GIT_COMMON_DIR="+common)
+	}
 	cmd.Stdin = strings.NewReader(strings.TrimRight(paths, "\x00") + "\x00")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -124,6 +124,11 @@ func (m *Manager) land(taskID, baseBranch, branch, message string, drop func() (
 		return Landing{}, fmt.Errorf("worktree: finding where %s is checked out: %w", baseBranch, err)
 	}
 	if at := worktreeUsing(list, baseBranch); at != "" {
+		// A task's agent can say where its worktree is, so only the project's
+		// own checkout is taken at its word.
+		if m.Sandboxed && realPath(at) != realPath(m.root) {
+			return Landing{}, fmt.Errorf("worktree: %s is checked out in %s; with dispatch.sandbox orch moves it only in %s: switch that folder to another branch", baseBranch, at, m.root)
+		}
 		_, err = m.run(taskID, "git", "-C", at, "merge", "--ff-only", "--quiet", commit)
 		if err != nil {
 			return Landing{}, fmt.Errorf("worktree: moving %s in %s to %s's work (uncommitted changes to the same files?): %w", baseBranch, at, taskID, err)

@@ -506,6 +506,11 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 // where neither orch/<id> nor `orch task salvage` has them, or "".
 func (m *Manager) keepLeftWork(taskID string) (string, error) {
 	wt := m.WorktreePath(taskID)
+	if m.Sandboxed && pathExists(wt) {
+		if _, err := Confine(m.root, wt); err != nil {
+			return "", err // nothing below may remove what could not be read
+		}
+	}
 	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
 		return "", nil // not a worktree any more: git has nothing to commit it to
 	}
@@ -1337,6 +1342,12 @@ func (m *Manager) Remove(taskID string) error {
 		if !pathExists(wtPath) {
 			continue
 		}
+		if m.Sandboxed {
+			if _, err := Confine(m.root, wtPath); err != nil {
+				errs = append(errs, err) // left for a person
+				continue
+			}
+		}
 		args := []string{"git", "worktree", "remove", "--force", wtPath}
 		if err := m.runBestEffort(taskID, args...); err != nil {
 			logGitWarning(taskID, args, err)
@@ -1564,7 +1575,11 @@ func (m *Manager) unlike(taskID, wt, before, ref string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 	defer cancel()
-	own, err := MergeTree(ctx, wt, Merge{Ours: c[1], Theirs: c[2], Attrs: c[2]})
+	dir := wt
+	if m.Sandboxed {
+		dir = m.root // the same repository, and MergeTree names no worktree
+	}
+	own, err := MergeTree(ctx, dir, Merge{Ours: c[1], Theirs: c[2], Attrs: c[2]})
 	if err != nil || len(own.Conflicts) > 0 {
 		return true
 	}

@@ -100,6 +100,9 @@ type Manager struct {
 	// nothing.
 	Setup string
 
+	// Sandboxed is dispatch.sandbox: git runs as Confine says.
+	Sandboxed bool
+
 	mu     sync.Mutex
 	active map[string]string // task id -> worktree path
 	start  map[string]string // task id -> the commit Create handed the agent
@@ -218,6 +221,10 @@ func (m *Manager) runWith(env []string, taskID string, args ...string) (string, 
 
 // runWithin is runWith bounded by timeout.
 func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, args ...string) (string, error) {
+	args, dirs, config, err := m.confine(taskID, args)
+	if err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
@@ -230,6 +237,9 @@ func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, 
 	// whole group, or a child still holding the pipes keeps Run waiting.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Env = guard.NoMonitor(append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...))
+	if m.Sandboxed {
+		cmd.Env = guard.GitConfig(append(cmd.Env, dirs...), config...)
+	}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 
@@ -237,7 +247,7 @@ func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	// ErrWaitDelay comes only after an exit 0: something git's hooks left
 	// running still holds the pipes.
 	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
