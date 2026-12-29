@@ -292,7 +292,7 @@ function Confirm({ creating, facts, shares, onClose, onChanged, onStop }: { crea
           type="button"
           disabled={busy}
           onClick={() => void create()}
-          className="flex items-center gap-1.5 rounded-md bg-red-500/90 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-60"
+          className="flex items-center gap-1.5 rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60"
         >
           {busy && <LoaderCircle className="size-3.5 animate-spin" />}
           {t("share.create")}

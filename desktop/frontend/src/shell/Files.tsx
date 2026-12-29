@@ -583,7 +583,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, serve
         </div>
       )}
       <div className="sticky top-0 z-10 flex items-center gap-1 bg-card px-2 pt-1 pb-1.5">
-        <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 focus-within:border-accent/60">
+        <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 focus-within:border-accent">
           <Search className="size-3.5 shrink-0 text-muted-fg" />
           <input
             value={query}
@@ -700,7 +700,7 @@ function ConfirmDialog({ title, body, action, onConfirm, onCancel }: { title: st
           <button ref={first} type="button" onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1 hover:bg-white/5">
             {t("common.cancel")}
           </button>
-          <button type="button" onClick={onConfirm} className="rounded-md bg-red-500/90 px-3 py-1 text-white hover:bg-red-500">
+          <button type="button" onClick={onConfirm} className="rounded-md bg-red-600 px-3 py-1 text-white hover:bg-red-700">
             {action}
           </button>
         </div>
@@ -801,7 +801,7 @@ function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; 
           data-cut={cut(e.path) ? "true" : undefined}
           tabIndex={focus === e.path || (!focus && depth === 0 && i === 0) ? 0 : -1}
           onFocus={(ev) => ev.target === ev.currentTarget && setFocus(e.path)}
-          className={`outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 ${cut(e.path) ? "opacity-50" : ""}`}
+          className={`outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${cut(e.path) ? "opacity-50" : ""}`}
         >
           <button
             type="button"
@@ -856,7 +856,7 @@ function Dir({ entry, root, depth, selected, onOpen, dropped, siblings, first }:
         data-cut={cut(entry.path) ? "true" : undefined}
         tabIndex={focus === entry.path || (!focus && first) ? 0 : -1}
         onFocus={(ev) => ev.target === ev.currentTarget && setFocus(entry.path)}
-        className={`outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 ${over ? "bg-accent/25 outline outline-1 -outline-offset-1 outline-accent" : ""} ${cut(entry.path) ? "opacity-50" : ""}`}
+        className={`outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${over ? "bg-accent/25 outline outline-1 -outline-offset-1 outline-accent" : ""} ${cut(entry.path) ? "opacity-50" : ""}`}
       >
         <button
           type="button"

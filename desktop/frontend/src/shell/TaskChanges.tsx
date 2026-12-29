@@ -317,7 +317,7 @@ function Review({ project, task, canAccept, check, onChanged }: { project: Proje
               }}
               aria-label={t(pending === "block" ? "shell.changes.reason_placeholder" : "shell.changes.note_placeholder")}
               placeholder={t(pending === "block" ? "shell.changes.reason_placeholder" : "shell.changes.note_placeholder")}
-              className="block min-h-14 w-full resize-y rounded-md border border-line-strong bg-card px-2 py-1.5 text-xs outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60"
+              className="block min-h-14 w-full resize-y rounded-md border border-line-strong bg-card px-2 py-1.5 text-xs outline-none select-text placeholder:text-muted-fg/70 focus:border-accent"
             />
           )}
           <div className="flex justify-end gap-1.5">
@@ -348,7 +348,7 @@ type Item = { li: number; line: GitLine };
 const KEEP = 3; // unchanged lines kept beside a change
 const PAGE = 1500; // lines drawn before "show more"
 const bg = (k: string) => (k === "add" ? "bg-emerald-500/10" : k === "del" ? "bg-red-500/10" : "");
-const gutter = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/50");
+const gutter = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/70");
 
 // comments names the task's drafts; with none the lines take no comments.
 export function FileDiff({ file, findings, comments }: { file: TaskDiffFile; findings: Finding[]; comments?: string }) {

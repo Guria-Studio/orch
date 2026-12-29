@@ -150,7 +150,7 @@ export function Minimap({ api }: { api: CanvasApi }) {
             stroke="currentColor"
             strokeWidth={1.5}
             vectorEffect="non-scaling-stroke"
-            className="text-accent"
+            className="text-accent-soft"
             style={{ cursor: "grab" }}
             onPointerDown={onRectDown}
             onClick={(e) => e.stopPropagation()}

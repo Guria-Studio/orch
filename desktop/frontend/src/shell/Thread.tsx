@@ -440,7 +440,7 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
   const style = (kind: string) =>
     kind.startsWith("allow") ? "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10" : "border-red-500/40 text-red-300 hover:bg-red-500/10";
   return (
-    <div className={`rounded-lg border p-3 ${item.done ? "border-line opacity-60" : "border-accent/50 bg-accent/5"}`}>
+    <div className={`rounded-lg border p-3 ${item.done ? "border-line" : "border-accent/50 bg-accent/5"}`}>
       <div className="mb-2 text-[13px] font-medium break-words">{item.title}</div>
       {replayedOn && <div className="mb-2 text-2xs text-muted-fg">{t("remote.chat.permission_replayed", { server: replayedOn })}</div>}
       <div className="flex flex-wrap gap-2">
@@ -451,7 +451,7 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
             disabled={item.done}
             title={o.kind === "allow_always" ? t("chat.permission.always_hint") : undefined}
             onClick={() => ChatService.Answer(conversation.id, item.id, o.optionId).catch((e) => toastError(e))}
-            className={`max-w-full rounded-md border px-3 py-1 text-xs font-medium break-words disabled:cursor-default ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
+            className={`max-w-full rounded-md border px-3 py-1 text-xs font-medium break-words disabled:cursor-default disabled:opacity-60 ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
           >
             {permissionLabel(o)}
           </button>
@@ -809,7 +809,7 @@ export function Composer({
           />
         ))}
       <div
-        className={`rounded-2xl border bg-card shadow-lg shadow-black/30 focus-within:border-accent/60 ${dragOver ? "border-accent" : "border-line-strong"}`}
+        className={`rounded-2xl border bg-card shadow-lg shadow-black/30 focus-within:border-accent ${dragOver ? "border-accent" : "border-line-strong"}`}
         data-file-drop-target
         data-composer-drop={root ?? ""}
         onDragOver={(e) => {
@@ -844,7 +844,7 @@ export function Composer({
             aria-autocomplete="list"
             aria-expanded={menuOpen}
             placeholder={busy && canQueue && !stopping ? t("chat.composer.queue_placeholder") : composerPlaceholder({ hasConversation: !!conversation, busy, stopping, noAgent })}
-            className={`relative block max-h-60 w-full resize-none break-words bg-transparent ${boxPad} outline-none placeholder:text-muted-fg/60`}
+            className={`relative block max-h-60 w-full resize-none break-words bg-transparent ${boxPad} outline-none placeholder:text-muted-fg/70`}
           />
         </div>
         {cmdHint && <div className="px-4 pb-1 font-mono text-2xs text-accent-soft">{t("chat.commands.input", { hint: cmdHint })}</div>}
@@ -1035,7 +1035,7 @@ export function NewThread({
 
   const header = (
     <div className="relative flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-2xs text-muted-fg">
-      <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent/60">
+      <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent">
         {!project && <option value={root}>{parseRoot(root).path.split("/").pop()}</option>}
         {workspaces.map((w) => (
           <option key={w.root} value={w.root}>
@@ -1051,7 +1051,7 @@ export function NewThread({
         disabled={!project}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={() => setChoosing((c) => !c)}
-        className="group/agent flex max-w-72 items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent/60 hover:bg-muted disabled:opacity-50"
+        className="group/agent flex max-w-72 items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent hover:bg-muted disabled:opacity-50"
       >
         {agentId ? <AgentLogo id={agentId} className="size-3.5" /> : null}
         <span className="truncate">{agentId ? brandFor(agentId).name : agents === null ? "…" : t("chat.picker.choose")}</span>

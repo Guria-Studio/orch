@@ -27,7 +27,7 @@ export function PRBadge({ prs, state, detail }: { prs: RowPR[]; state?: string; 
     if (!state || !NOTE_STATES.has(state)) return null;
     const why = t(`rows.pr.${state}` as "rows.pr.off", { detail: detail ?? "" }).trim();
     return (
-      <span role="img" aria-label={why} title={why} className="flex shrink-0 items-center px-0.5 text-muted-fg/60">
+      <span role="img" aria-label={why} title={why} className="flex shrink-0 items-center px-0.5 text-muted-fg/70">
         <CircleSlash className="size-3" strokeWidth={1.75} aria-hidden />
       </span>
     );

@@ -26,7 +26,7 @@ export function TaskOverview({ project, onOpenTask }: { project: ProjectTasks | 
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("shell.overview.filter")}
             aria-label={t("shell.overview.filter")}
-            className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-fg/50"
+            className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-fg/60"
           />
         </label>
       )}

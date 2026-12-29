@@ -4,6 +4,7 @@ import { AddProjectContext, AddProjectMenu } from "./AddProject";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { ago, projectBase, type ProjectTasks } from "../api";
 import { IconButton, ModelName, StatusDot } from "./bits";
+import { shownModel } from "../handover";
 import { t as tr, useT, type MessageKey } from "../i18n";
 import { errorText } from "../coded";
 import { toastError, toasts } from "../toasts";
@@ -155,23 +156,34 @@ export function TaskList({ projects, running, onSelect }: { projects: ProjectTas
       {rows.length === 0 ? (
         <p className="text-sm text-muted-fg">{tr(running ? "shell.list.no_agent" : "shell.list.nothing_open")}</p>
       ) : (
-        <ul className="divide-y divide-line rounded-lg border border-line">
-          {rows.map(({ p, t }) => (
-            <li key={`${projectBase(p)}/${t.id}`}>
-              <button
-                type="button"
-                onClick={() => onSelect({ project: projectBase(p), task: t.id })}
-                className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-white/5"
-              >
-                <StatusDot status={t.status} />
-                <span className="w-16 shrink-0 font-mono text-2xs text-muted-fg">{t.id}</span>
-                <span className="truncate text-[13px]">{t.title}</span>
-                <span className="ml-auto shrink-0 text-2xs text-muted-fg">{p.project_name || p.project_id}</span>
-                {t.model && <ModelName task={t} className="max-w-28 shrink-0 font-mono text-3xs text-muted-fg" />}
-                <span className="w-8 shrink-0 text-right text-[10px] tabular-nums text-muted-fg/70">{ago(t.last_updated)}</span>
-              </button>
-            </li>
-          ))}
+        // The rows share their columns, as Home's do. In a narrow pane what
+        // follows the title goes below it.
+        <ul className="@container grid grid-cols-[auto_fit-content(5rem)_minmax(0,1fr)_auto] gap-x-3 divide-y divide-line rounded-lg border border-line">
+          {rows.map(({ p, t }) => {
+            const project = p.project_name || p.project_id;
+            return (
+              <li key={`${projectBase(p)}/${t.id}`} className="col-span-full grid grid-cols-subgrid">
+                <button
+                  type="button"
+                  onClick={() => onSelect({ project: projectBase(p), task: t.id })}
+                  className="col-span-full grid grid-cols-subgrid items-center px-3 py-2 text-left hover:bg-white/5"
+                >
+                  <StatusDot status={t.status} />
+                  <span title={t.id} className="truncate font-mono text-2xs text-muted-fg">{t.id}</span>
+                  <span title={t.title} className="truncate text-[13px] @max-[340px]:col-span-2">{t.title}</span>
+                  <span className="flex min-w-0 items-center justify-end gap-x-3 text-2xs text-muted-fg @max-[340px]:col-span-2 @max-[340px]:col-start-3 @max-[340px]:flex-wrap @max-[340px]:justify-start">
+                    <span title={project} className="max-w-32 truncate">{project}</span>
+                    {t.model && (
+                      <span title={shownModel(t).model} className="max-w-28">
+                        <ModelName task={t} className="font-mono text-3xs" />
+                      </span>
+                    )}
+                    <span className="min-w-8 text-right text-[10px] tabular-nums text-muted-fg/70">{ago(t.last_updated)}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

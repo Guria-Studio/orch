@@ -17,6 +17,7 @@ import { RefreshButton } from "./statusbar/RefreshButton";
 import { ServerItem } from "./statusbar/ServerItem";
 import { SpendItem } from "./statusbar/SpendItem";
 import { TerminalsItem } from "./statusbar/TerminalsItem";
+import { STATE } from "../stateColors";
 
 // Where the footer's items take the user (App builds them).
 export type FooterActions = {
@@ -71,7 +72,7 @@ export function StatusBar({
           running: on("tasks") && (
             <>
               <span className="flex items-center gap-1.5">
-                <span className={`size-1.5 rounded-full ${running ? "bg-yellow-500" : "bg-neutral-500/50"}`} />
+                <span className={`size-1.5 rounded-full ${running ? STATE["in-progress"].dot : STATE.todo.dot}`} />
                 {t("shell.status.running", { count: running })}
               </span>
               {blocked > 0 && <span className="text-red-400">{t("shell.status.blocked", { count: blocked })}</span>}

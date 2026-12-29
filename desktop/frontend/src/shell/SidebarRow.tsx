@@ -52,7 +52,7 @@ export function SidebarRow({ row, active, expanded, onToggle, onOpen, onOpenTerm
       data-row={row.key}
       tabIndex={-1}
       aria-current={active ? "true" : undefined}
-      className={`group flex h-7 items-center rounded-md pr-1 ${active ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"} ${row.idle ? "opacity-60" : ""}`}
+      className={`group flex h-7 items-center rounded-md pr-1 ${active ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"} ${row.idle ? "opacity-70" : ""}`}
     >
       {onToggle && (
         <button

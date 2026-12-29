@@ -19,6 +19,7 @@ import { ModelName, StatusDot } from "./bits";
 import { DecisionLine } from "./DecisionLine";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { JudgeColumnSign, JudgeMark } from "./JudgeMark";
+import { STATE } from "../stateColors";
 
 // The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
 const TaskGraph = lazy(() => import("./graph/TaskGraph").then((m) => ({ default: m.TaskGraph })));
@@ -55,13 +56,6 @@ const tabs: { id: Tab; label: MessageKey; icon: typeof Columns3 }[] = [
   { id: "graph", label: "tasks.view.graph", icon: GitFork },
 ];
 
-const statusBorder: Record<string, string> = {
-  "in-progress": "border-yellow-500",
-  done: "border-emerald-500/40",
-  blocked: "border-red-500/50",
-  todo: "border-line-strong",
-  backlog: "border-line",
-};
 
 // One folder's tasks, as the dashboard shows them: a kanban, the phases, the
 // graph, with the run panel above (`orch run` of the project, on this Mac or
@@ -170,11 +164,11 @@ export function Tasks({
     ).then(() => onChanged?.());
   return (
     <div className="flex h-full flex-col">
-      {/* One line at any width: the counters give way first, then the name; the buttons never do. */}
+      {/* One line where it fits; narrow, the counters take a line of their own. The buttons never give way. */}
       <div className="@container shrink-0 border-b border-line">
-      <div className="flex items-center gap-3 px-5 py-2.5 @max-[420px]:gap-1.5 @max-[420px]:px-2">
-        <h2 title={workspace.name} className="min-w-0 truncate text-sm font-semibold tracking-tight">{workspace.name}</h2>
-        <span title={summary} className="min-w-0 flex-1 truncate text-2xs text-muted-fg tabular-nums">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 @max-[420px]:gap-x-1.5 @max-[420px]:px-2">
+        <h2 title={workspace.name} className="min-w-0 truncate @max-[420px]:flex-1 text-sm font-semibold tracking-tight">{workspace.name}</h2>
+        <span title={summary} className="min-w-0 flex-1 truncate text-2xs text-muted-fg tabular-nums @max-[420px]:order-last @max-[420px]:basis-full">
           {summary}
         </span>
         {onPlan && (
@@ -303,7 +297,7 @@ type ViewProps = { tasks: Task[]; selected: string; onSelect: (id: string) => vo
 type CardActions = { unblock: (task: Task) => Promise<void>; allow: (task: Task) => void; guard: () => boolean; changed?: () => void };
 
 const DELIVERY: Record<Delivery, { label: MessageKey; icon: typeof Hourglass; className: string }> = {
-  ci_pending: { label: "tasks.card.ci_pending", icon: Hourglass, className: "border-sky-500/40 text-sky-300" },
+  ci_pending: { label: "tasks.card.ci_pending", icon: Hourglass, className: `${STATE.ci.border} ${STATE.ci.text}` },
   ci_failure: { label: "tasks.card.ci_failure", icon: CircleX, className: "border-red-500/40 text-red-300" },
   ci_success: { label: "tasks.card.ci_success", icon: CircleCheck, className: "border-emerald-500/30 text-emerald-300/90" },
   merged_locally: { label: "tasks.card.merged_locally", icon: GitMerge, className: "border-emerald-500/30 text-emerald-300/90" },
@@ -365,7 +359,7 @@ function TaskCard({ task, project, selected, revealed, onSelect, actions }: { ta
   const blocked = decision ? null : blockedLine(task);
   const den = denials(task);
   const [busy, setBusy] = useState(false);
-  const border = selected || revealed ? "border-accent" : awaitingCI(task) ? "border-dashed border-sky-500" : statusBorder[task.status];
+  const border = selected || revealed ? "border-accent" : awaitingCI(task) ? `border-dashed ${STATE.ci.border}` : STATE[task.status]?.border;
   const unblock = async () => {
     setBusy(true);
     await actions.unblock(task);
@@ -376,11 +370,13 @@ function TaskCard({ task, project, selected, revealed, onSelect, actions }: { ta
   return (
     <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border} ${revealed ? "ring-2 ring-inset ring-accent" : ""}`}>
       <button type="button" onClick={() => onSelect(task.id)} className="block w-full px-2 py-1.5 text-left">
-        <div className="flex items-center gap-2 font-mono text-3xs text-muted-fg">
-          {task.status === "in-progress" && <StatusDot status={task.status} named />}
-          <span className="shrink-0">{task.id}</span>
-          {task.model && <ModelName task={task} />}
-          <span className="ml-auto shrink-0">{ago(task.last_updated)}</span>
+        {/* The time floats, so it stays on the id's line; the model sits between
+            them when it fits and otherwise takes the line below. */}
+        <div className="flow-root font-mono text-3xs text-muted-fg">
+          <span className="float-right ml-2">{ago(task.last_updated)}</span>
+          {task.status === "in-progress" && <span className="mr-2 inline-block"><StatusDot status={task.status} named /></span>}
+          <span className="mr-2 inline-block">{task.id}</span>
+          {task.model && <span className="inline-block max-w-full align-top"><ModelName task={task} /></span>}
         </div>
         <div title={task.title} className="mt-0.5 line-clamp-2 text-xs leading-snug">
           {task.title}
@@ -450,15 +446,15 @@ function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project
   return (
     // Narrow, the columns that only describe give way, so the title keeps the room.
     <div className="@container flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-3 px-5 py-2.5">
-        <label className="flex w-72 min-w-0 items-center gap-2 rounded-md border border-line-strong bg-card px-2 py-1 text-muted-fg focus-within:border-accent/60">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5">
+        <label className="flex min-w-48 max-w-72 flex-1 items-center gap-2 rounded-md border border-line-strong bg-card px-2 py-1 text-muted-fg focus-within:border-accent">
           <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("tasks.filter")}
             aria-label={t("tasks.filter")}
-            className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-muted-fg/60"
+            className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-muted-fg/70"
           />
         </label>
         <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-muted-fg">
@@ -487,7 +483,7 @@ function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project
                   <td className="w-24 border-b border-line px-2 py-1.5 font-mono text-2xs text-muted-fg">{x.id}</td>
                   <td className="max-w-0 border-b border-line px-2 py-1.5">
                     {/* The keyboard's way in, as a card's: a native button, so Enter and Space press it; the row takes the click. */}
-                    <button type="button" title={x.title} className="block w-full cursor-pointer truncate text-left">{x.title}</button>
+                    <button type="button" title={x.title} className="-mx-1 block w-[calc(100%+0.5rem)] cursor-pointer truncate px-1 text-left focus-visible:-outline-offset-2">{x.title}</button>
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-hidden empty:hidden">
                       <StateChips task={x} />
                       <BlockedHint task={x} project={project} />
@@ -667,7 +663,7 @@ export function Empty({ title, children }: { title: string; children: React.Reac
   return (
     <div className="flex h-full items-center justify-center p-8">
       <div className="max-w-sm text-center text-sm text-muted-fg">
-        <ListTodo className="mx-auto mb-3 size-8 text-muted-fg/50" strokeWidth={1.5} />
+        <ListTodo className="mx-auto mb-3 size-8 text-muted-fg/70" strokeWidth={1.5} />
         <h2 className="mb-2 text-base font-semibold text-fg">{title}</h2>
         {children}
       </div>

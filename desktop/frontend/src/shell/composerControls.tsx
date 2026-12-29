@@ -54,7 +54,7 @@ export function ModelPill({ conversation }: { conversation: Conversation }) {
         <div role="dialog" aria-label={t("chat.composer.model_effort")} className={`${panel} w-72`}>
           <div className="px-2 pt-1 pb-1.5 text-2xs text-muted-fg">{pill.model?.name || t("chat.composer.model")}</div>
           {models.length > SEARCH_AFTER && (
-            <label className="mx-1 mb-1 flex items-center gap-1.5 rounded-md border border-line bg-bg px-2 py-1 focus-within:border-accent/60">
+            <label className="mx-1 mb-1 flex items-center gap-1.5 rounded-md border border-line bg-bg px-2 py-1 focus-within:border-accent">
               <Search className="size-3 text-muted-fg" />
               <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("chat.composer.search_models")} aria-label={t("chat.composer.search_models")} className="w-full bg-transparent text-xs outline-none" />
             </label>

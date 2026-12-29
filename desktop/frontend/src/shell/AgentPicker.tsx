@@ -182,11 +182,12 @@ export function AgentMenu({
                   className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
                   <AgentLogo id={a.id} colored={selected} />
-                  <span className="truncate font-medium">{a.name}</span>
-                  <span className="truncate text-2xs text-muted-fg" title={a.chatError || undefined}>
+                  {/* The name matters more than what follows it: the rest shortens first. */}
+                  <span className="max-w-full shrink-0 truncate font-medium">{a.name}</span>
+                  <span className="min-w-0 truncate text-2xs text-muted-fg" title={a.chatError || `ACP · ${a.via}`}>
                     {a.chatError ? t("chat.picker.terminal_only") : a.via === "acp.agents" ? "ACP · acp.agents" : `ACP · ${a.via}`}
                   </span>
-                  {a.id === defaultId && <span className="rounded border border-line-strong px-1 text-2xs text-muted-fg">{t("chat.picker.default")}</span>}
+                  {a.id === defaultId && <span title={t("chat.picker.default")} className="min-w-0 truncate rounded border border-line-strong px-1 text-2xs text-muted-fg">{t("chat.picker.default")}</span>}
                 </button>
                 {hasDetails && (
                   <button
@@ -221,7 +222,7 @@ export function AgentMenu({
               }}
               placeholder={t("chat.picker.prompt")}
               aria-label={t("chat.picker.prompt")}
-              className="block w-full resize-none rounded-md border border-line bg-bg/60 px-2 py-1.5 text-xs outline-none placeholder:text-muted-fg/70 focus:border-accent/60"
+              className="block w-full resize-none rounded-md border border-line bg-bg/60 px-2 py-1.5 text-xs outline-none placeholder:text-muted-fg/70 focus:border-accent"
             />
           )}
           {(p.model || p.effort) && (
@@ -229,14 +230,14 @@ export function AgentMenu({
               {[p.lastKnown?.models.find((m) => m.value === p.model)?.name || p.model, p.lastKnown?.efforts.find((m) => m.value === p.effort)?.name || p.effort].filter(Boolean).join(" · ")}
             </div>
           )}
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {onTerminal && (
               <button
                 type="button"
                 disabled={!agent.terminal}
                 title={agent.terminal ? `${t("chat.picker.start_terminal")} (⌘↵)` : t("chat.picker.no_terminal")}
                 onClick={terminal}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-line-strong px-2 py-1 text-xs hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-40"
+                className="flex flex-1 whitespace-nowrap items-center justify-center gap-1.5 rounded-md border border-line-strong px-2 py-1 text-xs hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-40"
               >
                 <SquareTerminal className="size-3.5" /> {t("chat.picker.start_terminal")}
               </button>
@@ -246,7 +247,7 @@ export function AgentMenu({
               disabled={!!agent.chatError}
               title={agent.chatError || `${chatLabel} (↵)`}
               onClick={chat}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent px-2 py-1 text-xs font-medium text-white hover:bg-accent/90 disabled:cursor-default disabled:bg-muted disabled:text-muted-fg"
+              className="flex flex-1 whitespace-nowrap items-center justify-center gap-1.5 rounded-md bg-accent px-2 py-1 text-xs font-medium text-white hover:bg-accent/90 disabled:cursor-default disabled:bg-muted disabled:text-muted-fg"
             >
               <MessageSquare className="size-3.5" /> {chatLabel}
             </button>

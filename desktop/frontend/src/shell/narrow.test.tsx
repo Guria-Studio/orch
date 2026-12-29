@@ -3,7 +3,10 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import { Home, HomeServers } from "./Home";
-import { AgentPicker } from "./AgentPicker";
+import { TaskList } from "./Main";
+import { AgentMenu, AgentPicker } from "./AgentPicker";
+// @ts-ignore: no Node types in this project
+import { readFileSync } from "node:fs";
 import { placeBeside } from "../agentPicker";
 import { FitRow } from "./statusbar/FitRow";
 import { StatusBar } from "./StatusBar";
@@ -55,13 +58,18 @@ describe("Home in a narrow window", () => {
       expect(row.children).toHaveLength(2);
       expect(row.firstElementChild!.tagName.toLowerCase()).toBe("svg");
       const text = row.lastElementChild!;
-      expect(text.className).toContain("flex-wrap");
+      // Project and task are as wide as the longest one, the same on every row.
+      expect(row.closest("ul")!.className).toContain("grid-cols-[auto_fit-content(6rem)_fit-content(4rem)_minmax(0,1fr)]");
+      for (const track of [row.closest("li")!, row, text]) expect(track.className).toContain("grid-cols-subgrid");
+      for (const cell of [text.children[0], text.children[1]]) expect(cell.className).not.toMatch(/(^| )w-\d/);
+      // Narrow, the block takes a line of its own, under the project's name.
+      expect(screen.getByText(first, { exact: false }).parentElement!.className).toContain("@max-[340px]:col-span-3");
       const block = screen.getByText(first, { exact: false }).parentElement!;
       expect(block).toBe(screen.getByText(last, { exact: false }).parentElement);
       expect(block.parentElement).toBe(text);
       // Only a working row's block wraps again: nothing of its facts is lost.
       expect(block.className.includes("flex-wrap")).toBe(task === "T-4");
-      expect(block.className).toContain("flex-1");
+      expect(row.closest("ul")!.className).toContain("minmax(0,1fr)");
     }
   });
 
@@ -136,5 +144,53 @@ describe("the folded notices' item", () => {
     render(<StatusBar projects={[]} root="" localTerminals={0} actions={{} as never} />);
     expect(screen.getByRole("button", { name: "1 notice" }).closest("[data-fit-row]")).toBeNull();
     toasts.clear();
+  });
+});
+
+describe("text cut with room to spare", () => {
+  const agent = { id: "claude", name: "Claude Code", via: "claude-agent-acp", terminal: true, chatError: "" };
+  const p = { agents: [agent], rows: [agent], active: 0, setActive: vi.fn(), agent, open: false, setOpen: vi.fn(), model: "", effort: "", prompt: "", setPrompt: vi.fn(), lastKnown: null };
+
+  it("keeps an agent's name whole before its adapter and its badge", () => {
+    Element.prototype.scrollIntoView = vi.fn(); // jsdom has none
+    render(<AgentMenu p={p as never} defaultSpec="claude" root="/code/x" chatLabel="Use this agent" onChat={vi.fn()} onTerminal={vi.fn()} onManage={vi.fn()} />);
+    const name = screen.getByText("Claude Code");
+    expect(name.className).toContain("shrink-0");
+    for (const other of [screen.getByText("ACP · claude-agent-acp"), screen.getByText("default")]) expect(other.className).toContain("min-w-0 truncate");
+    const use = screen.getByRole("button", { name: "Use this agent" });
+    expect(use.className).toContain("whitespace-nowrap");
+    expect(use.parentElement!.className).toContain("flex-wrap");
+  });
+
+  it("lets saved chats share a row, and wraps them only below a readable width", async () => {
+    vi.stubGlobal("fetch", async () => ({ ok: false, json: async () => ({}) }));
+    render(<Home workspaces={[]} conversations={[chat] as never} chatOrder={["c1"]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
+    const chip = screen.getByText(chat.title).closest("button")!;
+    for (const c of ["min-w-0", "max-w-max", "flex-[1_1_9rem]"]) expect(chip.className).toContain(c);
+  });
+
+  // The tasks tab needs a whole project to draw: its classes are read.
+  it("lets the tasks tab's counters, filter take another line", () => {
+    const source: string = readFileSync("src/shell/Tasks.tsx", "utf8");
+    expect(source).toContain("@max-[420px]:order-last @max-[420px]:basis-full");
+    expect(source).toContain('className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5"');
+  });
+});
+
+describe("the agents page in a narrow pane", () => {
+  const long = "projeto-com-um-nome-muito-comprido";
+  const projects = [{ project_id: "p", project_name: long, tasks: [{ id: "T-1", title: "Criar a tela de login", status: "in-progress", model: "claude/sonnet", last_updated: new Date().toISOString() }] }];
+
+  // jsdom lays nothing out: what keeps the row inside its pane is its shape.
+  it("shares the rows' columns and puts the rest under the title", () => {
+    render(<TaskList projects={projects as never} running onSelect={vi.fn()} />);
+    const title = screen.getByText("Criar a tela de login");
+    const row = title.closest("button")!;
+    expect(row.closest("ul")!.className).toContain("grid-cols-[auto_fit-content(5rem)_minmax(0,1fr)_auto]");
+    for (const track of [row.closest("li")!, row]) expect(track.className).toContain("grid-cols-subgrid");
+    const rest = screen.getByText(long).parentElement!;
+    for (const c of ["@max-[340px]:col-start-3", "@max-[340px]:flex-wrap"]) expect(rest.className).toContain(c);
+    for (const text of ["T-1", "Criar a tela de login", long]) expect(screen.getByText(text).title).toBe(text);
+    expect(screen.getByText("claude/sonnet").closest("[title]")!.getAttribute("title")).toBe("claude/sonnet");
   });
 });

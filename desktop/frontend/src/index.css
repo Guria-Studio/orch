@@ -5,7 +5,8 @@
 /*
  * Dark palette and chrome sizes after Orca's (github.com/stablyai/orca,
  * src/renderer/src/assets/main.css, MIT, (c) 2026 Lovecast Inc.); the accent
- * is orch's violet (site/assets/icon.svg).
+ * is orch's violet (site/assets/icon.svg), a shade deeper so that white on it
+ * reads; the quiet text is a shade lighter for the same reason (contrast.test.ts).
  */
 @theme {
   --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -15,17 +16,26 @@
   --color-fg: #f0f0f0;
   --color-card: #171717;
   --color-muted: #262626;
-  --color-muted-fg: #acacac;
+  --color-muted-fg: #b8b8b8;
   --color-hover: #404040;
   --color-line: rgb(255 255 255 / 0.07);
   --color-line-strong: rgb(255 255 255 / 0.14);
   --color-sidebar: #1c1c1c;
   --color-sidebar-accent: #2a2a2a;
-  --color-accent: #8b5cf6;
+  --color-accent: #8250f4;
   --color-accent-soft: #a78bfa;
 
   --text-2xs: 0.6875rem;
   --text-3xs: 0.625rem;
+}
+
+/* The focus mark of a control that has none of its own, native selects
+   included: the app's purple instead of the browser's blue. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
 }
 
 /*

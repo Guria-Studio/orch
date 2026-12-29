@@ -151,9 +151,9 @@ export function Sidebar(props: Props) {
             onChange={(e) => props.onQuery(e.target.value)}
             placeholder={t("shell.sidebar.search")}
             aria-label={t("shell.sidebar.search")}
-            className="min-w-0 flex-1 bg-transparent text-[13px] font-medium tracking-tight text-fg outline-none placeholder:text-fg/50"
+            className="min-w-0 flex-1 bg-transparent text-[13px] font-medium tracking-tight text-fg outline-none placeholder:text-fg/60"
           />
-          <span className="text-3xs text-fg/40">⌘K</span>
+          <span className="text-3xs text-fg/60">⌘K</span>
         </label>
         <AgentsPanel counters={agentCounters(props.projects)} onOpen={() => props.onView("agents")} />
       </nav>

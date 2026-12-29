@@ -137,7 +137,7 @@ export function QuitDialog({ store = quitStore }: { store?: QuitStore }) {
               {t("quit.without_installing")}
             </button>
           ) : null}
-          <button type="button" onClick={() => store.answer(true)} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500">
+          <button type="button" onClick={() => store.answer(true)} className="rounded-md bg-amber-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800">
             {t(q.update ? "quit.and_install" : "quit.confirm")}
           </button>
         </div>

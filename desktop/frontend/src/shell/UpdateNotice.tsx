@@ -52,7 +52,7 @@ export function UpdateNotice() {
       )}
       {notice && (
         <>
-          <button type="button" className="text-accent hover:underline" title={notice.url} onClick={() => void Browser.OpenURL(notice.url)}>
+          <button type="button" className="text-accent-soft hover:underline" title={notice.url} onClick={() => void Browser.OpenURL(notice.url)}>
             {t("shell.update.available", { version: notice.latest })}
           </button>
           {close(() => dismiss(UPDATE_DISMISSED_KEY, notice.latest, setDismissed))}
@@ -68,7 +68,7 @@ export function UpdateReady() {
   if (status?.phase === "restarting") return <span className="shrink-0 whitespace-nowrap">{t("shell.update.restarting")}</span>;
   if (status?.phase !== "ready") return null;
   return (
-    <button type="button" title={t(status.atQuit ? "shell.update.ready_title" : "shell.update.ready_manual_title")} className="shrink-0 whitespace-nowrap font-medium text-accent hover:underline" onClick={updateStore.ask}>
+    <button type="button" title={t(status.atQuit ? "shell.update.ready_title" : "shell.update.ready_manual_title")} className="shrink-0 whitespace-nowrap font-medium text-accent-soft hover:underline" onClick={updateStore.ask}>
       {t("shell.update.ready", { version: status.version ?? "" })}
     </button>
   );

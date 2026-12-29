@@ -147,7 +147,7 @@ function CheckResult({ update, asked }: { update: UpdateStatus; asked: boolean }
   return (
     <>
       {update.latest && url ? (
-        <button type="button" title={url} onClick={() => void Browser.OpenURL(url)} className="text-xs text-accent hover:underline">
+        <button type="button" title={url} onClick={() => void Browser.OpenURL(url)} className="text-xs text-accent-soft hover:underline">
           {t("settings.updates.available", { version: update.latest })}
         </button>
       ) : (
