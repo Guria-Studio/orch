@@ -160,7 +160,7 @@ func (s *SearchService) Start(ctx context.Context, id, root, query string, match
 	if pick == nil {
 		pick = defaultEngine
 	}
-	eng := pick(gitErr == nil)
+	eng := pick(gitErr == nil && !sandboxedTask(root))
 	timeout := s.timeout
 	if timeout <= 0 {
 		timeout = searchTimeout
