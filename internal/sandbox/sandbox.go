@@ -42,6 +42,12 @@ const MinABI = 2
 type Policy struct {
 	RW []string
 	RO []string
+	// NoLink are writable folders where no symbolic link may be made: the
+	// parts of the git directory a commit writes.
+	NoLink []string
+	// Covering are the writable paths left out because they would have made
+	// the rest of the git directory writable. It is not passed on.
+	Covering []string
 }
 
 // Options are the facts For needs about one dispatch.
@@ -50,8 +56,11 @@ type Options struct {
 	Backend model.Backend
 	// Workdir is the task's worktree (the project root without worktree mode).
 	Workdir string
+	// GitDir is the repository's common git directory, read-only but for what
+	// a commit writes; WorktreeDir is the task's own folder under it.
+	GitDir, WorktreeDir string
 	// Writable are other directories the agent must write: the database
-	// directory `orch done` writes, the git common dir a worktree commits into.
+	// directory `orch done` writes.
 	Writable []string
 	// Readable are other paths it must read: the project root (config.yaml,
 	// .claude/settings.json), the prompt's directory, orch's own binary.
@@ -134,8 +143,29 @@ func For(o Options) Policy {
 			ro = append(ro, filepath.Dir(dir))
 		}
 	}
-	return Policy{RW: clean(rw, home), RO: clean(ro, home)}
+	if o.GitDir == "" {
+		return Policy{RW: clean(rw, home), RO: clean(ro, home)}
+	}
+	ro = append(ro, o.GitDir)
+	p := Policy{RO: clean(ro, home)}
+	git := resolve(o.GitDir)
+	for _, path := range clean(rw, home) {
+		if at := resolve(path); isWithin(at, git) || isWithin(git, at) {
+			p.Covering = append(p.Covering, path)
+		} else {
+			p.RW = append(p.RW, path)
+		}
+	}
+	var own []string
+	for _, name := range GitWrites {
+		own = append(own, filepath.Join(o.GitDir, name))
+	}
+	p.NoLink = clean(append(own, o.WorktreeDir), home)
+	return p
 }
+
+// GitWrites are the folders of the common git directory an agent writes.
+var GitWrites = []string{"objects", "refs", "logs", "lfs", "reftable"}
 
 // privateHome are $HOME paths no policy may open, whatever asked for them
 // (a PATH entry, sandbox_allow): ~/.orch/run holds the token that lets a
@@ -236,6 +266,9 @@ func Wrap(self string, p Policy, argv []string) []string {
 	out := []string{self, Command}
 	for _, d := range p.RW {
 		out = append(out, "--rw", d)
+	}
+	for _, d := range p.NoLink {
+		out = append(out, "--rw-nolink", d)
 	}
 	for _, d := range p.RO {
 		out = append(out, "--ro", d)
