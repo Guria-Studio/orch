@@ -18,6 +18,7 @@ func TestLoadingASandboxedProjectSetsHowGitReads(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
 	_ = os.Unsetenv("GIT_NO_REPLACE_OBJECTS")
+	guard.Sandbox(false) // another test of this package may have left it on
 	t.Cleanup(func() { guard.Sandbox(false) })
 	root := t.TempDir()
 	put := func(name, body string) {
@@ -56,11 +57,11 @@ func TestLoadingASandboxedProjectSetsHowGitReads(t *testing.T) {
 		return strings.TrimSpace(out)
 	}
 	put(".orchestrator/config.yaml", "dispatch:\n  sandbox: false\n")
-	if got := read(); got != "swapped" || len(guard.ReadOnly(nil)) != 0 {
-		t.Errorf("sandbox off: %q, %v", got, guard.ReadOnly(nil))
+	if got := read(); got != "swapped" || guard.ReadOnly(nil) != nil {
+		t.Errorf("sandbox off: %q, read-only env set: %v", got, guard.ReadOnly(nil) != nil)
 	}
 	put(".orchestrator/config.yaml", "dispatch:\n  sandbox: true\n")
-	if got := read(); got != "stored" || len(guard.ReadOnly(nil)) == 0 {
-		t.Errorf("sandbox on: %q, %v", got, guard.ReadOnly(nil))
+	if got := read(); got != "stored" || guard.ReadOnly(nil) == nil {
+		t.Errorf("sandbox on: %q, read-only env set: %v", got, guard.ReadOnly(nil) != nil)
 	}
 }
