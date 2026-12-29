@@ -99,7 +99,7 @@ func TestCurateScopeStaysOutOfSubmodules(t *testing.T) {
 	for _, sandboxed := range []bool{true, false} {
 		_ = os.Remove(ran)
 		put(filepath.Join(sub, "a"), "a\n")
-		scope := curateScope{base: "main", flags: verify.Verifier{Sandboxed: sandboxed}.OutsideSubmodules()}
+		scope := curateScope{base: "main", sandbox: verify.Verifier{Sandboxed: sandboxed, Root: dir}}
 		scope.Verify(context.Background(), engine.VerifyRequest{Dir: dir})
 		if _, err := os.Stat(ran); (err == nil) == sandboxed {
 			t.Errorf("sandboxed=%v: the filter ran = %v", sandboxed, err == nil)

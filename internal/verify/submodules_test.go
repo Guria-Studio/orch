@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // With dispatch.sandbox a submodule's settings are the agent's: the diffs
@@ -75,5 +77,45 @@ func TestSandboxedDiffsStayOutOfSubmodules(t *testing.T) {
 				t.Errorf("sandboxed=%v, %s: the filter ran = %v", sandboxed, name, err == nil)
 			}
 		}
+	}
+}
+
+// Verify's git in a sandboxed task's worktree is told the git folder and the
+// work tree, and runs nothing where the pointers are not what git made.
+func TestSandboxedVerifyGitIsConfined(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root, wt := filepath.Join(t.TempDir(), "p"), filepath.Join(t.TempDir(), "T1")
+	sh := func(at string, args ...string) {
+		t.Helper()
+		args = append([]string{"-C", at, "-c", "user.email=t@t.test", "-c", "user.name=t"}, args...)
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil { // #nosec G204 -- a temp repo
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	sh(root, "init", "-q", "-b", "main")
+	sh(root, "commit", "-q", "--allow-empty", "-m", "base")
+	sh(root, "worktree", "add", "-q", wt, "-b", "task")
+
+	env := []string{"GIT_DIR=" + filepath.Join(root, ".git")}
+	ctx := guard.WithGitEnv(context.Background(), wt, env, nil)
+	for name, got := range map[string]func() (string, error){
+		"gitAsStored": func() (string, error) { return gitAsStored(ctx, wt, "rev-parse --git-dir") },
+		"git":         func() (string, error) { return git(ctx, wt, nil, "", "rev-parse", "--git-dir") },
+	} {
+		if out, err := got(); err != nil || strings.TrimSpace(out) != filepath.Join(root, ".git") {
+			t.Errorf("%s: %q %v", name, out, err)
+		}
+	}
+
+	v := Verifier{Base: "main", Root: root, Sandboxed: true}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+t.TempDir()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := v.Verify(context.Background(), contract.VerifyRequest{TaskID: "T1", Dir: wt}); !strings.Contains(res.Failure, "orch ran no git") {
+		t.Errorf("Verify = %q", res.Failure)
 	}
 }

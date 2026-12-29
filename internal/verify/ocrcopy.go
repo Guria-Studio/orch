@@ -34,7 +34,7 @@ func git(ctx context.Context, dir string, env []string, stdin string, args ...st
 	cmd := exec.CommandContext(ctx, "git", append(slices.Clone(guard.GitAsStoredArgs), args...)...) // #nosec G204 -- fixed git subcommands; refs are resolved ids or orch's base branch
 	cmd.Dir = dir
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
-	cmd.Env = append(append(cmd.Env, gitQuiet...), env...)
+	cmd.Env = guard.EnvFor(ctx, dir, append(append(cmd.Env, gitQuiet...), env...))
 	cmd.Stdin = strings.NewReader(stdin)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -161,7 +161,7 @@ func curateKnowledge(ctx context.Context, flags *projectFlags, req curateRequest
 		noPush:       req.NoPush,
 		project:      p,
 		tasks:        []model.Task{task},
-		verifier:     curateScope{base: base, flags: verify.Verifier{Sandboxed: cfg.Dispatch.Sandbox}.OutsideSubmodules()},
+		verifier:     curateScope{base: base, sandbox: verify.Verifier{Sandboxed: cfg.Dispatch.Sandbox, Root: paths.Root}},
 	})
 }
 
@@ -276,8 +276,8 @@ func baseBranch(cfg config.Config) string {
 // prompt's cap. Unlike verify.enabled's checks it fails closed — a scope it
 // cannot read is not a scope it can vouch for.
 type curateScope struct {
-	base  string
-	flags []string
+	base    string
+	sandbox verify.Verifier
 }
 
 func (s curateScope) Verify(ctx context.Context, req engine.VerifyRequest) engine.VerifyResult {
@@ -286,8 +286,14 @@ func (s curateScope) Verify(ctx context.Context, req engine.VerifyRequest) engin
 		ref = "origin/" + ref
 	}
 	// A submodule's settings are the agent's under dispatch.sandbox.
-	args := append([]string{"-C", req.Dir, "diff", "--name-only", "--merge-base", ref}, s.flags...)
-	out, err := exec.CommandContext(ctx, "git", append(args, "--")...).Output() // #nosec G204 -- fixed git arguments
+	ctx, err := s.sandbox.Confined(ctx, req.Dir)
+	if err != nil {
+		return engine.VerifyResult{Failure: err.Error()}
+	}
+	args := append([]string{"-C", req.Dir, "diff", "--name-only", "--merge-base", ref}, s.sandbox.OutsideSubmodules()...)
+	cmd := exec.CommandContext(ctx, "git", append(args, "--")...) // #nosec G204 -- fixed git arguments
+	cmd.Env = guard.EnvFor(ctx, req.Dir, os.Environ())
+	out, err := cmd.Output()
 	if err != nil {
 		return engine.VerifyResult{Failure: fmt.Sprintf("orch could not list the files you changed against %s (%v), so it cannot publish the curation.\n", ref, err)}
 	}

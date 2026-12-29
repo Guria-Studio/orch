@@ -35,6 +35,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // maxDiffBytes cuts the reviewed diff, file by file: `orch ci review`'s default.
@@ -112,10 +113,26 @@ type Verifier struct {
 // teaches people to turn it off.
 func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
 	v.commit, v.deps = req.BaseCommit, req.DepsCommit
+	ctx, err := v.Confined(ctx, req.Dir)
+	if err != nil {
+		return contract.VerifyResult{Failure: err.Error()}
+	}
 	res := v.check(ctx, req)
 	// What was checked, for the task's evidence (#520), passed or not.
 	res.HeadSHA, res.BaseSHA, res.Diff = v.describe(ctx, req.TaskID, req.Dir)
 	return res
+}
+
+// Confined is ctx for git in a sandboxed task's worktree (worktree.Confine).
+func (v Verifier) Confined(ctx context.Context, dir string) (context.Context, error) {
+	if !v.Sandboxed {
+		return ctx, nil
+	}
+	c, err := worktree.Confine(v.Root, dir)
+	if err != nil {
+		return ctx, err
+	}
+	return guard.WithGitEnv(ctx, dir, c.Env, c.Config), nil
 }
 
 // check is Verify without the description of the change.
@@ -802,7 +819,7 @@ func (v Verifier) baseRef(ctx context.Context, dir string) string {
 // show another change.
 func gitAsStored(ctx context.Context, dir, command string) (string, error) {
 	quiet := "git " + strings.Join(guard.GitAsStoredArgs, " ") + " "
-	return run(ctx, dir, guard.NoMonitor(append(os.Environ(), guard.GitAsStored...)), quiet+command, time.Minute)
+	return run(ctx, dir, guard.EnvFor(ctx, dir, guard.NoMonitor(append(os.Environ(), guard.GitAsStored...))), quiet+command, time.Minute)
 }
 
 // scope keeps the packages a change touches (#498): each changed file
