@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -500,7 +499,7 @@ func verifyBlockReason(failure string) string {
 // under the file name the prompt's feedback block points at.
 func writeFeedback(workdir, heading, body string) error {
 	path := filepath.Join(workdir, CIFeedbackFile)
-	if err := os.WriteFile(path, []byte("# "+heading+"\n\n"+body), 0o600); err != nil {
+	if err := writeAfresh(path, "# "+heading+"\n\n"+body); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

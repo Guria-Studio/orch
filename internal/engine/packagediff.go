@@ -195,6 +195,15 @@ func renderPackageDiff(parts []taskDiff, limit int) string {
 	return b.String()
 }
 
+// readOwn reads orch's file at path, in a folder that is the agent's: a link
+// left under its name would hand on whatever it points at.
+func readOwn(path string) ([]byte, error) {
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, cmp.Or(err, fs.ErrInvalid)
+	}
+	return os.ReadFile(path) // #nosec G304 -- checked just above
+}
+
 // writeAfresh writes a new file at path. Whatever is there is removed first
 // and nothing is followed: a merged task can have left a link there.
 func writeAfresh(path, content string) error {

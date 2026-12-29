@@ -278,7 +278,7 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	if v.Cfg.E2EReport != "" {
 		// A report left by an earlier attempt must not pass for this one's.
 		report = filepath.Join(req.Dir, filepath.FromSlash(v.Cfg.E2EReport))
-		_ = os.Remove(report)
+		removeReport(req.Dir, v.Cfg.E2EReport, v.Sandboxed)
 	}
 	video := v.E2EVideo
 	if video == "" {
@@ -812,6 +812,19 @@ func (v Verifier) baseRef(ctx context.Context, dir string) string {
 		return "origin/" + base
 	}
 	return base
+}
+
+// removeReport removes the report an earlier attempt left. Under the sandbox
+// the folder is the agent's, and a link in it leads to nothing outside.
+func removeReport(dir, rel string, sandboxed bool) {
+	if !sandboxed {
+		_ = os.Remove(filepath.Join(dir, filepath.FromSlash(rel)))
+		return
+	}
+	if r, err := os.OpenRoot(dir); err == nil {
+		_ = r.Remove(filepath.FromSlash(rel))
+		_ = r.Close()
+	}
 }
 
 // gitAsStored runs a git command of the check in dir, as the objects are

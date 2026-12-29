@@ -119,3 +119,24 @@ func TestSandboxedVerifyGitIsConfined(t *testing.T) {
 		t.Errorf("Verify = %q", res.Failure)
 	}
 }
+
+// Under the sandbox a link committed above verify.e2e_report does not lead the
+// removal of an old report out of the worktree.
+func TestSandboxedOldReportIsRemovedInsideTheWorktree(t *testing.T) {
+	wt, out := t.TempDir(), t.TempDir()
+	own := filepath.Join(out, "r.json")
+	if err := os.WriteFile(own, []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(out, filepath.Join(wt, "e2e")); err != nil {
+		t.Fatal(err)
+	}
+	removeReport(wt, "e2e/r.json", true)
+	if _, err := os.Stat(own); err != nil {
+		t.Error("removed a file outside the worktree")
+	}
+	removeReport(wt, "e2e/r.json", false)
+	if _, err := os.Stat(own); err == nil {
+		t.Error("sandbox off: the report was left")
+	}
+}
