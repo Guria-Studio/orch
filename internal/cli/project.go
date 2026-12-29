@@ -13,6 +13,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/evidence"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -52,6 +53,9 @@ func loadProjectConfig(f *projectFlags) (config.Paths, config.Config, error) {
 	res, err := config.Load(paths.ConfigYAML, paths.Root)
 	if err != nil {
 		return config.Paths{}, config.Config{}, fmt.Errorf("%w: %w", errConfigLoad, err)
+	}
+	if res.Config.Dispatch.Sandbox {
+		guard.Sandbox(true) // before this command, or a child of it, runs git
 	}
 	return paths, res.Config, nil
 }

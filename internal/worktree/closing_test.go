@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // markRepo makes dir a repository of its own with one tracked file changed,
@@ -113,6 +115,9 @@ func TestConfinedPointerIsASmallFile(t *testing.T) {
 // With the sandbox on orch reads objects as stored, so what lands is what a
 // person was shown, whatever replace refs the agent wrote.
 func TestSandboxedLandTakesTheStoredObjects(t *testing.T) {
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
+	guard.Sandbox(true) // what `orch` does when it loads a sandboxed project
+	t.Cleanup(func() { guard.Sandbox(false) })
 	m, root, wt := confinedRepo(t, true)
 	put(t, filepath.Join(wt, "work.txt"), "shown\n")
 	if _, err := m.CommitPending("T1", "T1: work"); err != nil {
