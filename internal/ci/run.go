@@ -235,13 +235,13 @@ const gitTimeout = 2 * time.Minute
 
 // Diff is `git diff --merge-base <base>` in dir: what the pull request
 // changes, against the point it branched from.
-func Diff(ctx context.Context, dir, base string) (string, error) {
-	return diff(ctx, dir, "--merge-base", base)
+func Diff(ctx context.Context, dir, base string, flags ...string) (string, error) {
+	return diff(ctx, dir, append(flags, "--merge-base", base)...)
 }
 
 // DiffFrom is Diff against the tree or commit from itself.
-func DiffFrom(ctx context.Context, dir, from string) (string, error) {
-	return diff(ctx, dir, from)
+func DiffFrom(ctx context.Context, dir, from string, flags ...string) (string, error) {
+	return diff(ctx, dir, append(flags, from)...)
 }
 
 // diff is `git diff <against>` in dir.

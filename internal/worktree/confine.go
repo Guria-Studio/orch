@@ -54,7 +54,7 @@ func Confine(root, wt string) (Confined, error) {
 	// otherwise decide, is overridden too.
 	c.Config = append(c.Config, "diff.ignoreSubmodules", "dirty", "submodule.recurse", "false")
 	modules := filepath.Join(wt, ".gitmodules")
-	if info, err := os.Lstat(modules); err == nil && info.Mode().IsRegular() {
+	if info, err := os.Lstat(modules); err == nil && info.Mode().IsRegular() { // #nosec G703 -- a fixed name in a worktree path orch builds; nothing is read through it
 		for _, kv := range listConfig(root, modules) {
 			key, _, _ := strings.Cut(kv, "\n")
 			if name, ok := strings.CutSuffix(key, ".path"); ok && strings.HasPrefix(name, "submodule.") {
@@ -129,7 +129,7 @@ func pointer(file, prefix string) (string, error) {
 
 // checkPointers returns the git directory of the worktree wt.
 func checkPointers(common, wt string) (string, error) {
-	if info, err := os.Lstat(wt); err != nil || !info.IsDir() {
+	if info, err := os.Lstat(wt); err != nil || !info.IsDir() { // #nosec G703 -- the worktree path orch builds; only its kind is asked
 		return "", errors.New("it is not a folder")
 	}
 	gitDir, err := pointer(filepath.Join(wt, ".git"), "gitdir: ")

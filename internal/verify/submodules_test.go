@@ -54,6 +54,13 @@ func TestSandboxedDiffsStayOutOfSubmodules(t *testing.T) {
 		v := Verifier{Base: "main", Sandboxed: sandboxed}
 		ctx := context.Background()
 		for name, call := range map[string]func(){
+			"the reviewed diff": func() { _, _ = v.diff(ctx, dir) },
+			"a diff from a tree": func() {
+				own := v
+				own.own.from = "main^{tree}"
+				_, _ = own.diff(ctx, dir)
+				_, _ = own.screened(ctx, dir, "")
+			},
 			"changedFiles": func() { v.changedFiles(ctx, "T1", dir, "") },
 			"describe":     func() { v.describe(ctx, "T1", dir) },
 			"outsideScope": func() {

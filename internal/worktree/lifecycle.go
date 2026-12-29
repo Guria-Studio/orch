@@ -1687,6 +1687,12 @@ func (m *Manager) reinstallIfLockfileChanged(taskID, wt, before, after string) {
 	if changed == "" {
 		return
 	}
+	if m.Sandboxed {
+		// The command would run the worktree's scripts, the agent's copy.
+		slog.Warn("worktree: the base changed a lockfile; dispatch.sandbox is on, so orch does not run dispatch.worktree_setup again in a worktree an agent has worked in: its dependencies may be old",
+			"task_id", taskID, "worktree", wt, "lockfile", changed)
+		return
+	}
 	m.mu.Lock()
 	env, known := m.setupEnv[taskID]
 	m.mu.Unlock()

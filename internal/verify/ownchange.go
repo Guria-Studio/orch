@@ -153,6 +153,6 @@ func (v Verifier) screened(ctx context.Context, dir, diff string) (string, error
 	if v.own.from == "" {
 		return diff, nil
 	}
-	all, err := ci.Diff(ctx, dir, v.baseRef(ctx, dir))
+	all, err := ci.Diff(ctx, dir, v.baseRef(ctx, dir), v.OutsideSubmodules()...)
 	return all + diff, err
 }

@@ -51,8 +51,11 @@ func sandboxOptions(cfg config.Config, backend model.Backend, dbDir string) sand
 // repository at root, nil when it may or root is in none. It says how to fix
 // it.
 func SandboxRefusal(paths config.Paths, cfg config.Config, worktreeMode bool) error {
+	if !cfg.Dispatch.Sandbox {
+		return nil
+	}
 	common, err := worktree.CommonDir(paths.Root)
-	if err != nil || !cfg.Dispatch.Sandbox {
+	if err != nil {
 		return nil // no git repository, so nothing of git's to keep
 	}
 	if !worktreeMode {
@@ -76,10 +79,6 @@ func (s *Scheduler) sandboxLaunch(workdir, promptPath string) (string, error) {
 	if workdir == s.Opts.Cwd {
 		return "", nil // no repository: SandboxRefusal keeps the others out
 	}
-	common, err := worktree.CommonDir(s.Opts.Cwd)
-	if err != nil {
-		return "", nil
-	}
 	c, err := worktree.Confine(s.Opts.Cwd, workdir)
 	if err != nil {
 		return "", err
@@ -87,7 +86,7 @@ func (s *Scheduler) sandboxLaunch(workdir, promptPath string) (string, error) {
 	// The launcher skips a folder that is not there, and the agent cannot
 	// make one here.
 	for _, name := range []string{"logs", "lfs"} {
-		if err := os.MkdirAll(filepath.Join(common, name), 0o750); err != nil {
+		if err := os.MkdirAll(filepath.Join(c.Common, name), 0o750); err != nil {
 			return "", err
 		}
 	}
@@ -108,21 +107,11 @@ func (s *Scheduler) sandboxLaunch(workdir, promptPath string) (string, error) {
 // worktree's pointers and clear what the agent's git could not. The error is
 // why orch must leave the work as it is.
 func (s *Scheduler) confinedEnd(d Dispatch) error {
-	if !s.Opts.Cfg.Dispatch.Sandbox || d.Cwd == s.Opts.Cwd {
+	wt, ok := s.Worktree.(finishedWorktree)
+	if !ok || !s.Opts.Cfg.Dispatch.Sandbox || d.Cwd == s.Opts.Cwd {
 		return nil
 	}
-	if _, err := worktree.CommonDir(s.Opts.Cwd); err != nil {
-		return nil
-	}
-	if _, err := worktree.Confine(s.Opts.Cwd, d.Cwd); err != nil {
-		return err
-	}
-	if wt, ok := s.Worktree.(finishedWorktree); ok {
-		if err := wt.ClearFinished(d.Req.TaskID); err != nil {
-			s.logger().Warn("clearing what a finished git operation left failed", "task", d.Req.TaskID, "err", err)
-		}
-	}
-	return nil
+	return wt.ClearFinished(d.Req.TaskID)
 }
 
 type finishedWorktree interface{ ClearFinished(taskID string) error }

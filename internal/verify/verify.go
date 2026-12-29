@@ -776,9 +776,9 @@ const maxSpecBytes = 20_000
 // taken out, its dependencies (ownChange).
 func (v Verifier) diff(ctx context.Context, dir string) (string, error) {
 	if v.own.from != "" {
-		return ci.DiffFrom(ctx, dir, v.own.from)
+		return ci.DiffFrom(ctx, dir, v.own.from, v.OutsideSubmodules()...)
 	}
-	return ci.Diff(ctx, dir, v.baseRef(ctx, dir))
+	return ci.Diff(ctx, dir, v.baseRef(ctx, dir), v.OutsideSubmodules()...)
 }
 
 // baseRef is origin/<Base> when the clone has it, as the worktree started
