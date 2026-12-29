@@ -18,11 +18,11 @@ describe("errorText", () => {
 
   it("translates the cause's code with its params", () => {
     const err = thrown("port 5173 is not listening in this project", { code: "share.not_listening", params: { port: "5173" } });
-    expect(errorText(err)).toBe("port 5173 is not listening in this project");
+    expect(errorText(err)).toBe("port 5173 is not listening in this project: start its server, then share again");
     setLanguage("es");
-    expect(errorText(err)).toBe("el puerto 5173 no está escuchando en este proyecto");
+    expect(errorText(err)).toBe("el puerto 5173 no está escuchando en este proyecto: inicia su servidor y vuelve a compartir");
     setLanguage("pt");
-    expect(errorText(err)).toBe("a porta 5173 não está escutando neste projeto");
+    expect(errorText(err)).toBe("a porta 5173 não está escutando neste projeto: inicie o servidor e compartilhe de novo");
   });
 });
 

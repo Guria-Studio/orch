@@ -16,11 +16,12 @@ export const en = {
   "canvas.minimap.show": "Show minimap",
   "canvas.minimap.hide": "Hide minimap",
   "canvas.wheel_hint": "Click to zoom with the wheel",
+  "canvas.minimap.short": "Map",
 };
 
 export const es = {
   "canvas.label.tasks": "Grafo de tareas",
-  "canvas.label.ci": "Jobs de {workflow}",
+  "canvas.label.ci": "Trabajos de {workflow}",
   "canvas.zoom_in": "Acercar",
   "canvas.zoom_out": "Alejar",
   "canvas.fit": "Ajustar a la vista",
@@ -31,11 +32,12 @@ export const es = {
   "canvas.minimap.show": "Mostrar minimapa",
   "canvas.minimap.hide": "Ocultar minimapa",
   "canvas.wheel_hint": "Haz clic para hacer zoom con la rueda",
+  "canvas.minimap.short": "Mapa",
 } satisfies Shape<typeof en>;
 
 export const pt = {
   "canvas.label.tasks": "Grafo de tarefas",
-  "canvas.label.ci": "Jobs de {workflow}",
+  "canvas.label.ci": "Trabalhos de {workflow}",
   "canvas.zoom_in": "Aproximar",
   "canvas.zoom_out": "Afastar",
   "canvas.fit": "Ajustar à vista",
@@ -46,4 +48,5 @@ export const pt = {
   "canvas.minimap.show": "Mostrar minimapa",
   "canvas.minimap.hide": "Ocultar minimapa",
   "canvas.wheel_hint": "Clique para dar zoom com a roda",
+  "canvas.minimap.short": "Mapa",
 } satisfies Shape<typeof en>;

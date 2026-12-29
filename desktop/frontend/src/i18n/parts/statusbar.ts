@@ -13,7 +13,7 @@ export const en = {
   "statusbar.quota.label_level": "{name} quota: {detail}, {level}",
   "statusbar.quota.label_none": "{name} quota: no data",
 
-  "statusbar.agents.not_found": { one: "{count} not found", other: "{count} not found" },
+  "statusbar.agents.not_found": { one: "{count} agent not found", other: "{count} agents not found" },
   "statusbar.agents.one_not_found": "{name} not found",
   "statusbar.agents.label": "Agent CLIs: {found} found, {missing}",
 
@@ -47,7 +47,7 @@ export const en = {
   "statusbar.settings.title": "Status bar",
   "statusbar.settings.hint": "Choose which items the bottom strip shows.",
   "statusbar.switch.tasks": "Tasks",
-  "statusbar.switch.tasks_hint": "Running, blocked and done counts.",
+  "statusbar.switch.tasks_hint": "In progress, blocked and done counts.",
   "statusbar.switch.server": "Server",
   "statusbar.switch.server_hint": "The connected server and its sessions.",
   "statusbar.switch.branch": "Branch",
@@ -79,7 +79,7 @@ export const es = {
   "statusbar.quota.label_level": "Cuota de {name}: {detail}, {level}",
   "statusbar.quota.label_none": "Cuota de {name}: sin datos",
 
-  "statusbar.agents.not_found": { one: "{count} no encontrado", other: "{count} no encontrados" },
+  "statusbar.agents.not_found": { one: "{count} agente no encontrado", other: "{count} agentes no encontrados" },
   "statusbar.agents.one_not_found": "{name} no encontrado",
   "statusbar.agents.label": "CLIs de agentes: {found} encontrados, {missing}",
 
@@ -145,7 +145,7 @@ export const pt = {
   "statusbar.quota.label_level": "Cota de {name}: {detail}, {level}",
   "statusbar.quota.label_none": "Cota de {name}: sem dados",
 
-  "statusbar.agents.not_found": { one: "{count} não encontrado", other: "{count} não encontrados" },
+  "statusbar.agents.not_found": { one: "{count} agente não encontrado", other: "{count} agentes não encontrados" },
   "statusbar.agents.one_not_found": "{name} não encontrado",
   "statusbar.agents.label": "CLIs de agentes: {found} encontrados, {missing}",
 
@@ -159,7 +159,7 @@ export const pt = {
   "statusbar.server.connecting": "conectando",
   "statusbar.server.connected": "conectado",
   "statusbar.server.reconnecting": "reconectando",
-  "statusbar.server.offline": "offline",
+  "statusbar.server.offline": "sem conexão",
   "statusbar.server.summary": "{connected}/{total} servidores",
   "statusbar.server.label": "Servidor {name}: {state}. Ver as sessões",
   "statusbar.server.label_reason": "Servidor {name}: {state}, {reason}. Ver as sessões",
@@ -179,7 +179,7 @@ export const pt = {
   "statusbar.settings.title": "Barra de status",
   "statusbar.settings.hint": "Escolha quais itens a faixa inferior mostra.",
   "statusbar.switch.tasks": "Tarefas",
-  "statusbar.switch.tasks_hint": "Contagem de em andamento, bloqueadas e feitas.",
+  "statusbar.switch.tasks_hint": "Contagem de em andamento, bloqueadas e concluídas.",
   "statusbar.switch.server": "Servidor",
   "statusbar.switch.server_hint": "O servidor conectado e suas sessões.",
   "statusbar.switch.branch": "Branch",

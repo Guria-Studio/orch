@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import type { Size, View } from "../../canvasView";
 import type { CanvasApi } from "./canvasApi";
 import { minimapHidden, setMinimapHidden } from "./minimapPref";
+import { useT } from "../../i18n";
 
 const MAX_W = 180;
 const MAX_H = 120;
@@ -20,6 +21,7 @@ function wholeWorldVisible(world: Size, port: Size, v: View): boolean {
 // through React state per frame (NFR-1). Navigation never depends on it (NFR-4):
 // it is aria-hidden, the toggle is the only control.
 export function Minimap({ api }: { api: CanvasApi }) {
+  const t = useT();
   const [hidden, setHidden] = useState(() => minimapHidden());
   const [fits, setFits] = useState(() => wholeWorldVisible(api.world, api.port(), api.view()));
   const rectRef = useRef<SVGRectElement | null>(null);
@@ -157,12 +159,12 @@ export function Minimap({ api }: { api: CanvasApi }) {
       )}
       <button
         type="button"
-        aria-label={hidden ? "Show minimap" : "Hide minimap"}
-        title={hidden ? "Show minimap" : "Hide minimap"}
+        aria-label={t(hidden ? "canvas.minimap.show" : "canvas.minimap.hide")}
+        title={t(hidden ? "canvas.minimap.show" : "canvas.minimap.hide")}
         onClick={() => toggle(!hidden)}
         className="rounded border border-line-strong bg-bg/80 px-1.5 text-[10px] leading-4 text-muted-fg hover:text-fg"
       >
-        {hidden ? "Map" : "×"}
+        {hidden ? t("canvas.minimap.short") : "×"}
       </button>
     </div>
   );
