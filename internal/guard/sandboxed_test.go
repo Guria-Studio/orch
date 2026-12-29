@@ -1,9 +1,11 @@
 package guard
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -70,5 +72,16 @@ func TestSandboxedReadChecksNoSignature(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); err == nil {
 		t.Error("the signature program ran")
+	}
+}
+
+// What a context says for a task's folder allows no transport under the sandbox.
+func TestSandboxedEnvForAllowsNoTransport(t *testing.T) {
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
+	Sandbox(true)
+	t.Cleanup(func() { Sandbox(false) })
+	ctx := WithGitEnv(context.Background(), "/wt", []string{"GIT_DIR=/g"}, nil)
+	if env := EnvFor(ctx, "/wt", nil); !slices.Contains(env, "GIT_ALLOW_PROTOCOL=none") {
+		t.Errorf("env = %v", env)
 	}
 }

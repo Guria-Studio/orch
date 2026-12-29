@@ -158,10 +158,10 @@ func gitIn(ctx context.Context, dir string, env []string, args ...string) (strin
 	// #nosec G204 -- fixed git subcommands; a ref or a setting is one argument
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = guard.EnvFor(ctx, dir, append(slices.DeleteFunc(os.Environ(), func(e string) bool {
+	cmd.Env = guard.ReadOnly(guard.EnvFor(ctx, dir, append(slices.DeleteFunc(os.Environ(), func(e string) bool {
 		name, _, _ := strings.Cut(e, "=")
 		return slices.Contains([]string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}, name)
-	}), env...))
+	}), env...)))
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

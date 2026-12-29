@@ -288,7 +288,7 @@ func (s curateScope) Verify(ctx context.Context, req engine.VerifyRequest) engin
 	}
 	ref := s.base
 	probe := exec.CommandContext(ctx, "git", "-C", req.Dir, "rev-parse", "--verify", "--quiet", "origin/"+ref+"^{commit}") // #nosec G204 -- fixed git arguments
-	probe.Env = guard.ReadOnly(guard.EnvFor(ctx, req.Dir, os.Environ()))
+	probe.Env = guard.EnvFor(ctx, req.Dir, os.Environ())
 	if probe.Run() == nil {
 		ref = "origin/" + ref
 	}

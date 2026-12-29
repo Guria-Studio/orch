@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"regexp"
@@ -23,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // Rule kinds (docs/history/design/issue-522-merge-queue.md §3.3).
@@ -337,6 +340,7 @@ func lines(ctx context.Context, repo string, args ...string) ([]string, error) {
 	// #nosec G204 -- fixed git subcommands; the refs are branch names and hashes orch made.
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repo
+	cmd.Env = guard.ReadOnly(os.Environ())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

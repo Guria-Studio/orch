@@ -18,7 +18,7 @@ func WithGitEnv(ctx context.Context, dir string, env, config []string) context.C
 // EnvFor is env with what ctx says for git run in dir.
 func EnvFor(ctx context.Context, dir string, env []string) []string {
 	if g, ok := ctx.Value(gitEnvKey{}).(gitEnv); ok && g.dir == dir {
-		return GitConfig(append(env, g.env...), g.config...)
+		return ReadOnly(GitConfig(append(env, g.env...), g.config...))
 	}
 	return env
 }
