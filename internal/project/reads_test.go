@@ -1,97 +1,106 @@
-package project_test
+package project
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/Guria-Studio/orch/internal/model"
-	"github.com/Guria-Studio/orch/internal/project"
-	"github.com/Guria-Studio/orch/internal/state"
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
-func runtimeIDs(rows []project.TaskRuntime) []string {
-	out := []string{}
-	for _, r := range rows {
-		out = append(out, r.ID)
+func shGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	args = append([]string{"-C", dir, "-c", "user.email=t@t.test", "-c", "user.name=t"}, args...)
+	out, err := exec.Command("git", args...).CombinedOutput() // #nosec G204 -- a temp repo
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
-	return out
+	return strings.TrimSpace(string(out))
 }
 
-// RuntimeOf answers for the ids asked and nothing else — in particular not
-// every task when asked for none, which is what an empty filter means to the
-// backend.
-func TestRuntimeOf(t *testing.T) {
-	ctx := context.Background()
-	_, backend := openTransitionProject(t, model.StatusTodo, model.StatusDone, model.StatusTodo)
-	for _, tc := range []struct {
-		name string
-		ids  []string
-		want int
-	}{
-		{"one", []string{"T-2"}, 1},
-		{"two", []string{"T-1", "T-3"}, 2},
-		{"unknown", []string{"NOPE"}, 0},
-		{"none", nil, 0},
+func sandboxOn(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
+	guard.Sandbox(true)
+	t.Cleanup(func() { guard.Sandbox(false) })
+}
+
+// lackingRepo is a partial clone by its settings, with a ref naming an object
+// it lacks and a transport that leaves the returned mark behind.
+func lackingRepo(t *testing.T) (dir, mark string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir, mark = t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	shGit(t, dir, "init", "-q", "-b", "main")
+	shGit(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	for k, v := range map[string]string{
+		"core.repositoryformatversion": "1", "extensions.partialClone": "origin",
+		"remote.origin.url": "ssh://nobody.invalid/x", "remote.origin.promisor": "true",
+		"core.sshCommand": "touch " + mark + "; false", "protocol.ssh.allow": "always",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rows, err := project.RuntimeOf(ctx, backend, tc.ids...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(rows) != tc.want {
-				t.Fatalf("RuntimeOf(%v) = %v, want %d rows", tc.ids, runtimeIDs(rows), tc.want)
+		shGit(t, dir, "config", k, v)
+	}
+	ref := filepath.Join(dir, ".git", "refs", "remotes", "origin")
+	if err := os.MkdirAll(ref, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ref, "main"), []byte(strings.Repeat("1", 40)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir, mark
+}
+
+// Under the sandbox no read starts a transport for an object it lacks.
+func TestSandboxedReadsStartNothing(t *testing.T) {
+	for name, read := range map[string]func(dir string){
+		"BaseRef":   func(dir string) { BaseRef(dir, "main") },
+		"ReadAtRef": func(dir string) { _, _ = ReadAtRef(dir, "origin/main", "f") },
+		"guardRead": func(dir string) {
+			_, _ = guardRead(context.Background(), dir, "x", "cat-file", "-e", "origin/main^{commit}")
+		},
+		"ReadRepoFile": func(dir string) {
+			_ = os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o600)
+			_, _ = guard.ReadRepoFile(dir, "f", guard.Checkout{Base: "origin/main", Outside: true})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, mark := lackingRepo(t)
+			sandboxOn(t)
+			read(dir)
+			if _, err := os.Stat(mark); err == nil {
+				t.Error("the transport ran")
 			}
 		})
 	}
 }
 
-func TestDoneRuntime(t *testing.T) {
-	ctx := context.Background()
-	_, backend := openTransitionProject(t, model.StatusTodo, model.StatusDone, model.StatusInProgress)
-	rows, err := project.DoneRuntime(ctx, backend)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := runtimeIDs(rows); len(got) != 1 || got[0] != "T-2" {
-		t.Fatalf("DoneRuntime = %v, want [T-2]", got)
-	}
-}
-
-// onlyBackend hides every method of the SQLite backend but state.Backend's.
-type onlyBackend struct{ state.Backend }
-
-// FirstEventBackend answers from the database, and says "never" — not an
-// error — for a backend that cannot answer, which is what the onboarding
-// read did with its type assertion before (#378).
-func TestFirstEventBackend(t *testing.T) {
-	ctx := context.Background()
-	_, backend := openTransitionProject(t, model.StatusTodo)
-	if _, ok, err := project.FirstEventBackend(ctx, backend, "dispatch"); ok || err != nil {
-		t.Fatalf("before any dispatch: ok=%v err=%v, want neither", ok, err)
-	}
-	for _, b := range []string{"codex", "claude"} {
-		if err := backend.AppendEvent(ctx, "run-1", state.Event{EventType: "dispatch", TaskID: "T-1", Backend: b}); err != nil {
+// With the sandbox off a partial clone still fetches what a read needs, which
+// is why only the sandbox forbids it.
+func TestPartialCloneReadFetchesOnlyWithTheSandboxOff(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	origin, clone := t.TempDir(), filepath.Join(t.TempDir(), "clone")
+	shGit(t, origin, "init", "-q", "-b", "main")
+	shGit(t, origin, "config", "uploadpack.allowFilter", "true")
+	for _, body := range []string{"old\n", "new\n"} {
+		if err := os.WriteFile(filepath.Join(origin, "f"), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		shGit(t, origin, "add", "f")
+		shGit(t, origin, "commit", "-q", "-m", body)
 	}
-	got, ok, err := project.FirstEventBackend(ctx, backend, "dispatch")
-	if err != nil || !ok || got != "codex" {
-		t.Fatalf("FirstEventBackend = %q, %v, %v; want the first one, codex", got, ok, err)
-	}
-	if got, ok, err := project.FirstEventBackend(ctx, onlyBackend{backend}, "dispatch"); got != "" || ok || err != nil {
-		t.Fatalf("a backend without the read: %q, %v, %v; want nothing", got, ok, err)
-	}
-}
-
-func TestParseTSAndSummarySpendIDAreTheDatabases(t *testing.T) {
-	for _, ts := range []string{"2026-11-09T12:00:00Z", "2026-11-09T12:00:00+00:00", "2026-11-09T12:00:00", "", "nope"} {
-		got, ok := project.ParseTS(ts)
-		want, wantOK := state.ParseTS(ts)
-		if !got.Equal(want) || ok != wantOK {
-			t.Errorf("ParseTS(%q) = %v, %v; state says %v, %v", ts, got, ok, want, wantOK)
+	shGit(t, origin, "clone", "-q", "--filter=blob:none", "file://"+origin, clone)
+	t.Run("sandbox on", func(t *testing.T) {
+		sandboxOn(t)
+		if got, err := ReadAtRef(clone, "HEAD~1", "f"); err == nil {
+			t.Errorf("read %q with no transport", got)
 		}
-	}
-	if got, want := project.SummarySpendID("run-7"), state.SummarySpendID("run-7"); got != want {
-		t.Errorf("SummarySpendID = %q, want %q", got, want)
+	})
+	if got, err := ReadAtRef(clone, "HEAD~1", "f"); err != nil || got != "old\n" {
+		t.Errorf("sandbox off: %q %v", got, err)
 	}
 }

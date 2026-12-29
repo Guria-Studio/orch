@@ -144,6 +144,7 @@ func (s *Scheduler) mergedCommit(ctx context.Context, dir, id string) string {
 func gitAt(ctx context.Context, dir string, args ...string) (string, error) {
 	// #nosec G204 -- fixed git subcommands; a ref or an id is one argument.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.quotePath=false"}, args...)...)
+	cmd.Env = guard.ReadOnly(os.Environ())
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", args[0], err)

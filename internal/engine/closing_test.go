@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/prompt"
 )
@@ -106,4 +108,25 @@ func TestOrdinaryFeedbackFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	holds(t, path, "# "+verifyFeedbackHeading+"\n\nthird")
+}
+
+// The closer's read of a merged task starts no transport under the sandbox.
+func TestSandboxedPackageDiffReadStartsNothing(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
+	dir, mark := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	gitRun(t, dir, "init", "-q")
+	for k, v := range map[string]string{
+		"core.repositoryformatversion": "1", "extensions.partialClone": "origin",
+		"remote.origin.url": "ssh://nobody.invalid/x", "remote.origin.promisor": "true",
+		"core.sshCommand": "touch " + mark + "; false",
+	} {
+		gitRun(t, dir, "config", k, v)
+	}
+	guard.Sandbox(true)
+	t.Cleanup(func() { guard.Sandbox(false) })
+	_, _ = gitAt(context.Background(), dir, "cat-file", "blob", strings.Repeat("1", 40))
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("the transport ran")
+	}
 }
