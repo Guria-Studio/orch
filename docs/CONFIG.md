@@ -140,9 +140,10 @@ own. orch spawns the CLI through a hidden launcher, `orch sandbox-exec --rw …
 place; the restriction is inherited by everything the agent runs and cannot be
 lifted. What the agent may touch:
 
-- **read-write**: its worktree (the project root without `worktree_mode`), the
-  project's database directory (`orch done` writes `orch.db`), the git common
-  directory its commits write objects and refs into, `/tmp`, `/var/tmp`,
+- **read-write**: its worktree, the project's database directory (`orch done`
+  writes `orch.db`), in the git common directory only what a commit writes
+  (`objects`, `refs`, `logs`, `lfs`, `reftable` and the task's own
+  `worktrees/<id>`, with no new symbolic links in them), `/tmp`, `/var/tmp`,
   `$TMPDIR`, `/proc`, `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/tty`,
   `/dev/pts`, `/dev/shm`, `~/.cache`, `~/.npm`, every `sandbox_allow` entry,
   and the dispatched CLI's own config and session state — only that CLI's:
@@ -157,7 +158,8 @@ lifted. What the agent may touch:
   | pi | `~/.pi` |
 
 - **read-only** (and executable): `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`,
-  `/opt`, `/sys`, `/run`, `/dev`, `/nix`, `/snap`, `/home/linuxbrew`, the
+  `/opt`, `/sys`, `/run`, `/dev`, `/nix`, `/snap`, `/home/linuxbrew`, the rest
+  of the git common directory (its `config`, `hooks`, `info`), the
   project root (config, `.claude/settings.json`), the prompt's directory, the
   directory of the `orch` binary, `~/.gitconfig`, `~/.config/git`, `~/.agents`,
   `~/.local`, `~/go`, every directory on `PATH`, and the parent of each one
@@ -170,6 +172,39 @@ lifted. What the agent may touch:
   The same holds for your [personal files](#personal-files), such as
   `~/.orch/approvals.json` and `~/.orch/hooks.yaml`, and for a symlink that
   leads to any of them.
+
+**Git under the sandbox.** Git's configuration is not the agent's to write.
+Commit, amend, add, merge, rebase, cherry-pick, stash, creating and switching
+branches, fetch and push work. These do not: deleting or renaming a branch or a
+tag (`fetch --prune` that has something to delete included), `git config`,
+adding a remote, recording an upstream (`push -u`), `gc`, `worktree add`,
+`sparse-checkout`, adding or initialising a submodule, and recording a `rerere`
+resolution. Git also prints `Unable to create '…/packed-refs.lock'` after some
+commands that did work. The agent runs with `gc.auto=0` and
+`maintenance.auto=false` (your own `GIT_CONFIG_*` variables are kept), and after
+it ends orch removes the `CHERRY_PICK_HEAD` and the like that a finished rebase
+or cherry-pick could not, when no operation is still in progress.
+
+orch's own git in a task's worktree is told the git directory and the work tree,
+takes a relative `core.hooksPath` (husky's `.husky/_`) from your checkout rather
+than from the agent's worktree, and does not go into a submodule or a nested
+repository: **uncommitted work inside a submodule is not collected** (the
+agent's prompt says so when the project has submodules). If a task's `.git`
+file, its `worktrees/<id>` folder or its `config.worktree` is not what git and
+orch made, or orch's git would write there through a symbolic link, orch runs no
+git in that worktree: the task blocks, says what was found, and the work stays
+in place. A local land moves the base branch only when it is checked out in the
+project's folder or nowhere.
+
+Two conditions, or **`orch run` refuses to start** (`orch doctor`,
+`sandbox.git`, says which): in a git repository every task works in a worktree
+(`worktree_mode`), and the git common directory is not under a path the agent
+writes anyway (`/tmp`, `$TMPDIR`, `~/.cache`, a `sandbox_allow` entry).
+
+What stays outside the sandbox: hooks stay on in orch's git, so a hook or a
+`verify.commands` entry that calls a script of the project runs the agent's copy
+of it unconfined. What is left of an agent's process group is stopped when it
+ends; a child that started a session of its own is not.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
@@ -207,15 +242,18 @@ not tried under the sandbox.
 It needs Linux 5.19 or newer (Landlock ABI 2) with `landlock` in the kernel's
 `lsm=` list, as Ubuntu 24.04's kernel has (22.04's 5.15 is ABI 1). orch uses the newest rules the
 kernel knows and degrades to the subset an older ABI enforces (best effort);
-ABI 1 is refused because it cannot let git rename an object into place. With
+ABI 1 is refused because it cannot let git rename an object into place. Kernels
+5.19 to 6.1 (ABI 2) do not control truncation: there the agent cannot write the
+read-only paths, git's configuration included, but can empty a file in them.
+With
 `sandbox: true` on a machine that cannot enforce it — macOS, Windows, an older
 or Landlock-less kernel — **`orch run` refuses to start** rather than run the
 agents unconfined, and `orch doctor` says why (`sandbox.landlock`).
 
 Limits: only the filesystem is confined. The network is not restricted, nor
 connecting to UNIX sockets (an agent can still reach `docker.sock`, or an
-`ssh-agent` through `SSH_AUTH_SOCK`, though it cannot read the keys). The git
-common directory is writable, so an agent can rewrite other branches' refs.
+`ssh-agent` through `SSH_AUTH_SOCK`, though it cannot read the keys). `refs` is
+writable, so an agent can rewrite other branches.
 `sudo` and setuid programs stop working (Landlock sets `no_new_privs`). Only
 task agents are confined; the `verify` reviewer, `orch report summary --ai`
 and `orch ci` run as before.
@@ -1361,9 +1399,9 @@ configuration (`core.sshCommand`, a credential helper) can make orch run its
 command, outside the sandbox, and not only mislead the comparison; one that runs
 unsandboxed can also create a real bare repository on this machine, or serve
 one. It can commit on the work branch itself or write orch's database.
-`dispatch.sandbox` (Linux only) does not stop the writes to the git
-configuration, the branch or the database: the git common directory and the
-database directory stay writable to the agent.
+`dispatch.sandbox` (Linux only) keeps the git configuration read-only to the
+agent, but does not stop the writes to the branch or the database: `refs` and
+the database directory stay writable to it.
 
 **The task's app and E2E.** After the commands pass, `app.start` brings up
 the app of the task's worktree, and verify waits up to `ready_timeout_s` for
