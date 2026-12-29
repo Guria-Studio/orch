@@ -1008,14 +1008,14 @@ func (m *Manager) AbortMerge(taskID, base string) (bool, error) {
 // readRegular reads a regular file and nothing else: a link an agent made may
 // lead anywhere, to /dev/zero too.
 func readRegular(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
+	info, err := os.Lstat(path) // #nosec G703 -- a path in the worktree or its git folder; only its kind is asked
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("worktree: %s is not a regular file", path)
 	}
-	return os.ReadFile(path) // #nosec G304 -- a path git listed, in the task's worktree
+	return os.ReadFile(path) // #nosec G304 G703 -- a path in the task's worktree or its git folder, checked regular above
 }
 
 // Marked names the files to which taskID's branch adds a conflict between it

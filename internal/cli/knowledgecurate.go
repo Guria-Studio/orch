@@ -21,8 +21,8 @@ import (
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
-	"github.com/Guria-Studio/orch/internal/verify"
 	"github.com/Guria-Studio/orch/internal/router"
+	"github.com/Guria-Studio/orch/internal/verify"
 )
 
 // curateLogMax caps the commit list a curation prompt carries.
