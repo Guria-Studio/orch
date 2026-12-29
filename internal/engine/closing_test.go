@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/prompt"
 )
 
 // linkOut leaves a link at path to a file of the person's, which it returns.
@@ -74,4 +75,35 @@ func TestSandboxedDraftLessonStaysInTheWorktree(t *testing.T) {
 	if got, _ := filepath.Glob(filepath.Join(out, "*", "*")); len(got) != 0 {
 		t.Errorf("written outside: %v", got)
 	}
+}
+
+// With no link in the way the feedback file is written, replaced, read and
+// kept across a wait for the server, with the sandbox off.
+func TestOrdinaryFeedbackFile(t *testing.T) {
+	wt := t.TempDir()
+	path := filepath.Join(wt, CIFeedbackFile)
+	for _, body := range []string{"first", "second, longer than the first", "third"} {
+		if err := writeFeedback(wt, verifyFeedbackHeading, body); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, path, "# "+verifyFeedbackHeading+"\n\n"+body)
+		if info, err := os.Lstat(path); err != nil || info.Mode() != 0o600 {
+			t.Errorf("mode: %v %v", info, err)
+		}
+	}
+	if !inFeedback(wt, &prompt.Rejection{Reason: "third"}) {
+		t.Error("the file was not read back")
+	}
+	s := NewScheduler(nil, nil, SchedulerOptions{Cwd: t.TempDir()})
+	entry := &InFlight{Task: model.Task{ID: "C-1"}, Dispatch: Dispatch{Cwd: wt}}
+	s.Worktree, s.Opts.WorktreeMode = &recordingWorktree{}, true
+	queue, err := NewTaskQueue([]model.Task{entry.Task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Queue = queue
+	if err := s.waitForServer(context.Background(), entry, Outcome{}); err != nil {
+		t.Fatal(err)
+	}
+	holds(t, path, "# "+verifyFeedbackHeading+"\n\nthird")
 }

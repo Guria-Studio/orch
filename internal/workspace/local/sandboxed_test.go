@@ -172,3 +172,47 @@ func TestSandboxedProjectIsReadAsStored(t *testing.T) {
 		t.Errorf("sandbox on: %q", got)
 	}
 }
+
+// A project whose config loads and leaves the sandbox off, or that has none,
+// is read as before: git runs in its task folders, the file list comes from
+// git and replace refs apply.
+func TestProjectWithAFineConfigAndNoSandbox(t *testing.T) {
+	for name, cfg := range map[string]string{"no config": "", "other keys": "dispatch:\n  max_parallel: 2\n", "off": "dispatch:\n  sandbox: false\n"} {
+		t.Run(name, func(t *testing.T) {
+			roots, proj, wt := taskFixture(t)
+			if cfg != "" {
+				setConfig(t, proj, cfg)
+			}
+			if err := os.WriteFile(filepath.Join(proj, "a"), []byte("stored\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(proj, "b"), []byte("swapped\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ids, err := exec.Command("git", "-C", proj, "hash-object", "-w", "a", "b").Output() // #nosec G204 -- the fixture's own files
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := strings.Fields(string(ids))
+			gitIn(t, proj, "replace", id[0], id[1])
+			run := func(dir string, args ...string) string {
+				out, err := RunGit(context.Background(), GitCall{Dir: dir, Args: args, Timeout: gitReadTimeout, MaxOut: 4096})
+				if err != nil {
+					t.Fatalf("git %v in %s: %v", args, dir, err)
+				}
+				return strings.TrimSpace(string(out.Stdout))
+			}
+			if got := run(proj, "cat-file", "-p", id[0]); got != "swapped" {
+				t.Errorf("replace refs: %q", got)
+			}
+			if got := run(wt, "rev-parse", "--is-inside-work-tree"); got != "true" {
+				t.Errorf("git in the task folder: %q", got)
+			}
+			admit := func(ctx context.Context, root string) (*os.Root, error) { return Admit(ctx, roots, root) }
+			s := NewSearch(SearchOptions{Admit: admit, Git: NewGit(GitOptions{Admit: admit, Roots: roots})})
+			if list, err := s.Paths(context.Background(), wt); err != nil || list.Source != "git" {
+				t.Errorf("Paths = %+v, %v", list, err)
+			}
+		})
+	}
+}
