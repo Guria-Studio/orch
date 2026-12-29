@@ -278,7 +278,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 		if opts.Verifier != nil {
 			scheduler.Verifier = opts.Verifier
 		} else if cfg.Verify.Enabled {
-			scheduler.Verifier = verify.Verifier{Root: paths.Root, Cfg: cfg.Verify, Base: cfg.Dispatch.BaseBranch, E2EVideo: cfg.Evidence.Video, RequireTests: cfg.Dispatch.TDD, Rules: cfg.Knowledge.Enabled, SpecRoot: cfg.SpecRoot,
+			scheduler.Verifier = verify.Verifier{Sandboxed: cfg.Dispatch.Sandbox, Root: paths.Root, Cfg: cfg.Verify, Base: cfg.Dispatch.BaseBranch, E2EVideo: cfg.Evidence.Video, RequireTests: cfg.Dispatch.TDD, Rules: cfg.Knowledge.Enabled, SpecRoot: cfg.SpecRoot,
 				Once: OneShot{State: backend, Gate: budgetGate}, Off: providerTurnedOff(backend),
 				Protected: cfg.Guard.ProtectedPaths, Approved: ocrApproval(paths.Root, r.stderr),
 				Judge: judgeSetup(paths.Root, cfg.Verify.Judge, budgetGate, r.stderr)}

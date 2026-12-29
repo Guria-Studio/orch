@@ -68,7 +68,7 @@ func (v Verifier) outsideScope(ctx context.Context, req contract.VerifyRequest) 
 		exclude = " --not" + exclude
 	}
 	// -z keeps a name as it is written; --no-renames lists a rename's two.
-	out, err := git(req.Dir, "diff --name-status --no-renames -z --merge-base "+shellQuote(v.baseRef(ctx, req.Dir))+" --")
+	out, err := git(req.Dir, "diff "+strings.Join(v.OutsideSubmodules(), " ")+" --name-status --no-renames -z --merge-base "+shellQuote(v.baseRef(ctx, req.Dir))+" --")
 	// The commits on the branch's own line since the start: a merge of the
 	// base or of a dependency is not the task's.
 	own, oerr := git(req.Dir, "log --first-parent --no-merges --no-renames --name-only -z --format= "+shellQuote(req.StartCommit)+"..HEAD"+exclude+" --")

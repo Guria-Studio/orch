@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/engine"
+	"github.com/Guria-Studio/orch/internal/verify"
 )
 
 // A curation whose lessons no longer parse, or outgrow what a prompt
@@ -60,5 +61,48 @@ func TestCurateScopeSendsBackBrokenAndOverCapLessons(t *testing.T) {
 	write("long.md", "no front matter\n")
 	if got := verify(); !strings.Contains(got, "A lesson no longer parses") {
 		t.Errorf("a broken lesson passed: %q", got)
+	}
+}
+
+// Under dispatch.sandbox the curation's diff does not run git in a submodule.
+func TestCurateScopeStaysOutOfSubmodules(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	sub := filepath.Join(dir, "sub")
+	git := func(at string, args ...string) {
+		t.Helper()
+		args = append([]string{"-C", at, "-c", "user.email=t@t.test", "-c", "user.name=t", "-c", "advice.addEmbeddedRepo=false"}, args...)
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil { // #nosec G204 -- a temp repo
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(dir, "init", "-q", "--initial-branch=main")
+	put(filepath.Join(sub, "a"), "a\n")
+	git(sub, "init", "-q")
+	git(sub, "add", "a")
+	git(sub, "commit", "-q", "-m", "a")
+	put(filepath.Join(dir, ".gitmodules"), "[submodule \"s\"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n")
+	git(dir, "add", "-A")
+	git(dir, "commit", "-q", "-m", "base")
+	git(sub, "config", "filter.x.clean", "touch "+ran+"; cat")
+	put(filepath.Join(sub, ".git", "info", "attributes"), "* filter=x\n")
+
+	for _, sandboxed := range []bool{true, false} {
+		_ = os.Remove(ran)
+		put(filepath.Join(sub, "a"), "a\n")
+		scope := curateScope{base: "main", flags: verify.Verifier{Sandboxed: sandboxed}.OutsideSubmodules()}
+		scope.Verify(context.Background(), engine.VerifyRequest{Dir: dir})
+		if _, err := os.Stat(ran); (err == nil) == sandboxed {
+			t.Errorf("sandboxed=%v: the filter ran = %v", sandboxed, err == nil)
+		}
 	}
 }

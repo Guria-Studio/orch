@@ -56,6 +56,8 @@ type Verifier struct {
 	// deps is the request's DepsCommit and own what comes of it, set by check.
 	deps string
 	own  ownChange
+	// Sandboxed is dispatch.sandbox: a submodule's settings are the agent's.
+	Sandboxed bool
 	// RequireTests sends back a change that touches no test file, unless it
 	// is documentation alone (dispatch.tdd).
 	RequireTests bool
@@ -849,7 +851,7 @@ func (v Verifier) describe(ctx context.Context, taskID, dir string) (head, base 
 	if out, err := gitAsStored(ctx, dir, "merge-base HEAD "+shellQuote(ref)); err == nil {
 		base = strings.TrimSpace(out)
 	}
-	out, err := gitAsStored(ctx, dir, "diff --numstat --merge-base "+shellQuote(ref)+" --")
+	out, err := gitAsStored(ctx, dir, "diff "+strings.Join(v.OutsideSubmodules(), " ")+" --numstat --merge-base "+shellQuote(ref)+" --")
 	if err != nil {
 		slog.Debug("verify: the change could not be counted", "task", taskID, "err", err)
 		return head, base, nil
@@ -880,6 +882,16 @@ func (v Verifier) describe(ctx context.Context, taskID, dir string) (head, base 
 	return head, base, diff
 }
 
+// OutsideSubmodules keeps a diff against the work tree from running git in a
+// submodule under dispatch.sandbox. On the command line it holds over
+// .gitmodules.
+func (v Verifier) OutsideSubmodules() []string {
+	if v.Sandboxed {
+		return []string{"--ignore-submodules=dirty"}
+	}
+	return nil
+}
+
 // emptyChange is why there was nothing to review although the task has commits
 // beyond its base, "" when it has none.
 func (v Verifier) emptyChange(ctx context.Context, req contract.VerifyRequest) string {
@@ -902,7 +914,7 @@ func (v Verifier) changedFiles(ctx context.Context, taskID, dir, from string) []
 	if from == "" {
 		against = "--merge-base " + shellQuote(v.baseRef(ctx, dir))
 	}
-	out, err := gitAsStored(ctx, dir, "diff --name-only --no-renames "+against+" --")
+	out, err := gitAsStored(ctx, dir, "diff "+strings.Join(v.OutsideSubmodules(), " ")+" --name-only --no-renames "+against+" --")
 	if err != nil {
 		slog.Warn("verify: listing the changed files failed; checking every package, and not for tests", "task", taskID, "err", err)
 		return nil

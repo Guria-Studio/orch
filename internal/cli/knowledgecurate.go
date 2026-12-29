@@ -21,6 +21,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/verify"
 	"github.com/Guria-Studio/orch/internal/router"
 )
 
@@ -160,7 +161,7 @@ func curateKnowledge(ctx context.Context, flags *projectFlags, req curateRequest
 		noPush:       req.NoPush,
 		project:      p,
 		tasks:        []model.Task{task},
-		verifier:     curateScope{base: base},
+		verifier:     curateScope{base: base, flags: verify.Verifier{Sandboxed: cfg.Dispatch.Sandbox}.OutsideSubmodules()},
 	})
 }
 
@@ -274,14 +275,19 @@ func baseBranch(cfg config.Config) string {
 // changed file is under knowledge.Dir, every lesson still parses and fits the
 // prompt's cap. Unlike verify.enabled's checks it fails closed — a scope it
 // cannot read is not a scope it can vouch for.
-type curateScope struct{ base string }
+type curateScope struct {
+	base  string
+	flags []string
+}
 
 func (s curateScope) Verify(ctx context.Context, req engine.VerifyRequest) engine.VerifyResult {
 	ref := s.base
 	if exec.CommandContext(ctx, "git", "-C", req.Dir, "rev-parse", "--verify", "--quiet", "origin/"+ref+"^{commit}").Run() == nil { // #nosec G204 -- fixed git arguments
 		ref = "origin/" + ref
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", req.Dir, "diff", "--name-only", "--merge-base", ref, "--").Output() // #nosec G204 -- fixed git arguments
+	// A submodule's settings are the agent's under dispatch.sandbox.
+	args := append([]string{"-C", req.Dir, "diff", "--name-only", "--merge-base", ref}, s.flags...)
+	out, err := exec.CommandContext(ctx, "git", append(args, "--")...).Output() // #nosec G204 -- fixed git arguments
 	if err != nil {
 		return engine.VerifyResult{Failure: fmt.Sprintf("orch could not list the files you changed against %s (%v), so it cannot publish the curation.\n", ref, err)}
 	}
