@@ -278,7 +278,7 @@ func copyAttachment(name, contentType, src, worktree, artifactsDir, dir string, 
 // on a pipe.
 func openE2E(worktree, path string, sandboxed bool) (*os.File, error) {
 	if !sandboxed {
-		return os.Open(path) // #nosec G304 -- a file Playwright wrote for this run
+		return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- a file Playwright wrote for this run
 	}
 	rel, err := filepath.Rel(worktree, path)
 	if real, rerr := filepath.EvalSymlinks(worktree); rerr == nil && (err != nil || !filepath.IsLocal(rel)) {

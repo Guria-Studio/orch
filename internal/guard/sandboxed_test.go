@@ -85,3 +85,16 @@ func TestSandboxedEnvForAllowsNoTransport(t *testing.T) {
 		t.Errorf("env = %v", env)
 	}
 }
+
+// With the sandbox off a command's environment stays unset, as it was.
+func TestReadOnlyLeavesAnUnsetEnvironmentAlone(t *testing.T) {
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
+	if env := ReadOnly(nil); env != nil {
+		t.Errorf("off: %v", env)
+	}
+	Sandbox(true)
+	t.Cleanup(func() { Sandbox(false) })
+	if env := ReadOnly(nil); !slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, "PATH=") }) {
+		t.Errorf("on: the process's environment is gone: %v", env)
+	}
+}

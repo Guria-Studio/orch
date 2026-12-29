@@ -44,7 +44,7 @@ var gitSites = map[string]struct {
 	"internal/cli/welcome.go":                   {2, "root, before there is a task"},
 	"internal/collide/collide.go":               {4, "root (land): lines is ReadOnly and stored"},
 	"internal/collide/uniquekey.go":             {5, "root: git is ReadOnly and stored"},
-	"internal/dashboard/integrationroutes.go":   {7, "root: runGit is ReadOnly; DirtyCheckout"},
+	"internal/dashboard/integrationroutes.go":   {7, "root: ReadOnly; DirtyCheckout"},
 	"internal/dashboard/reviewroutes.go":        {4, "root: runGit is ReadOnly and stored"},
 	"internal/dashboard/tunnelroutes.go":        {1, "root: remote settings"},
 	"internal/doctor/claudeproposal.go":         {2, "root, doctor: not ReadOnly"},

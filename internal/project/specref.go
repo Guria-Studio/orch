@@ -381,7 +381,7 @@ func git(dir string, args ...string) (string, error) {
 	defer cancel()
 	// #nosec G204 -- fixed git subcommands; the only variable parts are a ref and a path from the operator's own project.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = guard.ReadOnly(os.Environ())
+	cmd.Env = guard.ReadOnly(nil)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)

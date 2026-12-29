@@ -226,7 +226,7 @@ func git(ctx context.Context, repo string, args ...string) (string, int, error) 
 	// #nosec G204 -- fixed git subcommands; the refs are branch names and hashes orch made.
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repo
-	cmd.Env = guard.ReadOnly(os.Environ())
+	cmd.Env = guard.ReadOnly(nil)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

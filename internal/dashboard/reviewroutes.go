@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -165,7 +164,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	// #nosec G204 -- fixed git subcommands; the refs are one argument each.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.quotePath=false"}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = guard.ReadOnly(os.Environ())
+	cmd.Env = guard.ReadOnly(nil)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

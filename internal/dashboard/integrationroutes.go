@@ -5,9 +5,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -61,8 +63,14 @@ func (s *Server) handleIntegration(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) integration(ctx context.Context, cfg config.Config) (integration, error) {
 	git := func(args ...string) (string, error) {
-		out, err := runGit(ctx, s.paths.Root, args...)
-		return strings.TrimSpace(out), err
+		// #nosec G204 -- fixed git subcommands; branch names go as full refs.
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", s.paths.Root}, args...)...)
+		cmd.Env = guard.ReadOnly(nil)
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("git %s: %w", args[0], err)
+		}
+		return strings.TrimSpace(string(out)), nil
 	}
 	exists := func(ref string) bool {
 		_, err := git("rev-parse", "--verify", "--quiet", ref+"^{commit}")

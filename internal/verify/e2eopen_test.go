@@ -3,7 +3,9 @@ package verify
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // Under the sandbox the E2E report and its attachments are read only inside
@@ -58,5 +60,26 @@ func TestSandboxedE2EReportIsReadInsideTheWorktree(t *testing.T) {
 	rep, err = collectE2E(filepath.Join(wt, "r.json"), wt, t.TempDir(), "T1", "", false)
 	if err != nil || rep.Tests[0].Attachments[0].Path == "" {
 		t.Errorf("sandbox off: %v %+v", err, rep)
+	}
+}
+
+// An attachment that is a pipe is skipped, sandbox or not, without waiting.
+func TestE2EAttachmentPipeDoesNotBlock(t *testing.T) {
+	wt := t.TempDir()
+	pipe := filepath.Join(wt, "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Skip(err)
+	}
+	for _, sandboxed := range []bool{false, true} {
+		done := make(chan E2EAttachment, 1)
+		go func() { done <- copyAttachment("a", "text/plain", pipe, wt, t.TempDir(), "d", sandboxed) }()
+		select {
+		case a := <-done:
+			if a.Path != "" {
+				t.Errorf("sandboxed %v: copied %+v", sandboxed, a)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("sandboxed %v: the open waits on the pipe", sandboxed)
+		}
 	}
 }

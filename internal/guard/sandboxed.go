@@ -17,12 +17,15 @@ func Sandbox(on bool) {
 	}
 }
 
-// ReadOnly is env for a git that only reads. Under the sandbox a ref can name
+// ReadOnly is env (nil: the process's own) for a git that only reads. Under the sandbox a ref can name
 // an object a partial clone lacks, and fetching it starts whatever the
 // repository's settings say: such a read fails instead.
 func ReadOnly(env []string) []string {
 	if !sandboxed.Load() {
 		return env
+	}
+	if env == nil {
+		env = os.Environ()
 	}
 	return GitConfig(append(env, "GIT_ALLOW_PROTOCOL=none"), "core.fsmonitor", "false", "log.showSignature", "false")
 }
