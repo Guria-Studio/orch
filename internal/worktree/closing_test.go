@@ -3,6 +3,7 @@ package worktree
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -153,5 +154,30 @@ func TestSandboxedMovedSubmoduleIsSaid(t *testing.T) {
 	runGit(t, wt, "add", "lib")
 	if ok, err := m.CommitPending("T1", "m"); err != nil || !ok {
 		t.Errorf("once staged: %v %v", ok, err)
+	}
+}
+
+// Only a submodule's entry blocks: a file written again while orch commits is
+// left unstaged, and what was staged is committed.
+func TestSandboxedFileLeftUnstagedDoesNotBlock(t *testing.T) {
+	m, _, wt := confinedRepo(t, true)
+	work := filepath.Join(wt, "work.txt")
+	put(t, work, "one\n")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim := t.TempDir()
+	script := "#!/bin/sh\ncase \"$*\" in *diff*--raw*) echo more >> " + work + ";; esac\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0o700); err != nil { // #nosec G306 -- a test's script
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ok, err := m.CommitPending("T1", "m")
+	if err != nil || !ok {
+		t.Fatalf("CommitPending = %v %v", ok, err)
+	}
+	if left := runGit(t, wt, "status", "--porcelain", "work.txt"); !strings.Contains(left, "work.txt") {
+		t.Errorf("nothing was left unstaged: %q", left)
 	}
 }
