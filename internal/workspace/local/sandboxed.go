@@ -1,0 +1,35 @@
+package local
+
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/workspace"
+)
+
+// With dispatch.sandbox on, a task's folder is the agent's, its git files
+// included, so orch runs no git in it. runGit is where every caller arrives.
+var errSandboxedFolder = workspace.NewCoded("git.sandboxed_folder", "With the sandbox on, orch runs no git in a task's folder. Compare the task's branch from its task page.")
+
+// sandboxedTask reports whether dir is in a task's folder, in either layout,
+// of a project with dispatch.sandbox on.
+func sandboxedTask(dir string) bool {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	for d := dir; d != filepath.Dir(d); d = filepath.Dir(d) {
+		project, ok := strings.CutSuffix(filepath.Dir(d), ".worktrees")
+		if !ok {
+			continue
+		}
+		paths, err := config.ResolvePaths(filepath.Clean(project), "", "")
+		if err != nil {
+			continue
+		}
+		if res, err := config.Load(paths.ConfigYAML, paths.Root); err == nil && res.Config.Dispatch.Sandbox {
+			return true
+		}
+	}
+	return false
+}

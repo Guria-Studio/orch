@@ -116,6 +116,9 @@ type TaskSource struct {
 	Root         string `json:"root"` // worktree root when Kind == "worktree"
 	Ref          string `json:"ref"`  // orch/<id> | origin/orch/<id>
 	WorktreeGone bool   `json:"worktreeGone"`
+	// LiveOff: the task has a folder whose live changes dispatch.sandbox keeps
+	// orch from reading.
+	LiveOff bool `json:"liveOff,omitempty"`
 	// Commit is the full sha of a merged task's commit on the base: the task
 	// has no branch left, so Ref is empty.
 	Commit    string            `json:"commit,omitempty"`

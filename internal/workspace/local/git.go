@@ -275,6 +275,9 @@ func (c *capBuf) Write(p []byte) (int, error) {
 // runGit is the real runner: the git on PATH (the app merges the login
 // shell's PATH at start), no shell, a deadline, bounded output.
 func runGit(ctx context.Context, c gitCall) (gitOut, error) {
+	if sandboxedTask(c.Dir) {
+		return gitOut{}, errSandboxedFolder
+	}
 	bin, err := exec.LookPath("git")
 	if err != nil {
 		return gitOut{}, errGitMissing
