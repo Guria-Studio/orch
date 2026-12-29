@@ -80,6 +80,7 @@ describe("contrast", () => {
     ["quiet text fainter than 70", /text-muted-fg\/[1-6]0(?!\d)/],
     ["text fainter than 60", /(?<![\w-])text-fg\/[1-5]0(?!\d)/],
     ["white on the light amber", /bg-amber-600(?![\d/])|hover:bg-red-500(?![\d/])/],
+    ["a whole usage card dimmed past reading", /\|\| dim \? "opacity-60"/],
     ["the purple as text", /(?<![\w-])text-accent(?![\w-])(?!\/)/],
   ])("never writes %s", (_, bad) => {
     expect(Object.entries(sources).filter(([f, s]) => !/\.test\.|\/perms\/|PermissionsCard|AllowClaude/.test(f) && bad.test(s)).map(([f]) => f)).toEqual([]);

@@ -28,14 +28,14 @@ describe("TerminalsItem", () => {
     render(<TerminalsItem root="remote://devbox/srv/app" localTerminals={0} sessions={count(3, true)} actions={actions()} />);
     const b = screen.getByRole("button");
     expect(b.textContent).toContain("as of");
-    expect(b.className).toContain("opacity-60");
+    expect(b.className).toContain("opacity-80");
   });
 
   it("does not dim a fresh count", () => {
     render(<TerminalsItem root="remote://devbox/srv/app" localTerminals={0} sessions={count(3)} actions={actions()} />);
     const b = screen.getByRole("button");
     expect(b.textContent).toBe("3 sessions");
-    expect(b.className).not.toContain("opacity-60");
+    expect(b.className).not.toContain("opacity-80");
   });
 
   it("draws nothing for a remote folder not read yet", () => {
