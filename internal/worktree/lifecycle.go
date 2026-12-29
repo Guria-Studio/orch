@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -922,10 +921,15 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 	// What is staged, not the status: files a build left inside a submodule
 	// show there and are not this repository's to commit.
 	if m.Sandboxed {
-		// What `add -A` left out here is a submodule that moved.
-		moved, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only")
-		if err != nil || strings.TrimSpace(moved) != "" {
-			return false, cmp.Or(err, fmt.Errorf("worktree: with dispatch.sandbox orch does not stage a submodule's new commit (%s): run `git add` on it in %s", strings.TrimSpace(moved), wt))
+		// `add -A` leaves a moved submodule out: its entry is a 160000 one.
+		left, err := m.run(taskID, "git", "-C", wt, "diff", "--raw")
+		if err != nil {
+			return false, err
+		}
+		for line := range strings.Lines(left) {
+			if meta, path, _ := strings.Cut(line, "\t"); strings.HasPrefix(meta, ":160000 160000 ") {
+				return false, fmt.Errorf("worktree: with dispatch.sandbox orch does not stage a submodule's new commit (%s): run `git add` on it in %s", strings.TrimSpace(path), wt)
+			}
 		}
 	}
 	staged, err := m.run(taskID, "git", "-C", wt, "diff", "--cached", "--name-only")
