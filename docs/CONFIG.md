@@ -197,8 +197,16 @@ in place. A `.gitmodules` that is not a regular file blocks the task the same
 way. A local land moves the base branch only when it is checked out in the
 project's folder or nowhere, and only that folder is checked for uncommitted
 changes. orch reads objects as stored, so a `git replace` ref changes neither
-what you review nor what lands. A task that moves a submodule to a new commit
-blocks until that move is staged: `git add` it, or have the agent do so.
+what you review nor what lands. The programs orch starts inherit
+`GIT_NO_REPLACE_OBJECTS=1`, your project's scripts among them. A task with a
+submodule off its recorded commit blocks: if the task moved it, `git add` it;
+if the base moved it, run `git submodule update` there.
+
+orch's git that only reads allows no transport, so **in a partial clone a read
+that needs an object you do not have yet fails** instead of fetching it: a
+review, a check or a diff can stop there. Fetch what is missing with your own
+git, or use a full clone. The setting is read when a command starts: restart
+`orch dashboard` and `orch mcp` after turning the sandbox on.
 
 Two conditions, or **`orch run` refuses to start** (`orch doctor`,
 `sandbox.git`, says which): in a git repository every task works in a worktree
@@ -212,7 +220,8 @@ With the sandbox on, orch also does less in a task's worktree:
 - Its diffs against the worktree, the reviewer's and a curation's included, do
   not look for uncommitted changes inside a submodule.
 - A draft lesson is not written, and an old `verify.e2e_report` not removed,
-  through a link that leaves the worktree. The feedback file orch leaves there
+  through a link that leaves the worktree, and the E2E report and its
+  attachments are read only inside it. The feedback file orch leaves there
   replaces a link found under its name, with the sandbox on or off.
 
 **The desktop app and a server's daemon run no git in a task's folder** of a
@@ -244,9 +253,7 @@ file between orch checking it and git using it.
 refs, so it can move branches, `main` and `origin/main` among them: in a local
 project, what a review compares against and what has landed are not proof against
 the agent. A relative filter or merge driver in the repository's own
-configuration runs the script in the worktree as you, as hooks do. The E2E
-suite's report and attachments are what your project's scripts wrote, links
-included.
+configuration runs the script in the worktree as you, as hooks do.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
