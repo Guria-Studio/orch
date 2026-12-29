@@ -88,7 +88,7 @@ export function TabBar({
             }}
             onDragEnd={() => onDragEnd?.()}
             onKeyDown={(e) => e.key === "Enter" && onActivate(t.key)}
-            className={`group flex h-[calc(100%-6px)] max-w-52 min-w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border border-b-0 px-2.5 text-xs ${
+            className={`group flex h-[calc(100%-6px)] max-w-52 min-w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border border-b-0 px-2.5 text-xs focus-visible:-outline-offset-2 ${
               on ? "border-line bg-bg text-fg" : "border-transparent text-muted-fg hover:bg-white/5 hover:text-fg"
             }`}
             style={{ ["--wails-draggable" as string]: "no-drag" }}

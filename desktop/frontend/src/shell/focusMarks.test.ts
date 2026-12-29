@@ -68,4 +68,15 @@ describe("focus marks", () => {
   it("keeps a list row's mark inside the row, off the badges under it", () => {
     expect(sources["./Tasks.tsx"]).toMatch(/<button type="button" title=\{x\.title\} className="[^"]*focus-visible:-outline-offset-2/);
   });
+
+  // Seen drawn: an inset outline ran over the title's first letter, and the
+  // tab strip cut the bottom of an outline around a tab.
+  it("leaves room between the row's mark and its title", () => {
+    expect(sources["./Tasks.tsx"]).toMatch(/<button type="button" title=\{x\.title\} className="-mx-1 block w-\[calc\(100%\+0\.5rem\)\][^"]* px-1 /);
+  });
+
+  it("draws a tab's mark inside the strip that would cut it", () => {
+    const tab = sources["./TabBar.tsx"].slice(sources["./TabBar.tsx"].indexOf('role="tab"'));
+    expect(tab.slice(0, tab.indexOf("<span"))).toContain("focus-visible:-outline-offset-2");
+  });
 });

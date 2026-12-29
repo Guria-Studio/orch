@@ -483,7 +483,7 @@ function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project
                   <td className="w-24 border-b border-line px-2 py-1.5 font-mono text-2xs text-muted-fg">{x.id}</td>
                   <td className="max-w-0 border-b border-line px-2 py-1.5">
                     {/* The keyboard's way in, as a card's: a native button, so Enter and Space press it; the row takes the click. */}
-                    <button type="button" title={x.title} className="block w-full cursor-pointer truncate text-left focus-visible:-outline-offset-2">{x.title}</button>
+                    <button type="button" title={x.title} className="-mx-1 block w-[calc(100%+0.5rem)] cursor-pointer truncate px-1 text-left focus-visible:-outline-offset-2">{x.title}</button>
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-hidden empty:hidden">
                       <StateChips task={x} />
                       <BlockedHint task={x} project={project} />
