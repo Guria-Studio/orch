@@ -3,6 +3,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import { Home, HomeServers } from "./Home";
+import { TaskList } from "./Main";
 import { AgentMenu, AgentPicker } from "./AgentPicker";
 // @ts-ignore: no Node types in this project
 import { readFileSync } from "node:fs";
@@ -173,5 +174,23 @@ describe("text cut with room to spare", () => {
     const source: string = readFileSync("src/shell/Tasks.tsx", "utf8");
     expect(source).toContain("@max-[420px]:order-last @max-[420px]:basis-full");
     expect(source).toContain('className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5"');
+  });
+});
+
+describe("the agents page in a narrow pane", () => {
+  const long = "projeto-com-um-nome-muito-comprido";
+  const projects = [{ project_id: "p", project_name: long, tasks: [{ id: "T-1", title: "Criar a tela de login", status: "in-progress", model: "claude/sonnet", last_updated: new Date().toISOString() }] }];
+
+  // jsdom lays nothing out: what keeps the row inside its pane is its shape.
+  it("shares the rows' columns and puts the rest under the title", () => {
+    render(<TaskList projects={projects as never} running onSelect={vi.fn()} />);
+    const title = screen.getByText("Criar a tela de login");
+    const row = title.closest("button")!;
+    expect(row.closest("ul")!.className).toContain("grid-cols-[auto_fit-content(5rem)_minmax(0,1fr)_auto]");
+    for (const track of [row.closest("li")!, row]) expect(track.className).toContain("grid-cols-subgrid");
+    const rest = screen.getByText(long).parentElement!;
+    for (const c of ["@max-[340px]:col-start-3", "@max-[340px]:flex-wrap"]) expect(rest.className).toContain(c);
+    for (const text of ["T-1", "Criar a tela de login", long]) expect(screen.getByText(text).title).toBe(text);
+    expect(screen.getByText("claude/sonnet").closest("[title]")!.getAttribute("title")).toBe("claude/sonnet");
   });
 });
