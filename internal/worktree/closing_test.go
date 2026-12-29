@@ -152,7 +152,7 @@ func TestSandboxedMovedSubmoduleIsSaid(t *testing.T) {
 	runGit(t, wt, "-c", "advice.addEmbeddedRepo=false", "add", ".gitmodules", "lib")
 	runGit(t, wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "sub")
 	runGit(t, sub, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "moved")
-	if _, err := m.CommitPending("T1", "m"); err == nil || !strings.Contains(err.Error(), "submodule") {
+	if _, err := m.CommitPending("T1", "m"); err == nil || !strings.Contains(err.Error(), "`git add`") || !strings.Contains(err.Error(), "`git submodule update`") {
 		t.Errorf("CommitPending = %v", err)
 	}
 	// The agent can record it itself.

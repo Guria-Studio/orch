@@ -928,7 +928,7 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 		}
 		for line := range strings.Lines(left) {
 			if meta, path, _ := strings.Cut(line, "\t"); strings.HasPrefix(meta, ":160000 160000 ") {
-				return false, fmt.Errorf("worktree: with dispatch.sandbox orch does not stage a submodule's new commit (%s): run `git add` on it in %s", strings.TrimSpace(path), wt)
+				return false, fmt.Errorf("worktree: with dispatch.sandbox a submodule is not at its recorded commit (%s) in %s: if the task moved it, run `git add` on it; if the base moved it, `git submodule update` there", strings.TrimSpace(path), wt)
 			}
 		}
 	}
