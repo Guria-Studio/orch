@@ -16,7 +16,6 @@ export const en = {
   "canvas.minimap.show": "Show minimap",
   "canvas.minimap.hide": "Hide minimap",
   "canvas.wheel_hint": "Click to zoom with the wheel",
-  "canvas.fit_short": "Fit",
   "canvas.minimap.short": "Map",
 };
 
@@ -33,7 +32,6 @@ export const es = {
   "canvas.minimap.show": "Mostrar minimapa",
   "canvas.minimap.hide": "Ocultar minimapa",
   "canvas.wheel_hint": "Haz clic para hacer zoom con la rueda",
-  "canvas.fit_short": "Ajustar",
   "canvas.minimap.short": "Mapa",
 } satisfies Shape<typeof en>;
 
@@ -50,6 +48,5 @@ export const pt = {
   "canvas.minimap.show": "Mostrar minimapa",
   "canvas.minimap.hide": "Ocultar minimapa",
   "canvas.wheel_hint": "Clique para dar zoom com a roda",
-  "canvas.fit_short": "Ajustar",
   "canvas.minimap.short": "Mapa",
 } satisfies Shape<typeof en>;
