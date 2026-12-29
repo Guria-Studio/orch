@@ -3,8 +3,10 @@ package local
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
@@ -133,5 +135,40 @@ func TestConfigThatDoesNotLoadCountsAsSandboxed(t *testing.T) {
 	setConfig(t, proj, "dispatch:\n  sandbox: true\n  max_parallel: [\n")
 	if !sandboxedTask(wt) {
 		t.Error("a config that does not load reads as sandbox off")
+	}
+}
+
+// In a project with the sandbox on, the app reads objects as stored: a replace
+// ref, which an agent can write, shows nothing else.
+func TestSandboxedProjectIsReadAsStored(t *testing.T) {
+	_, proj, _ := taskFixture(t)
+	gitIn(t, proj, "config", "core.abbrev", "40")
+	write := func(name, body string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(proj, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, proj, "hash-object", "-w", name)
+		out, err := exec.Command("git", "-C", proj, "hash-object", name).Output() // #nosec G204 -- the fixture's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	stored, swapped := write("a", "stored\n"), write("b", "swapped\n")
+	gitIn(t, proj, "replace", stored, swapped)
+	show := func() string {
+		out, err := RunGit(context.Background(), GitCall{Dir: proj, Args: []string{"show", stored}, Timeout: gitReadTimeout, MaxOut: 1024})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out.Stdout))
+	}
+	if got := show(); got != "swapped" {
+		t.Errorf("sandbox off: %q, want what git shows", got)
+	}
+	setConfig(t, proj, "dispatch:\n  sandbox: true\n")
+	if got := show(); got != "stored" {
+		t.Errorf("sandbox on: %q", got)
 	}
 }

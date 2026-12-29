@@ -23,14 +23,20 @@ func sandboxedTask(dir string) bool {
 		if !ok {
 			continue
 		}
-		paths, err := config.ResolvePaths(filepath.Clean(project), "", "")
-		if err != nil {
-			continue
-		}
-		// A config that does not load may be the one that says sandbox.
-		if res, err := config.Load(paths.ConfigYAML, paths.Root); err != nil || res.Config.Dispatch.Sandbox {
+		if sandboxOn(filepath.Clean(project)) {
 			return true
 		}
 	}
 	return false
+}
+
+// sandboxOn reports whether the project at root has dispatch.sandbox on.
+func sandboxOn(root string) bool {
+	paths, err := config.ResolvePaths(root, "", "")
+	if err != nil {
+		return false
+	}
+	// A config that does not load may be the one that says sandbox.
+	res, err := config.Load(paths.ConfigYAML, paths.Root)
+	return err != nil || res.Config.Dispatch.Sandbox
 }

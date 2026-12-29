@@ -238,7 +238,8 @@ func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, 
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Env = guard.NoMonitor(append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...))
 	if m.Sandboxed {
-		cmd.Env = guard.GitConfig(append(cmd.Env, dirs...), config...)
+		// Replace refs are the agent's to write: what lands is what is stored.
+		cmd.Env = guard.GitConfig(append(append(cmd.Env, "GIT_NO_REPLACE_OBJECTS=1"), dirs...), config...)
 	}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second

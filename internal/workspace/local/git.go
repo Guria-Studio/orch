@@ -287,6 +287,9 @@ func runGit(ctx context.Context, c gitCall) (gitOut, error) {
 	cmd := exec.CommandContext(ctx, bin, c.Args...) // #nosec G204 -- fixed binary; every argument is one argv element; checkGitArgs vets the subcommand and flags
 	cmd.Dir = c.Dir
 	cmd.Env = append(gitEnv(os.Environ()), c.Env...)
+	if sandboxOn(c.Dir) {
+		cmd.Env = append(cmd.Env, "GIT_NO_REPLACE_OBJECTS=1") // a person reads what would be pushed
+	}
 	if c.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
