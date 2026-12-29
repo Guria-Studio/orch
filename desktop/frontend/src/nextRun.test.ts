@@ -39,7 +39,7 @@ describe("problemText", () => {
     [problem("program_missing", "qwen"), "qwen: the program is not installed"],
     [problem("ocr_not_ready"), "OCR is not installed, too old or not approved (`orch approve ocr`): another AI will review and spend its quota"],
     [problem("review_model_not_listed", "", "verify.review_model: opencode does not list qwen/q3"), "The review model qwen/q3 is no longer listed: another AI may review"],
-    [problem("base_dirty"), "The work branch has uncommitted changes: joining tasks can fail"],
+    [problem("base_dirty"), "The work branch has uncommitted changes: joining tasks can fail. Commit them first"],
     // A newer orch's: its own words.
     [problem("something_new", "", "the disk is full"), "the disk is full"],
   ])("says %o", (p, words) => {
@@ -65,10 +65,10 @@ describe("claude's commands", () => {
     ["es", "claude_commands_missing", "Los agentes claude no tienen permiso para ejecutar pnpm test, pnpm build. Se arregla en los permisos del proyecto o con `orch claude-permissions`."],
     ["pt", "claude_commands_missing", "Os agentes claude não têm permissão para executar pnpm test, pnpm build. Resolva nas permissões do projeto ou com `orch claude-permissions`."],
     ["en", "claude_commands_manual", "Claude agents are not allowed to run pnpm test, pnpm build, and orch adds no rule for that. Add it to .claude/settings.json and approve it, or change the check."],
-    ["es", "claude_commands_manual", "Los agentes claude no tienen permiso para ejecutar pnpm test, pnpm build, y orch no agrega una regla para eso. Agregala en .claude/settings.json y aprobala, o cambiá la comprobación."],
+    ["es", "claude_commands_manual", "Los agentes claude no tienen permiso para ejecutar pnpm test, pnpm build, y orch no agrega una regla para eso. Agrégala en .claude/settings.json y apruébala, o cambia la comprobación."],
     ["pt", "claude_commands_manual", "Os agentes claude não têm permissão para executar pnpm test, pnpm build, e o orch não cria regra para isso. Adicione em .claude/settings.json e aprove, ou mude a verificação."],
     ["en", "claude_commands_refused", "Claude's deny or ask rules refuse pnpm test, pnpm build. Remove the rule or change the check."],
-    ["es", "claude_commands_refused", "Las reglas deny o ask de claude rechazan pnpm test, pnpm build. Quitá la regla o cambiá la comprobación."],
+    ["es", "claude_commands_refused", "Las reglas deny o ask de claude rechazan pnpm test, pnpm build. Quita la regla o cambia la comprobación."],
     ["pt", "claude_commands_refused", "As regras deny ou ask do claude recusam pnpm test, pnpm build. Remova a regra ou mude a verificação."],
   ] as const)("in %s says %s", (lang, code, words) => {
     setLanguage(lang);

@@ -36,12 +36,12 @@ describe("StatusBar switches", () => {
 
   it("hides running, blocked and done with tasks, and nothing else of the counts", () => {
     mount([]);
-    expect(screen.getByText("2 running")).toBeTruthy();
+    expect(screen.getByText("2 in progress")).toBeTruthy();
     expect(screen.getByText("1 blocked")).toBeTruthy();
     expect(screen.getByText("3 done")).toBeTruthy();
     cleanup();
     mount(["tasks"]);
-    expect(screen.queryByText("2 running")).toBeNull();
+    expect(screen.queryByText("2 in progress")).toBeNull();
     expect(screen.queryByText("1 blocked")).toBeNull();
     expect(screen.queryByText("3 done")).toBeNull();
     expect(screen.getByText("1 project")).toBeTruthy();

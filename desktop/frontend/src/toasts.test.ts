@@ -239,7 +239,7 @@ describe("errorToast", () => {
     const err = thrown("port 5173 is not listening in this project", { code: "share.not_listening", params: { port: "5173" } });
     expect(errorToast(err)).toEqual({
       kind: "error",
-      text: "el puerto 5173 no está escuchando en este proyecto",
+      text: "el puerto 5173 no está escuchando en este proyecto: inicia su servidor y vuelve a compartir",
       detail: "port 5173 is not listening in this project",
       code: "share.not_listening",
       params: { port: "5173" },
@@ -261,7 +261,7 @@ describe("codedToast", () => {
   it("translates a struct's code and keeps the Go text as detail", () => {
     setLanguage("es");
     const t = codedToast("error", "share.not_listening", { port: "80" }, "port 80 is not listening in this project");
-    expect(t).toMatchObject({ kind: "error", text: "el puerto 80 no está escuchando en este proyecto", code: "share.not_listening", detail: "port 80 is not listening in this project" });
+    expect(t).toMatchObject({ kind: "error", text: "el puerto 80 no está escuchando en este proyecto: inicia su servidor y vuelve a compartir", code: "share.not_listening", detail: "port 80 is not listening in this project" });
   });
 });
 

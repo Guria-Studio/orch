@@ -104,7 +104,7 @@ describe("in Spanish and Portuguese", () => {
     const [c] = buildCards([cli("pi", { note: "Connected. It exposes no usage limits on this machine.", noteCode: "usage.no_limits" })], [], now);
     expect(cardNote(c)).toBe("Connected. It exposes no usage limits on this machine.");
     setLanguage("es");
-    expect(cardNote(c)).toBe("Conectado. No expone límites de uso en esta máquina.");
+    expect(cardNote(c)).toBe("Conectado. No expone límites de uso en este Mac.");
     setLanguage("pt");
     const [codex] = buildCards([cli("codex", { note: "No recent Codex session with rate limits yet.", noteCode: "usage.codex_no_session" })], [], now);
     expect(cardNote(codex)).toBe("Ainda não há uma sessão recente do Codex com limites de uso.");

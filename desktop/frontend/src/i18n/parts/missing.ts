@@ -18,14 +18,14 @@ export const en = {
 
 export const es = {
   "missing.title": "Esta carpeta ya no está agregada a orch",
-  "missing.hint": "Sus archivos no se tocaron. Agregala de nuevo para seguir trabajando acá.",
+  "missing.hint": "Sus archivos no se tocaron. Agrégala de nuevo para seguir trabajando aquí.",
   "missing.not_found": "No se encontró esta carpeta",
-  "missing.not_found_hint": "Sigue en tu lista. Si está en un disco externo, conectalo. Después reintentá.",
+  "missing.not_found_hint": "Sigue en tu lista. Si está en un disco externo, conéctalo. Después reintenta.",
   "missing.add": "Agregarla de nuevo",
   "missing.adding": "Agregando…",
-  "missing.unopened": "orch no pudo abrir esta carpeta. Comprobá que todavía exista.",
-  "missing.connect_hint": "Está en {server}, que no está conectado. Conectalo primero y luego agregá la carpeta de nuevo.",
-  "missing.server_gone": "Su servidor tampoco está agregado ya. Agregá primero el servidor y luego agregá la carpeta desde él.",
+  "missing.unopened": "orch no pudo abrir esta carpeta. Comprueba que todavía exista.",
+  "missing.connect_hint": "Está en {server}, que no está conectado. Conéctalo primero y luego agrega la carpeta de nuevo.",
+  "missing.server_gone": "Su servidor tampoco está agregado ya. Agrega primero el servidor y luego agrega la carpeta desde él.",
   "missing.open_servers": "Ir a Servidores",
   "missing.draft": "Tus cambios sin guardar en {name} se conservan mientras esta pestaña esté abierta",
 } satisfies Shape<typeof en>;

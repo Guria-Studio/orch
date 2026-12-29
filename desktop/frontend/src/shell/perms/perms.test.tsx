@@ -848,7 +848,7 @@ describe("a refusal from something left out", () => {
 describe("a server whose part of the app is old", () => {
   it.each([
     ["en", "Update orch on the server", /^Allow and try again/],
-    ["es", "Actualizá orch en el servidor", /^Permitir y/],
+    ["es", "Actualiza orch en el servidor", /^Permitir y/],
     ["pt", "Atualize o orch no servidor", /^Permitir e/],
   ] as const)("says in %s to update it, and takes the button away", async (lang, words, button) => {
     setLanguage(lang);

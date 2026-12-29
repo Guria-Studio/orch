@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, Fold
 import { ChatService, Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Workspace } from "../api";
 import type { Conversation, Item } from "../chat";
-import { added, clock, composerPlaceholder, groupRuns, isNearBottom, running, sendBlockedReason, shouldEscStop, splitPath, turnStatus, turns, type FileChange } from "../chatView";
+import { added, clock, composerPlaceholder, groupRuns, isNearBottom, permissionLabel, running, sendBlockedReason, shouldEscStop, splitPath, turnStatus, turns, type FileChange } from "../chatView";
 import { Markdown } from "./Code";
 import { ChatCodeBlock } from "./CodeActions";
 import { ToolRun } from "./ToolRun";
@@ -453,7 +453,7 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
             onClick={() => ChatService.Answer(conversation.id, item.id, o.optionId).catch((e) => toastError(e))}
             className={`max-w-full rounded-md border px-3 py-1 text-xs font-medium break-words disabled:cursor-default ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
           >
-            {o.name}
+            {permissionLabel(o)}
           </button>
         ))}
         {item.done && !item.choice && <span className="self-center text-2xs text-muted-fg">{t("chat.permission.cancelled")}</span>}
