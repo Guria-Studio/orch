@@ -54,7 +54,10 @@ func Confine(root, wt string) (Confined, error) {
 	// otherwise decide, is overridden too.
 	c.Config = append(c.Config, "diff.ignoreSubmodules", "dirty", "submodule.recurse", "false")
 	modules := filepath.Join(wt, ".gitmodules")
-	if info, err := os.Lstat(modules); err == nil && info.Mode().IsRegular() { // #nosec G703 -- a fixed name in a worktree path orch builds; nothing is read through it
+	// Git follows a link here, to settings that would decide over these.
+	if info, err := os.Lstat(modules); err == nil && !info.Mode().IsRegular() { // #nosec G703 -- a fixed name in a worktree path orch builds; nothing is read through it
+		return Confined{}, fmt.Errorf("worktree: orch ran no git in %s: its .gitmodules is not a regular file", wt)
+	} else if err == nil {
 		for _, kv := range listConfig(root, modules) {
 			key, _, _ := strings.Cut(kv, "\n")
 			if name, ok := strings.CutSuffix(key, ".path"); ok && strings.HasPrefix(name, "submodule.") {
