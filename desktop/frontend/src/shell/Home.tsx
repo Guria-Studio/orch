@@ -247,7 +247,7 @@ export function Home(props: Props) {
                 type="button"
                 onClick={() => props.onOpenChat(c.id)}
                 title={c.title || t("shell.tab.new_conversation")}
-                className="inline-flex max-w-40 items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs hover:bg-white/5"
+                className="inline-flex max-w-72 items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs hover:bg-white/5"
               >
                 <span className={`size-1.5 shrink-0 rounded-full ${c.busy ? `animate-pulse ${STATE["in-progress"].dot}` : "bg-accent-soft/60"}`} />
                 <span className="truncate">{c.title || t("shell.tab.new_conversation")}</span>

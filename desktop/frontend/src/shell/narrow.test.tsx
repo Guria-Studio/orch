@@ -3,7 +3,9 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import { Home, HomeServers } from "./Home";
-import { AgentPicker } from "./AgentPicker";
+import { AgentMenu, AgentPicker } from "./AgentPicker";
+// @ts-ignore: no Node types in this project
+import { readFileSync } from "node:fs";
 import { placeBeside } from "../agentPicker";
 import { FitRow } from "./statusbar/FitRow";
 import { StatusBar } from "./StatusBar";
@@ -136,5 +138,35 @@ describe("the folded notices' item", () => {
     render(<StatusBar projects={[]} root="" localTerminals={0} actions={{} as never} />);
     expect(screen.getByRole("button", { name: "1 notice" }).closest("[data-fit-row]")).toBeNull();
     toasts.clear();
+  });
+});
+
+describe("text cut with room to spare", () => {
+  const agent = { id: "claude", name: "Claude Code", via: "claude-agent-acp", terminal: true, chatError: "" };
+  const p = { agents: [agent], rows: [agent], active: 0, setActive: vi.fn(), agent, open: false, setOpen: vi.fn(), model: "", effort: "", prompt: "", setPrompt: vi.fn(), lastKnown: null };
+
+  it("keeps an agent's name whole before its adapter and its badge", () => {
+    Element.prototype.scrollIntoView = vi.fn(); // jsdom has none
+    render(<AgentMenu p={p as never} defaultSpec="claude" root="/code/x" chatLabel="Use this agent" onChat={vi.fn()} onTerminal={vi.fn()} onManage={vi.fn()} />);
+    const name = screen.getByText("Claude Code");
+    expect(name.className).toContain("shrink-0");
+    for (const other of [screen.getByText("ACP · claude-agent-acp"), screen.getByText("default")]) expect(other.className).toContain("min-w-0 truncate");
+    const use = screen.getByRole("button", { name: "Use this agent" });
+    expect(use.className).toContain("whitespace-nowrap");
+    expect(use.parentElement!.className).toContain("flex-wrap");
+  });
+
+  it("gives a saved chat's chip the width its title needs, within reason", async () => {
+    vi.stubGlobal("fetch", async () => ({ ok: false, json: async () => ({}) }));
+    render(<Home workspaces={[]} conversations={[chat] as never} chatOrder={["c1"]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
+    expect(screen.getByText(chat.title).closest("button")!.className).toContain("max-w-72");
+  });
+
+  // The tasks tab needs a whole project to draw: its classes are read.
+  it("lets the tasks tab's counters, filter and card model take another line", () => {
+    const source: string = readFileSync("src/shell/Tasks.tsx", "utf8");
+    expect(source).toContain("@max-[420px]:order-last @max-[420px]:basis-full");
+    expect(source).toContain('className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5"');
+    expect(source).toContain('className="flex flex-wrap items-center gap-x-2 font-mono text-3xs text-muted-fg"');
   });
 });

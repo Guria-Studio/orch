@@ -70,6 +70,6 @@ describe.each([
     await mount([task("T1")], view);
     expect(within(of("T1")).queryByText("Small")).toBeNull();
     expect(within(of("T1")).queryByText("Review")).toBeNull();
-    if (view === "Kanban") expect(of("T1").querySelector(".flex-wrap")).toBeNull();
+    if (view === "Kanban") expect(of("T1").querySelector(":scope > .flex-wrap")).toBeNull(); // the chips' row
   });
 });

@@ -164,11 +164,11 @@ export function Tasks({
     ).then(() => onChanged?.());
   return (
     <div className="flex h-full flex-col">
-      {/* One line at any width: the counters give way first, then the name; the buttons never do. */}
+      {/* One line where it fits; narrow, the counters take a line of their own. The buttons never give way. */}
       <div className="@container shrink-0 border-b border-line">
-      <div className="flex items-center gap-3 px-5 py-2.5 @max-[420px]:gap-1.5 @max-[420px]:px-2">
-        <h2 title={workspace.name} className="min-w-0 truncate text-sm font-semibold tracking-tight">{workspace.name}</h2>
-        <span title={summary} className="min-w-0 flex-1 truncate text-2xs text-muted-fg tabular-nums">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 @max-[420px]:gap-x-1.5 @max-[420px]:px-2">
+        <h2 title={workspace.name} className="min-w-0 truncate @max-[420px]:flex-1 text-sm font-semibold tracking-tight">{workspace.name}</h2>
+        <span title={summary} className="min-w-0 flex-1 truncate text-2xs text-muted-fg tabular-nums @max-[420px]:order-last @max-[420px]:basis-full">
           {summary}
         </span>
         {onPlan && (
@@ -370,7 +370,7 @@ function TaskCard({ task, project, selected, revealed, onSelect, actions }: { ta
   return (
     <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border} ${revealed ? "ring-2 ring-inset ring-accent" : ""}`}>
       <button type="button" onClick={() => onSelect(task.id)} className="block w-full px-2 py-1.5 text-left">
-        <div className="flex items-center gap-2 font-mono text-3xs text-muted-fg">
+        <div className="flex flex-wrap items-center gap-x-2 font-mono text-3xs text-muted-fg">
           {task.status === "in-progress" && <StatusDot status={task.status} named />}
           <span className="shrink-0">{task.id}</span>
           {task.model && <ModelName task={task} />}
@@ -444,8 +444,8 @@ function TaskTable({ project, tasks, selected, onSelect }: ViewProps & { project
   return (
     // Narrow, the columns that only describe give way, so the title keeps the room.
     <div className="@container flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-3 px-5 py-2.5">
-        <label className="flex w-72 min-w-0 items-center gap-2 rounded-md border border-line-strong bg-card px-2 py-1 text-muted-fg focus-within:border-accent">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5">
+        <label className="flex min-w-48 max-w-72 flex-1 items-center gap-2 rounded-md border border-line-strong bg-card px-2 py-1 text-muted-fg focus-within:border-accent">
           <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
           <input
             value={query}
