@@ -193,8 +193,12 @@ agent's prompt says so when the project has submodules). If a task's `.git`
 file, its `worktrees/<id>` folder or its `config.worktree` is not what git and
 orch made, or orch's git would write there through a symbolic link, orch runs no
 git in that worktree: the task blocks, says what was found, and the work stays
-in place. A local land moves the base branch only when it is checked out in the
-project's folder or nowhere.
+in place. A `.gitmodules` that is not a regular file blocks the task the same
+way. A local land moves the base branch only when it is checked out in the
+project's folder or nowhere, and only that folder is checked for uncommitted
+changes. orch reads objects as stored, so a `git replace` ref changes neither
+what you review nor what lands. A task that moves a submodule to a new commit
+blocks until that move is staged: `git add` it, or have the agent do so.
 
 Two conditions, or **`orch run` refuses to start** (`orch doctor`,
 `sandbox.git`, says which): in a git repository every task works in a worktree
@@ -207,16 +211,20 @@ With the sandbox on, orch also does less in a task's worktree:
   there, so the dependencies may be old. The run's log says so.
 - Its diffs against the worktree, the reviewer's and a curation's included, do
   not look for uncommitted changes inside a submodule.
+- A draft lesson is not written, and an old `verify.e2e_report` not removed,
+  through a link that leaves the worktree. The feedback file orch leaves there
+  replaces a link found under its name, with the sandbox on or off.
 
 **The desktop app and a server's daemon run no git in a task's folder** of a
 project with the sandbox on. The task's diff shows its branch and says that the
 live changes are not shown. The git panel on that folder shows one sentence
 instead of changes, so there is no staging, committing or discarding there.
-Search and the file list of that folder ask git too, so they fail with the same
-refusal. Terminals and agent sessions you open in the folder run their own git,
+Search and the file list of that folder walk it instead, so they show ignored
+files too. Terminals and agent sessions you open in the folder run their own git,
 which orch does not control. The app and the daemon read the setting from the
-project's `.orchestrator/config.yaml`: a run that turns the sandbox on in
-another config file, or a config that cannot be read, gets no refusal.
+project's `.orchestrator/config.yaml`, and take one that does not load as
+sandboxed. A run that turns the sandbox on in another config file only
+(`--config`) gets no refusal.
 
 - **After you turn the sandbox off**, a folder a sandboxed task left is treated
   like any other: orch, the app and the daemon run git in it again, with no
@@ -231,6 +239,14 @@ git hooks run your project's scripts as you, unconfined, and an agent can edit
 the scripts they call. What is left of an agent's process group is stopped when
 it ends; a child that started a session of its own is not, and it can change a
 file between orch checking it and git using it.
+
+**The sandbox protects your machine, not orch's review steps.** The agent writes
+refs, so it can move branches, `main` and `origin/main` among them: in a local
+project, what a review compares against and what has landed are not proof against
+the agent. A relative filter or merge driver in the repository's own
+configuration runs the script in the worktree as you, as hooks do. The E2E
+suite's report and attachments are what your project's scripts wrote, links
+included.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
