@@ -184,10 +184,10 @@ export function AgentMenu({
                   <AgentLogo id={a.id} colored={selected} />
                   {/* The name matters more than what follows it: the rest shortens first. */}
                   <span className="max-w-full shrink-0 truncate font-medium">{a.name}</span>
-                  <span className="min-w-0 truncate text-2xs text-muted-fg" title={a.chatError || undefined}>
+                  <span className="min-w-0 truncate text-2xs text-muted-fg" title={a.chatError || `ACP · ${a.via}`}>
                     {a.chatError ? t("chat.picker.terminal_only") : a.via === "acp.agents" ? "ACP · acp.agents" : `ACP · ${a.via}`}
                   </span>
-                  {a.id === defaultId && <span className="min-w-0 truncate rounded border border-line-strong px-1 text-2xs text-muted-fg">{t("chat.picker.default")}</span>}
+                  {a.id === defaultId && <span title={t("chat.picker.default")} className="min-w-0 truncate rounded border border-line-strong px-1 text-2xs text-muted-fg">{t("chat.picker.default")}</span>}
                 </button>
                 {hasDetails && (
                   <button
