@@ -79,13 +79,15 @@ function usePerProject<T>(bases: string[], path: string, every: number): Record<
 }
 
 const h2 = "mb-1.5 text-xs font-medium text-muted-fg";
-// A row is its icon and, beside it, the project and one block of text that takes
-// the room left. In a narrow window the block goes to a second line, which so
-// starts under the project's name; what still does not fit is shortened, with
-// its full text on hover.
-const row = "flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-white/5";
-const rowText = "flex min-w-0 flex-1 flex-wrap items-center gap-x-2";
-const rowBlock = "flex min-w-0 flex-1 basis-40 items-center gap-2";
+// A list's rows share its columns: the icon, the project and the task as wide as
+// the longest of them, and one block of text with all the room left. In a narrow
+// window the block goes to a second line, which so starts under the project's
+// name; what still does not fit is shortened, with its full text on hover.
+const rows = "@container grid grid-cols-[auto_fit-content(6rem)_fit-content(4rem)_minmax(0,1fr)] gap-x-2";
+const track = "col-span-full grid grid-cols-subgrid";
+const row = `${track} min-h-7 w-full items-center rounded-md px-2 py-1 text-left hover:bg-white/5`;
+const rowText = "col-span-3 grid min-w-0 grid-cols-subgrid items-center";
+const rowBlock = "flex min-w-0 items-center gap-2 @max-[340px]:col-span-3";
 const pctColor = (pct: number) => (pct >= 90 ? "text-red-400" : pct >= 70 ? "text-yellow-400" : "text-fg");
 
 // ponytail: polls /api/now every 10 s and /api/ci and /api/quota every
@@ -190,9 +192,9 @@ export function Home(props: Props) {
           ) : attention.length === 0 ? (
             <p className="px-2 text-muted-fg/80">{t("home.attention.none")}</p>
           ) : (
-            <ul>
+            <ul className={rows}>
               {attention.map((a) => (
-                <li key={`${a.projectBase}/${a.taskId}/${a.kind}/${a.detail}`}>
+                <li key={`${a.projectBase}/${a.taskId}/${a.kind}/${a.detail}`} className={track}>
                   <button type="button" onClick={() => (a.taskId ? props.onOpenTask(a.projectBase, a.taskId) : props.onOpenFolder(a.projectRoot))} className={row} title={a.title}>
                     <AttentionIcon kind={a.kind} />
                     <span className={rowText}>
@@ -215,9 +217,9 @@ export function Home(props: Props) {
           {working.length === 0 ? (
             <p className="px-2 text-muted-fg/80">{t("home.working.none")}</p>
           ) : (
-            <ul>
+            <ul className={rows}>
               {working.map((d) => (
-                <li key={`${d.projectBase}/${d.taskId}`}>
+                <li key={`${d.projectBase}/${d.taskId}`} className={track}>
                   <button type="button" onClick={() => props.onOpenTask(d.projectBase, d.taskId)} className={row}>
                     <Play className={`size-3.5 shrink-0 ${STATE["in-progress"].text}`} />
                     <span className={rowText}>
@@ -247,7 +249,7 @@ export function Home(props: Props) {
                 type="button"
                 onClick={() => props.onOpenChat(c.id)}
                 title={c.title || t("shell.tab.new_conversation")}
-                className="inline-flex max-w-72 items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs hover:bg-white/5"
+                className="inline-flex min-w-0 max-w-max flex-[1_1_9rem] items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs hover:bg-white/5"
               >
                 <span className={`size-1.5 shrink-0 rounded-full ${c.busy ? `animate-pulse ${STATE["in-progress"].dot}` : "bg-accent-soft/60"}`} />
                 <span className="truncate">{c.title || t("shell.tab.new_conversation")}</span>
@@ -351,8 +353,8 @@ const Keys = ({ children }: { children: ReactNode }) => <kbd className="font-san
 
 const Where = ({ project, task }: { project: string; task: string }) => (
   <>
-    <span className="w-24 shrink-0 truncate text-muted-fg" title={project}>{project}</span>
-    <span className="w-14 shrink-0 truncate font-mono text-2xs text-muted-fg">{task}</span>
+    <span className="truncate text-muted-fg" title={project}>{project}</span>
+    <span className="truncate font-mono text-2xs text-muted-fg">{task}</span>
   </>
 );
 

@@ -370,11 +370,13 @@ function TaskCard({ task, project, selected, revealed, onSelect, actions }: { ta
   return (
     <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border} ${revealed ? "ring-2 ring-inset ring-accent" : ""}`}>
       <button type="button" onClick={() => onSelect(task.id)} className="block w-full px-2 py-1.5 text-left">
-        <div className="flex flex-wrap items-center gap-x-2 font-mono text-3xs text-muted-fg">
-          {task.status === "in-progress" && <StatusDot status={task.status} named />}
-          <span className="shrink-0">{task.id}</span>
-          {task.model && <ModelName task={task} />}
-          <span className="ml-auto shrink-0">{ago(task.last_updated)}</span>
+        {/* The time floats, so it stays on the id's line; the model sits between
+            them when it fits and otherwise takes the line below. */}
+        <div className="flow-root font-mono text-3xs text-muted-fg">
+          <span className="float-right ml-2">{ago(task.last_updated)}</span>
+          {task.status === "in-progress" && <span className="mr-2 inline-block"><StatusDot status={task.status} named /></span>}
+          <span className="mr-2 inline-block">{task.id}</span>
+          {task.model && <span className="inline-block max-w-full align-top"><ModelName task={task} /></span>}
         </div>
         <div title={task.title} className="mt-0.5 line-clamp-2 text-xs leading-snug">
           {task.title}

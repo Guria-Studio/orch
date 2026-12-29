@@ -57,13 +57,18 @@ describe("Home in a narrow window", () => {
       expect(row.children).toHaveLength(2);
       expect(row.firstElementChild!.tagName.toLowerCase()).toBe("svg");
       const text = row.lastElementChild!;
-      expect(text.className).toContain("flex-wrap");
+      // Project and task are as wide as the longest one, the same on every row.
+      expect(row.closest("ul")!.className).toContain("grid-cols-[auto_fit-content(6rem)_fit-content(4rem)_minmax(0,1fr)]");
+      for (const track of [row.closest("li")!, row, text]) expect(track.className).toContain("grid-cols-subgrid");
+      for (const cell of [text.children[0], text.children[1]]) expect(cell.className).not.toMatch(/(^| )w-\d/);
+      // Narrow, the block takes a line of its own, under the project's name.
+      expect(screen.getByText(first, { exact: false }).parentElement!.className).toContain("@max-[340px]:col-span-3");
       const block = screen.getByText(first, { exact: false }).parentElement!;
       expect(block).toBe(screen.getByText(last, { exact: false }).parentElement);
       expect(block.parentElement).toBe(text);
       // Only a working row's block wraps again: nothing of its facts is lost.
       expect(block.className.includes("flex-wrap")).toBe(task === "T-4");
-      expect(block.className).toContain("flex-1");
+      expect(row.closest("ul")!.className).toContain("minmax(0,1fr)");
     }
   });
 
@@ -156,17 +161,17 @@ describe("text cut with room to spare", () => {
     expect(use.parentElement!.className).toContain("flex-wrap");
   });
 
-  it("gives a saved chat's chip the width its title needs, within reason", async () => {
+  it("lets saved chats share a row, and wraps them only below a readable width", async () => {
     vi.stubGlobal("fetch", async () => ({ ok: false, json: async () => ({}) }));
     render(<Home workspaces={[]} conversations={[chat] as never} chatOrder={["c1"]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
-    expect(screen.getByText(chat.title).closest("button")!.className).toContain("max-w-72");
+    const chip = screen.getByText(chat.title).closest("button")!;
+    for (const c of ["min-w-0", "max-w-max", "flex-[1_1_9rem]"]) expect(chip.className).toContain(c);
   });
 
   // The tasks tab needs a whole project to draw: its classes are read.
-  it("lets the tasks tab's counters, filter and card model take another line", () => {
+  it("lets the tasks tab's counters, filter take another line", () => {
     const source: string = readFileSync("src/shell/Tasks.tsx", "utf8");
     expect(source).toContain("@max-[420px]:order-last @max-[420px]:basis-full");
     expect(source).toContain('className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5"');
-    expect(source).toContain('className="flex flex-wrap items-center gap-x-2 font-mono text-3xs text-muted-fg"');
   });
 });
