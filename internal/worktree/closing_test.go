@@ -132,3 +132,26 @@ func TestSandboxedLandTakesTheStoredObjects(t *testing.T) {
 		t.Errorf("landed %q (%v)", got, err)
 	}
 }
+
+// A submodule's new commit is not staged under the sandbox, and the task is
+// told so instead of being left dirty without a word.
+func TestSandboxedMovedSubmoduleIsSaid(t *testing.T) {
+	m, _, wt := confinedRepo(t, true)
+	sub := filepath.Join(wt, "lib")
+	put(t, filepath.Join(sub, "a"), "a\n")
+	runGit(t, sub, "init", "-q")
+	runGit(t, sub, "add", "a")
+	runGit(t, sub, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "a")
+	put(t, filepath.Join(wt, ".gitmodules"), "[submodule \"lib\"]\n\tpath = lib\n\turl = ./x\n")
+	runGit(t, wt, "-c", "advice.addEmbeddedRepo=false", "add", ".gitmodules", "lib")
+	runGit(t, wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "sub")
+	runGit(t, sub, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "moved")
+	if _, err := m.CommitPending("T1", "m"); err == nil || !strings.Contains(err.Error(), "submodule") {
+		t.Errorf("CommitPending = %v", err)
+	}
+	// The agent can record it itself.
+	runGit(t, wt, "add", "lib")
+	if ok, err := m.CommitPending("T1", "m"); err != nil || !ok {
+		t.Errorf("once staged: %v %v", ok, err)
+	}
+}
