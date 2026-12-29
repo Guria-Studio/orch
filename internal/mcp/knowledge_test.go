@@ -147,3 +147,24 @@ func TestLearnRefusesARule(t *testing.T) {
 		t.Errorf("orch_learn = %v %q, want the rule refused, saying why", res.IsError, learned.Message)
 	}
 }
+
+// Under the sandbox a link in the task's worktree does not take a lesson
+// outside it.
+func TestSandboxedLearnStaysInTheWorktree(t *testing.T) {
+	root, backend := newTestProject(t)
+	wt, out := filepath.Join(worktree.Dir(root), "F0.T1"), t.TempDir()
+	if err := os.MkdirAll(wt, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(out, filepath.Join(wt, ".orch")); err != nil {
+		t.Fatal(err)
+	}
+	var cfg config.Config
+	cfg.Dispatch.Sandbox = true
+	cs := connect(t, Options{Project: project.New(config.Paths{}, cfg, backend), ProjectID: "proj", ProjectRoot: root, Knowledge: true})
+	var learned learnOut
+	res := call(t, cs, "orch_learn", map[string]any{"task_id": "F0.T1", "title": "t", "lesson": "l"}, &learned)
+	if got, _ := filepath.Glob(filepath.Join(out, "*", "*")); !res.IsError || len(got) != 0 {
+		t.Errorf("refused %v, written outside: %v", res.IsError, got)
+	}
+}
