@@ -160,3 +160,29 @@ func TestSandboxedCurateScopeGitIsConfined(t *testing.T) {
 		t.Error("a program the worktree's settings name ran")
 	}
 }
+
+// A curation of a sandboxed worktree runs no git in it before its pointers
+// were checked.
+func TestSandboxedCurateChecksBeforeAnyGit(t *testing.T) {
+	root, wt := t.TempDir(), t.TempDir()
+	for _, args := range [][]string{{"init", "-q", root}, {"init", "-q", wt}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil { // #nosec G204 -- a temp repo
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	shim, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+	if err := os.WriteFile(filepath.Join(shim, "git"), []byte("#!/bin/sh\necho \"$*\" >> "+log+"\nexec "+real+" \"$@\"\n"), 0o700); err != nil { // #nosec G306 -- a test's script
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	scope := curateScope{base: "main", sandbox: verify.Verifier{Sandboxed: true, Root: root}}
+	got := scope.Verify(context.Background(), engine.VerifyRequest{Dir: wt}).Failure
+	raw, err := os.ReadFile(log) // #nosec G304 -- the test's own log
+	if !strings.Contains(got, "orch ran no git") || err != nil || strings.Contains(string(raw), "origin/main") {
+		t.Errorf("%q, git ran:\n%s", got, raw)
+	}
+}

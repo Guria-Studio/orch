@@ -281,14 +281,16 @@ type curateScope struct {
 }
 
 func (s curateScope) Verify(ctx context.Context, req engine.VerifyRequest) engine.VerifyResult {
-	ref := s.base
-	if exec.CommandContext(ctx, "git", "-C", req.Dir, "rev-parse", "--verify", "--quiet", "origin/"+ref+"^{commit}").Run() == nil { // #nosec G204 -- fixed git arguments
-		ref = "origin/" + ref
-	}
-	// A submodule's settings are the agent's under dispatch.sandbox.
+	// Nothing runs in the worktree before its pointers are checked.
 	ctx, err := s.sandbox.Confined(ctx, req.Dir)
 	if err != nil {
 		return engine.VerifyResult{Failure: err.Error()}
+	}
+	ref := s.base
+	probe := exec.CommandContext(ctx, "git", "-C", req.Dir, "rev-parse", "--verify", "--quiet", "origin/"+ref+"^{commit}") // #nosec G204 -- fixed git arguments
+	probe.Env = guard.ReadOnly(guard.EnvFor(ctx, req.Dir, os.Environ()))
+	if probe.Run() == nil {
+		ref = "origin/" + ref
 	}
 	args := append([]string{"-C", req.Dir, "diff", "--name-only", "--merge-base", ref}, s.sandbox.OutsideSubmodules()...)
 	cmd := exec.CommandContext(ctx, "git", append(args, "--")...) // #nosec G204 -- fixed git arguments
