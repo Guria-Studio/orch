@@ -312,3 +312,53 @@ func TestSandboxOffLeavesGitAsItWas(t *testing.T) {
 		}
 	}
 }
+
+// With the sandbox off a land moves the base where it is checked out, a
+// folder that is not the project's own included.
+func TestSandboxOffLandsWhereTheBaseIsCheckedOut(t *testing.T) {
+	m, root, wt := confinedRepo(t, false)
+	put(t, filepath.Join(wt, "work.txt"), "work\n")
+	if _, err := m.CommitPending("T1", "T1: work"); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "switch", "-q", "-c", "other")
+	other := filepath.Join(t.TempDir(), "main")
+	runGit(t, root, "worktree", "add", "-q", other, "main")
+	if _, err := m.LandLocally("T1", "main", "T1: land"); err != nil {
+		t.Fatalf("LandLocally: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(other, "work.txt")); err != nil {
+		t.Errorf("that folder's files did not follow: %v", err)
+	}
+}
+
+// A lockfile the base changed runs the setup again, except in a sandboxed
+// task's worktree, where the command would run the agent's copy.
+func TestSetupRunsAgainOnlyWithTheSandboxOff(t *testing.T) {
+	for _, sandboxed := range []bool{true, false} {
+		m, root, _ := confinedRepo(t, sandboxed)
+		runs := filepath.Join(t.TempDir(), "runs")
+		m.Setup = "echo run >> " + runs
+		if _, _, err := m.CreateWithEnv("T2", "main", nil); err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(root, "yarn.lock"), "dep\n")
+		runGit(t, root, "add", "yarn.lock")
+		runGit(t, root, "commit", "-q", "-m", "lock")
+		runGit(t, root, "push", "-q", "origin", "main")
+		if got, err := m.MergeBase("T2", "main"); err != nil || !got.Moved {
+			t.Fatalf("MergeBase = %+v, %v", got, err)
+		}
+		data, err := os.ReadFile(runs) // #nosec G304 -- the test's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 2
+		if sandboxed {
+			want = 1
+		}
+		if n := len(strings.Fields(string(data))); n != want {
+			t.Errorf("sandboxed=%v: setup ran %d times, want %d", sandboxed, n, want)
+		}
+	}
+}

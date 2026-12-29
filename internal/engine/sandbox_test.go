@@ -325,3 +325,35 @@ func TestSandboxRefusal(t *testing.T) {
 		t.Errorf("with the sandbox off: %v", err)
 	}
 }
+
+// With the sandbox off the agent gets no git setting and no note about
+// submodules, and its task ends as before.
+func TestDispatchWithoutSandboxAddsNothing(t *testing.T) {
+	f, _, _ := sandboxedRun(t)
+	f.s.Opts.Cfg.Dispatch.Sandbox = false
+	f.s.Worktree = NewWorktreeManager(worktree.NewManager(f.s.Opts.Cwd, false))
+	if _, err := f.s.Refill(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.s.inFlight) != 1 {
+		t.Fatalf("in flight = %d", len(f.s.inFlight))
+	}
+	for _, e := range f.s.inFlight {
+		env := strings.Join(e.Dispatch.Env, "\n")
+		for _, never := range []string{"gc.auto", "maintenance.auto"} {
+			if strings.Contains(env, never) {
+				t.Errorf("the agent's environment has %s", never)
+			}
+		}
+		prompted, err := os.ReadFile(e.Dispatch.PromptPath)
+		if err != nil || strings.Contains(string(prompted), "Submodules: ") {
+			t.Errorf("the prompt has the note (%v)", err)
+		}
+	}
+	if _, err := f.s.DrainWait(context.Background(), 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if notes := strings.Join(f.backend.notes, "\n"); !strings.Contains(notes, "C-1=done") {
+		t.Errorf("the task did not end done:\n%s", notes)
+	}
+}
