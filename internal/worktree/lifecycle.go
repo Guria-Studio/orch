@@ -569,9 +569,18 @@ func (m *Manager) onItsBranch(taskID, wt string) error {
 	if at == branch {
 		return nil
 	}
+	// The guard and the checks read HEAD and the push sends the branch, so
+	// anywhere else they are the same only at the branch's tip.
+	earlier := false
 	if _, err := m.run(taskID, "git", "-C", wt, "merge-base", "--is-ancestor", "HEAD", "refs/heads/"+branch); err == nil {
-		if dirty, err := m.uncommitted(taskID, wt); err != nil || !dirty {
-			return err // the branch has all of it
+		if dirty, err := m.uncommitted(taskID, wt); err != nil {
+			return err
+		} else if !dirty {
+			tips, err := m.run(taskID, "git", "-C", wt, "rev-parse", "HEAD", "refs/heads/"+branch)
+			if f := strings.Fields(tips); err != nil || len(f) == 2 && f[0] == f[1] {
+				return err
+			}
+			earlier = true
 		}
 	}
 	head, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--short", "HEAD")
@@ -580,6 +589,10 @@ func (m *Manager) onItsBranch(taskID, wt string) error {
 	}
 	if at == "" {
 		at = "a detached HEAD"
+	}
+	if earlier {
+		return fmt.Errorf("worktree: the folder of %s is on %s (%s), an earlier commit of %s, the branch orch publishes; run `git switch %s` in %s, then set the task to todo",
+			taskID, at, strings.TrimSpace(head), branch, branch, wt)
 	}
 	return fmt.Errorf("worktree: the work of %s is on %s (%s), not on %s, the branch orch publishes", taskID, at, strings.TrimSpace(head), branch)
 }

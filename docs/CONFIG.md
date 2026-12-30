@@ -1741,7 +1741,8 @@ of a stale `index.lock` or because a directory in it is a git repository of its
 own, the task blocks with the worktree's path and the work stays there (#1006).
 The same goes for an agent that has just finished: work that cannot be committed
 is not verified, pushed or removed, and the task blocks saying why (#1026). So
-does work committed somewhere other than `orch/<id>`. A commit that fails is
+does work committed somewhere other than `orch/<id>`, and a worktree left at an
+earlier commit of it: run `git switch orch/<id>` there and set the task to todo. A commit that fails is
 tried once more, for the pre-commit hooks that fix files and fail.
 
 **Evidence (#520).** Every verified attempt also leaves a manifest of what
