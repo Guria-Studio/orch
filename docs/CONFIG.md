@@ -166,94 +166,86 @@ lifted. What the agent may touch:
   named `bin` (where nvm's or Homebrew's `lib/` lives).
 - **everything else is denied**, notably the rest of `$HOME`. A path that is
   `$HOME` itself or above it is never added, so `~/bin` on `PATH` opens
-  `~/bin` and not the home directory. Neither is `~/.orch/run` (where the
-  remote workspace daemon keeps the token its clients present), anything in
-  it or above it (`~/.orch`), even when `sandbox_allow` or `PATH` names it.
-  The same holds for your [personal files](#personal-files), such as
-  `~/.orch/approvals.json` and `~/.orch/hooks.yaml`, and for a symlink that
-  leads to any of them.
+  `~/bin` and not the home directory. Nothing opens `~/.orch/run` (it holds
+  the workspace daemon's token), your [personal files](#personal-files), such
+  as `~/.orch/approvals.json` and `~/.orch/hooks.yaml`, or a symlink that
+  leads to them: not `sandbox_allow`, not `PATH`.
 
-**Git under the sandbox.** Git's configuration is not the agent's to write.
-Commit, amend, add, merge, rebase, cherry-pick, stash, creating and switching
-branches, fetch and push work. These do not: deleting or renaming a branch or a
-tag (`fetch --prune` that has something to delete included), `git config`,
-adding a remote, recording an upstream (`push -u`), `gc`, `worktree add`,
+**Before a run.** `orch run` refuses to start unless, in a git repository,
+every task works in a worktree (`worktree_mode`) and the git directory is not
+under a path the agent writes anyway (`/tmp`, `$TMPDIR`, `~/.cache`, a
+`sandbox_allow` entry). `orch doctor` (`sandbox.git`) says which one fails.
+
+**The agent's git.** Git's configuration is not the agent's to write. Commit,
+amend, add, merge, rebase, cherry-pick, stash, creating and switching branches,
+fetch and push work. These do not: deleting or renaming a branch or a tag
+(`fetch --prune` with something to delete included), `git config`, adding a
+remote, recording an upstream (`push -u`), `gc`, `worktree add`,
 `sparse-checkout`, adding or initialising a submodule, and recording a `rerere`
-resolution. Git also prints `Unable to create '…/packed-refs.lock'` after some
-commands that did work. The agent runs with `gc.auto=0` and
-`maintenance.auto=false` (your own `GIT_CONFIG_*` variables are kept), and after
-it ends orch removes the `CHERRY_PICK_HEAD` and the like that a finished rebase
-or cherry-pick could not, when no operation is still in progress.
+resolution. Git may print `Unable to create '…/packed-refs.lock'` after a
+command that did work. The agent runs with `gc.auto=0` and
+`maintenance.auto=false` (your own `GIT_CONFIG_*` variables are kept). When it
+ends, orch removes the `CHERRY_PICK_HEAD` and the like that a finished rebase
+or cherry-pick could not.
 
-orch's own git in a task's worktree is told the git directory and the work tree,
-takes a relative `core.hooksPath` (husky's `.husky/_`) from your checkout rather
-than from the agent's worktree, and does not go into a submodule or a nested
-repository: **uncommitted work inside a submodule is not collected** (the
-agent's prompt says so when the project has submodules). If a task's `.git`
-file, its `worktrees/<id>` folder or its `config.worktree` is not what git and
-orch made, or orch's git would write there through a symbolic link, orch runs no
-git in that worktree: the task blocks, says what was found, and the work stays
-in place. A `.gitmodules` that is not a regular file blocks the task the same
-way. A local land moves the base branch only when it is checked out in the
-project's folder or nowhere, and only that folder is checked for uncommitted
-changes. orch reads objects as stored, so a `git replace` ref changes neither
-what you review nor what lands. The programs orch starts inherit
-`GIT_NO_REPLACE_OBJECTS=1`, your project's scripts among them. A task with a
-submodule off its recorded commit blocks: if the task moved it, `git add` it;
-if the base moved it, run `git submodule update` there.
+**orch's git in a task's worktree** is more careful than without the sandbox:
 
-orch's git that only reads allows no transport, so **in a partial clone a read
-that needs an object you do not have yet fails** instead of fetching it: a
-review, a check or a diff can stop there. Fetch what is missing with your own
-git, or use a full clone. The setting is read when a command starts: restart
-`orch dashboard` and `orch mcp` after turning the sandbox on.
+- A relative `core.hooksPath` (husky's `.husky/_`) is taken from your checkout,
+  not from the agent's worktree.
+- It does not go into a submodule or a nested repository, so **uncommitted work
+  inside a submodule is neither collected nor shown in a diff**.
+- A task whose submodule is not at its recorded commit blocks. If the task
+  moved it, `git add` it; if the base moved it, run `git submodule update`.
+- A task blocks, with its work left in place, when its `.git` file, its
+  `worktrees/<id>` folder or its `config.worktree` is not what git and orch
+  made, git would write there through a symbolic link, or its `.gitmodules`
+  is not a regular file.
+- A local land moves the base branch only when it is checked out in the
+  project's folder or nowhere, and only that folder is checked for uncommitted
+  changes.
+- `git replace` refs are ignored, so they change neither what you review nor
+  what lands. The programs orch starts, your scripts included, get
+  `GIT_NO_REPLACE_OBJECTS=1`.
 
-Two conditions, or **`orch run` refuses to start** (`orch doctor`,
-`sandbox.git`, says which): in a git repository every task works in a worktree
-(`worktree_mode`), and the git common directory is not under a path the agent
-writes anyway (`/tmp`, `$TMPDIR`, `~/.cache`, a `sandbox_allow` entry).
+**Partial clones.** Where orch's git only reads, it does not fetch: **a review,
+a diff or a land that needs an object you do not have yet fails**. Fetch it
+with your own git first, or use a full clone.
 
-With the sandbox on, orch also does less in a task's worktree:
+**Other things orch does not do with the sandbox on:**
 
-- When a base merge changes a lockfile, `worktree_setup` is not run again
-  there, so the dependencies may be old. The run's log says so.
-- Its diffs against the worktree, the reviewer's and a curation's included, do
-  not look for uncommitted changes inside a submodule.
-- A draft lesson is not written, and an old `verify.e2e_report` not removed,
-  through a link that leaves the worktree, and the E2E report and its
-  attachments are read only inside it. The feedback file orch leaves there
-  replaces a link found under its name, with the sandbox on or off.
+- It does not run `worktree_setup` again when a base merge changes a lockfile,
+  so dependencies may be old. The run's log says so.
+- It does not write a draft lesson, remove an old `verify.e2e_report` or read
+  E2E attachments through a link that leaves the worktree.
+
+`orch dashboard` and `orch mcp` read the setting when they start: restart them
+after you turn the sandbox on.
 
 **The desktop app and a server's daemon run no git in a task's folder** of a
-project with the sandbox on. The task's diff shows its branch and says that the
-live changes are not shown. The git panel on that folder shows one sentence
-instead of changes, so there is no staging, committing or discarding there.
-Search and the file list of that folder walk it instead, so they show ignored
-files too. Terminals and agent sessions you open in the folder run their own git,
-which orch does not control. The app and the daemon read the setting from the
-project's `.orchestrator/config.yaml`, and take one that does not load as
-sandboxed. A run that turns the sandbox on in another config file only
-(`--config`) gets no refusal.
+project with the sandbox on. The task's diff shows its branch, not the live
+changes, and the git panel shows one sentence, so you cannot stage, commit or
+discard there. Search and the file list show ignored files in that folder too.
+Terminals and agent sessions you open there run their own git, which orch does
+not control. The app and the daemon read the project's
+`.orchestrator/config.yaml`, and treat one that does not load as sandboxed. A
+run that turns the sandbox on only in another file (`--config`) is not seen.
 
-- **After you turn the sandbox off**, a folder a sandboxed task left is treated
-  like any other: orch, the app and the daemon run git in it again, with no
-  check. Look at what is in it, or delete it, first.
-- **An older app with a newer daemon** gets the refusal from the daemon, and
-  shows its sentence in English.
-- **A newer app with an older daemon** gets no refusal: the daemon runs git in
-  the folder as it did before. Update the daemon.
+- **After you turn the sandbox off**, orch, the app and the daemon run git in a
+  folder a sandboxed task left, with no check. Look at it, or delete it, first.
+- **An older app with a newer daemon** shows the daemon's refusal in English.
+- **A newer app with an older daemon** gets no refusal. Update the daemon.
 
-**What the sandbox does not cover.** `verify.commands`, `worktree_setup` and
-git hooks run your project's scripts as you, unconfined, and an agent can edit
-the scripts they call. What is left of an agent's process group is stopped when
-it ends; a child that started a session of its own is not, and it can change a
-file between orch checking it and git using it.
+**What the sandbox does not cover.** It protects your machine, not orch's
+review steps:
 
-**The sandbox protects your machine, not orch's review steps.** The agent writes
-refs, so it can move branches, `main` and `origin/main` among them: in a local
-project, what a review compares against and what has landed are not proof against
-the agent. A relative filter or merge driver in the repository's own
-configuration runs the script in the worktree as you, as hooks do.
+- `verify.commands`, `worktree_setup` and git hooks run your project's scripts
+  as you, unconfined, and an agent can edit the scripts they call. So can a
+  relative filter or merge driver in the repository's own configuration.
+- A child process that started a session of its own outlives the agent, and can
+  change a file between orch checking it and git using it.
+- The agent writes refs, `main` and `origin/main` among them. In a local
+  project, what a review compares against and what has landed are not proof
+  against the agent.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
@@ -2362,7 +2354,9 @@ merges the queue **one PR at a time**:
   poll, against the base it was verified on. With `reverify: never`, or
   without `verify.enabled`, the merge is pushed and CI alone judges it. A merge
   the repository's settings made other than [orch's own](#how-orch-merges) is
-  verified with the review, `reverify: never` included.
+  verified with the review, `reverify: never` included. With git older than
+  2.38 orch cannot make that comparison: every merge of the base that is not a
+  fast-forward counts as different, so the review always runs again.
 - **Serial**: while the head's CI runs again, nothing behind it merges.
 - **Out of the queue**: a head whose base merge conflicts goes the
   `retry.conflict` way (#438); a re-verify that fails, or a `semantic_checks`
