@@ -2062,13 +2062,12 @@ a secret inside a compressed, encrypted or UTF-16 file is not seen.
 
 Large binaries are slow to read: a commit of 60 MB of random bytes took about
 1.5 s to check, one of 300 MB about 16 s and 1.8 GB of memory. A run gives git 2
-minutes to read the task's changes and 1 to read its commits. If the commits are
-not read, the task blocks, with nothing pushed and the work on its branch. **If
-only the changes are not read, the run logs a warning and goes on** with the
-commits, read for secrets only; a local merge has none to read, so that work
-lands unchecked. `orch task accept` and `task salvage --accept` give each read 1
-minute and merge nothing when one fails. A run skips the guard with `secrets`
-and `debug` `off` and no `protected_paths`; those two commands still read.
+minutes to read the task's changes and 1 to read its commits. The task blocks,
+with nothing landed or pushed and the work on its branch, when the commits are
+not read, or the changes are not and a rule set to `block` would go unchecked.
+`orch task accept` and `task salvage --accept` give each read 1 minute and merge
+nothing when one fails. A run skips the guard with `secrets` and `debug` `off`
+and no `protected_paths`; those two commands still read.
 
 - **`secrets`**: private keys, known token formats (GitHub, AWS, Slack,
   Anthropic, OpenAI, Google, Stripe live) on added lines, and any `.env` /
