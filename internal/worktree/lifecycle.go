@@ -1411,7 +1411,8 @@ func (m *Manager) ChangedFiles(taskID string) ([]string, error) {
 }
 
 // Diff is the patch of the task's own work since Create, leaving out what
-// the dependency merges brought in, like ChangedFiles.
+// the dependency merges brought in, like ChangedFiles. It is for the guard:
+// a file git takes for binary is in it as text.
 func (m *Manager) Diff(taskID string) (string, error) {
 	m.mu.Lock()
 	wtPath, start := m.active[taskID], m.start[taskID]
@@ -1420,7 +1421,7 @@ func (m *Manager) Diff(taskID string) (string, error) {
 		return "", nil
 	}
 	args := append([]string{"git", "-C", wtPath}, guard.GitAsStoredArgs...)
-	return m.runWith(guard.GitAsStored, taskID, append(args, "diff", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")...)
+	return m.runWith(guard.GitAsStored, taskID, append(args, "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")...)
 }
 
 // Recreate checks out the already-pushed branch orch/<taskID> into a fresh
