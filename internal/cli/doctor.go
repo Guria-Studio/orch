@@ -16,6 +16,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
+	"github.com/Guria-Studio/orch/internal/engine"
 	"github.com/Guria-Studio/orch/internal/graph"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -189,6 +190,10 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 			checks = append(checks, doctor.CheckComposeIsolation(paths.Root, cfg.Dispatch.IsolateCompose))
 			abi, abiErr := sandbox.ABI()
 			checks = append(checks, doctor.CheckSandbox(cfg.Dispatch.Sandbox, abi, abiErr, sandbox.MinABI))
+			if err := engine.SandboxRefusal(paths, cfg, cfg.Dispatch.WorktreeMode); err != nil {
+				checks = append(checks, doctor.Check{Name: "sandbox.git", Status: doctor.StatusError, Detail: err.Error(),
+					Remediation: "orch run refuses to start until this is changed"})
+			}
 			checks = append(checks, doctor.CheckConfiguredCommands(paths.Root, cfg)...)
 			checks = append(checks, doctor.CheckTunnel(cfg.Tunnel.Enabled, tunnel.LookupBinary(""), tunnel.ConfigBlocker(), tunnel.LookupBinary(tunnel.TailscaleCommand)))
 			checks = append(checks, doctor.CheckSQLite(context.Background(), paths.SQLitePath(cfg)))

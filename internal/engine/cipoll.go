@@ -12,6 +12,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -1017,7 +1018,7 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 		if s.verifies() {
 			// What git merged cleanly can still break the task's checks
 			// (#522): verify the combination before publishing it.
-			p.startReverify(ctx, s, row, wtPath, base)
+			p.startReverify(ctx, s, row, wtPath, base, merge.Unlike)
 			return p.collectReverify(ctx, s, row)
 		}
 		return p.pushMerged(ctx, s, row, base, false, false)
@@ -1096,8 +1097,10 @@ func (p *CIPoller) verifying(ctx context.Context, s *Scheduler) bool {
 
 // startReverify runs the local verify on the worktree the base was just
 // merged into, off the run loop: checks and E2E take minutes. The LLM review
-// is not repeated (#522 decision 5): it read the agent's diff already.
-func (p *CIPoller) startReverify(ctx context.Context, s *Scheduler, row state.TaskRuntime, wtPath, base string) {
+// is not repeated (#522 decision 5): it read the agent's diff already. unread
+// is a merge that holds what it did not (worktree.MergeResult.Unlike), and is
+// reviewed.
+func (p *CIPoller) startReverify(ctx context.Context, s *Scheduler, row state.TaskRuntime, wtPath, base string, unread bool) {
 	task, _ := s.Queue.Task(row.ID)
 	attempt := p.conflictAttempts[row.ID] + 1
 	req := VerifyRequest{
@@ -1105,7 +1108,8 @@ func (p *CIPoller) startReverify(ctx context.Context, s *Scheduler, row state.Ta
 		Env:   withEnv(childEnv(os.Environ(), s.Opts.Cwd, s.Opts.ProjectID), s.taskEnv(row.ID)),
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, row.ID, attempt),
-		SkipReview:   true,
+		SkipReview:   !unread,
+		Withhold:     s.withholdSecrets(Dispatch{Req: providers.Request{TaskID: row.ID}, Cwd: wtPath}),
 		BaseCommit:   s.reviewBase(ctx, row.ID),
 		DepsCommit:   s.depsCommit(row.ID), // restored by reviewBase above
 	}

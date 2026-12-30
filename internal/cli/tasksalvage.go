@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -199,6 +200,7 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	// #nosec G204 -- fixed git subcommands; branch names come from git itself or the operator's flag, one argument each.
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = guard.ReadOnly(nil)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

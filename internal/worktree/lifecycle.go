@@ -111,12 +111,12 @@ func (m *Manager) pushedAndTaken(taskID, start string) bool {
 	if _, err := m.run(taskID, "git", "merge-base", "--is-ancestor", branch, "refs/remotes/origin/"+m.BranchName(taskID)); err != nil {
 		return false
 	}
-	merged, err := m.run(taskID, "git", "merge-tree", "--write-tree", start, branch)
-	if err != nil {
+	merged, conflicts, err := m.mergeTree(start, branch, start)
+	if err != nil || len(conflicts) > 0 {
 		return false
 	}
 	tree, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", start+"^{tree}")
-	return err == nil && strings.TrimSpace(merged) == strings.TrimSpace(tree)
+	return err == nil && merged == strings.TrimSpace(tree)
 }
 
 // forgetDeletedBranch drops the remote-tracking ref of a task branch origin no
@@ -506,6 +506,11 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 // where neither orch/<id> nor `orch task salvage` has them, or "".
 func (m *Manager) keepLeftWork(taskID string) (string, error) {
 	wt := m.WorktreePath(taskID)
+	if m.Sandboxed && pathExists(wt) {
+		if _, err := Confine(m.root, wt); err != nil {
+			return "", err // nothing below may remove what could not be read
+		}
+	}
 	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
 		return "", nil // not a worktree any more: git has nothing to commit it to
 	}
@@ -564,9 +569,18 @@ func (m *Manager) onItsBranch(taskID, wt string) error {
 	if at == branch {
 		return nil
 	}
+	// The guard and the checks read HEAD and the push sends the branch, so
+	// anywhere else they are the same only at the branch's tip.
+	earlier := false
 	if _, err := m.run(taskID, "git", "-C", wt, "merge-base", "--is-ancestor", "HEAD", "refs/heads/"+branch); err == nil {
-		if dirty, err := m.uncommitted(taskID, wt); err != nil || !dirty {
-			return err // the branch has all of it
+		if dirty, err := m.uncommitted(taskID, wt); err != nil {
+			return err
+		} else if !dirty {
+			tips, err := m.run(taskID, "git", "-C", wt, "rev-parse", "HEAD", "refs/heads/"+branch)
+			if f := strings.Fields(tips); err != nil || len(f) == 2 && f[0] == f[1] {
+				return err
+			}
+			earlier = true
 		}
 	}
 	head, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--short", "HEAD")
@@ -575,6 +589,10 @@ func (m *Manager) onItsBranch(taskID, wt string) error {
 	}
 	if at == "" {
 		at = "a detached HEAD"
+	}
+	if earlier {
+		return fmt.Errorf("worktree: the folder of %s is on %s (%s), an earlier commit of %s, the branch orch publishes; run `git switch %s` in %s, then set the task to todo",
+			taskID, at, strings.TrimSpace(head), branch, branch, wt)
 	}
 	return fmt.Errorf("worktree: the work of %s is on %s (%s), not on %s, the branch orch publishes", taskID, at, strings.TrimSpace(head), branch)
 }
@@ -915,6 +933,18 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 	}
 	// What is staged, not the status: files a build left inside a submodule
 	// show there and are not this repository's to commit.
+	if m.Sandboxed {
+		// `add -A` leaves a moved submodule out: its entry is a 160000 one.
+		left, err := m.run(taskID, "git", "-C", wt, "diff", "--raw")
+		if err != nil {
+			return false, err
+		}
+		for line := range strings.Lines(left) {
+			if meta, path, _ := strings.Cut(line, "\t"); strings.HasPrefix(meta, ":160000 160000 ") {
+				return false, fmt.Errorf("worktree: with dispatch.sandbox a submodule is not at its recorded commit (%s) in %s: if the task moved it, run `git add` on it; if the base moved it, `git submodule update` there", strings.TrimSpace(path), wt)
+			}
+		}
+	}
 	staged, err := m.run(taskID, "git", "-C", wt, "diff", "--cached", "--name-only")
 	if err != nil {
 		return false, err
@@ -1003,14 +1033,14 @@ func (m *Manager) AbortMerge(taskID, base string) (bool, error) {
 // readRegular reads a regular file and nothing else: a link an agent made may
 // lead anywhere, to /dev/zero too.
 func readRegular(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
+	info, err := os.Lstat(path) // #nosec G703 -- a path in the worktree or its git folder; only its kind is asked
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("worktree: %s is not a regular file", path)
 	}
-	return os.ReadFile(path) // #nosec G304 -- a path git listed, in the task's worktree
+	return os.ReadFile(path) // #nosec G304 G703 -- a path in the task's worktree or its git folder, checked regular above
 }
 
 // Marked names the files to which taskID's branch adds a conflict between it
@@ -1044,8 +1074,11 @@ func (m *Manager) marked(taskID, dir, base, tip string, to []string, byBase bool
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.run(taskID, append([]string{"git", "-C", dir, "diff", "--name-only", "-z", "--diff-filter=d",
-		strings.TrimSpace(from)}, to...)...)
+	args := []string{"git", "-C", dir, "diff", "--name-only", "-z", "--diff-filter=d"}
+	if m.Sandboxed {
+		args = append(args, "--ignore-submodules=dirty") // a submodule's settings are the agent's
+	}
+	out, err := m.run(taskID, append(append(args, strings.TrimSpace(from)), to...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1337,6 +1370,12 @@ func (m *Manager) Remove(taskID string) error {
 		if !pathExists(wtPath) {
 			continue
 		}
+		if m.Sandboxed {
+			if _, err := Confine(m.root, wtPath); err != nil {
+				errs = append(errs, err) // left for a person
+				continue
+			}
+		}
 		args := []string{"git", "worktree", "remove", "--force", wtPath}
 		if err := m.runBestEffort(taskID, args...); err != nil {
 			logGitWarning(taskID, args, err)
@@ -1372,7 +1411,8 @@ func (m *Manager) ChangedFiles(taskID string) ([]string, error) {
 }
 
 // Diff is the patch of the task's own work since Create, leaving out what
-// the dependency merges brought in, like ChangedFiles.
+// the dependency merges brought in, like ChangedFiles. It is for the guard:
+// a file git takes for binary is in it as text.
 func (m *Manager) Diff(taskID string) (string, error) {
 	m.mu.Lock()
 	wtPath, start := m.active[taskID], m.start[taskID]
@@ -1381,7 +1421,7 @@ func (m *Manager) Diff(taskID string) (string, error) {
 		return "", nil
 	}
 	args := append([]string{"git", "-C", wtPath}, guard.GitAsStoredArgs...)
-	return m.runWith(guard.GitAsStored, taskID, append(args, "diff", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")...)
+	return m.runWith(guard.GitAsStored, taskID, append(args, "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")...)
 }
 
 // Recreate checks out the already-pushed branch orch/<taskID> into a fresh
@@ -1475,6 +1515,9 @@ type MergeResult struct {
 	Conflicts []string
 	// Commits are the base's commits that touched them, "<hash> <subject>".
 	Commits []string
+	// Unlike: the committed merge does not hold what orch's own merge of the
+	// two commits does, so whoever reviewed them has not read it.
+	Unlike bool
 }
 
 // MergeBase merges the freshly fetched base into taskID's worktree (#438).
@@ -1513,7 +1556,8 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 			m.mu.Unlock()
 		}
 		m.noteBase(taskID, baseBranch, false)
-		return MergeResult{Moved: after != before}, nil
+		unlike := after != before && m.unlike(taskID, wt, strings.TrimSpace(before), ref)
+		return MergeResult{Moved: after != before, Unlike: unlike}, nil
 	}
 	out, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only", "-z", "--diff-filter=U")
 	files := strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
@@ -1539,6 +1583,37 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 		}
 	}
 	return MergeResult{Moved: true, Conflicts: files, Commits: commits}, nil
+}
+
+// unlike reports whether the merge of ref that `git merge` just committed on
+// before holds other content than orch's own merge of the same two commits
+// (MergeTree). A fast-forward made no merge. One that cannot be compared
+// counts as unlike.
+func (m *Manager) unlike(taskID, wt, before, ref string) bool {
+	out, err := m.run(taskID, "git", "-C", wt, "rev-list", "--parents", "--max-count=1", "HEAD")
+	c := strings.Fields(out)
+	if err == nil && len(c) > 0 {
+		var theirs string
+		theirs, err = m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", ref+"^{commit}")
+		if err == nil && c[0] == strings.TrimSpace(theirs) {
+			return false
+		}
+	}
+	if err != nil || len(c) != 3 || c[1] != before {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
+	defer cancel()
+	dir := wt
+	if m.Sandboxed {
+		dir = m.root // the same repository, and MergeTree names no worktree
+	}
+	own, err := MergeTree(ctx, dir, Merge{Ours: c[1], Theirs: c[2], Attrs: c[2]})
+	if err != nil || len(own.Conflicts) > 0 {
+		return true
+	}
+	tree, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", c[0]+"^{tree}")
+	return err != nil || strings.TrimSpace(tree) != own.Tree
 }
 
 // RemoveAll removes every tracked worktree, once a branch holds what is in it:
@@ -1639,6 +1714,12 @@ func (m *Manager) reinstallIfLockfileChanged(taskID, wt, before, after string) {
 		}
 	}
 	if changed == "" {
+		return
+	}
+	if m.Sandboxed {
+		// The command would run the worktree's scripts, the agent's copy.
+		slog.Warn("worktree: the base changed a lockfile; dispatch.sandbox is on, so orch does not run dispatch.worktree_setup again in a worktree an agent has worked in: its dependencies may be old",
+			"task_id", taskID, "worktree", wt, "lockfile", changed)
 		return
 	}
 	m.mu.Lock()

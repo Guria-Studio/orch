@@ -12,7 +12,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -509,12 +508,12 @@ func (s *Scheduler) waitForServer(ctx context.Context, entry *InFlight, out Outc
 		// commitWork removes the feedback file, which the next agent, a redo
 		// of this one, is still to read.
 		feedbackPath := filepath.Join(cwd, CIFeedbackFile)
-		feedback, feedbackErr := os.ReadFile(feedbackPath) // #nosec G304 -- the engine's own file in its worktree
+		feedback, feedbackErr := readOwn(feedbackPath)
 		if why := s.commitWork(ctx, id, cwd); why != "" {
 			return s.blockTask(ctx, entry, truncateReason(why), out)
 		}
 		if feedbackErr == nil {
-			if err := os.WriteFile(feedbackPath, feedback, 0o600); err != nil { // #nosec G703 -- the same file, read just above
+			if err := writeAfresh(feedbackPath, string(feedback)); err != nil {
 				s.logger().Error("keeping the feedback file failed; the next attempt runs without it", "task", id, "err", err)
 			}
 		}

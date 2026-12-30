@@ -35,6 +35,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // maxDiffBytes cuts the reviewed diff, file by file: `orch ci review`'s default.
@@ -56,6 +57,8 @@ type Verifier struct {
 	// deps is the request's DepsCommit and own what comes of it, set by check.
 	deps string
 	own  ownChange
+	// Sandboxed is dispatch.sandbox: a submodule's settings are the agent's.
+	Sandboxed bool
 	// RequireTests sends back a change that touches no test file, unless it
 	// is documentation alone (dispatch.tdd).
 	RequireTests bool
@@ -110,10 +113,26 @@ type Verifier struct {
 // teaches people to turn it off.
 func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
 	v.commit, v.deps = req.BaseCommit, req.DepsCommit
+	ctx, err := v.Confined(ctx, req.Dir)
+	if err != nil {
+		return contract.VerifyResult{Failure: err.Error()}
+	}
 	res := v.check(ctx, req)
 	// What was checked, for the task's evidence (#520), passed or not.
 	res.HeadSHA, res.BaseSHA, res.Diff = v.describe(ctx, req.TaskID, req.Dir)
 	return res
+}
+
+// Confined is ctx for git in a sandboxed task's worktree (worktree.Confine).
+func (v Verifier) Confined(ctx context.Context, dir string) (context.Context, error) {
+	if !v.Sandboxed {
+		return ctx, nil
+	}
+	c, err := worktree.Confine(v.Root, dir)
+	if err != nil {
+		return ctx, err
+	}
+	return guard.WithGitEnv(ctx, dir, c.Env, c.Config), nil
 }
 
 // check is Verify without the description of the change.
@@ -259,7 +278,7 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	if v.Cfg.E2EReport != "" {
 		// A report left by an earlier attempt must not pass for this one's.
 		report = filepath.Join(req.Dir, filepath.FromSlash(v.Cfg.E2EReport))
-		_ = os.Remove(report)
+		removeReport(req.Dir, v.Cfg.E2EReport, v.Sandboxed)
 	}
 	video := v.E2EVideo
 	if video == "" {
@@ -282,7 +301,7 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	if report == "" || len(commands) == 0 {
 		return res
 	}
-	rep, err := collectE2E(report, req.Dir, req.ArtifactsDir, req.TaskID, appURL)
+	rep, err := collectE2E(report, req.Dir, req.ArtifactsDir, req.TaskID, appURL, v.Sandboxed)
 	if err != nil {
 		slog.Warn("verify: the E2E report could not be read; keeping the command's verdict", "task", req.TaskID, "err", err)
 		if res.E2ERan {
@@ -528,7 +547,7 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		res.ReviewUnavailable = v.emptyChange(ctx, req)
 		return ""
 	}
-	brief, noSpec := v.taskBrief(req)
+	brief, noSpec := v.taskBrief(ctx, req)
 	if req.Withhold != nil {
 		checked, err := v.screened(ctx, dir, diff)
 		if err != nil {
@@ -722,8 +741,8 @@ func (v Verifier) checkout(ctx context.Context, dir string) guard.Checkout {
 
 // taskBrief is what the reviewer checks the change against: the task's title,
 // description and its section of the spec, read from the task's worktree.
-func (v Verifier) taskBrief(req contract.VerifyRequest) (string, []contract.UnreadFile) {
-	section, err := project.SpecSection(req.Dir, v.SpecRoot, req.SpecRef, v.checkout(context.Background(), req.Dir))
+func (v Verifier) taskBrief(ctx context.Context, req contract.VerifyRequest) (string, []contract.UnreadFile) {
+	section, err := project.SpecSection(req.Dir, v.SpecRoot, req.SpecRef, v.checkout(ctx, req.Dir))
 	var refused []contract.UnreadFile
 	if err != nil {
 		slog.Warn("verify: reading the task's spec failed; reviewing without it", "task", req.TaskID, "err", err)
@@ -774,9 +793,9 @@ const maxSpecBytes = 20_000
 // taken out, its dependencies (ownChange).
 func (v Verifier) diff(ctx context.Context, dir string) (string, error) {
 	if v.own.from != "" {
-		return ci.DiffFrom(ctx, dir, v.own.from)
+		return ci.DiffFrom(ctx, dir, v.own.from, v.OutsideSubmodules()...)
 	}
-	return ci.Diff(ctx, dir, v.baseRef(ctx, dir))
+	return ci.Diff(ctx, dir, v.baseRef(ctx, dir), v.OutsideSubmodules()...)
 }
 
 // baseRef is origin/<Base> when the clone has it, as the worktree started
@@ -795,12 +814,25 @@ func (v Verifier) baseRef(ctx context.Context, dir string) string {
 	return base
 }
 
+// removeReport removes the report an earlier attempt left. Under the sandbox
+// the folder is the agent's, and a link in it leads to nothing outside.
+func removeReport(dir, rel string, sandboxed bool) {
+	if !sandboxed {
+		_ = os.Remove(filepath.Join(dir, filepath.FromSlash(rel)))
+		return
+	}
+	if r, err := os.OpenRoot(dir); err == nil {
+		_ = r.Remove(filepath.FromSlash(rel))
+		_ = r.Close()
+	}
+}
+
 // gitAsStored runs a git command of the check in dir, as the objects are
 // stored: a replace ref or a graft, which the task's agent can write, would
 // show another change.
 func gitAsStored(ctx context.Context, dir, command string) (string, error) {
 	quiet := "git " + strings.Join(guard.GitAsStoredArgs, " ") + " "
-	return run(ctx, dir, append(os.Environ(), guard.GitAsStored...), quiet+command, time.Minute)
+	return run(ctx, dir, guard.EnvFor(ctx, dir, guard.NoMonitor(append(os.Environ(), guard.GitAsStored...))), quiet+command, time.Minute)
 }
 
 // scope keeps the packages a change touches (#498): each changed file
@@ -849,7 +881,7 @@ func (v Verifier) describe(ctx context.Context, taskID, dir string) (head, base 
 	if out, err := gitAsStored(ctx, dir, "merge-base HEAD "+shellQuote(ref)); err == nil {
 		base = strings.TrimSpace(out)
 	}
-	out, err := gitAsStored(ctx, dir, "diff --numstat --merge-base "+shellQuote(ref)+" --")
+	out, err := gitAsStored(ctx, dir, "diff "+strings.Join(v.OutsideSubmodules(), " ")+" --numstat --merge-base "+shellQuote(ref)+" --")
 	if err != nil {
 		slog.Debug("verify: the change could not be counted", "task", taskID, "err", err)
 		return head, base, nil
@@ -880,6 +912,16 @@ func (v Verifier) describe(ctx context.Context, taskID, dir string) (head, base 
 	return head, base, diff
 }
 
+// OutsideSubmodules keeps a diff against the work tree from running git in a
+// submodule under dispatch.sandbox. On the command line it holds over
+// .gitmodules.
+func (v Verifier) OutsideSubmodules() []string {
+	if v.Sandboxed {
+		return []string{"--ignore-submodules=dirty"}
+	}
+	return nil
+}
+
 // emptyChange is why there was nothing to review although the task has commits
 // beyond its base, "" when it has none.
 func (v Verifier) emptyChange(ctx context.Context, req contract.VerifyRequest) string {
@@ -902,7 +944,7 @@ func (v Verifier) changedFiles(ctx context.Context, taskID, dir, from string) []
 	if from == "" {
 		against = "--merge-base " + shellQuote(v.baseRef(ctx, dir))
 	}
-	out, err := gitAsStored(ctx, dir, "diff --name-only --no-renames "+against+" --")
+	out, err := gitAsStored(ctx, dir, "diff "+strings.Join(v.OutsideSubmodules(), " ")+" --name-only --no-renames "+against+" --")
 	if err != nil {
 		slog.Warn("verify: listing the changed files failed; checking every package, and not for tests", "task", taskID, "err", err)
 		return nil

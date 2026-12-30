@@ -33,6 +33,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/vcs"
 )
 
@@ -98,6 +99,9 @@ type Manager struct {
 	// worktree Create or Recreate makes, before the agent starts. "" runs
 	// nothing.
 	Setup string
+
+	// Sandboxed is dispatch.sandbox: git runs as Confine says.
+	Sandboxed bool
 
 	mu     sync.Mutex
 	active map[string]string // task id -> worktree path
@@ -217,6 +221,10 @@ func (m *Manager) runWith(env []string, taskID string, args ...string) (string, 
 
 // runWithin is runWith bounded by timeout.
 func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, args ...string) (string, error) {
+	args, dirs, config, err := m.confine(taskID, args)
+	if err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
@@ -228,7 +236,11 @@ func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, 
 	// credential helper) can stop to ask on one; and the timeout takes the
 	// whole group, or a child still holding the pipes keeps Run waiting.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd.Env = guard.NoMonitor(append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...))
+	if m.Sandboxed {
+		// Replace refs are the agent's to write: what lands is what is stored.
+		cmd.Env = guard.GitConfig(append(append(cmd.Env, "GIT_NO_REPLACE_OBJECTS=1"), dirs...), config...)
+	}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 
@@ -236,7 +248,7 @@ func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	// ErrWaitDelay comes only after an exit 0: something git's hooks left
 	// running still holds the pipes.
 	if err == nil || errors.Is(err, exec.ErrWaitDelay) {

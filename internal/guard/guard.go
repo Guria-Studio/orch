@@ -281,3 +281,25 @@ var GitAsStored = []string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=" + os.De
 // GitAsStoredArgs go before the subcommand with GitAsStored: the graft
 // variable makes git print a deprecation hint into every error.
 var GitAsStoredArgs = []string{"-c", "advice.graftFileDeprecated=false"}
+
+// NoMonitor is env with core.fsmonitor off for the git commands run with it.
+// The monitor is a program the repository names that only says where to look,
+// so leaving it out changes no answer.
+func NoMonitor(env []string) []string { return GitConfig(env, "core.fsmonitor", "false") }
+
+// GitConfig is env with git settings, each a key and its value, added after
+// those env already carries, which they override.
+func GitConfig(env []string, pairs ...string) []string {
+	n := 0
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, "GIT_CONFIG_COUNT="); ok {
+			n, _ = strconv.Atoi(v)
+		}
+	}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		k := strconv.Itoa(n)
+		env = append(env, "GIT_CONFIG_KEY_"+k+"="+pairs[i], "GIT_CONFIG_VALUE_"+k+"="+pairs[i+1])
+		n++
+	}
+	return append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(n))
+}

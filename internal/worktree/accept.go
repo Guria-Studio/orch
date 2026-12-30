@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // What Accept reads before it merges (#454). Neither touches the branch, the
@@ -54,11 +56,15 @@ func (m *Manager) Preview(taskID string) (string, error) {
 		return "", fmt.Errorf("worktree: previewing %s: %w", taskID, err)
 	}
 	staged := func(args ...string) (string, error) {
+		if m.Sandboxed {
+			out, err := m.runWith([]string{"GIT_INDEX_FILE=" + copied}, taskID, append([]string{"git", "-C", wt}, args...)...)
+			return strings.TrimSpace(out), err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
 		defer cancel()
 		// #nosec G204 -- fixed git subcommands on the task's own worktree.
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", wt}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+copied)
+		cmd.Env = guard.NoMonitor(append(os.Environ(), "GIT_INDEX_FILE="+copied))
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

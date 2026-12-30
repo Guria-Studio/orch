@@ -66,7 +66,13 @@ func (s *server) learn(_ context.Context, _ *mcpsdk.CallToolRequest, in learnIn)
 	if n := strings.Count(strings.TrimSpace(in.Lesson), "\n") + 1; n > 20 {
 		return refuse("a lesson is a few lines (at most ~15), not a document; say what happened and what worked")
 	}
-	l, err := knowledge.Add(s.taskDir(task), knowledge.Lesson{Title: in.Title, Body: in.Lesson,
+	dir := s.taskDir(task)
+	if s.opts.Project.Config.Dispatch.Sandbox {
+		if err := knowledge.MkdirInside(dir); err != nil {
+			return refuse(err.Error())
+		}
+	}
+	l, err := knowledge.Add(dir, knowledge.Lesson{Title: in.Title, Body: in.Lesson,
 		Area: in.Area, Tags: in.Tags, Kind: in.Kind, Source: "agent", Task: task}, time.Now())
 	if err != nil {
 		return refuse(err.Error())

@@ -85,6 +85,8 @@ func (a managerAdapter) CommitPending(_ context.Context, taskID string) error {
 
 func (a managerAdapter) Push(_ context.Context, taskID string) error { return a.m.Push(taskID) }
 
+func (a managerAdapter) ClearFinished(taskID string) error { return a.m.ClearFinished(taskID) }
+
 func (a managerAdapter) Pushes() bool { return a.m.Pushes() }
 
 func (a managerAdapter) PushForward(_ context.Context, taskID string) error {

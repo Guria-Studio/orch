@@ -168,8 +168,8 @@ func (p *CIPoller) processQueue(ctx context.Context, s *Scheduler, pending []sta
 		acted := p.ciConflict(ctx, s, row)
 		p.ejectIfSentBack(ctx, s, row)
 		return boolInt(acted)
-	case merge.Moved && s.verifies() && p.Reverify != "never":
-		p.startReverify(ctx, s, row, wtPath, base)
+	case merge.Moved && s.verifies() && (p.Reverify != "never" || merge.Unlike):
+		p.startReverify(ctx, s, row, wtPath, base, merge.Unlike)
 		p.reverifying[id].queue = true
 		acted := p.collectReverify(ctx, s, row)
 		p.ejectIfSentBack(ctx, s, row)

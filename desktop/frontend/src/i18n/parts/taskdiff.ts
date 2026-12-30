@@ -54,6 +54,7 @@ export const en = {
   "taskdiff.header.base": "against {base}",
   "taskdiff.header.merge_base": "merge-base {sha}",
   "taskdiff.open_editor": "Open in editor",
+  "taskdiff.live_off": "With the sandbox on, the live changes in the task's folder are not shown.",
 };
 
 export const es = {
@@ -103,6 +104,7 @@ export const es = {
   "taskdiff.header.base": "contra {base}",
   "taskdiff.header.merge_base": "base común {sha}",
   "taskdiff.open_editor": "Abrir en el editor",
+  "taskdiff.live_off": "Con el sandbox activado, los cambios en vivo de la carpeta de la tarea no se muestran.",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -152,4 +154,5 @@ export const pt = {
   "taskdiff.header.base": "contra {base}",
   "taskdiff.header.merge_base": "base comum {sha}",
   "taskdiff.open_editor": "Abrir no editor",
+  "taskdiff.live_off": "Com o sandbox ativado, as mudanças ao vivo na pasta da tarefa não são mostradas.",
 } satisfies Shape<typeof en>;

@@ -156,6 +156,17 @@ func Marshal(l Lesson) []byte {
 
 var reNonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
+// MkdirInside makes Dir under root through no link that leaves it, for a root
+// an agent writes, before Add.
+func MkdirInside(root string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	return r.MkdirAll(Dir, 0o750)
+}
+
 // Add validates l, fills its id and created date, and writes it under root's
 // Dir without overwriting another lesson. It returns l as written.
 func Add(root string, l Lesson, now time.Time) (Lesson, error) {

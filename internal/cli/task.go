@@ -43,7 +43,7 @@ func openSteer(cmd *cobra.Command, flags *projectFlags) (project.Steer, func() e
 	}
 	return project.Steer{Backend: backend, StateDir: paths.StateDir(), Source: "cli",
 		VCS:  vcs.Config{Provider: cfg.VCS.Provider, Host: cfg.VCS.Host},
-		Root: paths.Root, BaseBranch: cfg.Dispatch.BaseBranch, TasksJSON: paths.TasksJSON(), Guard: cfg.Guard}, closeDB, nil
+		Root: paths.Root, BaseBranch: cfg.Dispatch.BaseBranch, TasksJSON: paths.TasksJSON(), Guard: cfg.Guard, Sandboxed: cfg.Dispatch.Sandbox}, closeDB, nil
 }
 
 // steerErr maps the backend's errors onto `task set`'s exit codes.

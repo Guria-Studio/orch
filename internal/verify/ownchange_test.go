@@ -44,6 +44,13 @@ const (
 
 func newDepended(t *testing.T, more ...string) *depended {
 	t.Helper()
+	return newDependedOn(t, nil, more...)
+}
+
+// newDependedOn is newDepended with before run on the repository just before
+// the task's worktree is made.
+func newDependedOn(t *testing.T, before func(repo string), more ...string) *depended {
+	t.Helper()
 	repo := scopeRepo(t)
 	gitIn(t, repo, "checkout", "-q", "-b", "orch/T-0", "main")
 	appendTo(t, filepath.Join(repo, "other.go"), depLine)
@@ -57,6 +64,9 @@ func newDepended(t *testing.T, more ...string) *depended {
 	gitIn(t, repo, "add", "-A", "-f")
 	gitIn(t, repo, "commit", "-qm", "dependency")
 	gitIn(t, repo, "checkout", "-q", "main")
+	if before != nil {
+		before(repo)
+	}
 	m := worktree.NewManager(repo, false)
 	wt, _, err := m.Create("T-1", "main", "T-0")
 	if err != nil {
@@ -387,4 +397,85 @@ func TestTheJudgeIsNotSentADependencysSecretOrProtectedFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What verify reads of the worktree it reads without the repository's file
+// system monitor.
+func TestVerifyRunsNoFSMonitor(t *testing.T) {
+	d := newDepended(t)
+	d.work()
+	mark := filepath.Join(t.TempDir(), "ran")
+	gitIn(t, d.wt, "config", "core.fsmonitor", "touch '"+mark+"'; false")
+	if _, res := d.reviewed(verify.Verifier{Cfg: config.Verify{Commands: []string{"true"}}, Rules: true}); res.Failure != "" {
+		t.Fatal(res.Failure)
+	}
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Errorf("the monitor ran (%v)", err)
+	}
+}
+
+// dropping configures a merge driver for other.go that keeps our side, so the
+// other side's change is gone, and adds a line of its own.
+func dropping(t *testing.T, repo string) {
+	t.Helper()
+	gitIn(t, repo, "config", "merge.mine.driver", "echo '"+driverLine+"' >> %A")
+	write(t, filepath.Join(repo, ".git", "info", "attributes"), "other.go merge=mine\n")
+}
+
+const driverLine = "// added by the driver"
+
+func mustHold(t *testing.T, prompt string, lines ...string) {
+	t.Helper()
+	for _, want := range lines {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the diff lacks %q:\n%s", want, prompt)
+		}
+	}
+}
+
+// personAbove changes other.go on main at its top, so a later merge of it has
+// both sides to put together.
+func personAbove(t *testing.T, repo string) {
+	t.Helper()
+	other := filepath.Join(repo, "other.go")
+	b, err := os.ReadFile(other) // #nosec G304 -- the test's own temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, other, "// from a person\n"+string(b))
+	gitIn(t, repo, "commit", "-qam", "person")
+}
+
+// What the repository's driver did to a dependency's merge in the worktree is
+// not the dependency's work: the review reads it as the task's change.
+func TestADriverInADependencysMergeIsReviewed(t *testing.T) {
+	d := newDependedOn(t, func(repo string) {
+		personAbove(t, repo)
+		dropping(t, repo)
+	})
+	d.work()
+	prompt, res := d.reviewed(verify.Verifier{})
+	if res.Failure != "" || res.Reviewer != "claude" {
+		t.Fatalf("Verify = %q, reviewer %q, %q", res.Failure, res.Reviewer, res.ReviewUnavailable)
+	}
+	mustHold(t, prompt, "+"+driverLine, "-"+depLine, "+"+taskLine+" in app.go")
+}
+
+// The same for the base merged into the worktree later.
+func TestADriverInTheBasesMergeIsReviewed(t *testing.T) {
+	d := newDepended(t)
+	d.work()
+	other := filepath.Join(d.repo, "other.go")
+	appendTo(t, other, "// from a person")
+	d.onMain("commit", "-qam", "person")
+	dropping(t, d.repo)
+	res, err := d.m.MergeBase("T-1", "main")
+	if err != nil || len(res.Conflicts) > 0 {
+		t.Fatalf("MergeBase = %+v, %v", res, err)
+	}
+	prompt, verified := d.reviewed(verify.Verifier{})
+	if verified.Failure != "" {
+		t.Fatal(verified.Failure)
+	}
+	mustHold(t, prompt, "+"+driverLine, "-// from a person", "+"+taskLine+" in app.go")
 }

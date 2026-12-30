@@ -1570,6 +1570,7 @@ func TestCommitPendingWantsTheTasksBranch(t *testing.T) {
 		{"a branch of its own", []string{"checkout", "-q", "-b", "mine"}, true, "mine"},
 		{"the branch renamed", []string{"branch", "-m", "mine"}, true, "mine"},
 		{"a detached HEAD with nothing on it", []string{"checkout", "-q", "--detach"}, false, ""},
+		{"an earlier commit of the branch", []string{"checkout", "-q", "--detach", "HEAD~1"}, false, "a detached HEAD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager(newTestRepo(t), false)
@@ -1577,9 +1578,13 @@ func TestCommitPendingWantsTheTasksBranch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			commit := func() {
+				runGit(t, wt, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+			}
+			commit() // so there is an earlier commit to go back to
 			runGit(t, wt, tc.args...)
 			if tc.work {
-				runGit(t, wt, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+				commit()
 			}
 			_, err = m.CommitPending("F1.T1", "work")
 			if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), "is on "+tc.want+" (") {

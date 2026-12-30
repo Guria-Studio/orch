@@ -23,6 +23,7 @@ import (
 	"fmt"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 )
@@ -159,6 +160,9 @@ func Open(ctx context.Context, paths config.Paths) (*Project, error) {
 // reads the config to decide whether it may start at all (the sandbox, the
 // run lock) before it opens the database.
 func OpenWith(ctx context.Context, paths config.Paths, cfg config.Config) (*Project, error) {
+	if cfg.Dispatch.Sandbox {
+		guard.Sandbox(true) // a dashboard opens projects its own command did not load
+	}
 	dbPath := paths.SQLitePath(cfg)
 	db, _, err := state.Open(ctx, dbPath)
 	if err != nil {

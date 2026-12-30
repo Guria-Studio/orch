@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -63,7 +64,9 @@ func (s *Server) handleIntegration(w http.ResponseWriter, r *http.Request) {
 func (s *Server) integration(ctx context.Context, cfg config.Config) (integration, error) {
 	git := func(args ...string) (string, error) {
 		// #nosec G204 -- fixed git subcommands; branch names go as full refs.
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", s.paths.Root}, args...)...).Output()
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", s.paths.Root}, args...)...)
+		cmd.Env = guard.ReadOnly(nil)
+		out, err := cmd.Output()
 		if err != nil {
 			return "", fmt.Errorf("git %s: %w", args[0], err)
 		}
@@ -82,7 +85,7 @@ func (s *Server) integration(ctx context.Context, cfg config.Config) (integratio
 		Files:  []string{},
 		Tasks:  []integrationTask{},
 	}
-	got.CheckedOutDirty = worktree.DirtyCheckout(ctx, s.paths.Root, got.Base) != ""
+	got.CheckedOutDirty = worktree.DirtyCheckout(ctx, s.paths.Root, got.Base, cfg.Dispatch.Sandbox) != ""
 
 	base, onto := "refs/heads/"+got.Base, "refs/remotes/origin/"+got.PRBase
 	if !exists(onto) {

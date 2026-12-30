@@ -28,6 +28,14 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 	}
 	diff, err := s.Worktree.Diff(ctx, id)
 	if err != nil {
+		// Only secrets are read from the commits, and only where there is a push.
+		stops := func(rule string) bool { return g.Mode(rule) == "block" }
+		if stops(guard.RuleSecrets) && s.Opts.LocalMerge || stops(guard.RuleDebug) ||
+			stops(guard.RuleProtected) && len(g.ProtectedPaths) > 0 {
+			s.logger().Error("reading the task's net diff failed; its work is not landed or pushed", "task", id, "err", err)
+			out.GuardBlock = "the pre-PR guard could not read the task's changes, so nothing was landed or pushed: " + err.Error()
+			return
+		}
 		// The commits are what a push publishes, and are read all the same.
 		s.logger().Warn("reading the task's net diff failed; the pre-PR guard checks only its commits, for secrets",
 			"task", id, "err", err)

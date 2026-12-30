@@ -40,7 +40,7 @@ func momentScheduler(t *testing.T, v Verifier, smoke []string, tasks ...model.Ta
 func startedReverify(t *testing.T, s *Scheduler, id string) (pkg, phase bool) {
 	t.Helper()
 	p := &CIPoller{spawn: func(f func()) { f() }}
-	p.startReverify(context.Background(), s, state.TaskRuntime{ID: id}, t.TempDir(), "main")
+	p.startReverify(context.Background(), s, state.TaskRuntime{ID: id}, t.TempDir(), "main", false)
 	reqs := s.Verifier.(*cmdVerifier).requests()
 	last := reqs[len(reqs)-1]
 	return last.ClosesPackage, last.ClosesPhase

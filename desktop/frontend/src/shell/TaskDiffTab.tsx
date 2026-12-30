@@ -126,6 +126,7 @@ export function TaskDiffTab({ root, task, onOpenFile }: { root: string; task: st
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3 py-1.5 text-xs">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-muted-fg" data-testid="taskdiff-header">
           {header}
+          {list?.source.liveOff && <span className="text-amber-300">{t("taskdiff.live_off")}</span>}
         </div>
         {refreshButton}
       </div>

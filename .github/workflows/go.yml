@@ -39,6 +39,17 @@ jobs:
       # after #623 and no check saw it.
       - run: cd web && pnpm test
       - run: make test
+      # The sandbox's tests need Landlock and skip without it, and `make test`
+      # prints no skip: these run again by name, and each must pass.
+      - name: The Landlock tests ran
+        run: |
+          set -o pipefail
+          go test -count=1 -v ./internal/sandbox ./internal/engine ./internal/cli \
+            -run 'TestExecConfinesTheCommand|TestGitDirUnderTheRuleset|TestSpawnWrapsTheCLIInTheSandboxLauncher|TestACPRunInTheSandbox' | tee landlock.log
+          go test -count=1 -v ./internal/cli -run 'TestCLICommands/sandbox-exec' | tee -a landlock.log
+          for name in TestExecConfinesTheCommand TestGitDirUnderTheRuleset TestSpawnWrapsTheCLIInTheSandboxLauncher TestACPRunInTheSandbox TestCLICommands/sandbox-exec; do
+            grep -q -- "--- PASS: $name " landlock.log || { echo "::error::$name did not run: see its SKIP or FAIL above"; exit 1; }
+          done
       # The auto-merge policy's fixtures, and its ratchet that every
       # protected path pattern still names a file. review.yml's `policy` job
       # runs them too, but that check is not required; this one is, so a
