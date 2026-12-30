@@ -99,6 +99,12 @@ var gitSites = map[string]struct {
 
 // A new file that starts git, or a new call in a listed one, fails until
 // gitSites says where it runs and why that is safe.
+//
+// It counts calls in this module's non-test Go by name, so it does not see git
+// started under a name held in a variable or through a helper that is not in
+// gitHelpers, inside a script or a program orch starts, or in desktop/. Nor
+// does it check that a reason is true, or notice one call swapped for another
+// in a listed file.
 func TestEveryGitStartIsListed(t *testing.T) {
 	root := filepath.Join("..", "..")
 	found := map[string][]string{}

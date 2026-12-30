@@ -49,7 +49,8 @@ func MergeTree(ctx context.Context, dir string, m Merge) (Merged, error) {
 		return got, nil
 	}
 	// A partial clone lacks blobs it never needed, and the empty repository
-	// has nowhere to get them: a diff of each side here fetches them.
+	// has nowhere to get them: a diff of each side here fetches them. Not with
+	// the sandbox on, where this git has no transport and the merge fails.
 	if _, promisor := gitIn(ctx, dir, nil, "config", "--get-regexp", `^remote\..*\.promisor$`); promisor != nil {
 		return got, err
 	}

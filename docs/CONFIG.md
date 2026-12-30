@@ -208,7 +208,7 @@ or cherry-pick could not.
   `GIT_NO_REPLACE_OBJECTS=1`.
 
 **Partial clones.** Where orch's git only reads, it does not fetch: **a review,
-a diff or a land that needs an object you do not have yet fails**. Fetch it
+a diff or a local land that needs an object you do not have yet fails**. Fetch it
 with your own git first, or use a full clone.
 
 **Other things orch does not do with the sandbox on:**
@@ -219,7 +219,8 @@ with your own git first, or use a full clone.
   E2E attachments through a link that leaves the worktree.
 
 `orch dashboard` and `orch mcp` read the setting when they start: restart them
-after you turn the sandbox on.
+after you turn the sandbox on. A dashboard with several projects applies the
+sandbox's git settings to all of them once one has it on.
 
 **The desktop app and a server's daemon run no git in a task's folder** of a
 project with the sandbox on. The task's diff shows its branch, not the live
@@ -246,6 +247,8 @@ review steps:
 - The agent writes refs, `main` and `origin/main` among them. In a local
   project, what a review compares against and what has landed are not proof
   against the agent.
+- Another task's agent can still move a ref between orch checking it and
+  pushing it.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
@@ -2053,6 +2056,9 @@ merges brought in) after its agent exits cleanly, after the local
 [`verify`](#verify--new) passes, and before orch pushes it. Worktree mode only. Where the branch is
 pushed, it also reads for secrets the commits the task adds to its base that no
 remote has: one a later commit deletes is still published by the push.
+
+The guard reads text. A file marked binary or `-diff` is read all the same, but
+a secret inside a compressed, encrypted or UTF-16 file is not seen.
 
 - **`secrets`**: private keys, known token formats (GitHub, AWS, Slack,
   Anthropic, OpenAI, Google, Stripe live) on added lines, and any `.env` /
