@@ -4,6 +4,7 @@ import { actionMessage, SETTINGS, type Group, type Item, type Problem, type Risk
 import { codedText } from "../../coded";
 import { fmt, hasKey, useLanguage, useT, type MessageKey } from "../../i18n";
 import { textOf } from "./answered";
+import { flagged, leftKey, noteOf, READS_OUTSIDE, SHOWS_CONTENTS } from "./rows";
 import "../../i18n/perms";
 
 // The pieces the permission cards share: rules in plain words, their exact
@@ -99,10 +100,12 @@ export function useGroupText() {
 // key tells apart two entries of one group.
 export type Part = Group & { key?: string };
 
-export function Groups({ groups, checked, onToggle, disabled }: { groups: readonly Part[]; checked: (g: Part) => boolean; onToggle: (g: Part) => void; disabled?: boolean }) {
+export function Groups({ groups, checked, onToggle, disabled, inFiles }: { groups: readonly Part[]; checked: (g: Part) => boolean; onToggle: (g: Part) => void; disabled?: boolean; inFiles?: ReadonlySet<string> }) {
+  const t = useT();
   const id = useId();
   const text = useGroupText();
   const names = useNames(groups.flatMap((g) => g.rules.map(ruleItem)));
+  const say = useNote();
   return (
     <ul className="space-y-2">
       {groups.map((g) => (
@@ -118,6 +121,20 @@ export function Groups({ groups, checked, onToggle, disabled }: { groups: readon
             <div className="text-fg">
               <Actions rules={g.rules} nameOf={(r) => names(ruleItem(r))} />
             </div>
+            {g.rules
+              .filter(flagged)
+              .map((r) => (
+                <p key={r.rule} className="text-amber-300 [overflow-wrap:anywhere]">
+                  {say(noteOf(r) ?? "")}
+                  {r.secrets && r.examples?.[0] && <span className="block font-mono text-2xs break-all text-fg select-text">{visible(r.examples[0])}</span>}
+                </p>
+              ))}
+            {!checked(g) &&
+              [...new Set(g.rules.filter((r) => inFiles?.has(r.rule)).map((r) => leftKey(r.rule)))].map((k) => (
+                <p key={k} className="text-amber-300">
+                  {t(k)}
+                </p>
+              ))}
             <Exact rules={g.rules} />
           </div>
         </li>
@@ -212,6 +229,10 @@ const NOTES: Record<string, MessageKey> = {
   "orch already runs this command to check each task": "perms.note.orch_runs",
   "the same check with other options, for example a single test": "perms.note.other_options",
   "claude may still refuse some files, even with this rule": "perms.note.may_refuse",
+  "a refused command behind this rule names a file which may hold secrets or settings": "perms.note.secrets_named",
+  "a refused command behind this rule may read a file which may hold secrets or settings": "perms.note.secrets_unknown",
+  [READS_OUTSIDE]: "perms.note.reads_outside",
+  [SHOWS_CONTENTS]: "perms.note.shows_contents",
 };
 
 export function useNote() {

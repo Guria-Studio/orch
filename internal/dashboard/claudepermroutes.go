@@ -103,7 +103,7 @@ func (s *Server) handleClaudePermissions(w http.ResponseWriter, r *http.Request)
 	}
 	if out.UsesClaude {
 		out.Groups = append(out.Groups, doctor.Proposal(root, cfg.Config, denied)...)
-		out.Unapproved = append(out.Unapproved, doctor.Unapproved(root, cfg.Config)...)
+		out.Unapproved = append(out.Unapproved, doctor.Unapproved(root, cfg.Config, denied...)...)
 		out.Approved = append(out.Approved, doctor.Approved(root, cfg.Config)...)
 		out.Undenied = doctor.Undenied(root)
 	}
@@ -120,7 +120,7 @@ func (s *Server) handleClaudePermissions(w http.ResponseWriter, r *http.Request)
 			Grantable: e.Backend == "" || e.Backend == "claude",
 			Rules:     []doctor.PermissionRule{}, Calls: project.RefusedCalls(e), Unfixable: []string{}}
 		if n.Grantable {
-			rules, rest := doctor.DeniedPermissions(root, cfg.Config, n.Calls)
+			rules, rest := doctor.DeniedPermissions(root, cfg.Config, n.Calls, denied...)
 			n.Rules, n.Unfixable = append(n.Rules, rules...), append(n.Unfixable, rest...)
 		}
 		out.Tasks = append(out.Tasks, n)

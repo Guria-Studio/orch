@@ -104,14 +104,15 @@ func TestYesAndRecommendedApproveWhatIsAlreadyThere(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.local.json"),
-				[]byte(`{"permissions":{"allow":["Bash(cat:*)","WebFetch","Bash(curl:*)"]}}`), 0o600); err != nil {
+				[]byte(`{"permissions":{"allow":["Bash(ls:*)","Bash(cat:*)","WebFetch","Bash(curl:*)"]}}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			out, err := runOrch(t, "", "claude-permissions", "--project-root", dir, flag)
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			if got := approvedRules(t, dir); !slices.Contains(got, "Bash(cat:*)") || slices.Contains(got, "WebFetch") || slices.Contains(got, "Bash(curl:*)") {
+			got := approvedRules(t, dir)
+			if !slices.Contains(got, "Bash(ls:*)") || !slices.Contains(got, "Bash(cat:*)") || slices.Contains(got, "WebFetch") || slices.Contains(got, "Bash(curl:*)") {
 				t.Errorf("approved = %q\n%s", got, out)
 			}
 		})

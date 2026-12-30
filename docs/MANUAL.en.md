@@ -210,9 +210,10 @@ agent cannot answer an ask). `orch claude-permissions` adds the missing ones
 after asking; a deny or ask rule is yours to remove. `init` and `start`
 never write them on their own.
 
-`orch claude-permissions` then offers what else is missing, in groups: reading
-and searching files and this project's tools (recommended), web pages, editing
-files and the checks in other forms (you decide), other programs, deleting files
+`orch claude-permissions` then offers what else is missing, in groups: listing
+and counting files and this project's tools (recommended), reading what files
+hold (once refused), web pages, editing files and the checks in other forms (you
+decide), other programs, deleting files
 and reaching outside the project (risky).
 Past refusals are included. `--recommended` adds the recommended groups without
 asking. What you grant reaches the next attempt of every task, committed or

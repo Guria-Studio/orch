@@ -560,7 +560,7 @@ dispatched agents:
 ```json
 {
   "permissions": {
-    "allow": ["Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)",
+    "allow": ["Bash(git status:*)", "Bash(git add:*)", "Bash(git commit:*)",
               "Bash(pnpm:*)", "Bash(go test:*)", "Bash(scripts/task-*.sh:*)",
               "WebFetch", "WebSearch", "mcp__orch"],
     "deny": ["Bash(git push:*)"]

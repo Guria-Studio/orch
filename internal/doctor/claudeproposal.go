@@ -53,6 +53,11 @@ type PermissionRule struct {
 	Granted bool   `json:"granted"`
 	Group   string `json:"group"`
 	Risk    Risk   `json:"risk"`
+	// Secrets says whether a refused command behind the rule reaches a file
+	// which may hold secrets or settings: SecretsNamed, SecretsUnknown or "".
+	// Always sent, so that a window can tell an orch that judged it from one
+	// that did not.
+	Secrets string `json:"secrets"`
 }
 
 // PermissionGroup is the rules of one kind, with their texts.
@@ -84,10 +89,14 @@ var permissionGroups = []PermissionGroup{
 		Detail: "Create and change files in the folders named."},
 	{ID: "file", Risk: RiskDecide, Title: "Read one file",
 		Detail: "Open the file named."},
+	{ID: "unread", Risk: RiskDecide, Title: "Commands whose files cannot be told",
+		Detail: "A refused command behind these may read files it does not name, files which may hold secrets among them."},
+	{ID: "contents", Risk: RiskDecide, Title: "Read what files hold",
+		Detail: "Allowing one lets the agents read what files hold: the programs, files outside this project too; git, past versions too."},
 	{ID: "revoked", Risk: RiskDecide, Title: "Permissions you took back",
 		Detail: "You refused or revoked these. Allowing one again is your choice."},
 	{ID: "secret", Risk: RiskRisky, Title: "Files that may hold secrets or settings",
-		Detail:  "Open or change the file named.",
+		Detail:  "Rules that reach a file which may hold secrets or settings.",
 		Warning: "What an agent reads is sent to its model, and settings can change what runs."},
 	{ID: "other", Risk: RiskRisky, Title: "Other programs and tools",
 		Detail:  "Programs and tools orch does not vouch for: they can run other programs or change files.",
@@ -109,15 +118,28 @@ func words(s string) map[string]bool {
 }
 
 var (
-	readPrograms   = words("cat ls head tail grep wc diff stat du which pwd basename dirname realpath readlink cmp cut tr jq echo column comm nl")
-	deletePrograms = words("rm rmdir shred unlink truncate")
-	outside        = words("curl wget ssh scp sftp rsync nc ncat telnet ftp docker podman kubectl helm gh glab aws gcloud az terraform mysql psql " +
+	// readPrograms name, count or echo; contentPrograms read what files hold,
+	// any file the rule's arguments reach, so a rule for one is not recommended.
+	readPrograms    = words("ls wc tr stat du which pwd basename dirname realpath readlink echo")
+	contentPrograms = words("cat head tail grep diff cmp cut jq column comm nl")
+	deletePrograms  = words("rm rmdir shred unlink truncate")
+	outside         = words("curl wget ssh scp sftp rsync nc ncat telnet ftp docker podman kubectl helm gh glab aws gcloud az terraform mysql psql " +
 		"kill pkill killall chmod chown chgrp dd mkfs launchctl systemctl brew apt apt-get osascript open security crontab defaults")
 	// projectGit are the git subcommands that stay on this machine and
 	// discard nothing.
 	projectGit = []string{"status", "diff", "log", "show", "add", "commit", "ls-files", "rev-parse", "blame", "merge-base"}
-	// readBaseline is offered before anything was ever refused.
-	readBaseline = []string{"cat", "ls", "head", "tail", "grep", "rg", "wc", "diff"}
+	// contentGit are those of them that show what files hold.
+	contentGit = []string{"diff", "log", "show", "blame"}
+	// readBaseline is offered before anything was ever refused. No program that
+	// reads what files hold: the person would be asked for what claude runs by
+	// itself inside the project.
+	readBaseline = []string{"ls", "rg", "wc"}
+)
+
+// Why a rule for a program that reads what files hold does not come ticked.
+const (
+	NoteReadsOutside  = "it also lets the agents read files outside this project"
+	NoteShowsContents = "it shows what files hold, past versions included"
 )
 
 // claudeStrips are the wrappers claude itself removes before it matches a
@@ -191,9 +213,13 @@ func groupOf(rule string) (group string, risk Risk) {
 		switch {
 		case sub == "" || sub == "push":
 			return "outside", RiskRisky
+		case cmd[0] == "git" && !wrapped && slices.Contains(contentGit, sub):
+			return "contents", RiskDecide
 		case cmd[0] == "git" && !wrapped && slices.Contains(projectGit, sub):
 			return "project", RiskRecommended
 		}
+	case contentPrograms[cmd[0]] && !wrapped:
+		return "contents", RiskDecide
 	case readPrograms[cmd[0]] && !wrapped:
 		return "read", RiskRecommended
 	}
@@ -441,6 +467,12 @@ type ClaudeItem struct {
 	Action string `json:"action"`
 	Risk   Risk   `json:"risk"`
 	Group  string `json:"group"`
+	// Secrets and Note are as a PermissionRule's, and Example the command that
+	// made them: set for a rule which would allow a refused command that
+	// reaches such a file.
+	Secrets string `json:"secrets"`
+	Note    string `json:"note,omitempty"`
+	Example string `json:"example,omitempty"`
 }
 
 // UnapprovedRule is an item no dispatch gets until the person approves it.
@@ -508,16 +540,62 @@ func RuleRisk(root string, cfg config.Config, rule string) Risk {
 	return ruleInfo(rule, checks, cfg.Guard.ProtectedPaths).Risk
 }
 
+// foundLines are the allow rules of the project's settings that wait for the
+// person and may be approved.
+func foundLines(root string) []string {
+	st, err := claudeState(root)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range st.Pending {
+		if p.Kind == grants.KindRule && p.Approvable {
+			out = append(out, p.Rule)
+		}
+	}
+	return out
+}
+
+// keepLine recommends a content-reading rule the project's settings already
+// hold: leaving it forbids the program, on the project's own files too. One
+// whose own words name a secrets file stays the person's to decide.
+func keepLine(r *PermissionRule, protected []string) {
+	prefix, ok := rulePrefix(r.Rule)
+	if !ok || r.Group != "contents" || lineReaches(prefix, protected, 0) == SecretsNamed {
+		return
+	}
+	r.Group, r.Risk = "read", RiskRecommended
+	if strings.HasPrefix(prefix, "git ") {
+		r.Group = "project"
+	}
+}
+
 // Unapproved are the items of the project's settings that wait for the person.
-func Unapproved(root string, cfg config.Config) []UnapprovedRule {
+func Unapproved(root string, cfg config.Config, denied ...string) []UnapprovedRule {
 	st, err := claudeState(root)
 	if err != nil {
 		return nil // ClaudeSettingsProblem says why
 	}
 	_, checks := classify(root, cfg)
+	secrets := secretRules(cfg.Guard.ProtectedPaths, denied)
 	var out []UnapprovedRule
 	for _, p := range st.Pending {
-		out = append(out, UnapprovedRule{ClaudeItem: claudeItem(p.Item, checks, cfg.Guard.ProtectedPaths), Source: p.Source,
+		it := claudeItem(p.Item, checks, cfg.Guard.ProtectedPaths)
+		if it.Kind == grants.KindRule {
+			r := PermissionRule{Rule: it.Rule, Group: it.Group, Risk: it.Risk}
+			if it.Group == "contents" {
+				r.Note = ruleInfo(it.Rule, checks, cfg.Guard.ProtectedPaths).Note
+				if p.Approvable {
+					keepLine(&r, cfg.Guard.ProtectedPaths)
+				}
+			}
+			secrets.mark(&r)
+			it.Group, it.Risk, it.Secrets, it.Note = r.Group, r.Risk, r.Secrets, r.Note
+			if len(r.Examples) > 0 {
+				it.Example = r.Examples[0]
+			}
+		}
+		out = append(out, UnapprovedRule{ClaudeItem: it, Source: p.Source,
 			Approvable: p.Approvable, Reason: p.Reason, Unblockable: p.Unblockable})
 	}
 	return out
@@ -636,6 +714,13 @@ func ruleInfo(rule string, checks map[string]checkRule, protected []string) Perm
 		return out
 	}
 	out.Group, out.Risk = groupOf(rule)
+	// True of a rule that takes any arguments, not of one command as written.
+	if prefix, ok := rulePrefix(rule); ok && out.Group == "contents" && (strings.HasSuffix(rule, ":*)") || strings.HasSuffix(rule, " *)")) {
+		out.Note = NoteReadsOutside
+		if strings.HasPrefix(prefix, "git ") {
+			out.Note = NoteShowsContents
+		}
+	}
 	tool, file, one := oneFileRule(rule)
 	if one && tool == "Edit" {
 		out.Note = NoteMayRefuse
@@ -665,13 +750,20 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 	want = append(want, toolRules...)
 	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 		for _, sub := range projectGit {
+			if slices.Contains(contentGit, sub) {
+				continue
+			}
 			want = append(want, "Bash(git "+sub+":*)")
 		}
 	}
 	want = append(want, "WebFetch", "WebSearch", "Bash(rm:*)")
 	want = append(want, order...)
+	// The project's own lines that wait are kept or forbidden, not added.
+	found := foundLines(root)
+	want = append(want, found...)
 
 	allow, ask, deny := claudeRules(root)
+	secrets := secretRules(cfg.Guard.ProtectedPaths, denied)
 	byGroup := map[string][]PermissionRule{}
 	seen := map[string]bool{}
 	for _, rule := range want {
@@ -682,6 +774,10 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 		r := ruleInfo(rule, checks, cfg.Guard.ProtectedPaths)
 		r.Asked, r.Examples = count[rule], examples[rule]
 		r.BlockedBy = blockedBy(ask, deny, rule, r.Examples)
+		if slices.Contains(found, rule) {
+			keepLine(&r, cfg.Guard.ProtectedPaths)
+		}
+		secrets.mark(&r)
 		byGroup[r.Group] = append(byGroup[r.Group], r)
 	}
 	var out []PermissionGroup
@@ -696,15 +792,18 @@ func Proposal(root string, cfg config.Config, denied []string) []PermissionGroup
 
 // DeniedPermissions are the rules a set of refused calls asked for, the
 // granted ones marked, and the calls no rule unblocks.
-func DeniedPermissions(root string, cfg config.Config, denied []string) (rules []PermissionRule, unfixable []string) {
+func DeniedPermissions(root string, cfg config.Config, denied []string, history ...string) (rules []PermissionRule, unfixable []string) {
 	_, checks := classify(root, cfg)
 	order, count, examples, rest := asked(denied)
 	allow, ask, deny := claudeRules(root)
+	// What any attempt was refused stands behind a rule, not this task's alone.
+	secrets := secretRules(cfg.Guard.ProtectedPaths, slices.Concat(denied, history))
 	for _, rule := range order {
 		r := ruleInfo(rule, checks, cfg.Guard.ProtectedPaths)
 		r.Asked, r.Examples = count[rule], examples[rule]
 		r.Granted = ruleAllowed(allow, rule)
 		r.BlockedBy = blockedBy(ask, deny, rule, r.Examples)
+		secrets.mark(&r)
 		rules = append(rules, r)
 	}
 	return rules, rest

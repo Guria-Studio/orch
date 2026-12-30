@@ -6,19 +6,17 @@ type Part = { en?: Messages; es?: Messages; pt?: Messages };
 
 const parts = import.meta.glob<Part>("./parts/*.ts", { eager: true });
 
-/** Every message of one language, as [part/key, text], minus the parts named. */
-function messages(lang: keyof Part, skip: string[] = []): [string, string][] {
+/** Every message of one language, as [part/key, text], of every part. */
+function messages(lang: keyof Part): [string, string][] {
   return Object.entries(parts).flatMap(([file, part]) =>
-    skip.some((s) => file.endsWith(`/${s}.ts`))
-      ? []
-      : Object.entries(part[lang] ?? {}).flatMap(([key, v]) => (typeof v === "string" ? [v] : [v.one, v.other]).map((text): [string, string] => [`${file.slice(8, -3)}/${key}`, text])),
+    Object.entries(part[lang] ?? {}).flatMap(([key, v]) => (typeof v === "string" ? [v] : [v.one, v.other]).map((text): [string, string] => [`${file.slice(8, -3)}/${key}`, text])),
   );
 }
 
 // Spanish addresses the reader as "tú". These are the words that end like a
 // voseo form and are not one; a new future tense ("abrirá") goes here too.
 const NOT_VOSEO = new Set(
-  "además ahí allá allí aquí así atrás café caché creará dé demás después detrás ejecutará enviará está estás esté gastará habrá interés jamás más mostrará moverá ofrecerá país podrá preguntará qué quedará quizás reintentará restaurará revisará sé será sí también través verás volverá".split(" "),
+  "además ahí allá allí aquí así atrás café caché creará dé demás después detrás ejecutará enviará está estás esté gastará habrá interés jamás más mostrará moverá ofrecerá país podrá preguntará qué quedará quizás reintentará restaurará revisará sé seguirá será sí también través verás volverá".split(" "),
 );
 const VOSEO_ENDING = /(?:[áéí]|[áéí]s)$/;
 // An imperative with its pronoun carries an accent in "tú" (guárdalo), none in voseo (guardalo).
@@ -33,8 +31,7 @@ describe("Spanish", () => {
   });
 
   it("uses tú everywhere", () => {
-    // perms.ts is changed separately.
-    const bad = messages("es", ["perms"]).flatMap(([key, text]) => (text.toLowerCase().match(/\p{L}+/gu) ?? []).filter(isVoseo).map((w) => `${key}: ${w}`));
+    const bad = messages("es").flatMap(([key, text]) => (text.toLowerCase().match(/\p{L}+/gu) ?? []).filter(isVoseo).map((w) => `${key}: ${w}`));
     expect(bad).toEqual([]);
   });
 });
@@ -44,7 +41,7 @@ describe("Spanish", () => {
 describe("one name for each thing", () => {
   // Command names, code and file names are not prose.
   const prose = (text: string) => text.replace(/`[^`]*`|orch (?:run|upgrade|approve|doctor)|typecheck, test|\{[a-zA-Z_]+\}/g, " ");
-  const found = (lang: "es" | "pt", banned: RegExp) => messages(lang, ["perms"]).flatMap(([key, text]) => (prose(text).match(banned) ?? []).map((w) => `${key}: ${w}`));
+  const found = (lang: "es" | "pt", banned: RegExp) => messages(lang).flatMap(([key, text]) => (prose(text).match(banned) ?? []).map((w) => `${key}: ${w}`));
 
   it.each<[string, RegExp]>([
     ["agregar", /(?<!\p{L})añad\p{L}*/giu],
@@ -82,7 +79,7 @@ describe("one name for each thing", () => {
 // and keys. These have a word of their own.
 describe("no English left", () => {
   const prose = (text: string) => text.replace(/`[^`]*`|orch run|Open Code Review|\.github\/workflows|\{[a-zA-Z_]+\}|\(frontmatter\)/g, " ");
-  const found = (lang: "es" | "pt", banned: RegExp) => messages(lang, ["perms"]).flatMap(([key, text]) => (prose(text).match(banned) ?? []).map((w) => `${key}: ${w}`));
+  const found = (lang: "es" | "pt", banned: RegExp) => messages(lang).flatMap(([key, text]) => (prose(text).match(banned) ?? []).map((w) => `${key}: ${w}`));
   const both = "checks?|jobs?|workflows?|pipeline|tier|slots?|hunks?|upstream|forge|preset|dispatch|rate limit|endpoint|daemon|checksum|frontmatter|smoke|verify";
 
   it.each<["es" | "pt", string]>([
