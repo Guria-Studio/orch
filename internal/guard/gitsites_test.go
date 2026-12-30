@@ -90,7 +90,7 @@ var gitSites = map[string]struct {
 	"internal/worktree/confine.go":              {4, "root: asks git where a worktree's folder is"},
 	"internal/worktree/dirty.go":                {3, "root only under the sandbox; monitor off, not ReadOnly"},
 	"internal/worktree/land.go":                 {18, "Manager, at the root or a pinned task's folder; fetches and pushes, so not ReadOnly"},
-	"internal/worktree/lifecycle.go":            {102, "Manager.run confines a task's folder and reads stored; it fetches, pushes and checks out, so not ReadOnly"},
+	"internal/worktree/lifecycle.go":            {103, "Manager.run confines a task's folder and reads stored; it fetches, pushes and checks out, so not ReadOnly"},
 	"internal/worktree/merge.go":                {11, "gitIn: root, a task's folder (verify) or a bare temp folder; ReadOnly, EnvFor, repository variables dropped"},
 	"internal/worktree/openop.go":               {25, "a task's own git dir by --git-dir, its folder pinned; reads no commit of a ref's"},
 	"internal/worktree/origin.go":               {3, "Manager, root: remote settings"},
