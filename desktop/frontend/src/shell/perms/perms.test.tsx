@@ -1667,7 +1667,7 @@ describe("what the card and the lists read like", () => {
 
   it.each([
     ["en", "There are 4 permissions to review: 1 recommended, already ticked, 2 for you to decide, and 1 risky."],
-    ["es", "Hay 4 permisos para revisar: 1 recomendado ya marcado, 2 los decidís vos y 1 tiene riesgo."],
+    ["es", "Hay 4 permisos para revisar: 1 recomendado ya marcado, 2 los decides tú y 1 tiene riesgo."],
     ["pt", "Há 4 permissões para revisar: 1 recomendada já marcada, 2 para você decidir e 1 com risco."],
   ] as const)("counts in %s what there is to review", async (lang, words) => {
     setLanguage(lang);
@@ -1898,8 +1898,8 @@ describe("a start refused by a server that is gone", () => {
   const remote = "remote://ab12cd34/srv/demo";
   it.each([
     ["en", "Start run", /^The run did not start: Lab has been offline since [^(]*05[^(]*\. Reconnect/],
-    ["es", "Iniciar ejecución", /^La ejecución no arrancó: Lab está sin conexión desde las [^(]*05[^(]*\. Reconectá/],
-    ["pt", "Iniciar execução", /^A execução não começou: Lab está offline desde as [^(]*05[^(]*\. Reconecte/],
+    ["es", "Iniciar ejecución", /^La ejecución no arrancó: Lab está sin conexión desde las [^(]*05[^(]*\. Vuelve a conectar/],
+    ["pt", "Iniciar execução", /^A execução não começou: Lab está sem conexão desde as [^(]*05[^(]*\. Reconecte/],
   ] as const)("says in %s first that the run did not start, once", async (lang, _button, words) => {
     setLanguage(lang);
     h.servers.List.mockResolvedValue([{ id: "ab12cd34", name: "Lab", target: "me@lab", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" }]);
@@ -2124,7 +2124,7 @@ describe("an ACP agent left out, and why one cannot be approved", () => {
   });
 
   it.each([
-    ["es", "Poné una versión exacta, por ejemplo paquete@1.2.3, para poder aprobarlo", "No lo permitiste: sus tareas esperan"],
+    ["es", "Pon una versión exacta, por ejemplo paquete@1.2.3, para poder aprobarlo", "No lo permitiste: sus tareas esperan"],
     ["pt", "Informe uma versão exata, por exemplo pacote@1.2.3, para poder aprovar", "Você não permitiu: as tarefas dele esperam"],
   ] as const)("says it in %s", async (lang, fix, left) => {
     setLanguage(lang);
