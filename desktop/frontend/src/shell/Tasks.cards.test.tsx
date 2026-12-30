@@ -117,16 +117,18 @@ describe("a card whose CLI refused tool calls", () => {
     await lazyChunks();
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(calls[0])).toBeTruthy();
-    await within(dialog).findByRole("button", { name: "Allow 3 rules" });
+    await within(dialog).findByRole("button", { name: "Allow 0 rules" });
     expect(h.files.ClaudeAllowProposal).toHaveBeenCalledWith(calls);
     const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+    // This orch says nothing about what a command reaches: no command's rule is ticked.
     expect(boxes.map((b) => [b.name, b.checked])).toEqual([
-      ["Bash(cat:*)", true],
-      ["Bash(grep:*)", true],
-      ["Bash(ls:*)", true],
+      ["Bash(cat:*)", false],
+      ["Bash(grep:*)", false],
+      ["Bash(ls:*)", false],
     ]);
     expect(within(dialog).queryByText(/Bash\(\*\)/)).toBeNull();
-    fireEvent.click(boxes[1]); // not grep
+    fireEvent.click(boxes[0]);
+    fireEvent.click(boxes[2]); // not grep
     fireEvent.click(within(dialog).getByRole("button", { name: "Allow 2 rules" }));
     await act(async () => {});
     expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)", "Bash(ls:*)"]);
@@ -140,9 +142,9 @@ describe("a card whose CLI refused tool calls", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Allow…" }));
     await lazyChunks();
     const dialog = screen.getByRole("dialog");
-    await within(dialog).findByRole("button", { name: "Allow 1 rule" });
+    await within(dialog).findByRole("button", { name: "Allow 0 rules" });
     const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
-    expect(boxes.map((b) => [b.name, b.checked])).toEqual([["Bash(cat:*)", true], ["Read(./.env)", false], ["Edit(src/a.ts)", false]]);
+    expect(boxes.map((b) => [b.name, b.checked])).toEqual([["Bash(cat:*)", false], ["Read(./.env)", false], ["Edit(src/a.ts)", false]]);
   });
 
   it("says nothing when an older orch has no route to note the rules in", async () => {
@@ -154,7 +156,8 @@ describe("a card whose CLI refused tool calls", () => {
     await mount([task("F1.3.T1", "todo", { permission_denials: { backend: "claude", calls, at: "" } })], "Kanban");
     fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
     await lazyChunks();
-    fireEvent.click(await within(screen.getByRole("dialog")).findByRole("button", { name: "Allow 1 rule" }));
+    fireEvent.click(await within(screen.getByRole("dialog")).findByRole("checkbox", { name: "Bash(cat:*)" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Allow 1 rule" }));
     await act(async () => {});
     expect(toasts.snapshot().visible.filter((x) => x.kind === "error")).toEqual([]);
     expect(screen.getByText(/^You allowed: cat/)).toBeTruthy();

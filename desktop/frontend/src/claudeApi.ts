@@ -9,13 +9,15 @@ import { postJSON } from "./taskApi";
 
 export type Risk = "recommended" | "decide" | "risky";
 // id names an item to the bound calls, and is sent back unchanged.
-export type Rule = { id: string; rule: string; action: string; asked: number; examples?: string[]; blocked_by?: string; granted: boolean; group: string; risk: Risk; note?: string; at?: string };
+export type Rule = { id: string; rule: string; action: string; asked: number; examples?: string[]; blocked_by?: string; granted: boolean; group: string; risk: Risk; note?: string; at?: string;
+  /** Whether a refused command behind it reaches secrets ("named", "unknown", ""); absent from an older orch. */
+  secrets?: string };
 export type Group = { id: string; title: string; detail: string; warning?: string; risk: Risk; checked: boolean; rules: Rule[] };
 export type Notice = { task_id: string; title: string; status: string; backend: string; at: string; grantable: boolean; rules: Rule[]; calls: string[]; unfixable: string[] };
 /** A rule, or a setting (key, and value as compact JSON), of the project's own files. */
 export type Item = { id: string; kind: "rule" | "setting"; rule?: string; key?: string; value?: string; action: string; risk: Risk; group: string };
 /** One nobody here approved; not used until approved. unblockable: leaving it does not forbid it. */
-export type Unapproved = Item & { source: string; approvable: boolean; reason?: string; unblockable?: boolean; at?: string };
+export type Unapproved = Item & { source: string; approvable: boolean; reason?: string; unblockable?: boolean; at?: string; secrets?: string; note?: string; example?: string };
 export type Approved = Item & { at: string; via: string };
 // orch's own rules pass by themselves: the engine lists them among the
 // approved, with no date, so that they can be taken back.

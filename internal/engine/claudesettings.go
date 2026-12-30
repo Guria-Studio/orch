@@ -33,8 +33,8 @@ func readSettings(path string) (map[string]any, bool) {
 	return doc, true
 }
 
-// readingDenials deny the options that make a command in the recommended
-// groups write a file or run a program. Rules match the text of a command, so
+// readingDenials deny the options that make a command which reads write a file
+// or run a program. Rules match the text of a command, so
 // these narrow what usually gets typed and are no wall.
 var readingDenials = []string{
 	"Bash(git log*--output*)", "Bash(git diff*--output*)", "Bash(git show*--output*)",

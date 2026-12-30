@@ -3,7 +3,7 @@ import { visible } from "../../agentTrust";
 import { fmt, hasKey, useT, type MessageKey } from "../../i18n";
 import { textOf } from "./answered";
 import { RiskBadge, useNames, useNote } from "./parts";
-import type { Row } from "./rows";
+import { leftKey, type Row } from "./rows";
 
 // One line per thing: a checkbox with its plain name, what tells it apart, and
 // the rest behind Details.
@@ -16,20 +16,20 @@ export const reasonKey = (reason = ""): MessageKey => {
   return hasKey(key) ? (key as MessageKey) : "perms.reason.other";
 };
 
-type Props = { nameOf?: (r: Row) => string; rows: readonly Row[]; ticked: (r: Row) => boolean; onToggle: (r: Row) => void; disabled?: boolean; commands?: (r: Row) => readonly string[] };
+type Props = { denies?: boolean; nameOf?: (r: Row) => string; rows: readonly Row[]; ticked: (r: Row) => boolean; onToggle: (r: Row) => void; disabled?: boolean; commands?: (r: Row) => readonly string[] };
 
-export function RowList({ rows, ticked, onToggle, disabled, commands, nameOf }: Props) {
+export function RowList({ rows, ticked, onToggle, disabled, commands, nameOf, denies = true }: Props) {
   const own = useNames(rows.map((r) => r.item));
   return (
     <ul className="space-y-1">
       {rows.map((r) => (
-        <Line key={r.key} row={r} name={nameOf?.(r) ?? own(r.item)} ticked={ticked(r)} onToggle={() => onToggle(r)} disabled={disabled} commands={commands?.(r)} />
+        <Line key={r.key} row={r} name={nameOf?.(r) ?? own(r.item)} ticked={ticked(r)} onToggle={() => onToggle(r)} disabled={disabled} commands={commands?.(r)} denies={denies} />
       ))}
     </ul>
   );
 }
 
-function Line({ row, name, ticked, onToggle, disabled, commands }: { row: Row; name: string; ticked: boolean; onToggle: () => void; disabled?: boolean; commands?: readonly string[] }) {
+function Line({ row, name, ticked, onToggle, disabled, commands, denies }: { denies: boolean; row: Row; name: string; ticked: boolean; onToggle: () => void; disabled?: boolean; commands?: readonly string[] }) {
   const t = useT();
   const say = useNote();
   const [open, setOpen] = useState(false);
@@ -52,6 +52,9 @@ function Line({ row, name, ticked, onToggle, disabled, commands }: { row: Row; n
       </div>
       {row.item.group === "checks" && <p className="ml-6 text-muted-fg">{t("perms.checks.edits")}</p>}
       {row.at && <p className="ml-6 text-muted-fg">{t("perms.revoked.on", { date: fmt.dateTime(row.at) })}</p>}
+      {row.flagged && row.note && <p className="ml-6 text-amber-300">{say(row.note)}</p>}
+      {row.flagged && !commands && row.examples?.[0] && <p className="ml-6 font-mono text-2xs break-all select-text">{visible(row.examples[0])}</p>}
+      {denies && row.found && row.item.kind === "rule" && !ticked && !row.unblockable && <p className="ml-6 text-amber-300">{t(leftKey(row.item.rule))}</p>}
       {commands?.map((c, i) => (
         <p key={i} className="ml-6 font-mono text-2xs break-all select-text">
           {visible(c)}
@@ -66,7 +69,7 @@ function Line({ row, name, ticked, onToggle, disabled, commands }: { row: Row; n
               {visible(e)}
             </p>
           ))}
-          {row.note && <p>{say(row.note)}</p>}
+          {row.note && !row.flagged && <p>{say(row.note)}</p>}
           {row.blocked_by && <p className="text-amber-300">{t("perms.blocked_by", { rule: visible(row.blocked_by) })}</p>}
           {!row.approvable && <p>{t(reasonKey(row.reason))}</p>}
           {row.unblockable && <p>{t("perms.found.unblockable")}</p>}
