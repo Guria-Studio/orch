@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ProjectTasks } from "../api";
-import { hostLabel, parseRoot } from "../hosts";
+import { hostLabel, parseRoot, placeText } from "../hosts";
 import type { ServerInfo } from "../servers";
 import { getLocale, useT, type MessageKey } from "../i18n";
 import "../i18n/judge";
@@ -607,7 +607,7 @@ function Cards({ destinations, value, onChange }: { destinations: DestinationInf
               tabIndex={i === current ? 0 : -1}
               onClick={() => pick(i)}
               onKeyDown={onKeyDown}
-              className={`flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${d.id === value ? "border-accent/70 bg-sidebar-accent" : "border-line-strong/70 bg-card/50 hover:bg-white/5"}`}
+              className={`flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent ${d.id === value ? "border-accent/70 bg-sidebar-accent" : "border-line-strong/70 bg-card/50 hover:bg-white/5"}`}
             >
               <span className="text-[13px] font-medium">{name}</span>
               <span className="text-xs text-muted-fg">{t(`judge.sub_${d.id}` as "judge.sub_own")}</span>
@@ -686,7 +686,7 @@ function Key({ folder, info, server, saved, editing, setEditing, onState, onFail
             save();
           }}
         >
-          <input ref={field} type="password" autoFocus autoComplete="off" spellCheck={false} aria-label={t("judge.key_field", { name })} className="h-8 w-64 max-w-full rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none focus:border-accent/60" />
+          <input ref={field} type="password" autoFocus autoComplete="off" spellCheck={false} aria-label={t("judge.key_field", { name })} className="h-8 w-64 max-w-full rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none focus:border-accent" />
           <div className="flex gap-2">
             <button type="submit" className={button}>
               {t("judge.key_save")}
@@ -799,7 +799,7 @@ function Consent({ shown, server, busy, onApprove, onCancel }: { shown: Shown; s
       <p className="max-w-full [overflow-wrap:anywhere] select-text">{shown.destination === "9router" ? t("judge.consent_9router", { address: shown.address, model: shown.model }) : t("judge.consent", { destination: receiver(shown.destination, shown.model), address: shown.address, model: shown.model })}</p>
       {server && <p className="font-medium">{t("judge.server_sends", { server })}</p>}
       {inClear(shown.address) && <p className="font-medium text-amber-300">{t("judge.consent_clear")}</p>}
-      <p className="text-xs break-all text-muted-fg select-text">{t("judge.folder", { folder: shown.folder })}</p>
+      <p className="text-xs break-all text-muted-fg select-text">{t("judge.folder", { folder: placeText(shown.folder) })}</p>
       <p className="text-xs break-all text-muted-fg select-text">{t("judge.origin", { origin: shown.origin || t("judge.no_origin") })}</p>
       <div className="flex flex-wrap gap-2">
         <Press tone="primary" disabled={busy || !settled} onPress={() => onApprove(shown)}>

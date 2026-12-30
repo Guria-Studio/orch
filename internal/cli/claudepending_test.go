@@ -108,17 +108,17 @@ func TestClaudePermissionsListsAndRevokes(t *testing.T) {
 		t.Fatalf("--recommended: %v\n%s", err, out)
 	}
 	out, err := runOrch(t, "", append(cmd, "--approved")...)
-	if err != nil || !strings.Contains(out, "Bash(cat:*)") || !strings.Contains(out, "cli") {
+	if err != nil || !strings.Contains(out, "Bash(ls:*)") || !strings.Contains(out, "cli") {
 		t.Fatalf("--approved: %v\n%s", err, out)
 	}
-	if out, err := runOrch(t, "", append(cmd, "--revoke", "Bash(cat:*)")...); err != nil {
+	if out, err := runOrch(t, "", append(cmd, "--revoke", "Bash(ls:*)")...); err != nil {
 		t.Fatalf("--revoke: %v\n%s", err, out)
 	}
-	if got := approvedRules(t, dir); slices.Contains(got, "Bash(cat:*)") {
+	if got := approvedRules(t, dir); slices.Contains(got, "Bash(ls:*)") {
 		t.Errorf("approved = %q", got)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, ".claude", "settings.json")) // #nosec G304 -- under t.TempDir()
-	if err != nil || strings.Contains(string(b), "Bash(cat:*)") {
+	if err != nil || strings.Contains(string(b), "Bash(ls:*)") {
 		t.Errorf("settings = %s, %v", b, err)
 	}
 	local := filepath.Join(dir, ".claude", "settings.local.json")

@@ -53,7 +53,7 @@ export function CommentBox({ owner, entry, done }: { owner: string; entry: Entry
         onKeyDown={keys}
         aria-label={t("tasks.comment_placeholder")}
         placeholder={t("tasks.comment_placeholder")}
-        className="block min-h-10 w-full resize-y rounded-md border border-line-strong bg-bg px-2 py-1 text-xs outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60"
+        className="block min-h-10 w-full resize-y rounded-md border border-line-strong bg-bg px-2 py-1 text-xs outline-none select-text placeholder:text-muted-fg/70 focus:border-accent"
       />
       {full && <p className="text-amber-300">{t("tasks.comment_limit", { max: MAX_COMMENTS })}</p>}
       <div className="flex items-center justify-end gap-1.5">

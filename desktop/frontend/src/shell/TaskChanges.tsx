@@ -114,8 +114,8 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
                 className={`flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs ${open ? "bg-white/8" : "hover:bg-white/5"}`}
               >
                 {open ? <ChevronDown className="size-3 shrink-0 text-muted-fg" /> : <ChevronRight className="size-3 shrink-0 text-muted-fg" />}
-                <span className="shrink-0 text-fg/90">{name}</span>
-                <span className="min-w-0 flex-1 truncate text-2xs text-muted-fg">{dir}</span>
+                <span className="min-w-0 truncate text-fg/90">{name}</span>
+                <span className="min-w-0 flex-1 shrink-[100] truncate text-2xs text-muted-fg">{dir}</span>
                 {found.length > 0 && <span className="shrink-0 rounded border border-amber-500/40 px-1 text-3xs text-amber-300">{t("delivery.findings", { count: found.length })}</span>}
                 <span className="shrink-0 font-mono text-2xs tabular-nums">
                   <span className="text-emerald-400">+{f.additions}</span> <span className="text-red-400">−{f.deletions}</span>
@@ -317,7 +317,7 @@ function Review({ project, task, canAccept, check, onChanged }: { project: Proje
               }}
               aria-label={t(pending === "block" ? "shell.changes.reason_placeholder" : "shell.changes.note_placeholder")}
               placeholder={t(pending === "block" ? "shell.changes.reason_placeholder" : "shell.changes.note_placeholder")}
-              className="block min-h-14 w-full resize-y rounded-md border border-line-strong bg-card px-2 py-1.5 text-xs outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60"
+              className="block min-h-14 w-full resize-y rounded-md border border-line-strong bg-card px-2 py-1.5 text-xs outline-none select-text placeholder:text-muted-fg/70 focus:border-accent"
             />
           )}
           <div className="flex justify-end gap-1.5">
@@ -348,7 +348,7 @@ type Item = { li: number; line: GitLine };
 const KEEP = 3; // unchanged lines kept beside a change
 const PAGE = 1500; // lines drawn before "show more"
 const bg = (k: string) => (k === "add" ? "bg-emerald-500/10" : k === "del" ? "bg-red-500/10" : "");
-const gutter = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/50");
+const gutter = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/70");
 
 // comments names the task's drafts; with none the lines take no comments.
 export function FileDiff({ file, findings, comments }: { file: TaskDiffFile; findings: Finding[]; comments?: string }) {

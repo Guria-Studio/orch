@@ -167,7 +167,7 @@ func (s Steer) leftBehind(ctx context.Context, t state.TaskRuntime, head vcs.PRH
 		return nil
 	}
 	base := s.baseBranch()
-	m := worktree.NewManager(s.Root, false)
+	m := s.worktrees()
 	branch := m.BranchName(t.ID)
 	n, err := m.Unpushed(t.ID, head.SHA, base)
 	if err != nil {
@@ -237,7 +237,7 @@ func chained(commands ...string) string { return "    " + strings.Join(commands,
 // uncommittedWarning says that the task's worktree holds work no commit, and
 // so no PR, has.
 func (s Steer) uncommittedWarning(taskID string) string {
-	m := worktree.NewManager(s.Root, false)
+	m := s.worktrees()
 	if s.Root == "" || !m.Exists(taskID) {
 		return ""
 	}
@@ -287,7 +287,7 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 		}
 	}
 	base := s.baseBranch()
-	m := worktree.NewManager(s.Root, false)
+	m := s.worktrees()
 	// The guard reads what is about to be merged, pending work included,
 	// before anything is committed or removed.
 	preview, err := m.Preview(t.ID)

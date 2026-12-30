@@ -84,6 +84,9 @@ const FIXED: Record<string, string> = {
 export function actionMessage({ rule, action }: Pick<Rule, "rule" | "action">): { key: MessageKey; vars?: Record<string, string> } {
   const say = (key: string, vars?: Record<string, string>) => ({ key: `perms.action.${key}` as MessageKey, ...(vars ? { vars } : {}) });
   if (Object.prototype.hasOwnProperty.call(FIXED, rule)) return say(FIXED[rule]);
+  // One file or folder named outright, with no pattern: said as it is.
+  const one = /^(Edit|Write|MultiEdit|NotebookEdit|Read)\(([^*?[\]{}]+)\)$/s.exec(rule);
+  if (one) return say(one[1] === "Read" ? "read_one" : "edit_one", { path: one[2].replace(/^\.\//, "").replace(/^\/\//, "/") });
   const edit = /^(?:Edit|Write|MultiEdit|NotebookEdit)\((.+)\)$/s.exec(rule);
   if (edit) return say("edit_path", { path: edit[1].replace(/(?<=.)\/\*\*$/, "") });
   const bash = /^Bash\((.*?)(?::\*| \*)?\)$/s.exec(rule);

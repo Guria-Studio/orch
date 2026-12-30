@@ -268,15 +268,19 @@ const (
 // rule of Open Code Review's copy. A secret anywhere means nothing is sent.
 func (v Verifier) judgeInput(ctx context.Context, setup JudgeSetup, req contract.VerifyRequest) (judgeInput, judge.Failure, error) {
 	in := judgeInput{Title: req.Title, Tokens: setup.Tokens, MaxRequests: setup.MaxRequests, CeilTokens: setup.CeilTokens, CeilRequests: setup.CeilRequests}
-	c, err := change(ctx, req.Dir, v.baseRef(ctx, req.Dir))
+	c, err := change(ctx, req.Dir, v.baseRef(ctx, req.Dir), v.own.from)
 	if err != nil {
 		return in, judge.NothingToAsk, err
 	}
-	if slices.ContainsFunc(c.files, func(f changedFile) bool { return secretPath(f.name, v.Protected) }) {
+	if slices.ContainsFunc(c.added, func(f changedFile) bool { return secretPath(f.name, v.Protected) }) {
 		in.secretIn = []string{whereProtected}
 		return in, judge.HoldsSecret, nil
 	}
 	diff, err := c.text(ctx, req.Dir)
+	if err != nil {
+		return in, judge.NothingToAsk, err
+	}
+	all, err := c.screened(ctx, req.Dir)
 	if err != nil {
 		return in, judge.NothingToAsk, err
 	}
@@ -298,7 +302,7 @@ func (v Verifier) judgeInput(ctx context.Context, setup JudgeSetup, req contract
 		texts []string
 	}{
 		{"title", []string{req.Title}}, {"description", []string{req.Description}}, {"spec section", []string{spec}},
-		{"file names", names}, {"diff", []string{diff}},
+		{"file names", names}, {"diff", []string{all}},
 	} {
 		if !guard.MaySendBesidesExamples(field.texts...) {
 			in.secretIn = append(in.secretIn, field.name)

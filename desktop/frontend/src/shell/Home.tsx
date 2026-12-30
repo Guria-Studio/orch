@@ -14,6 +14,7 @@ import { hostTone, needsAnswer, type HostTone, type ServerInfo } from "../server
 import { mergeQuotas, type Quota } from "./Usage";
 import { until } from "./usageRings";
 import { cliName } from "./usageSpend";
+import { STATE } from "../stateColors";
 
 // Out of the main bundle: it shows only after an absence.
 const AwayCard = lazy(() => import("./Away").then((m) => ({ default: m.AwayCard })));
@@ -78,7 +79,15 @@ function usePerProject<T>(bases: string[], path: string, every: number): Record<
 }
 
 const h2 = "mb-1.5 text-xs font-medium text-muted-fg";
-const row = "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-white/5";
+// A list's rows share its columns: the icon, the project and the task as wide as
+// the longest of them, and one block of text with all the room left. In a narrow
+// window the block goes to a second line, which so starts under the project's
+// name; what still does not fit is shortened, with its full text on hover.
+const rows = "@container grid grid-cols-[auto_fit-content(6rem)_fit-content(4rem)_minmax(0,1fr)] gap-x-2";
+const track = "col-span-full grid grid-cols-subgrid";
+const row = `${track} min-h-7 w-full items-center rounded-md px-2 py-1 text-left hover:bg-white/5`;
+const rowText = "col-span-3 grid min-w-0 grid-cols-subgrid items-center";
+const rowBlock = "flex min-w-0 items-center gap-2 @max-[340px]:col-span-3";
 const pctColor = (pct: number) => (pct >= 90 ? "text-red-400" : pct >= 70 ? "text-yellow-400" : "text-fg");
 
 // ponytail: polls /api/now every 10 s and /api/ci and /api/quota every
@@ -103,6 +112,9 @@ export function Home(props: Props) {
   const unfinished = unfinishedRuns(list);
   const chips = quotaChips(mergeQuotas(Object.values(quotas).map((q) => q?.providers ?? []), Date.now()));
   const chats = homeConversations(props.conversations, props.chatOrder);
+  // Who works on a task, which try and since when.
+  const meta = (d: (typeof working)[number]) =>
+    [cliName(d.provider), d.maxAttempts > 0 ? t("home.working.attempt", { n: d.attempt, max: d.maxAttempts }) : t("home.working.attempt_plain", { n: d.attempt }), ago(d.startedAt)].filter(Boolean).join(" · ");
 
   return (
     <div className="h-full overflow-y-auto">
@@ -118,15 +130,15 @@ export function Home(props: Props) {
         <section aria-label={t("home.folders")}>
           <ul className="divide-y divide-line rounded-lg border border-line bg-card">
             {workspaces.map((w) => (
-              <li key={w.root} className="flex h-8 items-center gap-3 px-3">
-                <button type="button" onClick={() => props.onOpenFolder(w.root)} title={t("home.open_tasks", { name: w.name })} className="w-40 shrink-0 truncate text-left font-medium hover:underline">
+              <li key={w.root} className="flex min-h-8 flex-wrap items-center gap-x-3 px-3 py-1">
+                <button type="button" onClick={() => props.onOpenFolder(w.root)} title={t("home.open_tasks", { name: w.name })} className="w-40 max-w-full truncate text-left font-medium hover:underline">
                   {w.name}
                 </button>
                 {w.project ? (
                   <FolderStatus loaded={projectBase(w.project) in nows} state={engine(nows[projectBase(w.project)] ?? null)} ci={cis[projectBase(w.project)]} />
                 ) : (
                   <>
-                    <span className="shrink-0 text-muted-fg">○ {canInitOrch(w) ? t("home.no_orch") : t("home.unavailable")}</span>
+                    <span className="shrink-0 whitespace-nowrap text-muted-fg">○ {canInitOrch(w) ? t("home.no_orch") : t("home.unavailable")}</span>
                     {canInitOrch(w) ? (
                       <button type="button" onClick={() => props.onInit(w.root)} className="flex items-center gap-1 text-2xs text-accent-soft/80 hover:text-accent-soft">
                         <Sparkles className="size-3" /> {t("tasks.set_up_here")}
@@ -180,14 +192,18 @@ export function Home(props: Props) {
           ) : attention.length === 0 ? (
             <p className="px-2 text-muted-fg/80">{t("home.attention.none")}</p>
           ) : (
-            <ul>
+            <ul className={rows}>
               {attention.map((a) => (
-                <li key={`${a.projectBase}/${a.taskId}/${a.kind}/${a.detail}`}>
+                <li key={`${a.projectBase}/${a.taskId}/${a.kind}/${a.detail}`} className={track}>
                   <button type="button" onClick={() => (a.taskId ? props.onOpenTask(a.projectBase, a.taskId) : props.onOpenFolder(a.projectRoot))} className={row} title={a.title}>
                     <AttentionIcon kind={a.kind} />
-                    <Where project={a.projectName} task={a.taskId} />
-                    <AttentionText a={a} />
-                    <span className="min-w-0 flex-1 truncate text-muted-fg/70">{a.title}</span>
+                    <span className={rowText}>
+                      <Where project={a.projectName} task={a.taskId} />
+                      <span className={rowBlock}>
+                        <AttentionText a={a} />
+                        <span className="min-w-6 flex-1 basis-0 truncate text-muted-fg/70">{a.title}</span>
+                      </span>
+                    </span>
                   </button>
                 </li>
               ))}
@@ -201,22 +217,19 @@ export function Home(props: Props) {
           {working.length === 0 ? (
             <p className="px-2 text-muted-fg/80">{t("home.working.none")}</p>
           ) : (
-            <ul>
+            <ul className={rows}>
               {working.map((d) => (
-                <li key={`${d.projectBase}/${d.taskId}`}>
+                <li key={`${d.projectBase}/${d.taskId}`} className={track}>
                   <button type="button" onClick={() => props.onOpenTask(d.projectBase, d.taskId)} className={row}>
-                    <Play className="size-3.5 shrink-0 text-emerald-400" />
-                    <Where project={d.projectName} task={d.taskId} />
-                    <span className="min-w-0 flex-1 truncate">{d.title}</span>
-                    {shownModel(d).note && <ModelName task={d} className="max-w-28 shrink-0 font-mono text-3xs text-muted-fg" />}
-                    <span className="shrink-0 text-xs text-muted-fg tabular-nums">
-                      {[
-                        cliName(d.provider),
-                        d.maxAttempts > 0 ? t("home.working.attempt", { n: d.attempt, max: d.maxAttempts }) : t("home.working.attempt_plain", { n: d.attempt }),
-                        ago(d.startedAt),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                    <Play className={`size-3.5 shrink-0 ${STATE["in-progress"].text}`} />
+                    <span className={rowText}>
+                      <Where project={d.projectName} task={d.taskId} />
+                      {/* Who and since when takes a line more rather than lose its end. */}
+                      <span className={`${rowBlock} flex-wrap`}>
+                        <span className="min-w-12 flex-1 basis-0 truncate" title={d.title}>{d.title}</span>
+                        {shownModel(d).note && <ModelName task={d} className="max-w-28 shrink-0 font-mono text-3xs text-muted-fg" />}
+                        <span className="max-w-full truncate text-xs text-muted-fg tabular-nums" title={meta(d)}>{meta(d)}</span>
+                      </span>
                     </span>
                   </button>
                 </li>
@@ -235,9 +248,10 @@ export function Home(props: Props) {
                 key={c.id}
                 type="button"
                 onClick={() => props.onOpenChat(c.id)}
-                className="inline-flex max-w-40 items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs hover:bg-white/5"
+                title={c.title || t("shell.tab.new_conversation")}
+                className="inline-flex min-w-0 max-w-max flex-[1_1_9rem] items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs hover:bg-white/5"
               >
-                <span className={`size-1.5 shrink-0 rounded-full ${c.busy ? "animate-pulse bg-yellow-500" : "bg-accent-soft/60"}`} />
+                <span className={`size-1.5 shrink-0 rounded-full ${c.busy ? `animate-pulse ${STATE["in-progress"].dot}` : "bg-accent-soft/60"}`} />
                 <span className="truncate">{c.title || t("shell.tab.new_conversation")}</span>
               </button>
             ))
@@ -265,7 +279,7 @@ export function Home(props: Props) {
   );
 }
 
-const SERVER_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500/60" };
+const SERVER_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500" };
 
 // The servers, compact: each one's status and a Connect when it is offline,
 // a Review when it waits for an answer (an approval, an update) that only
@@ -273,7 +287,7 @@ const SERVER_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connect
 // opens the add dialog there.
 export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: ServerInfo[]; onConnect: (id: string) => void; onManage: () => void; onAdd: () => void }) {
   const t = useT();
-  const link = "rounded px-1.5 py-0.5 text-xs text-muted-fg hover:bg-white/5 hover:text-fg";
+  const link = "whitespace-nowrap rounded px-1.5 py-0.5 text-xs text-muted-fg hover:bg-white/5 hover:text-fg";
   if (servers.length === 0) {
     return (
       <section aria-label={t("home.servers.title")}>
@@ -285,28 +299,34 @@ export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: 
   }
   return (
     <section aria-label={t("home.servers.title")}>
-      <div className="mb-1.5 flex items-center gap-1">
+      <div className="mb-1.5 flex flex-wrap items-center gap-1">
         <h2 className="mr-auto text-xs font-medium text-muted-fg">{t("home.servers.title")}</h2>
-        <button type="button" onClick={onAdd} className={link}>
-          {t("remote.servers.add")}
-        </button>
-        <button type="button" onClick={onManage} className={link}>
-          {t("home.servers.manage")}
-        </button>
+        {/* Together, so that neither is left alone on a line of its own. */}
+        <div className="ml-auto flex flex-wrap justify-end gap-1">
+          <button type="button" onClick={onAdd} className={link}>
+            {t("remote.servers.add")}
+          </button>
+          <button type="button" onClick={onManage} className={link}>
+            {t("home.servers.manage")}
+          </button>
+        </div>
       </div>
       <ul className="divide-y divide-line rounded-lg border border-line bg-card">
         {servers.map((s) => {
           const name = s.name || s.target;
           const state = t(`remote.servers.state.${s.state}` as never);
           return (
-            <li key={s.id} className="flex h-8 items-center gap-3 px-3">
+            <li key={s.id} className="flex min-h-8 flex-wrap items-center gap-x-3 px-3 py-1">
               <span className={`size-1.5 shrink-0 rounded-full ${SERVER_DOT[hostTone(s.state)]}`} aria-hidden />
-              <span className="w-40 shrink-0 truncate font-medium" title={s.target}>
-                {name}
-              </span>
-              <span className="min-w-0 truncate text-muted-fg">
-                {state}
-                {needsAnswer(s) && <span className="text-amber-300"> · {t("home.servers.waiting")}</span>}
+              {/* Name and state wrap together, so a second line starts under the name. */}
+              <span className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-3">
+                <span className="w-40 max-w-full truncate font-medium" title={`${name} · ${s.target}`}>
+                  {name}
+                </span>
+                <span className="text-muted-fg">
+                  {state}
+                  {needsAnswer(s) && <span className="text-amber-300"> · {t("home.servers.waiting")}</span>}
+                </span>
               </span>
               <span className="ml-auto flex shrink-0 gap-1">
                 {needsAnswer(s) && (
@@ -329,12 +349,12 @@ export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: 
 }
 
 // A shortcut, quieter than bits.Kbd: the home's hints are one muted line.
-const Keys = ({ children }: { children: ReactNode }) => <kbd className="font-sans text-2xs opacity-60">{children}</kbd>;
+const Keys = ({ children }: { children: ReactNode }) => <kbd className="font-sans text-2xs">{children}</kbd>;
 
 const Where = ({ project, task }: { project: string; task: string }) => (
   <>
-    <span className="w-24 shrink-0 truncate text-muted-fg">{project}</span>
-    <span className="w-14 shrink-0 truncate font-mono text-2xs text-muted-fg">{task}</span>
+    <span className="truncate text-muted-fg" title={project}>{project}</span>
+    <span className="truncate font-mono text-2xs text-muted-fg">{task}</span>
   </>
 );
 
@@ -342,19 +362,19 @@ function FolderStatus({ loaded, state, ci }: { loaded: boolean; state: Engine | 
   const t = useT();
   const f = forge(ci?.config);
   return (
-    <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-fg">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-muted-fg">
       {state === null ? (
         <span>{loaded ? t("home.engine.unknown") : t("home.engine.reading")}</span>
       ) : state.running ? (
-        <span className="text-fg">
-          <span className="text-emerald-400">●</span> {t("home.engine.running")}
+        <span className="whitespace-nowrap text-fg">
+          <span aria-hidden className={STATE["in-progress"].text}>●</span> {t("home.engine.running")}
           {state.max > 0 && <span className="text-muted-fg tabular-nums"> {t("home.engine.slots", { used: state.used, max: state.max })}</span>}
         </span>
       ) : (
         <span>○ {t("home.engine.idle")}</span>
       )}
       {f && (
-        <span className="truncate">
+        <span className="min-w-0 truncate" title={[f.local ? t("home.forge.local") : f.name, f.host].filter(Boolean).join(" ")}>
           · {f.local ? t("home.forge.local") : f.name}
           {f.host && <span className="text-muted-fg/70"> {f.host}</span>}
         </span>
@@ -389,7 +409,7 @@ function AttentionText({ a }: { a: Attention }) {
     else text = Number.isNaN(reset) ? t("home.attention.budget_plain", { provider }) : t("home.attention.budget", { provider, time: until(reset / 1000, Date.now()) });
   }
   return (
-    <span className="max-w-[50%] shrink-0 truncate" title={a.kind === "server_down" ? serverDownDetail(a.detail, t) : text}>
+    <span className="min-w-0 truncate" title={a.kind === "server_down" ? serverDownDetail(a.detail, t) : text}>
       {text}
     </span>
   );

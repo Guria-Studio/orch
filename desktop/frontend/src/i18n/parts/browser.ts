@@ -60,7 +60,7 @@ export const en = {
   "code.share.cloudflared_missing": "cloudflared is not on PATH: install it (no Cloudflare account needed) and press Share again",
   "code.share.config_blocked":
     "{path} exists, and Cloudflare quick tunnels do not start while a cloudflared config file is present. Rename it while you share (for example: mv {path} {path}.bak).",
-  "code.share.not_listening": "port {port} is not listening in this project",
+  "code.share.not_listening": "port {port} is not listening in this project: start its server, then share again",
   "code.share.cloudflared_exited": "cloudflared exited",
   "code.share.cloudflared_exited_code": "cloudflared exited (code {exitCode})",
   "code.share.no_url_yet": "cloudflared has not given a URL yet; you can stop it",
@@ -130,7 +130,7 @@ export const es = {
   "code.share.cloudflared_missing": "cloudflared no está en el PATH: instálalo (no hace falta cuenta de Cloudflare) y pulsa Compartir de nuevo",
   "code.share.config_blocked":
     "{path} existe, y los túneles rápidos de Cloudflare no arrancan mientras haya un archivo de configuración de cloudflared. Cámbiale el nombre mientras compartes (por ejemplo: mv {path} {path}.bak).",
-  "code.share.not_listening": "el puerto {port} no está escuchando en este proyecto",
+  "code.share.not_listening": "el puerto {port} no está escuchando en este proyecto: inicia su servidor y vuelve a compartir",
   "code.share.cloudflared_exited": "cloudflared terminó",
   "code.share.cloudflared_exited_code": "cloudflared terminó (código {exitCode})",
   "code.share.no_url_yet": "cloudflared todavía no ha dado una URL; puedes detenerlo",
@@ -200,7 +200,7 @@ export const pt = {
   "code.share.cloudflared_missing": "o cloudflared não está no PATH: instale-o (não precisa de conta na Cloudflare) e clique em Compartilhar de novo",
   "code.share.config_blocked":
     "{path} existe, e os túneis rápidos da Cloudflare não iniciam enquanto houver um arquivo de configuração do cloudflared. Renomeie-o enquanto compartilha (por exemplo: mv {path} {path}.bak).",
-  "code.share.not_listening": "a porta {port} não está escutando neste projeto",
+  "code.share.not_listening": "a porta {port} não está escutando neste projeto: inicie o servidor e compartilhe de novo",
   "code.share.cloudflared_exited": "o cloudflared encerrou",
   "code.share.cloudflared_exited_code": "o cloudflared encerrou (código {exitCode})",
   "code.share.no_url_yet": "o cloudflared ainda não deu uma URL; você pode pará-lo",

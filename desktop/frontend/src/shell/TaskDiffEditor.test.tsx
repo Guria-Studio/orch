@@ -64,6 +64,8 @@ const fake = vi.hoisted(() => {
           return { dispose: () => state.listeners.splice(state.listeners.indexOf(cb), 1) };
         },
         dispose: () => log.push("editor.dispose"),
+        saveViewState: () => "scrolled far",
+        restoreViewState: (s: string) => log.push(`restore ${s}`),
       }),
     },
   };
@@ -192,5 +194,17 @@ describe("TaskDiffEditor", () => {
     unmount();
 
     expect(fake.state.listeners).toHaveLength(0);
+  });
+});
+
+describe("TaskDiffEditor read again", () => {
+  it("keeps the place in a file whose sides changed, and not across files", () => {
+    const view = render(<TaskDiffEditor path="a.txt" sides={sides("one", "two")} />);
+    fake.log.length = 0;
+    view.rerender(<TaskDiffEditor path="a.txt" sides={sides("one", "three")} />);
+    expect(fake.log).toContain("restore scrolled far");
+    fake.log.length = 0;
+    view.rerender(<TaskDiffEditor path="b.txt" sides={sides("one", "three")} />);
+    expect(fake.log.filter((l) => l.startsWith("restore"))).toEqual([]);
   });
 });

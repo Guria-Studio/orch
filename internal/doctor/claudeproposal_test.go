@@ -71,7 +71,7 @@ func TestProposalGroups(t *testing.T) {
 		t.Fatalf("groups = %q, want %q", ids, want)
 	}
 	got := byGroup(gs)
-	if !slices.Contains(got["read"], "Bash(cat:*)") || !slices.Contains(got["other"], "mcp__orch") ||
+	if !slices.Contains(got["read"], "Bash(ls:*)") || !slices.Contains(got["other"], "mcp__orch") ||
 		!slices.Equal(got["web"], []string{"WebFetch", "WebSearch"}) || !slices.Equal(got["delete"], []string{"Bash(rm:*)"}) {
 		t.Errorf("rules = %v", got)
 	}
@@ -168,7 +168,7 @@ func TestRisk(t *testing.T) {
 		}
 	}
 	for rule, want := range map[string]Risk{
-		"Bash(cat:*)": RiskRecommended, "Bash(timeout 60 cat:*)": RiskRecommended, "Bash(git status:*)": RiskRecommended,
+		"Bash(cat:*)": RiskDecide, "Bash(timeout 60 cat:*)": RiskDecide, "Bash(git status:*)": RiskRecommended,
 		"mcp__orch": RiskRecommended, "Read(./src/**)": RiskRecommended,
 		"WebFetch": RiskDecide, "WebSearch": RiskDecide, "Edit(./src/**)": RiskDecide, "Write(docs/a.md)": RiskDecide,
 	} {
@@ -253,10 +253,10 @@ func TestProposalSaysWhatStaysBlocked(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", user)
 	root := t.TempDir()
 	put(t, root, ".claude/settings.json", `{"permissions":{"deny":["Bash(rm:*)"],"ask":["WebFetch"]}}`)
-	put(t, user, "settings.json", `{"permissions":{"deny":["Bash(cat:*)"]}}`)
+	put(t, user, "settings.json", `{"permissions":{"deny":["Bash(wc:*)"]}}`)
 	gs := Proposal(root, config.Config{}, nil)
 	for rule, by := range map[string]string{
-		"Bash(rm:*)": "deny Bash(rm:*)", "WebFetch": "ask WebFetch", "Bash(cat:*)": "deny Bash(cat:*)", "Bash(ls:*)": "",
+		"Bash(rm:*)": "deny Bash(rm:*)", "WebFetch": "ask WebFetch", "Bash(wc:*)": "deny Bash(wc:*)", "Bash(ls:*)": "",
 	} {
 		if _, r, _ := find(gs, rule); r.BlockedBy != by {
 			t.Errorf("%s: blocked_by %q, want %q", rule, r.BlockedBy, by)
@@ -329,7 +329,7 @@ func TestProposalRecommendsOnlyRecommended(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := grants.Refuse(path, root, []string{"Bash(cat:*)"}, "cli", testNow); err != nil {
+	if err := grants.Refuse(path, root, []string{"Bash(ls:*)"}, "cli", testNow); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Verify: config.Verify{Commands: []string{"go test ./..."}}}
@@ -347,7 +347,7 @@ func TestProposalRecommendsOnlyRecommended(t *testing.T) {
 	}
 	for rule, want := range map[string]Risk{
 		"WebFetch": RiskDecide, "Bash(go test ./...)": RiskDecide, "Bash(go test ./... *)": RiskDecide,
-		"Bash(cat:*)": RiskDecide, "Bash(scripts/task-finish.sh:*)": RiskRisky, "Bash(ls:*)": RiskRecommended,
+		"Bash(ls:*)": RiskDecide, "Bash(scripts/task-finish.sh:*)": RiskRisky, "Bash(wc:*)": RiskRecommended,
 	} {
 		if risk[rule] != want {
 			t.Errorf("%s: %q, want %q", rule, risk[rule], want)
@@ -434,7 +434,7 @@ func TestEveryProposedRuleHasItsID(t *testing.T) {
 	for _, g := range Proposal(root, config.Config{}, []string{"Bash(ffmpeg -i a)"}) {
 		got = append(got, g.Rules...)
 	}
-	got = append(got, ruleInfo("setting:x", nil))
+	got = append(got, ruleInfo("setting:x", nil, nil))
 	for _, r := range got {
 		if r.ID == "" || r.ID != grants.RuleID(r.Rule) {
 			t.Errorf("%q: id %q", r.Rule, r.ID)

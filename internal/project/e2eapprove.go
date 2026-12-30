@@ -12,7 +12,6 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
-	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // EventE2EApproved records the changed tests a person let through: the commit
@@ -107,7 +106,7 @@ func (s Steer) acceptTests(ctx context.Context, t state.TaskRuntime) (msg string
 	if err := s.notDispatched(ctx, t.ID); err != nil {
 		return "", true, err
 	}
-	m := worktree.NewManager(s.Root, false)
+	m := s.worktrees()
 	head, err := m.Tip(t.ID)
 	if err != nil {
 		return "", true, fmt.Errorf("%s is not accepted, and nothing was merged: reading %s: %w", t.ID, m.BranchName(t.ID), err)

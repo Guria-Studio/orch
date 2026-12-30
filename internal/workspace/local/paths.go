@@ -37,12 +37,12 @@ func hasSkippedSegment(p string) bool {
 
 // listPaths is every file of root (r, which it closes), for quick open: `git ls-files` when root has
 // a .git entry (the rule Git.Status uses; a linked worktree's .git file counts),
-// else a walk of the folder confined by its os.Root. Both skip .git and
+// else, or in a sandboxed task's folder, a walk of it confined by its os.Root. Both skip .git and
 // node_modules, list each path once, and stop at maxPaths or when ctx ends,
 // setting Truncated.
 func listPaths(ctx context.Context, r *os.Root, git *GitService, root string) (PathList, error) {
 	defer func() { _ = r.Close() }()
-	if _, err := r.Lstat(".git"); err == nil {
+	if _, err := r.Lstat(".git"); err == nil && !sandboxedTask(root) {
 		return gitPaths(ctx, git, root)
 	}
 	return walkPaths(ctx, r), nil

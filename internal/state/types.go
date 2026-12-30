@@ -71,6 +71,8 @@ type Note struct {
 	KeepPR bool
 	// reset marks a person's move back to todo; the backend sets it.
 	reset bool
+	// reopened marks done work taken up again; the backend sets it too.
+	reopened bool
 	// HoldCI stops the polling of a kept PR's CI on this move, so nothing
 	// merges its head before new work is pushed.
 	HoldCI bool

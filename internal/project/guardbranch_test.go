@@ -98,3 +98,30 @@ func TestGuardBranchIgnoresReplacedObjects(t *testing.T) {
 		t.Errorf("blocked = %v, %v, want the token found", blocked, err)
 	}
 }
+
+// The net diff is read as text too. With secrets off it is the only read.
+func TestGuardBranchReadsFilesMarkedBinary(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "i")
+	git("checkout", "-q", "-b", "orch/T-1")
+	for name, content := range map[string]string{"a.js": "console.log(1)\n", ".gitattributes": "a.js -diff\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("add", "-A")
+	git("commit", "-qm", "work")
+	_, warned, err := GuardBranch(context.Background(), dir, "main", "orch/T-1", config.Guard{Debug: "warn"})
+	if err != nil || len(warned) != 1 {
+		t.Errorf("warned %v, err %v, want the console.log", warned, err)
+	}
+}

@@ -1,6 +1,7 @@
 // Package preflight is what would stop the next run, found before it starts
 // (F31.2.T1): a CLI that is not installed, a model its CLI does not list, a
-// base folder a local merge could not move. `orch run` prints it and goes on,
+// base folder a local merge could not move, a check a claude agent may not
+// run. `orch run` prints it and goes on,
 // and GET /api/preflight serves it.
 package preflight
 
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
 	"github.com/Guria-Studio/orch/internal/estimate"
@@ -31,14 +33,22 @@ const (
 	CodeReviewModelNotListed = "review_model_not_listed"
 	CodeBaseDirty            = "base_dirty"
 	CodeOCRNotReady          = "ocr_not_ready"
+	// The project's checks run commands a claude agent is not let run
+	// (#1062): orch proposes a rule for it, orch adds none since it would
+	// allow any command, or a deny or ask rule refuses it.
+	CodeClaudeCommandsMissing = "claude_commands_missing"
+	CodeClaudeCommandsManual  = "claude_commands_manual"
+	CodeClaudeCommandsRefused = "claude_commands_refused"
 )
 
 // Problem is one thing that would stop the run. Route is the router key, ""
-// for what is not a route's. Detail never holds a key.
+// for what is not a route's. Detail never holds a key. Commands are those of
+// a claude_commands_* problem.
 type Problem struct {
-	Code   string `json:"code"`
-	Route  string `json:"route"`
-	Detail string `json:"detail"`
+	Code     string   `json:"code"`
+	Route    string   `json:"route"`
+	Detail   string   `json:"detail"`
+	Commands []string `json:"commands,omitempty"`
 }
 
 // Source is what a check reads.
@@ -98,6 +108,7 @@ func Check(ctx context.Context, src Source) []Problem {
 		lists   scaffold.ModelLists
 		ocr     *doctor.Check
 		dirtyAt string
+		gaps    doctor.ToolchainCoverage
 	)
 	wg.Go(func() {
 		lists, _ = scaffold.DiscoverModels(scaffold.WithDir(ctx, src.Root), func(b model.Backend) bool { return wanted[b] && listsEveryModel[b] && onPath(b) })
@@ -114,9 +125,18 @@ func Check(ctx context.Context, src Source) []Problem {
 			ocr = &c
 		})
 	}
+	// As `orch run`'s own note (#618). Claude's settings are read only when
+	// the checks run something.
+	if src.Root != "" && slices.Contains(writers, model.BackendClaude) && onPath(model.BackendClaude) {
+		wg.Go(func() {
+			if len(doctor.ToolchainPrograms(src.Root, src.Config)) > 0 {
+				gaps = doctor.ToolchainGaps(src.Root, src.Config)
+			}
+		})
+	}
 	base := cmp.Or(src.Config.Dispatch.BaseBranch, "main")
 	if src.WorktreeMode && src.Config.VCS.Provider == config.VCSProviderLocal {
-		wg.Go(func() { dirtyAt = worktree.DirtyCheckout(ctx, src.Root, base) })
+		wg.Go(func() { dirtyAt = worktree.DirtyCheckout(ctx, src.Root, base, src.Config.Dispatch.Sandbox) })
 	}
 	wg.Wait()
 
@@ -127,9 +147,9 @@ func Check(ctx context.Context, src Source) []Problem {
 	for _, key := range keys {
 		e := src.Routes[key]
 		if !onPath(e.Backend) {
-			out = append(out, Problem{CodeProgramMissing, key, fmt.Sprintf("%s is not installed (not on PATH)", e.Backend)})
+			out = append(out, Problem{Code: CodeProgramMissing, Route: key, Detail: fmt.Sprintf("%s is not installed (not on PATH)", e.Backend)})
 		} else if known, ok := listed(e.Backend, e.CLIModel); known && !ok {
-			out = append(out, Problem{CodeModelNotListed, key, fmt.Sprintf("%s does not list %s", e.Backend, e.CLIModel)})
+			out = append(out, Problem{Code: CodeModelNotListed, Route: key, Detail: fmt.Sprintf("%s does not list %s", e.Backend, e.CLIModel)})
 		}
 	}
 	if known, ok := listed(reviewer, reviewModel); known && !ok {
@@ -143,9 +163,54 @@ func Check(ctx context.Context, src Source) []Problem {
 		out = append(out, Problem{Code: CodeBaseDirty,
 			Detail: fmt.Sprintf("the base %s is checked out in %s with uncommitted changes", base, dirtyAt)})
 	}
+	out = append(out, claudeCommands(gaps)...)
 	// A model id or a path may be an address with credentials in it.
 	for i := range out {
 		out[i].Detail = vcs.HideUserinfo(out[i].Detail, "")
+	}
+	return out
+}
+
+// claudeCommands are the problems of what gaps says a claude agent is not let
+// run, each command once.
+func claudeCommands(gaps doctor.ToolchainCoverage) []Problem {
+	var missing, manual, refused []string
+	clean := func(command string) string { return approvals.Printable(vcs.HideUserinfo(command, "")) }
+	add := func(list *[]string, command string) {
+		if command = clean(command); !slices.Contains(*list, command) {
+			*list = append(*list, command)
+		}
+	}
+	for _, rule := range gaps.Missing {
+		command := strings.TrimSuffix(strings.TrimPrefix(rule, "Bash("), ")")
+		if doctor.IsBlanketRule(rule) {
+			add(&manual, command)
+		} else {
+			add(&missing, command)
+		}
+	}
+	// Each is "`<command>` (<rule>)".
+	for _, r := range gaps.Refused {
+		if _, after, ok := strings.Cut(r, "`"); ok {
+			if command, _, ok := strings.Cut(after, "` ("); ok {
+				add(&refused, command)
+			}
+		}
+	}
+	var out []Problem
+	for _, p := range []struct {
+		code, format string
+		commands     []string
+	}{
+		{CodeClaudeCommandsMissing, "claude agents are not allowed to run %s, which the project's checks run (allow them in the project's permissions, or with `" +
+			doctor.ClaudePermissionsCommand + "`)", missing},
+		{CodeClaudeCommandsManual, "claude agents are not allowed to run %s, and orch adds no rule for it (add it to .claude/settings.json and approve it, or change the check)", manual},
+		{CodeClaudeCommandsRefused, "claude's deny or ask rules refuse %s (remove the rule, or change the check)", refused},
+	} {
+		if len(p.commands) > 0 {
+			out = append(out, Problem{Code: p.code, Commands: p.commands,
+				Detail: fmt.Sprintf(p.format, "`"+strings.Join(p.commands, "`, `")+"`")})
+		}
 	}
 	return out
 }

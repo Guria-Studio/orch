@@ -235,21 +235,32 @@ const gitTimeout = 2 * time.Minute
 
 // Diff is `git diff --merge-base <base>` in dir: what the pull request
 // changes, against the point it branched from.
-func Diff(ctx context.Context, dir, base string) (string, error) {
+func Diff(ctx context.Context, dir, base string, flags ...string) (string, error) {
+	return diff(ctx, dir, append(flags, "--merge-base", base)...)
+}
+
+// DiffFrom is Diff against the tree or commit from itself.
+func DiffFrom(ctx context.Context, dir, from string, flags ...string) (string, error) {
+	return diff(ctx, dir, append(flags, from)...)
+}
+
+// diff is `git diff <against>` in dir.
+func diff(ctx context.Context, dir string, against ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	// #nosec G204 -- fixed git subcommand; base is a ref from a flag or
 	// GITHUB_BASE_REF, passed as one argument before `--`, never to a shell.
 	args := append(slices.Clone(guard.GitAsStoredArgs), "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-		"--src-prefix=a/", "--dst-prefix=b/", "--merge-base", base, "--")
+		"--src-prefix=a/", "--dst-prefix=b/")
+	args = append(append(args, against...), "--")
 	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git arguments; base is one of them, before `--`
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), guard.GitAsStored...)
+	cmd.Env = guard.EnvFor(ctx, dir, guard.NoMonitor(append(os.Environ(), guard.GitAsStored...)))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("git diff --merge-base %s: %w: %s", base, err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("git diff %s: %w: %s", strings.Join(against, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out), nil
 }

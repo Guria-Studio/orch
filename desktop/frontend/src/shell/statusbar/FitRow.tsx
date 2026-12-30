@@ -71,7 +71,8 @@ export function FitRow({ items, quotaCompact }: { items: Partial<Record<Slot, Re
         .map((slot) => {
           const node = slot === "quota" && compact ? quotaCompact : items[slot];
           return slot === "update" ? (
-            <span key={slot} className="ml-auto flex items-center gap-4">
+            // An update notice with nothing to say takes no room, nor its gap.
+            <span key={slot} className="ml-auto flex items-center gap-4 empty:hidden">
               {node}
             </span>
           ) : (

@@ -10,6 +10,9 @@ import {
   DIFF_MODE_KEY,
   foldRuns,
   GIT_CHANGED_EVENT,
+  GIT_STATUS_EVENT,
+  lineKeys,
+  statusMark,
   headerNotes,
   highlightPlan,
   nextStart,
@@ -22,6 +25,7 @@ import {
   tidyDiff,
   type ScmDiff,
   type ScmHunk,
+  type ScmStatus,
   type DiffMode,
   type Fold,
   type Row,
@@ -34,13 +38,22 @@ import { gitRefusal, refusalToast } from "../gitStatus";
 import { toasts } from "../toasts";
 import type { ServerInfo } from "../servers";
 import { useWorktreeGuard } from "./WorktreeWriteGuard";
+import { fileWatch } from "../fileWatch";
 
 const CONTEXT = 10; // lines of context asked from git (hunk calls must repeat it)
 const KEEP = 3; // unchanged lines kept beside a change when collapsed
 const PAGE = 1500; // rows drawn before "show more"
 const msg = gitErrorText;
 
-type Tokens = { old: ThemedToken[][] | null; new: ThemedToken[][] | null };
+type Tokens = { old: ThemedToken[][] | null; new: ThemedToken[][] | null; of: ScmDiff | null };
+const NO_TOKENS: Tokens = { old: null, new: null, of: null };
+
+async function highlight(diff: ScmDiff, path: string): Promise<Tokens> {
+  const plan = highlightPlan(diff.hunks);
+  const lang = langFor(path);
+  const [o, n] = await Promise.all([tokenLines(plan.oldText, lang), tokenLines(plan.newText, lang)]);
+  return { old: o, new: n, of: diff };
+}
 type Item = { li: number; line: GitLine };
 type RowItem = { row: Row };
 
@@ -74,7 +87,7 @@ export function GitDiffView({
   const [collapse, setCollapse] = useState(true);
   const [open, setOpen] = useState<Set<string>>(new Set()); // folds the person expanded
   const [limit, setLimit] = useState(PAGE);
-  const [tokens, setTokens] = useState<Tokens>({ old: null, new: null });
+  const [tokens, setTokens] = useState<Tokens>(NO_TOKENS);
   const seq = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const cursor = useRef(-1);
@@ -85,19 +98,37 @@ export function GitDiffView({
     else worktreeGuard(action);
   };
 
-  const load = useCallback(async () => {
-    const n = ++seq.current;
-    try {
-      const d = await Git.Diff(root, path, staged, CONTEXT);
-      if (n !== seq.current) return;
-      setDiff(tidyDiff(d));
-      setError("");
-    } catch (err) {
-      if (n === seq.current) setError(msg(err));
-    }
-  }, [root, path, staged]);
+  const shown = useRef<{ diff: ScmDiff; text: string } | null>(null);
+  // A read over a diff on screen changes only what differs: the same answer
+  // touches nothing, and a new one is coloured before it is drawn, so the
+  // scroll and a selection stay. `quiet` is for the reads nobody asked for:
+  // their failure leaves what is there.
+  const load = useCallback(
+    async (quiet = false) => {
+      const n = ++seq.current;
+      try {
+        const d = tidyDiff(await Git.Diff(root, path, staged, CONTEXT));
+        if (n !== seq.current) return;
+        const text = JSON.stringify(d);
+        if (shown.current?.text !== text) {
+          if (shown.current && d.hunks.length) {
+            const next = await highlight(d, path);
+            if (n !== seq.current) return;
+            setTokens(next);
+          }
+          shown.current = { diff: d, text };
+          setDiff(d);
+        }
+        setError("");
+      } catch (err) {
+        if (n === seq.current && !(quiet && shown.current)) setError(msg(err));
+      }
+    },
+    [root, path, staged],
+  );
 
   useEffect(() => {
+    shown.current = null;
     setDiff(null);
     setError("");
     setOpen(new Set());
@@ -113,17 +144,36 @@ export function GitDiffView({
     };
   }, [load]);
 
-  const plan = useMemo(() => highlightPlan(diff?.hunks ?? []), [diff]);
+  // The file changing on disk (an agent, an editor) is told by the window's
+  // file watcher: a status says "modified" before and after a second edit. The
+  // index follows no file, so a staged diff goes by the status alone.
   useEffect(() => {
-    setTokens({ old: null, new: null });
-    if (!diff?.hunks.length) return;
-    const lang = langFor(path);
+    if (!staged) return fileWatch.watchFile(root, path, () => "", () => void load(true));
+  }, [root, path, staged, load]);
+  useEffect(() => {
+    let mark: string | null = null;
+    const on = (e: Event) => {
+      const { detail } = e as CustomEvent<{ root: string; status: ScmStatus }>;
+      if (detail.root !== root) return;
+      const next = statusMark(detail.status, path);
+      if (mark !== null && mark !== next) void load(true);
+      mark = next;
+    };
+    window.addEventListener(GIT_STATUS_EVENT, on);
+    return () => window.removeEventListener(GIT_STATUS_EVENT, on);
+  }, [root, path, load]);
+
+  const plan = useMemo(() => highlightPlan(diff?.hunks ?? []), [diff]);
+  // A first read draws plain text at once and colours it after.
+  useEffect(() => {
+    if (!diff?.hunks.length || tokens.of === diff) return;
     let live = true;
-    void Promise.all([tokenLines(plan.oldText, lang), tokenLines(plan.newText, lang)]).then(([o, n]) => live && setTokens({ old: o, new: n }));
+    void highlight(diff, path).then((next) => live && setTokens(next));
     return () => {
       live = false;
     };
-  }, [diff, plan, path]);
+  }, [diff, path, tokens.of]);
+  const colours = tokens.of === diff ? tokens : NO_TOKENS;
 
   const pick = (m: DiffMode) => {
     setMode(m);
@@ -199,9 +249,9 @@ export function GitDiffView({
         ) : diff.hunks.length === 0 ? (
           <Notice>{notes.length ? notes.join(" · ") : t("scm.diff.no_changes")}</Notice>
         ) : mode === "unified" ? (
-          <Unified diff={diff} plan={plan} tokens={tokens} collapse={collapse} open={open} setOpen={setOpen} limit={limit} setLimit={setLimit} hunkable={hunkable} staged={staged} busy={acting} onHunk={hunkOp} scroller={scroller} />
+          <Unified diff={diff} plan={plan} tokens={colours} collapse={collapse} open={open} setOpen={setOpen} limit={limit} setLimit={setLimit} hunkable={hunkable} staged={staged} busy={acting} onHunk={hunkOp} scroller={scroller} />
         ) : (
-          <Split diff={diff} plan={plan} tokens={tokens} collapse={collapse} open={open} setOpen={setOpen} limit={limit} setLimit={setLimit} hunkable={hunkable} staged={staged} busy={acting} onHunk={hunkOp} scroller={scroller} />
+          <Split diff={diff} plan={plan} tokens={colours} collapse={collapse} open={open} setOpen={setOpen} limit={limit} setLimit={setLimit} hunkable={hunkable} staged={staged} busy={acting} onHunk={hunkOp} scroller={scroller} />
         )}
       </>
     );
@@ -211,41 +261,44 @@ export function GitDiffView({
   const canStage = !!diff && diff.status !== "";
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
-        <span className={`w-4 text-center font-mono text-2xs ${diff ? statusColor(diff.status) : ""}`} title={diff?.status ? statusName(diff.status) : undefined}>
-          {diff?.status ? statusLetter(diff.status) : ""}
-        </span>
-        <span className="min-w-0 truncate font-mono text-xs" title={path}>
-          {diff?.origPath ? `${diff.origPath} → ${path}` : path}
-        </span>
-        <span className="shrink-0 rounded border border-line-strong px-1 text-3xs text-muted-fg">{staged ? t("scm.diff.staged") : t("scm.diff.working")}</span>
-        {diff && (
-          <span className="shrink-0 font-mono text-2xs">
-            <span className="text-emerald-400">+{diff.added}</span> <span className="text-red-400">−{diff.deleted}</span>
+      {/* In a narrow pane the actions go to more lines: none is ever cut off. */}
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1 border-b border-line px-2 py-1">
+        <div className="flex min-w-0 flex-1 basis-48 items-center gap-1">
+          <span className={`w-4 text-center font-mono text-2xs ${diff ? statusColor(diff.status) : ""}`} title={diff?.status ? statusName(diff.status) : undefined}>
+            {diff?.status ? statusLetter(diff.status) : ""}
           </span>
-        )}
-        <span className="ml-auto" />
-        <IconButton label={t("scm.diff.prev")} onClick={() => go(-1)}>
-          <ChevronUp className="size-4" strokeWidth={1.75} />
-        </IconButton>
-        <IconButton label={t("scm.diff.next")} onClick={() => go(1)}>
-          <ChevronDown className="size-4" strokeWidth={1.75} />
-        </IconButton>
-        <IconButton label={t("scm.diff.collapse")} active={collapse} onClick={() => setCollapse((c) => !c)}>
-          <ChevronsDownUp className="size-4" strokeWidth={1.75} />
-        </IconButton>
-        <div role="group" aria-label={t("scm.diff.view")} className="mx-1 flex overflow-hidden rounded-md border border-line-strong text-2xs">
-          {(["unified", "split"] as const).map((m) => (
-            <button key={m} type="button" aria-pressed={mode === m} onClick={() => pick(m)} className={`px-2 py-1 ${mode === m ? "bg-white/12 text-fg" : "text-muted-fg hover:bg-white/8"}`}>
-              {m === "unified" ? t("scm.diff.unified") : t("scm.diff.split")}
-            </button>
-          ))}
+          <span className="min-w-0 truncate font-mono text-xs" title={path}>
+            {diff?.origPath ? `${diff.origPath} → ${path}` : path}
+          </span>
+          <span className="shrink-0 rounded border border-line-strong px-1 text-3xs text-muted-fg">{staged ? t("scm.diff.staged") : t("scm.diff.working")}</span>
+          {diff && (
+            <span className="shrink-0 font-mono text-2xs">
+              <span className="text-emerald-400">+{diff.added}</span> <span className="text-red-400">−{diff.deleted}</span>
+            </span>
+          )}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          <IconButton label={t("scm.diff.prev")} onClick={() => go(-1)}>
+            <ChevronUp className="size-4" strokeWidth={1.75} />
+          </IconButton>
+          <IconButton label={t("scm.diff.next")} onClick={() => go(1)}>
+            <ChevronDown className="size-4" strokeWidth={1.75} />
+          </IconButton>
+          <IconButton label={t("scm.diff.collapse")} active={collapse} onClick={() => setCollapse((c) => !c)}>
+            <ChevronsDownUp className="size-4" strokeWidth={1.75} />
+          </IconButton>
+          <div role="group" aria-label={t("scm.diff.view")} className="mx-1 flex overflow-hidden rounded-md border border-line-strong text-2xs">
+            {(["unified", "split"] as const).map((m) => (
+              <button key={m} type="button" aria-pressed={mode === m} onClick={() => pick(m)} className={`px-2 py-1 ${mode === m ? "bg-white/12 text-fg" : "text-muted-fg hover:bg-white/8"}`}>
+                {m === "unified" ? t("scm.diff.unified") : t("scm.diff.split")}
+              </button>
+            ))}
         </div>
         <button
           type="button"
           disabled={!canStage || acting}
           onClick={() => void stageFile()}
-          className="flex items-center gap-1 rounded-md border border-line-strong px-2 py-1 text-2xs hover:bg-white/8 disabled:opacity-40"
+          className="flex items-center gap-1 rounded-md border border-line-strong px-2 py-1 text-2xs whitespace-nowrap hover:bg-white/8 disabled:opacity-40"
         >
           {staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
           {staged ? t("scm.diff.unstage_file") : t("scm.diff.stage_file")}
@@ -259,6 +312,7 @@ export function GitDiffView({
         <IconButton label={t("common.refresh")} onClick={() => void load()}>
           <RefreshCw className="size-4" strokeWidth={1.75} />
         </IconButton>
+        </div>
       </div>
       {banner}
       <div className="sr-only" aria-live="polite">
@@ -308,7 +362,7 @@ function Text({ line, hi, li, plan, tokens }: { line: GitLine; hi: number; li: n
 }
 
 const bg = (k: string) => (k === "add" ? "bg-emerald-500/10" : k === "del" ? "bg-red-500/10" : "");
-const gutterBg = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/50");
+const gutterBg = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/70");
 const marker = (k: string) => (k === "add" ? "+" : k === "del" ? "−" : "");
 
 function HunkBar({ hunk, hi, p }: { hunk: ScmHunk; hi: number; p: ViewProps }) {
@@ -364,6 +418,7 @@ function Unified(p: ViewProps) {
   let total = 0;
   p.diff.hunks.forEach((h) => (total += h.lines.length));
   let prevChange = false;
+  const keys = lineKeys(p.diff.hunks);
   const out: React.ReactNode[] = [];
   let cut = false;
   p.diff.hunks.forEach((h, hi) => {
@@ -378,11 +433,11 @@ function Unified(p: ViewProps) {
     prevChange = false;
     const items: Item[] = h.lines.map((line, li) => ({ li, line }));
     const folded = p.collapse ? foldRuns(items, (i) => isChangeLine(i.line), KEEP) : items;
-    folded.forEach((it, k) => {
+    folded.forEach((it) => {
       if (cut) return;
       if ("fold" in it) {
         const f = it as Fold<Item>;
-        const key = `${hi}:${f.fold[0].li}`;
+        const key = keys.get(f.fold[0].line)!;
         if (p.open.has(key)) f.fold.forEach((x) => draw(x));
         else out.push(<FoldRow key={`f${key}`} cols={4} n={f.fold.length} onOpen={() => toggle(p.open, key, p.setOpen)} />);
         prevChange = false;
@@ -398,7 +453,7 @@ function Unified(p: ViewProps) {
       budget--;
       const ch = isChangeLine(line);
       out.push(
-        <tr key={`${hi}:${li}`} className={bg(line.kind)} data-change={ch && !prevChange ? "start" : undefined}>
+        <tr key={keys.get(line)} className={bg(line.kind)} data-change={ch && !prevChange ? "start" : undefined}>
           <td className={`w-12 select-none px-2 text-right ${gutterBg(line.kind)}`}>{line.oldNo || ""}</td>
           <td className={`w-12 select-none px-2 text-right ${gutterBg(line.kind)}`}>{line.newNo || ""}</td>
           <td className={`w-5 select-none text-center ${line.kind === "add" ? "text-emerald-300" : "text-red-300"}`}>{marker(line.kind)}</td>
@@ -436,6 +491,8 @@ function Split(p: ViewProps) {
   let budget = p.limit;
   let total = 0;
   let cut = false;
+  const keys = lineKeys(p.diff.hunks);
+  const rowKey = (r: Row) => `${r.left ? keys.get(r.left) : ""} | ${r.right ? keys.get(r.right) : ""}`;
   const lrows: React.ReactNode[] = [];
   const rrows: React.ReactNode[] = [];
   const side = (r: Row, which: "left" | "right", hi: number) => {
@@ -465,13 +522,12 @@ function Split(p: ViewProps) {
     const rows: RowItem[] = pairRows(h.lines).map((row) => ({ row }));
     const folded = p.collapse ? foldRuns(rows, (r) => isChangeRow(r.row), KEEP) : rows;
     let prevChange = false;
-    folded.forEach((it, k) => {
+    folded.forEach((it) => {
       if (cut) return;
       if ("fold" in it) {
         const f = it as Fold<RowItem>;
-        const first = f.fold[0].row.left ?? f.fold[0].row.right;
-        const key = `${hi}:${first ? h.lines.indexOf(first) : k}`;
-        if (p.open.has(key)) f.fold.forEach((x, j) => draw(x, `${key}.${j}`));
+        const key = rowKey(f.fold[0].row);
+        if (p.open.has(key)) f.fold.forEach((x) => draw(x));
         else {
           lrows.push(<FoldRow key={`f${key}`} n={f.fold.length} onOpen={() => toggle(p.open, key, p.setOpen)} />);
           rrows.push(<div key={`f${key}`} className="h-5 bg-muted/20" />);
@@ -479,9 +535,10 @@ function Split(p: ViewProps) {
         prevChange = false;
         return;
       }
-      draw(it as RowItem, `${hi}:${k}`);
+      draw(it as RowItem);
     });
-    function draw({ row }: RowItem, key: string) {
+    function draw({ row }: RowItem) {
+      const key = rowKey(row);
       if (budget <= 0) {
         cut = true;
         return;

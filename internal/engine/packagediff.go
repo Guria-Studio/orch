@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/Guria-Studio/orch/internal/graph"
 	"github.com/Guria-Studio/orch/internal/guard"
@@ -144,6 +146,7 @@ func (s *Scheduler) mergedCommit(ctx context.Context, dir, id string) string {
 func gitAt(ctx context.Context, dir string, args ...string) (string, error) {
 	// #nosec G204 -- fixed git subcommands; a ref or an id is one argument.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.quotePath=false"}, args...)...)
+	cmd.Env = guard.ReadOnly(nil)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", args[0], err)
@@ -193,6 +196,20 @@ func renderPackageDiff(parts []taskDiff, limit int) string {
 		b.WriteString(body[i])
 	}
 	return b.String()
+}
+
+// readOwn reads orch's file at path, in a folder that is the agent's: a link
+// left under its name would hand on whatever it points at.
+func readOwn(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- a fixed name, no link followed
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, cmp.Or(err, fs.ErrInvalid)
+	}
+	return io.ReadAll(f)
 }
 
 // writeAfresh writes a new file at path. Whatever is there is removed first

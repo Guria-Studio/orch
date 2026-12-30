@@ -77,6 +77,16 @@ func rules(p Policy) []landlock.Rule {
 			out = append(out, landlock.RWFiles(path).WithIoctlDev())
 		}
 	}
+	// RWDirs less making symbolic links and special files; refer stays, for
+	// git's renames.
+	const noLink = llsys.AccessFSExecute | llsys.AccessFSReadFile | llsys.AccessFSReadDir |
+		llsys.AccessFSWriteFile | llsys.AccessFSTruncate | llsys.AccessFSMakeReg |
+		llsys.AccessFSMakeDir | llsys.AccessFSRemoveFile | llsys.AccessFSRemoveDir
+	for _, path := range p.NoLink {
+		if kind(path) == kindDir {
+			out = append(out, landlock.PathAccess(noLink, path).WithRefer())
+		}
+	}
 	for _, path := range p.RO {
 		switch kind(path) {
 		case kindDir:

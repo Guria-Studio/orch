@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupByHost, hostLabel, hostOf, modelUri, parseRoot, qualify, remoteRoots, scopeLabel } from "./hosts";
+import { groupByHost, hostLabel, hostOf, modelUri, nameServers, placeText, parseRoot, qualify, remoteRoots, scopeLabel } from "./hosts";
 import type { ServerInfo } from "./servers";
 
 const srv = (id: string, name: string): ServerInfo => ({ id, name, target: "u@h", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
@@ -79,5 +79,25 @@ describe("scopeLabel", () => {
   });
   it("reads a local root as its folder name, as before", () => {
     expect(scopeLabel("/Users/me/app", [srv("ab12cd34", "devbox")])).toBe("app");
+  });
+});
+
+describe("placeText", () => {
+  const known = [{ id: "s1", name: "build" }] as ServerInfo[];
+
+  it("reads a server folder as its server and path, and leaves a local one", () => {
+    expect(placeText("remote://s1/home/demo/api", known)).toBe("build: /home/demo/api");
+    expect(placeText("/Users/demo/api", known)).toBe("/Users/demo/api");
+  });
+
+  it("rewrites every server folder inside a message, spaces in the path included", () => {
+    expect(placeText("remote://s1/srv/my app is not a folder; remote://s2/x/y neither", known)).toBe("build: /srv/my app is not a folder; s2: /x/y neither");
+  });
+
+  it("uses the servers the window named last", () => {
+    nameServers(known);
+    expect(placeText("remote://s1/a")).toBe("build: /a");
+    nameServers([]);
+    expect(placeText("remote://s1/a")).toBe("s1: /a");
   });
 });

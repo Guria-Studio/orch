@@ -137,6 +137,13 @@ func (s *Scheduler) writeLesson(entry *InFlight, l knowledge.Lesson) {
 	if r := []rune(l.Title); len(r) > 100 {
 		l.Title = string(r[:100]) + "…"
 	}
+	if s.Opts.Cfg.Dispatch.Sandbox {
+		// The folder is the agent's: a link out of it would take the draft there.
+		if err := knowledge.MkdirInside(entry.Dispatch.Cwd); err != nil {
+			s.logger().Warn("writing a draft lesson failed", "task", entry.Task.ID, "source", l.Source, "err", err)
+			return
+		}
+	}
 	written, err := knowledge.Add(entry.Dispatch.Cwd, l, s.now())
 	if err != nil {
 		s.logger().Warn("writing a draft lesson failed", "task", entry.Task.ID, "source", l.Source, "err", err)

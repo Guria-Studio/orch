@@ -244,7 +244,7 @@ function SummaryRow({ row, now }: { row: Ranked; now: number }) {
     else value = t("usage.summary.week_cost", { cost: week });
   } else value = t("usage.summary.no_data");
   return (
-    <li data-cli={card.id} className={`flex items-center gap-2 rounded-md px-2 py-1 text-xs ${row.dim ? "opacity-50" : ""}`}>
+    <li data-cli={card.id} className={`flex items-center gap-2 rounded-md px-2 py-1 text-xs ${row.dim ? "opacity-70" : ""}`}>
       <span aria-hidden className="inline-flex">
         <AgentLogo id={card.id} className="size-3.5" />
       </span>
@@ -399,7 +399,7 @@ function CardRow({ card, dim = false, now, cardIds }: { card: Card; dim?: boolea
     ? spendTitle(card.name, card.spend)
     : [card.name, t("usage.connected_via", { via: card.via }), asOf && t("usage.as_of", { when: asOf }), legend].filter(Boolean).join("\n");
   return (
-    <li id={`usage-card-${card.id}`} tabIndex={-1} className={`flex gap-2.5 rounded-md bg-white/[0.04] p-2 outline-none focus:ring-1 focus:ring-accent/60 ${card.paused !== null || dim ? "opacity-60" : ""}`} title={title}>
+    <li id={`usage-card-${card.id}`} tabIndex={-1} className={`flex gap-2.5 rounded-md bg-white/[0.04] p-2 outline-none focus:ring-1 focus:ring-accent ${card.paused !== null || dim ? "opacity-70" : ""}`} title={title}>
       {card.spend ? <SpendIcon g={spendRing(card.spend, 44)} center={logo} /> : <RingsIcon g={concentric({ detected: true, windows: card.windows }, 44, now)} center={logo} />}
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5">

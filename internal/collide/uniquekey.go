@@ -11,6 +11,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // uniqueKey is a KindUniqueKey rule's collisions: an identity on a line head
@@ -224,6 +226,7 @@ func git(ctx context.Context, repo string, args ...string) (string, int, error) 
 	// #nosec G204 -- fixed git subcommands; the refs are branch names and hashes orch made.
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repo
+	cmd.Env = guard.ReadOnly(nil)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

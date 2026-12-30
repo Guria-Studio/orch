@@ -140,9 +140,10 @@ own. orch spawns the CLI through a hidden launcher, `orch sandbox-exec --rw …
 place; the restriction is inherited by everything the agent runs and cannot be
 lifted. What the agent may touch:
 
-- **read-write**: its worktree (the project root without `worktree_mode`), the
-  project's database directory (`orch done` writes `orch.db`), the git common
-  directory its commits write objects and refs into, `/tmp`, `/var/tmp`,
+- **read-write**: its worktree, the project's database directory (`orch done`
+  writes `orch.db`), in the git common directory only what a commit writes
+  (`objects`, `refs`, `logs`, `lfs`, `reftable` and the task's own
+  `worktrees/<id>`, with no new symbolic links in them), `/tmp`, `/var/tmp`,
   `$TMPDIR`, `/proc`, `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/tty`,
   `/dev/pts`, `/dev/shm`, `~/.cache`, `~/.npm`, every `sandbox_allow` entry,
   and the dispatched CLI's own config and session state — only that CLI's:
@@ -157,19 +158,97 @@ lifted. What the agent may touch:
   | pi | `~/.pi` |
 
 - **read-only** (and executable): `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`,
-  `/opt`, `/sys`, `/run`, `/dev`, `/nix`, `/snap`, `/home/linuxbrew`, the
+  `/opt`, `/sys`, `/run`, `/dev`, `/nix`, `/snap`, `/home/linuxbrew`, the rest
+  of the git common directory (its `config`, `hooks`, `info`), the
   project root (config, `.claude/settings.json`), the prompt's directory, the
   directory of the `orch` binary, `~/.gitconfig`, `~/.config/git`, `~/.agents`,
   `~/.local`, `~/go`, every directory on `PATH`, and the parent of each one
   named `bin` (where nvm's or Homebrew's `lib/` lives).
 - **everything else is denied**, notably the rest of `$HOME`. A path that is
   `$HOME` itself or above it is never added, so `~/bin` on `PATH` opens
-  `~/bin` and not the home directory. Neither is `~/.orch/run` (where the
-  remote workspace daemon keeps the token its clients present), anything in
-  it or above it (`~/.orch`), even when `sandbox_allow` or `PATH` names it.
-  The same holds for your [personal files](#personal-files), such as
-  `~/.orch/approvals.json` and `~/.orch/hooks.yaml`, and for a symlink that
-  leads to any of them.
+  `~/bin` and not the home directory. Nothing opens `~/.orch/run` (it holds
+  the workspace daemon's token), your [personal files](#personal-files), such
+  as `~/.orch/approvals.json` and `~/.orch/hooks.yaml`, or a symlink that
+  leads to them: not `sandbox_allow`, not `PATH`.
+
+**Before a run.** `orch run` refuses to start unless, in a git repository,
+every task works in a worktree (`worktree_mode`) and the git directory is not
+under a path the agent writes anyway (`/tmp`, `$TMPDIR`, `~/.cache`, a
+`sandbox_allow` entry). `orch doctor` (`sandbox.git`) says which one fails.
+
+**The agent's git.** Git's configuration is not the agent's to write. Commit,
+amend, add, merge, rebase, cherry-pick, stash, creating and switching branches,
+fetch and push work. These do not: deleting or renaming a branch or a tag
+(`fetch --prune` with something to delete included), `git config`, adding a
+remote, recording an upstream (`push -u`), `gc`, `worktree add`,
+`sparse-checkout`, adding or initialising a submodule, and recording a `rerere`
+resolution. Git may print `Unable to create '…/packed-refs.lock'` after a
+command that did work. The agent runs with `gc.auto=0` and
+`maintenance.auto=false` (your own `GIT_CONFIG_*` variables are kept). When it
+ends, orch removes the `CHERRY_PICK_HEAD` and the like that a finished rebase
+or cherry-pick could not.
+
+**orch's git in a task's worktree** is more careful than without the sandbox:
+
+- A relative `core.hooksPath` (husky's `.husky/_`) is taken from your checkout,
+  not from the agent's worktree.
+- It does not go into a submodule or a nested repository, so **uncommitted work
+  inside a submodule is neither collected nor shown in a diff**.
+- A task whose submodule is not at its recorded commit blocks. If the task
+  moved it, `git add` it; if the base moved it, run `git submodule update`.
+- A task blocks, with its work left in place, when its `.git` file, its
+  `worktrees/<id>` folder or its `config.worktree` is not what git and orch
+  made, git would write there through a symbolic link, or its `.gitmodules`
+  is not a regular file.
+- A local land moves the base branch only when it is checked out in the
+  project's folder or nowhere, and only that folder is checked for uncommitted
+  changes.
+- `git replace` refs are ignored, so they change neither what you review nor
+  what lands. The programs orch starts, your scripts included, get
+  `GIT_NO_REPLACE_OBJECTS=1`.
+
+**Partial clones.** Where orch's git only reads, it does not fetch: **a review,
+a diff or a local land that needs an object you do not have yet fails**. Fetch it
+with your own git first, or use a full clone.
+
+**Other things orch does not do with the sandbox on:**
+
+- It does not run `worktree_setup` again when a base merge changes a lockfile,
+  so dependencies may be old. The run's log says so.
+- It does not write a draft lesson, remove an old `verify.e2e_report` or read
+  E2E attachments through a link that leaves the worktree.
+
+`orch dashboard` and `orch mcp` read the setting when they start: restart them
+after you turn the sandbox on. A dashboard with several projects applies the
+sandbox's git settings to all of them once one has it on.
+
+**The desktop app and a server's daemon run no git in a task's folder** of a
+project with the sandbox on. The task's diff shows its branch, not the live
+changes, and the git panel shows one sentence, so you cannot stage, commit or
+discard there. Search and the file list show ignored files in that folder too.
+Terminals and agent sessions you open there run their own git, which orch does
+not control. The app and the daemon read the project's
+`.orchestrator/config.yaml`, and treat one that does not load as sandboxed. A
+run that turns the sandbox on only in another file (`--config`) is not seen.
+
+- **After you turn the sandbox off**, orch, the app and the daemon run git in a
+  folder a sandboxed task left, with no check. Look at it, or delete it, first.
+- **An older app with a newer daemon** shows the daemon's refusal in English.
+- **A newer app with an older daemon** gets no refusal. Update the daemon.
+
+**What the sandbox does not cover.** It protects your machine, not orch's
+review steps:
+
+- `verify.commands`, `worktree_setup` and git hooks run your project's scripts
+  as you, unconfined, and an agent can edit the scripts they call. So can a
+  relative filter or merge driver in the repository's own configuration.
+- A child process that started a session of its own outlives the agent, and can
+  change a file between orch checking it and git using it.
+- The agent writes refs, `main` and `origin/main` among them. In a local
+  project, what a review compares against and what has landed are not proof
+  against the agent.
+- Another task's agent can still move a ref between orch checking it and
+  pushing it.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
@@ -207,15 +286,18 @@ not tried under the sandbox.
 It needs Linux 5.19 or newer (Landlock ABI 2) with `landlock` in the kernel's
 `lsm=` list, as Ubuntu 24.04's kernel has (22.04's 5.15 is ABI 1). orch uses the newest rules the
 kernel knows and degrades to the subset an older ABI enforces (best effort);
-ABI 1 is refused because it cannot let git rename an object into place. With
+ABI 1 is refused because it cannot let git rename an object into place. Kernels
+5.19 to 6.1 (ABI 2) do not control truncation: there the agent cannot write the
+read-only paths, git's configuration included, but can empty a file in them.
+With
 `sandbox: true` on a machine that cannot enforce it — macOS, Windows, an older
 or Landlock-less kernel — **`orch run` refuses to start** rather than run the
 agents unconfined, and `orch doctor` says why (`sandbox.landlock`).
 
 Limits: only the filesystem is confined. The network is not restricted, nor
 connecting to UNIX sockets (an agent can still reach `docker.sock`, or an
-`ssh-agent` through `SSH_AUTH_SOCK`, though it cannot read the keys). The git
-common directory is writable, so an agent can rewrite other branches' refs.
+`ssh-agent` through `SSH_AUTH_SOCK`, though it cannot read the keys). `refs` is
+writable, so an agent can rewrite other branches.
 `sudo` and setuid programs stop working (Landlock sets `no_new_privs`). Only
 task agents are confined; the `verify` reviewer, `orch report summary --ai`
 and `orch ci` run as before.
@@ -227,7 +309,7 @@ write the least code that makes it pass, and name the tests in the done note.
 That is the `orch-tdd` skill (`orch install-skills`) in four lines, so it
 reaches agents that never installed it. With [`verify`](#verify--new) on, a
 change that touches no test file is sent back to its agent before anything
-runs. A test file is one named the way its ecosystem names tests
+runs (a [dependency's test](#dependencies-review) does not count). A test file is one named the way its ecosystem names tests
 (`*_test.go`, `*.test.ts`, `*.spec.tsx`, `test_*.py`, `*Test.java`, …) or
 under a `tests/`, `test/`, `__tests__/` or `spec/` directory. A change made
 only of documentation needs no test (the other checks and the review still
@@ -467,13 +549,18 @@ not a wall around it.
 
 For a project on a server, the record is the server user's, on the server.
 Refused calls are logged and land
-in the outcome event's `permission_denials`. A minimal allow-list for
+in the outcome event's `permission_denials`: a `Bash` call with its command, a
+`Read`, `Edit`, `Write` or `NotebookEdit` call with its file (relative to the
+agent's folder when inside it, never what was to be written). The rule orch
+proposes for a refused file names that file alone (`Edit(...)` for any change,
+`Read(...)`), and none for a path a rule would read as a pattern. claude keeps
+some files to itself, so it may still refuse one the rule names. A minimal allow-list for
 dispatched agents:
 
 ```json
 {
   "permissions": {
-    "allow": ["Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)",
+    "allow": ["Bash(git status:*)", "Bash(git add:*)", "Bash(git commit:*)",
               "Bash(pnpm:*)", "Bash(go test:*)", "Bash(scripts/task-*.sh:*)",
               "WebFetch", "WebSearch", "mcp__orch"],
     "deny": ["Bash(git push:*)"]
@@ -516,11 +603,40 @@ with the base goes back to its agent with the base merged in
 that moved cleanly while the task worked is merged into its worktree before
 the verify, and one that moves during the verify (another task landed) is
 merged in and the checks run again, without the LLM review, before anything
-lands (#522): what lands is what was verified. A failure there is a normal
+lands (#522; see [how orch merges](#how-orch-merges) for when the review runs
+too): what lands is what was verified. A failure there is a normal
 verify send-back, its `verify_failed` event marked `base_moved`. `orch init` writes `local`
 when the repository has no remote or `gh` is not on PATH; a project without
 the key keeps `github`. Moving to GitHub later: push the base branch, set
 `provider: github`. See the manual's "Starting without GitHub".
+
+### How orch merges
+
+**Landing a task** (`provider: local`) and the checks for conflicts (with the
+base, between two tasks' branches, and whether a pushed branch was taken) do not
+run a merge driver configured in the repository's own git config, `.git/config`.
+They use:
+
+- drivers in your global or system git config;
+- `.gitattributes` files **committed** to the repository, which choose git's own
+  drivers (`merge=union`, `binary`) and your global ones. `.git/info/attributes`
+  and uncommitted attribute files are not read;
+- the repository's rename settings and `core.sharedRepository`; no other merge
+  setting of its `.git/config` (`merge.renormalize`, line endings).
+
+**The merges inside a task's worktree** (a dependency's branch, and the base)
+are plain `git merge`, with everything the repository has: its drivers, hooks,
+filters and settings.
+
+So with a lockfile driver in the repository's config, only landing and the
+conflict checks change: a file that needs the driver there counts as a conflict,
+so the task goes back to its agent with the base merged in, or blocks naming the
+files. To have the driver everywhere, define it in your global git config.
+
+Where a base merge in the worktree holds other content than the merge above
+would, the verify that follows includes the LLM review, also where it would
+otherwise run the checks alone. Without `verify.enabled` or `verify.review`
+nothing is reviewed, as you chose.
 
 ### `github`
 
@@ -627,9 +743,9 @@ route it escalated to leaves `model_router.yaml`, the task blocks.
 Every retry the reaper queues — a retry, an escalation, a rate-limit
 failover, a timed-out agent that was still working — tells the next attempt
 why the last one failed (#540): its prompt carries the failure class, the
-message, the last 40 lines of the attempt's log and, when the local verify's
-last rejection still stands, its review findings. CI retries and verify
-send-backs already leave theirs in the feedback file.
+message and the last 40 lines of the attempt's log. CI retries and verify
+send-backs already leave theirs in the feedback file. What the local verify
+last rejected is in every later attempt's prompt too (see `verify`).
 
 `conflict` is the one class outside the reaper: a PR the CI poller finds
 conflicting with its base (#438). Only `max_attempts` is read. **A config
@@ -649,7 +765,7 @@ not a rebase, since orch squash-merges PRs. A clean merge is pushed and CI is
 polled again, with no agent and without spending an attempt. With
 `verify.enabled` the clean merge is verified first (#522): the checks and the
 E2E run on the merged worktree, off the run loop and without the LLM review,
-which already read the agent's diff; a pass is pushed, a failure goes to the
+which already read the agent's diff (but see [how orch merges](#how-orch-merges)); a pass is pushed, a failure goes to the
 agent with the failure in its feedback file — an attempt of this budget, the
 `ci_conflict_retry` event carrying `verify_failed: true` — and past
 `max_attempts` blocks the task naming the failing check. A merge that stops
@@ -1237,7 +1353,9 @@ a note and verifies nothing.
 2. **Review.** With `review: true`, after the commands pass, a provider reads
    (unless [`guard.secrets: block`](#guard--new-484) finds a secret in it, and
    then nobody does; `warn` and `off` send it anyway)
-   the task's diff against the base, read-only, and applies the checklist,
+   the task's diff against the base, read-only (without the work of the
+   [dependencies orch merged into its branch](#dependencies-review)), and
+   applies the checklist,
    the same review `orch ci review` runs, plus what the task asked for: its
    title, description and its section of the spec (`specRef`, read from the
    worktree under `spec_root`, its "Done when" included); a change that does
@@ -1245,7 +1363,10 @@ a note and verifies nothing.
    first installed of claude, gemini, codex and opencode that did not write
    the task. A `reviewer` that did write the task never reviews its own work:
    another installed provider does, with a warning. Only a blocking finding
-   fails the work. A review that fails or answers something that does not
+   fails the work. A blocking finding that quotes the same text as what should
+   be there and what is (`expected` and `actual`, exactly equal and not blank)
+   asks for no change: it is kept as a minor finding that says
+   why (#1072). A review that fails or answers something that does not
    parse is asked once more, in what is left of `timeout_s`; one that ran past
    it is not (#992). A reviewer that cannot review gives way to the next
    installed provider that did not write the task (#1002): one over its
@@ -1265,7 +1386,9 @@ a note and verifies nothing.
    run's summary and `orch status` say how many tasks that happened to, and
    the most common reason. `orch doctor` (`verify.reviewer`) and `orch run`,
    before the first dispatch, warn about what can be known by then: a
-   `reviewer` that is not installed or that orch cannot run read-only, and a
+   `reviewer` that is not installed or that orch cannot review with (anything
+   but `claude`, `gemini`, `codex`, `opencode` and `ocr`; also when it wrote
+   every task), saying who reviews in its place or that nobody does, and a
    provider whose tasks only it could review (#624). A login or a budget that
    fails, or a provider turned off, is known when the reviewer is asked.
    The review's spend is recorded like
@@ -1274,13 +1397,29 @@ a note and verifies nothing.
    the dashboard's Usage page. `orch estimate` does not count it as a task's
    attempt.
 
+<a id="dependencies-review"></a>**A dependency's work is not reviewed as the
+task's** (#1068). Where orch merged an unmerged dependency's branch into the
+task's, the review, `dispatch.tdd`, the rules that apply and Open Code Review
+compare the branch with the base plus those merges, so only what the task did
+is left, its edits to the dependency's files included; the reviewer is told in
+one line that the dependency's work is there. The checks still run on the
+whole branch, and `ORCH_CHANGED_FILES` lists all of it. The rules that keep a
+secret or a protected file from a reviewer also still read all the branch adds
+over the base. The dependencies' merges are made again for the comparison, as
+[a land is merged](#how-orch-merges), so whatever the worktree's own merge did
+besides is reviewed as the task's. Where the two cannot be told apart (they conflict, git is older than 2.38, or the agent rewrote the
+history with a squash or a rebase), the whole diff is reviewed and the
+reviewer is told which files the dependency changed; `dispatch.tdd` and the
+rules then count them too. A task dispatched by an older orch is reviewed as
+before.
+
 Every command runs with the agent's own environment: `ORCH_TASK_ID`,
 `ORCH_TASK_SLOT` and, with `dispatch.isolate_compose`, the task's
 `COMPOSE_PROJECT_NAME`. So two tasks verifying at once do not share
 containers, and their ports can follow the slot as in
-[`dispatch`](#dispatch). They also get `ORCH_CHANGED_FILES`, the paths the task
-changed against the base, one per line, so a project's own verify script can
-check only the areas the change touches:
+[`dispatch`](#dispatch). They also get `ORCH_CHANGED_FILES`, the paths the task's
+branch changes against the base (a merged dependency's included), one per line,
+so a project's own verify script can check only the areas the change touches:
 `case "$ORCH_CHANGED_FILES" in *fw/*) idf.py build ;; esac`.
 
 **The base** of a task's change is a commit orch reads itself, not a ref: every
@@ -1311,9 +1450,9 @@ configuration (`core.sshCommand`, a credential helper) can make orch run its
 command, outside the sandbox, and not only mislead the comparison; one that runs
 unsandboxed can also create a real bare repository on this machine, or serve
 one. It can commit on the work branch itself or write orch's database.
-`dispatch.sandbox` (Linux only) does not stop the writes to the git
-configuration, the branch or the database: the git common directory and the
-database directory stay writable to the agent.
+`dispatch.sandbox` (Linux only) keeps the git configuration read-only to the
+agent, but does not stop the writes to the branch or the database: `refs` and
+the database directory stay writable to it.
 
 **The task's app and E2E.** After the commands pass, `app.start` brings up
 the app of the task's worktree, and verify waits up to `ready_timeout_s` for
@@ -1548,12 +1687,24 @@ worktree, with the failure in `.orch-ci-feedback.md` and the prompt telling it
 to read that file first. After `max_attempts` send-backs (it counts send-backs, not tries), the task is blocked
 with the failure as its reason. Each failed attempt is a `verify_failed` event
 (`sent_back: false` on the one that blocked the task), with the review's
-findings uncut under `findings` (`severity`, `file`, `line`, `title`, `detail`);
+findings uncut under `findings` (`severity`, `file`, `line`, `title`, `detail`)
+and the rejected commit under `head_sha`;
 each passed attempt is a `verify_passed` event with the `commands` that ran,
 their `duration_s`, and the `reviewer` and `review_model`. Both carry
 `review_duration_s` when a review was asked for, every try included and
 completed or not. The dashboard's Changes tab and `orch report summary` read
 them.
+
+Every new attempt of the task gets the last `verify_failed` in its prompt, also
+after a person resets it or orch is restarted, until a `verify_passed`, a PR is
+opened for the task, or it was done and a person takes it up again. A
+send-back whose `.orch-ci-feedback.md` already says all of it gets one line
+pointing there instead. The prompt has the blocking findings with their detail (2000 characters each, 12000
+in all; every finding is named), and whether the rejected commit is in its
+worktree or on which salvage branch. A failed command has no findings: the
+prompt gets the reason the event keeps, its first 500 characters. Work set
+aside for a secret or a protected file is not quoted. The block reason names
+the blocking findings by title and points at `orch events <task> --json`.
 
 Before either, a `verify_started` event marks the moment the agent exited and
 the verify began, with `agent_exited_at` and `agent_duration_s` (#992). What the
@@ -1593,7 +1744,8 @@ of a stale `index.lock` or because a directory in it is a git repository of its
 own, the task blocks with the worktree's path and the work stays there (#1006).
 The same goes for an agent that has just finished: work that cannot be committed
 is not verified, pushed or removed, and the task blocks saying why (#1026). So
-does work committed somewhere other than `orch/<id>`. A commit that fails is
+does work committed somewhere other than `orch/<id>`, and a worktree left at an
+earlier commit of it: run `git switch orch/<id>` there and set the task to todo. A commit that fails is
 tried once more, for the pre-commit hooks that fix files and fail.
 
 **Evidence (#520).** Every verified attempt also leaves a manifest of what
@@ -1905,6 +2057,18 @@ merges brought in) after its agent exits cleanly, after the local
 pushed, it also reads for secrets the commits the task adds to its base that no
 remote has: one a later commit deletes is still published by the push.
 
+The guard reads text. A file marked binary or `-diff` is read all the same, but
+a secret inside a compressed, encrypted or UTF-16 file is not seen.
+
+Large binaries are slow to read: a commit of 60 MB of random bytes took about
+1.5 s to check, one of 300 MB about 16 s and 1.8 GB of memory. A run gives git 2
+minutes to read the task's changes and 1 to read its commits. The task blocks,
+with nothing landed or pushed and the work on its branch, when the commits are
+not read, or the changes are not and a rule set to `block` would go unchecked.
+`orch task accept` and `task salvage --accept` give each read 1 minute and merge
+nothing when one fails. A run skips the guard with `secrets` and `debug` `off`
+and no `protected_paths`; those two commands still read.
+
 - **`secrets`**: private keys, known token formats (GitHub, AWS, Slack,
   Anthropic, OpenAI, Google, Stripe live) on added lines, and any `.env` /
   `.env.*` file the work changes (`.env.example`, `.sample`, `.template` and
@@ -2204,7 +2368,11 @@ merges the queue **one PR at a time**:
   **not** the LLM review, which already read the agent's diff (decision 5) —
   and the merged branch is pushed; CI runs again and the PR merges at a later
   poll, against the base it was verified on. With `reverify: never`, or
-  without `verify.enabled`, the merge is pushed and CI alone judges it.
+  without `verify.enabled`, the merge is pushed and CI alone judges it. A merge
+  the repository's settings made other than [orch's own](#how-orch-merges) is
+  verified with the review, `reverify: never` included. With git older than
+  2.38 orch cannot make that comparison: every merge of the base that is not a
+  fast-forward counts as different, so the review always runs again.
 - **Serial**: while the head's CI runs again, nothing behind it merges.
 - **Out of the queue**: a head whose base merge conflicts goes the
   `retry.conflict` way (#438); a re-verify that fails, or a `semantic_checks`

@@ -47,7 +47,7 @@ describe("StatusBar", () => {
 
   it("keeps running, blocked, done and the project count for a two-project portfolio", () => {
     render(<StatusBar projects={portfolio} root="" localTerminals={0} off={[]} actions={actions()} store={fakeStore([]).store} />);
-    expect(screen.getByText("3 running")).toBeTruthy();
+    expect(screen.getByText("3 in progress")).toBeTruthy();
     expect(screen.getByText("1 blocked")).toBeTruthy();
     expect(screen.getByText("7 done")).toBeTruthy();
     expect(screen.getByText("2 projects")).toBeTruthy();

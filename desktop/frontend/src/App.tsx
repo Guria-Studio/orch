@@ -10,7 +10,7 @@ import { routeToTerminal } from "./codeToTerminal";
 import { terminalTarget } from "./footerActions";
 import { post as postToTerminal } from "./terminalInbox";
 import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
-import { hostOf } from "./hosts";
+import { hostOf, remoteRoots, nameServers } from "./hosts";
 import { heard, useConversations, useQueueRunner } from "./chat";
 import { fromSaved, livePatch, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
@@ -128,7 +128,7 @@ export default function App() {
   // The portfolio is this Mac's merged with that of each server holding one
   // of those folders (through the bridge, /r/<sid>/api/portfolio).
   const folderServerIds = useMemo(() => folderServers(remoteFolders), [remoteFolders]);
-  const { projects, unavailable, read, refresh } = useProjects(folderServerIds);
+  const { projects, unavailable, read, refresh } = useProjects(folderServerIds, remoteRoots(remoteFolders));
   const { conversations, dispatch } = useConversations();
   // The middle: a tree of panes in rows and columns (panes.ts), each placed
   // from its rect (paneGeometry.ts, D16). state is the focused pane's, where
@@ -149,6 +149,7 @@ export default function App() {
   const terminalKeys = terminalOrder.current;
   const [servers, dispatchServers] = useReducer(serversAction, initialServers); // what the "server" events say; tabs, the sidebar, Home and Settings read it
   useServers(dispatchServers);
+  nameServers(servers.servers); // for placeText, wherever only a qualified root is at hand
   const [savedRemote, setSavedRemote] = useState<RemoteTab[]>([]); // the remote tabs to reopen (Servers.Tabs)
   // The panes' shape across launches (C19): the panes waiting for their server
   // terminals, and where a restored one goes.

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, FolderSearch, Link2, RefreshCw, Search, TerminalSquare } from "lucide-react";
 import { Skills } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { InstallResult, Inspection, SkillList, SkillRow } from "../models";
 import { t as tr, useT } from "../i18n";
 import { toast, toastError, toasts } from "../toasts";
+import { useLatest, useOnReturn } from "../reread";
 import { countBySource, filterSkills, formatSize, installMessage, SOURCES, stateLabel, type SourceFilter } from "./skillsFilter";
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
@@ -27,17 +28,34 @@ export function SkillsView() {
   const [source, setSource] = useState<SourceFilter>("all");
   const [query, setQuery] = useState("");
 
-  const load = useCallback(() => {
-    setFailed(false);
-    return Skills.List().then(
-      (l) => {
-        setList(l);
-        for (const w of l.warnings ?? []) toasts.push({ kind: "warning", text: tr("skills.read_failed", { source: w.source, message: w.message }) });
-      },
-      (err) => (setFailed(true), toastError(err)),
-    );
-  }, []);
+  const latest = useLatest();
+  const warned = useRef(new Set<string>());
+  // quiet: a read nobody asked for. Its failure leaves the list and says
+  // nothing, and a warning already said is not said again.
+  const load = useCallback(
+    (quiet = false) => {
+      if (!quiet) setFailed(false);
+      const take = latest.ask();
+      return Skills.List().then(
+        (l) => {
+          if (!take()) return;
+          setList(l);
+          setFailed(false);
+          for (const w of l.warnings ?? []) {
+            const text = tr("skills.read_failed", { source: w.source, message: w.message });
+            if (!quiet || !warned.current.has(text)) toasts.push({ kind: "warning", text });
+            warned.current.add(text);
+          }
+        },
+        (err) => {
+          if (!quiet) (setFailed(true), toastError(err));
+        },
+      );
+    },
+    [latest],
+  );
   useEffect(() => void load(), [load]);
+  useOnReturn(() => void load(true));
 
   const rows = list?.skills ?? [];
   const counts = useMemo(() => countBySource(rows), [rows]);
@@ -78,7 +96,7 @@ export function SkillsView() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("skills.search")}
                 aria-label={t("skills.search")}
-                className="h-7 w-56 rounded-md border border-line-strong bg-bg pr-2 pl-7 text-xs outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60"
+                className="h-7 w-56 rounded-md border border-line-strong bg-bg pr-2 pl-7 text-xs outline-none select-text placeholder:text-muted-fg/70 focus:border-accent"
               />
             </label>
           </div>
@@ -192,7 +210,7 @@ function AddSkill({ onInstalled }: { onInstalled: () => void }) {
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? "skills-add-path-error" : undefined}
           spellCheck={false}
-          className="h-8 min-w-0 flex-1 rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60"
+          className="h-8 min-w-0 flex-1 rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none select-text placeholder:text-muted-fg/70 focus:border-accent"
         />
         <button type="submit" disabled={busy || !path.trim()} className="flex h-8 items-center gap-1.5 rounded-md border border-line-strong px-3 text-xs hover:bg-muted disabled:opacity-40">
           <FolderSearch className="size-3.5" /> {t("skills.add.inspect")}

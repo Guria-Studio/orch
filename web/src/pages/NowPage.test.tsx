@@ -24,9 +24,11 @@ vi.mock("@/hooks/useReceipt", async (importOriginal) => ({
 }))
 
 let estimate: Estimate | undefined
+let preflight: { code: string; commands?: string[] }[] | undefined
 vi.mock("@/hooks/useNow", () => ({
   useNow: () => ({ data: state.now, isLoading: false, isError: false }),
   useEstimate: (enabled: boolean) => ({ data: enabled ? estimate : undefined }),
+  usePreflight: (enabled: boolean) => ({ data: enabled ? preflight : undefined }),
   useTicker: () => NOW,
 }))
 const flow = vi.hoisted(() => ({ state: undefined as { running: boolean; run_error?: string } | undefined, step: vi.fn() }))
@@ -251,6 +253,35 @@ describe("NowPage", () => {
     await waitFor(() => expect(flow.step).toHaveBeenCalledWith("run"))
     estimate = undefined
     flow.state = undefined
+  })
+
+  // #1062: claude's missing commands, before the run is confirmed; the other
+  // preflight problems are not this page's.
+  it.each([
+    ["en", "claude_commands_missing", "Claude agents are not allowed to run pnpm test, pnpm build. Allow it with this command, or in the desktop app's project permissions.", "Run"],
+    ["es", "claude_commands_missing", "Los agentes claude no tienen permiso para ejecutar pnpm test, pnpm build. Se permite con este comando o en los permisos del proyecto de la app de escritorio.", ""],
+    ["pt", "claude_commands_missing", "Os agentes claude não têm permissão para executar pnpm test, pnpm build. Permita com este comando ou nas permissões do projeto no app desktop.", ""],
+    ["en", "claude_commands_manual", "Claude agents are not allowed to run pnpm test, pnpm build, and orch adds no rule for that. Add it to .claude/settings.json and approve it, or change the check.", ""],
+    ["en", "claude_commands_refused", "Claude's deny or ask rules refuse pnpm test, pnpm build. Remove the rule or change the check.", ""],
+  ] as const)("in %s warns of %s", (lang, code, words, run) => {
+    estimate = {
+      tasks: ["A"], cost_usd: 1, cost_by_backend: { claude: 1 }, wall_s: 60, critical_path_s: 60,
+      slots: 1, past_attempts: 0, attempts_per_task: 1, confidence: "none",
+    }
+    preflight = [{ code, commands: ["pnpm test", "pnpm build"] }, { code: "base_dirty" }]
+    flow.state = { running: false }
+    state.now = { ...base(), run: null, working: [], attention: [], waiting_for_budget: [] }
+    setLanguage(lang)
+    renderPage()
+    expect(screen.getByText(words)).toBeInTheDocument()
+    expect(screen.queryByText("orch claude-permissions") !== null).toBe(code === "claude_commands_missing")
+    if (run) {
+      fireEvent.click(screen.getByRole("button", { name: run }))
+      expect(within(screen.getByRole("dialog")).getByText(words)).toBeInTheDocument()
+    }
+    estimate = preflight = flow.state = undefined
+    cleanup()
+    setLanguage("en")
   })
 
   it("says a run it started is starting, and how one that failed ended", () => {

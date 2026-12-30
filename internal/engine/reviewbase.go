@@ -15,6 +15,8 @@ import (
 type baseKeeper interface {
 	Commits(taskID string) (base, start string)
 	RestoreCommits(taskID, base, start string)
+	DepsCommit(taskID string) string
+	RestoreDepsCommit(taskID, commit string)
 	ResolveBase(taskID, baseBranch string)
 	Published(taskID string) []string
 	Forget(taskID string)
@@ -27,6 +29,10 @@ type baseKeeper interface {
 func (a managerAdapter) Commits(taskID string) (string, string) { return a.m.Commits(taskID) }
 func (a managerAdapter) RestoreCommits(taskID, base, start string) {
 	a.m.RestoreCommits(taskID, base, start)
+}
+func (a managerAdapter) DepsCommit(taskID string) string { return a.m.DepsCommit(taskID) }
+func (a managerAdapter) RestoreDepsCommit(taskID, commit string) {
+	a.m.RestoreDepsCommit(taskID, commit)
 }
 func (a managerAdapter) ResolveBase(taskID, baseBranch string) { a.m.ResolveBase(taskID, baseBranch) }
 func (a managerAdapter) Published(taskID string) []string      { return a.m.Published(taskID) }
@@ -129,6 +135,7 @@ func (s *Scheduler) takeKeptBase(ctx context.Context, taskID string) {
 		k.Forget(taskID)
 	default:
 		k.RestoreCommits(taskID, got.Base, got.Start)
+		k.RestoreDepsCommit(taskID, got.Deps)
 	}
 }
 
@@ -142,6 +149,15 @@ func (s *Scheduler) dispatchCommits(taskID string) (base, start string) {
 		k.ResolveBase(taskID, s.baseBranch())
 	}
 	return k.Commits(taskID)
+}
+
+// depsCommit is where taskID's branch stood with its dependencies merged in,
+// "" without them; reviewBase restores it.
+func (s *Scheduler) depsCommit(taskID string) string {
+	if k, ok := s.Worktree.(baseKeeper); ok {
+		return k.DepsCommit(taskID)
+	}
+	return ""
 }
 
 // reviewBase is the commit taskID's work is compared against, "" for work an
@@ -177,6 +193,7 @@ func (s *Scheduler) restoreBase(ctx context.Context, k baseKeeper, taskID string
 		return false
 	}
 	k.RestoreCommits(taskID, got.Base, got.Start)
+	k.RestoreDepsCommit(taskID, got.Deps)
 	return true
 }
 

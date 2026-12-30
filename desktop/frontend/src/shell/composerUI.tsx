@@ -206,7 +206,7 @@ export function QueuePanel({ queue, onAction }: { queue: QueueState; onAction: (
                     }
                   }}
                   rows={2}
-                  className="w-full resize-none rounded-md border border-line-strong bg-bg px-2 py-1 text-xs outline-none focus:border-accent/60"
+                  className="w-full resize-none rounded-md border border-line-strong bg-bg px-2 py-1 text-xs outline-none focus:border-accent"
                 />
                 <div className="flex justify-end gap-1.5 text-2xs">
                   <button type="button" onClick={() => setEditing(null)} className="rounded-md border border-line-strong px-2 py-0.5 hover:bg-white/5">

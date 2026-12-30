@@ -19,6 +19,8 @@ import (
 type completion struct {
 	pid     int
 	outcome Outcome
+	// held is why orch must run no git over the work (confinedEnd).
+	held error
 }
 
 // The worktree ordering the reaper honours is the Caller contract in
@@ -46,7 +48,11 @@ type completion struct {
 func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, server string, downs int, logFrom int64, recorded <-chan struct{}) {
 	exitCode, reason, timedOut := sp.Wait(d.Timeout)
 	duration := time.Since(sp.StartedAt)
-	// What a cut agent left running is ended before anything reads its work.
+	// What a cut agent left running is ended before anything reads its work,
+	// and so is what a sandboxed one left in its group.
+	if s.Opts.Cfg.Dispatch.Sandbox {
+		sp.cut.CompareAndSwap(nil, &cutProcs{list: listProcs})
+	}
 	sp.survivors = sp.endCut()
 
 	out := Outcome{
@@ -78,6 +84,12 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 		} else {
 			out.Failure = providers.Classify(out.Result)
 		}
+	}
+	if held := s.confinedEnd(d); held != nil {
+		<-recorded
+		s.recordExit(d, attempt, out)
+		s.done <- completion{pid: pid, outcome: out, held: held}
+		return
 	}
 	failed := !out.Result.Success
 	s.reportedDoneOutcome(d, &out)
@@ -177,6 +189,9 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	if !ok {
 		// Not one of ours. Python skips a stray pid the same way.
 		return nil
+	}
+	if c.held != nil {
+		return s.finishHeld(ctx, c, entry)
 	}
 	if s.reverifyBeforeLand(ctx, c, entry) {
 		return nil
@@ -384,7 +399,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	case verifyFailed && len(needsPerson) > 0:
 		return s.blockTask(ctx, entry, s.needsPersonReason(entry.Task.ID, needsPerson, notRun), out)
 	case verifyFailed:
-		return s.blockTask(ctx, entry, verifyBlockReason(out.VerifyFailure), out)
+		return s.blockTask(ctx, entry, s.verifyBlocked(entry.Task.ID, out), out)
 	case guardBlocked:
 		return s.blockTask(ctx, entry, truncateReason(out.GuardBlock), out)
 	case failingOver:
@@ -413,6 +428,27 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.blockTask(ctx, entry, truncateReason(noPR), out)
 	}
 	return s.markDone(ctx, entry)
+}
+
+// finishHeld blocks a task whose work orch will not run git over: nothing is
+// committed, verified or removed.
+func (s *Scheduler) finishHeld(ctx context.Context, c completion, entry *InFlight) error {
+	delete(s.inFlight, c.pid)
+	delete(s.stopping, c.pid)
+	s.spentUSD[entry.Task.ID] += c.outcome.Result.CostUSD
+	if s.Backend != nil {
+		runID := s.Opts.RunID
+		if entry.RunID != "" {
+			runID = entry.RunID
+		}
+		if err := s.Backend.RecordFinish(ctx, runID, entry.Dispatch, c.outcome, entry.Attempt); err != nil {
+			s.logger().Error("recording the outcome failed", "task", entry.Task.ID, "err", err)
+		}
+	}
+	s.Sems.Release(string(entry.Route.Backend))
+	s.slots.Release(entry.Task.ID)
+	entry.Lock.Release()
+	return s.blockTask(ctx, entry, truncateReason(c.held.Error()), c.outcome)
 }
 
 // attemptWatcher is a Notifier that also looks at a task as its attempt ends

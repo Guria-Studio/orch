@@ -323,3 +323,88 @@ func TestARemoteOriginOfAnEarlierDispatchIsRemembered(t *testing.T) {
 		t.Errorf("a local origin was asked: %v", got)
 	}
 }
+
+// The dependencies orch merged are recorded at dispatch, and the verify of a
+// later run is told of them (#1068).
+func TestADependenciesCommitReachesTheVerifyOfALaterRun(t *testing.T) {
+	v := &scriptedVerifier{answers: []string{""}}
+	f, root, _ := landFixture(t, v, false)
+	ctx := context.Background()
+	db, _, err := state.Open(ctx, filepath.Join(f.s.Opts.StateDir, "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	b := state.NewSQLite(db, "testproj", root)
+	if err := b.Bootstrap(ctx, []model.Task{task("C-1", 1, "claude/opus")}); err != nil {
+		t.Fatal(err)
+	}
+	base := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	rec := NewStateRecorder(b)
+	f.s.Backend = rec
+	deps := strings.Repeat("a", 40)
+	if err := project.RecordEvent(ctx, b, "C-1", EventDispatch, map[string]any{"base_commit": base, "deps_commit": deps}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := rec.DispatchedCommits(ctx, "C-1"); err != nil || got.Deps != deps {
+		t.Errorf("recorded = %+v, %v", got, err)
+	}
+	f.s.reviewBase(ctx, "C-1")
+	if got := f.s.depsCommit("C-1"); got != deps {
+		t.Errorf("depsCommit = %q, want %q", got, deps)
+	}
+}
+
+// A dispatch that merged a dependency's branch records where that left the
+// task's, and its verify is told (#1068).
+func TestTheVerifyIsToldOfTheMergedDependencies(t *testing.T) {
+	v := &scriptedVerifier{answers: []string{""}}
+	dependent := task("C-2", 2, "claude/opus")
+	dependent.Dependencies = []string{"C-1"}
+	f := newReapFixture(t,
+		[]model.Task{task("C-1", 1, "claude/opus"), dependent},
+		map[string]fakeResponse{"C-1": okResponse(), "C-2": okResponse()},
+		SchedulerOptions{WorktreeMode: true, BaseBranch: "main", GlobalMax: 1})
+	root := f.s.Opts.Cwd
+	gitRun(t, root, "init", "-q", "-b", "main")
+	gitRun(t, root, "commit", "-q", "--allow-empty", "-m", "initial")
+	f.s.Worktree = NewWorktreeManager(worktree.NewManager(root, false))
+	f.s.Verifier = v
+	ctx := context.Background()
+	db, _, err := state.Open(ctx, filepath.Join(f.s.Opts.StateDir, "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	b := state.NewSQLite(db, "testproj", root)
+	if err := b.Bootstrap(ctx, []model.Task{task("C-1", 1, "claude/opus"), dependent}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.StartRun(ctx, f.s.Opts.RunID, "auto"); err != nil {
+		t.Fatal(err)
+	}
+	rec := NewStateRecorder(b)
+	f.s.Backend = rec
+	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "echo one > one.txt")
+	write(t, filepath.Join(f.fakeDir, "C-2.sh"), "echo two > two.txt")
+	f.runOnce(t)
+	if len(v.reqs) != 1 || v.reqs[0].DepsCommit != "" {
+		t.Fatalf("C-1's verify = %+v, want no dependency", v.reqs)
+	}
+	f.runOnce(t)
+	if len(v.reqs) != 2 {
+		t.Fatalf("C-2 was not verified: %+v", v.reqs)
+	}
+	// The merge orch made: its second parent is the dependency's branch.
+	got := v.reqs[1].DepsCommit
+	if got == "" {
+		t.Fatal("C-2's verify was told of no dependency")
+	}
+	if theirs, want := gitText(t, root, "rev-parse", got+"^2"), gitText(t, root, "rev-parse", "orch/C-1"); theirs != want {
+		t.Errorf("DepsCommit %s merged %s, want %s", got, theirs, want)
+	}
+	// A run that takes the work over reads it from the dispatch event.
+	if recorded, err := rec.DispatchedCommits(ctx, "C-2"); err != nil || recorded.Deps != got {
+		t.Errorf("recorded = %+v, %v; want %s", recorded, err, got)
+	}
+}

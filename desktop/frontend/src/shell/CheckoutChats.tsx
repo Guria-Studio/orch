@@ -1,6 +1,7 @@
 import { MessageSquare } from "lucide-react";
 import type { Conversation } from "../chat";
 import { useT } from "../i18n";
+import { STATE } from "../stateColors";
 
 // The conversations listed under a project's open checkout row: the old
 // folder row's list. `ids` come from the model, newest first.
@@ -32,7 +33,7 @@ export function CheckoutChats({
           >
             <MessageSquare className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />
             <span className="truncate text-[13px]">{c.title || t("shell.tab.new_conversation")}</span>
-            {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
+            {c.busy && <span className={`ml-auto size-1.5 shrink-0 animate-pulse rounded-full ${STATE["in-progress"].dot}`} />}
           </button>,
         ];
       })}

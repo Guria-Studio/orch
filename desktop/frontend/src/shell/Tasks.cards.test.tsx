@@ -117,20 +117,34 @@ describe("a card whose CLI refused tool calls", () => {
     await lazyChunks();
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(calls[0])).toBeTruthy();
-    await within(dialog).findByRole("button", { name: "Allow 3 rules" });
+    await within(dialog).findByRole("button", { name: "Allow 0 rules" });
     expect(h.files.ClaudeAllowProposal).toHaveBeenCalledWith(calls);
     const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+    // This orch says nothing about what a command reaches: no command's rule is ticked.
     expect(boxes.map((b) => [b.name, b.checked])).toEqual([
-      ["Bash(cat:*)", true],
-      ["Bash(grep:*)", true],
-      ["Bash(ls:*)", true],
+      ["Bash(cat:*)", false],
+      ["Bash(grep:*)", false],
+      ["Bash(ls:*)", false],
     ]);
     expect(within(dialog).queryByText(/Bash\(\*\)/)).toBeNull();
-    fireEvent.click(boxes[1]); // not grep
+    fireEvent.click(boxes[0]);
+    fireEvent.click(boxes[2]); // not grep
     fireEvent.click(within(dialog).getByRole("button", { name: "Allow 2 rules" }));
     await act(async () => {});
     expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(cat:*)", "Bash(ls:*)"]);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves a rule for one file unticked in Allow…", async () => {
+    h.files.ClaudeAllowProposal.mockResolvedValue(["Bash(cat:*)", "Read(./.env)", "Edit(src/a.ts)"]);
+    await mount([task("F1.3.T1", "done", { permission_denials: { backend: "claude", calls, at: "" } })], "Kanban");
+    await lazyChunks();
+    fireEvent.click(await screen.findByRole("button", { name: "Allow…" }));
+    await lazyChunks();
+    const dialog = screen.getByRole("dialog");
+    await within(dialog).findByRole("button", { name: "Allow 0 rules" });
+    const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((b) => [b.name, b.checked])).toEqual([["Bash(cat:*)", false], ["Read(./.env)", false], ["Edit(src/a.ts)", false]]);
   });
 
   it("says nothing when an older orch has no route to note the rules in", async () => {
@@ -142,7 +156,8 @@ describe("a card whose CLI refused tool calls", () => {
     await mount([task("F1.3.T1", "todo", { permission_denials: { backend: "claude", calls, at: "" } })], "Kanban");
     fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
     await lazyChunks();
-    fireEvent.click(await within(screen.getByRole("dialog")).findByRole("button", { name: "Allow 1 rule" }));
+    fireEvent.click(await within(screen.getByRole("dialog")).findByRole("checkbox", { name: "Bash(cat:*)" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Allow 1 rule" }));
     await act(async () => {});
     expect(toasts.snapshot().visible.filter((x) => x.kind === "error")).toEqual([]);
     expect(screen.getByText(/^You allowed: cat/)).toBeTruthy();
@@ -242,5 +257,26 @@ describe("a task a person decided about", () => {
     await act(async () => answer(new Response(JSON.stringify({ detail: "no" }), { status: 409 })));
     expect(screen.queryByText(/^You unblocked it/)).toBeNull();
     expect(screen.getByText("needs ffmpeg")).toBeTruthy();
+  });
+});
+
+// The keyboard: a row opens as a board card and a phase row do, by a native
+// button (Enter and Space), and the table stays a table.
+describe("the list's rows by keyboard", () => {
+  it("has a button named by the title in each row, which opens the task once", async () => {
+    const onSelect = vi.fn();
+    const project: ProjectTasks = { project_id: "app", project_name: "app", root, available: true, in_progress: 0, blocked: 0, done: 0, tasks: [task("T1", "todo")] };
+    render(<Tasks workspace={{ root, name: "app", project }} selected="" onSelect={onSelect} onInit={() => {}} />);
+    await act(() => vi.dynamicImportSettled());
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const open = within(screen.getByRole("table")).getByRole("button", { name: "Title of T1" });
+    expect(open.tagName).toBe("BUTTON"); // Enter and Space are the browser's
+    expect(open.className).not.toContain("outline-none");
+    open.focus();
+    expect(document.activeElement).toBe(open);
+    fireEvent.click(open);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith("T1");
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2);
   });
 });

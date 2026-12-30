@@ -1,3 +1,4 @@
+import { visible } from "./agentTrust";
 import type { Task } from "./api";
 import type { t as translate } from "./i18n";
 import { isSmall } from "./taskSize";
@@ -26,10 +27,29 @@ export function runOptions(small: boolean, hours: string): RunOptions {
 }
 
 /** One row of /api/preflight (internal/preflight.Problem). */
-export type Problem = { code: string; route: string; detail: string };
+export type Problem = { code: string; route: string; detail: string; commands?: string[] };
 
-export function problemText({ code, route, detail }: Problem, t: typeof translate): string {
+const COMMANDS = {
+  claude_commands_missing: "runfeed.pre.claude_missing",
+  claude_commands_manual: "runfeed.pre.claude_manual",
+  claude_commands_refused: "runfeed.pre.claude_refused",
+} as const;
+
+/** problems without the missing commands the permissions card is about to ask for (rules), so that they are not said twice. */
+export function notAsked(problems: readonly Problem[], rules: readonly string[]): Problem[] {
+  return problems.flatMap((p) => {
+    if (p.code !== "claude_commands_missing" || !p.commands) return [p];
+    const commands = p.commands.filter((c) => !rules.includes(`Bash(${c})`));
+    return commands.length ? [{ ...p, commands }] : [];
+  });
+}
+
+export function problemText({ code, route, detail, commands }: Problem, t: typeof translate): string {
   switch (code) {
+    case "claude_commands_missing":
+    case "claude_commands_manual":
+    case "claude_commands_refused":
+      return t(COMMANDS[code], { commands: (commands ?? []).map(visible).join(", ") });
     case "model_not_listed":
       return t("runfeed.pre.model", { route });
     case "program_missing":

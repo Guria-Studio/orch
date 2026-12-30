@@ -3,6 +3,7 @@ import { Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/or
 import { causeOf, errorText } from "../coded";
 import { toastError } from "../toasts";
 import { useT } from "../i18n";
+import { useModal } from "./useModal";
 import { breadcrumbs, joinPath, parentPath, validateTypedPath } from "../remoteFolderPicker";
 
 // The remote folder picker (C12, FR-22): browse a connected server's
@@ -35,6 +36,8 @@ export function RemoteFolderPicker({
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
+  // Not while the folder is being added: that cannot be interrupted.
+  const { box, first } = useModal(() => !working && onClose());
 
   // at === null lists the SSH user's home; the list's own path then becomes `at`.
   const [target, setTarget] = useState("");
@@ -87,13 +90,13 @@ export function RemoteFolderPicker({
   const link = "rounded px-1 hover:bg-white/8";
   const rowAction = onPick ? "remote.folder.picker.choose" : "remote.folder.picker.add";
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-labelledby="remote-folder-title" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose())} className="w-[460px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && !working && onClose()}>
+      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="remote-folder-title" className="w-[460px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
         <h2 id="remote-folder-title" className="text-sm font-semibold">
           {onPick ? t("addproject.parent_choose_on", { server: name }) : t("remote.folder.picker.title", { server: name })}
         </h2>
         <nav aria-label={t("remote.folder.picker.browse", { server: name })} className="mt-2 flex flex-wrap items-center gap-1 text-xs">
-          <button type="button" className={link} onClick={() => setTarget("")}>
+          <button ref={first} type="button" className={link} onClick={() => setTarget("")}>
             {t("remote.folder.picker.home")}
           </button>
           {at && at !== "/" && (
@@ -113,7 +116,7 @@ export function RemoteFolderPicker({
           <ul>
             {dirs?.map((d) => (
               <li key={d} className="flex items-center gap-1">
-                <button type="button" className={`${link} flex-1 truncate text-left`} onClick={() => setTarget(joinPath(at ?? "", d))}>
+                <button type="button" title={d} className={`${link} min-w-0 flex-1 truncate text-left`} onClick={() => setTarget(joinPath(at ?? "", d))}>
                   {d}
                 </button>
                 <button type="button" aria-label={`${t(rowAction)}: ${d}`} className={`${link} text-xs`} onClick={() => void add(joinPath(at ?? "", d))}>

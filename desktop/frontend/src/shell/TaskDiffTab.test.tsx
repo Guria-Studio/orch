@@ -52,6 +52,14 @@ describe("TaskDiffTab", () => {
     await screen.findByText("This file is binary; there is no text to compare");
   });
 
+  it("says why a sandboxed task's folder shows no live changes", async () => {
+    git.TaskDiff.mockResolvedValue({ ...list([]), source: { kind: "branch", liveOff: true } });
+
+    render(<TaskDiffTab root="/r" task="T1" />);
+
+    await screen.findByText("With the sandbox on, the live changes in the task's folder are not shown.");
+  });
+
   it("shows the coded reason when the list cannot be built", async () => {
     git.TaskDiff.mockResolvedValue({ ...list([]), errorCode: "git.task_no_source", error: "x", params: { task: "T1" } });
 
@@ -65,7 +73,7 @@ describe("TaskDiffTab", () => {
 
     render(<TaskDiffTab root="/r" task="T1" />);
 
-    await screen.findByText("the base branch main was not found, on origin or locally");
+    await screen.findByText("the base branch main was not found, on origin or locally: check the base branch in the project configuration");
     expect(screen.queryByText("the Go side's own text")).toBeNull();
   });
 
@@ -296,6 +304,6 @@ describe("TaskDiffTab", () => {
     await screen.findByText("La lista está recortada: cambiaron más archivos de los que se muestran");
     fireEvent.click(screen.getByText("big.txt"));
 
-    await screen.findByText("Este archivo es demasiado grande para compararlo acá");
+    await screen.findByText("Este archivo es demasiado grande para compararlo aquí");
   });
 });

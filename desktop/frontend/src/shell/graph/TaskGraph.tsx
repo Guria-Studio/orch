@@ -6,23 +6,7 @@ import { useT } from "../../i18n";
 import { StatusDot } from "../bits";
 import { GraphCanvas } from "./GraphCanvas";
 import type { CanvasNode } from "./canvasApi";
-
-const statusBorder: Record<string, string> = {
-  "in-progress": "border-yellow-500/50",
-  done: "border-emerald-500/40",
-  blocked: "border-red-500/50",
-  todo: "border-line-strong",
-  backlog: "border-line",
-};
-
-// A CSS colour per status, for the minimap's marks.
-const statusTone: Record<string, string> = {
-  "in-progress": "#eab308",
-  done: "#10b981",
-  blocked: "#ef4444",
-  todo: "#71717a",
-  backlog: "#3f3f46",
-};
+import { STATE } from "../../stateColors";
 
 // The task graph on the canvas: every task a card, each after the tasks it
 // depends on. A lazy chunk of Tasks (docs/arch/007-workspace-interactions.md, D5).
@@ -33,7 +17,7 @@ export function TaskGraph({ project, tasks, selected, onSelect }: { project: Pro
     () =>
       tasks.flatMap((task) => {
         const p = d.pos.get(task.id);
-        return p ? [{ id: task.id, rect: { x: p.x, y: p.y, w: CARD_W, h: CARD_H }, tone: statusTone[task.status] ?? statusTone.todo }] : [];
+        return p ? [{ id: task.id, rect: { x: p.x, y: p.y, w: CARD_W, h: CARD_H }, tone: (STATE[task.status] ?? STATE.todo).hex }] : [];
       }),
     [tasks, d],
   );
@@ -64,7 +48,7 @@ export function TaskGraph({ project, tasks, selected, onSelect }: { project: Pro
             onClick={() => onSelect(task.id)}
             onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect(task.id)}
             title={task.title}
-            className={`absolute flex cursor-pointer flex-col justify-center gap-0.5 overflow-hidden rounded-md border bg-card px-2.5 py-1.5 hover:border-accent/60 ${selected === task.id ? "border-accent" : statusBorder[task.status]}`}
+            className={`absolute flex cursor-pointer flex-col justify-center gap-0.5 overflow-hidden rounded-md border bg-card px-2.5 py-1.5 hover:border-accent/60 ${selected === task.id ? "border-accent" : STATE[task.status]?.border}`}
             style={{ left: p.x, top: p.y, width: CARD_W, height: CARD_H }}
           >
             <span className="flex min-w-0 items-center gap-1.5 font-mono text-3xs text-muted-fg">

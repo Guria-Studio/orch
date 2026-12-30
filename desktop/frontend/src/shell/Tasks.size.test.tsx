@@ -71,5 +71,11 @@ describe.each([
     expect(within(of("T1")).queryByText("Small")).toBeNull();
     expect(within(of("T1")).queryByText("Review")).toBeNull();
     if (view === "Kanban") expect(of("T1").querySelector(".flex-wrap")).toBeNull();
+    // The card's first line: the time floats right of the id whatever the model does.
+    if (view === "Kanban") {
+      const head = of("T1").querySelector("button > div")!;
+      expect(head.firstElementChild!.className).toContain("float-right");
+      expect(head.className).not.toContain("flex");
+    }
   });
 });

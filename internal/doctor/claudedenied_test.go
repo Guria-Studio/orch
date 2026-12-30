@@ -2,7 +2,10 @@ package doctor
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/config"
 )
 
 // The rules proposed for the calls a claude agent was denied: one
@@ -105,8 +108,27 @@ func TestDeniedCallRules(t *testing.T) {
 		},
 		{
 			name:   "a tool name that is not a plain name is left out",
-			denied: []string{"Read(/etc/passwd)", "*", ""},
+			denied: []string{"*", ""},
 			want:   nil,
+		},
+		// #1035: the narrowest rule, the one file; claude matches a file
+		// edit of any tool against Edit rules.
+		{
+			name: "a refused file call asks for that file only",
+			denied: []string{"Edit(.npmrc)", "Write(.npmrc)", "Write(src/config/env.ts)", "NotebookEdit(notes/a.ipynb)",
+				"Read(/work/shared/settings.toml)"},
+			want: []string{"Edit(./.npmrc)", "Edit(src/config/env.ts)", "Edit(notes/a.ipynb)", "Read(//work/shared/settings.toml)"},
+		},
+		{
+			name: "a path a rule would read as a pattern, or out of the folder, gives none",
+			denied: []string{"Edit(app/[id]/page.tsx)", "Write(a*b)", "Read(../x)", "Write(~x)", "Edit(dir/)", "Read(/)",
+				"Edit({a,b})", "Write(!x)"},
+			want: nil,
+		},
+		{
+			name:   "an event from before the path was recorded",
+			denied: []string{"Edit", "Write"},
+			want:   []string{"Edit", "Write"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -120,14 +142,92 @@ func TestDeniedCallRules(t *testing.T) {
 // Every rule DeniedCallRules proposes is one IsBlanketRule lets through, and
 // the blanket ones are refused by name.
 func TestIsBlanketRule(t *testing.T) {
-	for _, rule := range []string{"", "  ", "Bash", "Bash(*)", "Bash(:*)", "Bash( *)", "*", "Bash(sudo:*)", "Bash(xargs:*)", "mcp__*", "Bash(orch:*)", "Bash(/usr/local/bin/orch:*)", "Bash(orch claude-permissions:*)", "Bash(npx:*)"} {
+	for _, rule := range []string{"", "  ", "Bash", "Bash(*)", "Bash(:*)", "Bash( *)", "*", "Bash(sudo:*)", "Bash(xargs:*)", "mcp__*", "Bash(orch:*)", "Bash(/usr/local/bin/orch:*)", "Bash(orch claude-permissions:*)", "Bash(npx:*)",
+		"Edit(*)", "Edit(**)", "Edit(src/**)", "Read(//**)", "Edit(./**)", "Edit(../x)", "Read(~/**)", "Edit()", "Read(/)", "Read(//etc)", "Write(a.txt)"} {
 		if !IsBlanketRule(rule) {
 			t.Errorf("IsBlanketRule(%q) = false, want true", rule)
 		}
 	}
-	for _, rule := range []string{"Bash(cat:*)", "Bash(go test:*)", "WebFetch", "mcp__github__create_issue", "mcp__orch"} {
+	for _, rule := range []string{"Bash(cat:*)", "Bash(go test:*)", "WebFetch", "mcp__github__create_issue", "mcp__orch",
+		"Edit(./.npmrc)", "Edit(src/config/env.ts)", "Read(//work/shared/settings.toml)", "Read(~/.zshrc)", "Edit(app/(auth)/page.tsx)"} {
 		if IsBlanketRule(rule) {
 			t.Errorf("IsBlanketRule(%q) = true, want false", rule)
+		}
+	}
+}
+
+// #1035: a file rule says which file, and that it may not be enough.
+func TestRefusedFileInTheProjectsProposal(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	rules, rest := DeniedPermissions(t.TempDir(), config.Config{},
+		[]string{"Edit(.npmrc)", "Write(src/a.ts)", "Read(/srv/x.toml)"})
+	var got []string
+	for _, r := range rules {
+		got = append(got, strings.Join([]string{r.Rule, r.Action, r.Group, r.Note}, "|"))
+	}
+	want := []string{
+		"Edit(./.npmrc)|change .npmrc|secret|" + NoteMayRefuse,
+		"Edit(src/a.ts)|change src/a.ts|edit|" + NoteMayRefuse,
+		"Read(//srv/x.toml)|read /srv/x.toml|outside|",
+	}
+	if !slices.Equal(got, want) || len(rest) != 0 {
+		t.Errorf("rules = %q, rest = %q, want %q", got, rest, want)
+	}
+}
+
+// A rule made from a refused call hands the agent what claude held back, so
+// none of those for one file arrives ticked, and one for a file that may hold
+// secrets or settings is risky to read as to change.
+func TestOneFileRulesNeverArriveTicked(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	cfg := config.Config{Guard: config.Guard{ProtectedPaths: []string{"deploy/"}}}
+	want := map[string]string{
+		"Read(.env)":                       "secret|risky",
+		"Read(apps/web/.env)":              "secret|risky",
+		"Edit(apps/web/.env)":              "secret|risky",
+		"Read(pkg/.npmrc)":                 "secret|risky",
+		"Read(certs/server.pem)":           "secret|risky",
+		"Read(.claude/settings.json)":      "secret|risky",
+		"Read(sub/.claude/settings.json)":  "secret|risky",
+		"Write(sub/.claude/settings.json)": "secret|risky",
+		"Read(deploy/prod.yml)":            "secret|risky",
+		"Read(src/a.ts)":                   "file|decide",
+		"Edit(src/a.ts)":                   "edit|decide",
+		"Read(/srv/x.toml)":                "outside|risky",
+	}
+	for call, groupRisk := range want {
+		rules, _ := DeniedPermissions(root, cfg, []string{call})
+		if len(rules) != 1 {
+			t.Errorf("%s: rules = %v, want one", call, rules)
+			continue
+		}
+		if got := rules[0].Group + "|" + string(rules[0].Risk); got != groupRisk {
+			t.Errorf("%s: %s = %s, want %s", call, rules[0].Rule, got, groupRisk)
+		}
+		if got := RuleRisk(root, cfg, rules[0].Rule); got == RiskRecommended {
+			t.Errorf("%s: %s is recommended", call, rules[0].Rule)
+		}
+		for _, g := range Proposal(root, cfg, []string{call}) {
+			for _, r := range g.Rules {
+				if r.Rule == rules[0].Rule && g.Checked {
+					t.Errorf("%s: %s arrives ticked in %q", call, r.Rule, g.ID)
+				}
+			}
+		}
+	}
+	// A pattern is the project's own rule, and keeps its group.
+	for _, rule := range []string{"Read(./**)", "Read(./src/**)", "Grep(./src/**)"} {
+		if group, risk := groupOf(rule); group != "read" || risk != RiskRecommended {
+			t.Errorf("%s = %s|%s, want read|recommended", rule, group, risk)
+		}
+	}
+	// A dot folder anywhere in the path, whatever the tool that changes it.
+	for _, rule := range []string{"Edit(sub/.claude/**)", "Edit(apps/.github/workflows/**)", "Write(apps/web/.env)"} {
+		if _, risk := groupOf(rule); risk != RiskRisky {
+			t.Errorf("%s = %s, want risky", rule, risk)
 		}
 	}
 }

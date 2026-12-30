@@ -22,6 +22,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/router"
+	"github.com/Guria-Studio/orch/internal/verify"
 )
 
 // curateLogMax caps the commit list a curation prompt carries.
@@ -160,7 +161,7 @@ func curateKnowledge(ctx context.Context, flags *projectFlags, req curateRequest
 		noPush:       req.NoPush,
 		project:      p,
 		tasks:        []model.Task{task},
-		verifier:     curateScope{base: base},
+		verifier:     curateScope{base: base, sandbox: verify.Verifier{Sandboxed: cfg.Dispatch.Sandbox, Root: paths.Root}},
 	})
 }
 
@@ -274,14 +275,27 @@ func baseBranch(cfg config.Config) string {
 // changed file is under knowledge.Dir, every lesson still parses and fits the
 // prompt's cap. Unlike verify.enabled's checks it fails closed — a scope it
 // cannot read is not a scope it can vouch for.
-type curateScope struct{ base string }
+type curateScope struct {
+	base    string
+	sandbox verify.Verifier
+}
 
 func (s curateScope) Verify(ctx context.Context, req engine.VerifyRequest) engine.VerifyResult {
+	// Nothing runs in the worktree before its pointers are checked.
+	ctx, err := s.sandbox.Confined(ctx, req.Dir)
+	if err != nil {
+		return engine.VerifyResult{Failure: err.Error()}
+	}
 	ref := s.base
-	if exec.CommandContext(ctx, "git", "-C", req.Dir, "rev-parse", "--verify", "--quiet", "origin/"+ref+"^{commit}").Run() == nil { // #nosec G204 -- fixed git arguments
+	probe := exec.CommandContext(ctx, "git", "-C", req.Dir, "rev-parse", "--verify", "--quiet", "origin/"+ref+"^{commit}") // #nosec G204 -- fixed git arguments
+	probe.Env = guard.EnvFor(ctx, req.Dir, os.Environ())
+	if probe.Run() == nil {
 		ref = "origin/" + ref
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", req.Dir, "diff", "--name-only", "--merge-base", ref, "--").Output() // #nosec G204 -- fixed git arguments
+	args := append([]string{"-C", req.Dir, "diff", "--name-only", "--merge-base", ref}, s.sandbox.OutsideSubmodules()...)
+	cmd := exec.CommandContext(ctx, "git", append(args, "--")...) // #nosec G204 -- fixed git arguments
+	cmd.Env = guard.EnvFor(ctx, req.Dir, os.Environ())
+	out, err := cmd.Output()
 	if err != nil {
 		return engine.VerifyResult{Failure: fmt.Sprintf("orch could not list the files you changed against %s (%v), so it cannot publish the curation.\n", ref, err)}
 	}

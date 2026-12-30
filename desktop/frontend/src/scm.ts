@@ -222,3 +222,28 @@ export function headerNotes(header: string): string[] {
 // the panel and every open diff re-read it.
 export const GIT_CHANGED_EVENT = "orch:git-changed";
 export const notifyGitChanged = () => window.dispatchEvent(new Event(GIT_CHANGED_EVENT));
+
+// Fired after each status read, with { root, status }: an open diff reads
+// again when its file's entry moved (staged or committed from a terminal).
+export const GIT_STATUS_EVENT = "orch:git-status";
+
+// What a status says about one file: the lists it is in, how, and HEAD.
+export function statusMark(s: ScmStatus, path: string): string {
+  const lists = [s.conflicted, s.staged, s.changes, s.untracked];
+  return [s.head, ...lists.map((l) => l.find((c) => c.path === path)?.status ?? "")].join(" ");
+}
+
+// One name per line of a diff, made of what it says and not of where it is, so
+// a line keeps its row (and a selection on it) when lines are added above.
+export function lineKeys(hunks: { lines: GitLine[] }[]): Map<GitLine, string> {
+  const seen = new Map<string, number>();
+  const keys = new Map<GitLine, string>();
+  for (const h of hunks)
+    for (const l of h.lines) {
+      const what = `${l.kind} ${l.text}`;
+      const n = seen.get(what) ?? 0;
+      seen.set(what, n + 1);
+      keys.set(l, `${n} ${what}`);
+    }
+  return keys;
+}

@@ -27,6 +27,7 @@ func newSandboxExecCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringArrayVar(&p.RW, "rw", nil, "path the command may read and write")
+	cmd.Flags().StringArrayVar(&p.NoLink, "rw-nolink", nil, "folder the command may write, but not make symbolic links in")
 	cmd.Flags().StringArrayVar(&p.RO, "ro", nil, "path the command may read and execute")
 	return cmd
 }

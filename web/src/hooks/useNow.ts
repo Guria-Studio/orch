@@ -123,3 +123,18 @@ export function useEstimate(enabled: boolean) {
     enabled,
   })
 }
+
+/** /api/preflight: what would stop the next run (internal/preflight.Problem). An orch too old for it shows nothing. */
+export interface PreflightProblem {
+  code: string
+  commands?: string[]
+}
+
+export function usePreflight(enabled: boolean) {
+  return useQuery({
+    queryKey: ["tasks", "preflight"],
+    queryFn: async () => (await apiClient.get<PreflightProblem[]>("/api/preflight")).data,
+    enabled,
+    retry: false,
+  })
+}

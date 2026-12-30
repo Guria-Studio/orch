@@ -166,6 +166,10 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		if err := sandboxAvailable(); err != nil {
 			return cannotStart(report.Sandbox, fmt.Errorf("cannot start: dispatch.sandbox is on but %w — turn it off or run on a kernel with Landlock (see `orch doctor`)", err))
 		}
+		isolatedWorktrees := (opts.worktreeMode || cfg.Dispatch.WorktreeMode) && !opts.isolated
+		if err := engine.SandboxRefusal(paths, cfg, isolatedWorktrees); err != nil {
+			return cannotStart(report.Sandbox, fmt.Errorf("cannot start: %w", err))
+		}
 	}
 
 	// Everything the run starts is told it is not the person (noteAuthor).
@@ -495,6 +499,10 @@ func writePreflight(w io.Writer, problems []preflight.Problem) {
 		preflight.CodeOCRNotReady:          "until then another AI reviews and spends its quota, or nobody does",
 	}
 	for _, p := range problems {
+		// warnMissingToolchain says these, after this.
+		if len(p.Commands) > 0 {
+			continue
+		}
 		detail := p.Detail
 		if p.Route != "" {
 			detail = p.Route + ": " + detail

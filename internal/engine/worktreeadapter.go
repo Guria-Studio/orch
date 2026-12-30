@@ -85,6 +85,8 @@ func (a managerAdapter) CommitPending(_ context.Context, taskID string) error {
 
 func (a managerAdapter) Push(_ context.Context, taskID string) error { return a.m.Push(taskID) }
 
+func (a managerAdapter) ClearFinished(taskID string) error { return a.m.ClearFinished(taskID) }
+
 func (a managerAdapter) Pushes() bool { return a.m.Pushes() }
 
 func (a managerAdapter) PushForward(_ context.Context, taskID string) error {
@@ -109,6 +111,11 @@ func (a managerAdapter) Remove(_ context.Context, taskID string) error {
 
 func (a managerAdapter) Head(_ context.Context, taskID string) (string, error) {
 	return a.m.Tip(taskID)
+}
+
+// Holds implements holder.
+func (a managerAdapter) Holds(_ context.Context, taskID, commit string) (bool, string) {
+	return a.m.Holds(taskID, commit)
 }
 
 func (a managerAdapter) Reopen(_ context.Context, taskID, baseBranch string, setupEnv []string) (string, error) {

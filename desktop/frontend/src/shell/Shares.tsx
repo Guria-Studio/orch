@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, LoaderCircle, Radio, X } from "lucide-react";
 import { Events } from "@wailsio/runtime";
 import { copyOrSay } from "../clipboard";
@@ -8,6 +8,7 @@ import { activeShares, openableURL, pollDelay, shareErrorText, shareWarnings } f
 import { codedText } from "../coded";
 import { useT, type MessageKey } from "../i18n";
 import { toastError } from "../toasts";
+import { useModal } from "./useModal";
 
 // Sharing a local port on the internet (the browser tab's Share button): the
 // list kept in step with the backend, the confirmation dialog, the install
@@ -74,9 +75,9 @@ export function ShareRow({ share, onStop }: { share: Share; onStop: (id: string)
   const failed = share.state === "failed";
   return (
     <li className="rounded-lg border border-red-500/40 bg-red-500/5 p-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[13px]">localhost:{share.port}</span>
-        <span className="truncate text-xs text-muted-fg">{share.process}</span>
+        <span className="min-w-0 flex-1 basis-24 truncate text-xs text-muted-fg" title={share.process}>{share.process}</span>
         <span className={`ml-auto flex shrink-0 items-center gap-1 text-2xs ${failed ? "text-red-300" : "text-fg/70"}`}>
           {share.state === "starting" && <LoaderCircle className="size-3 animate-spin" />}
           {STATE_LABEL[share.state] ? t(STATE_LABEL[share.state]) : share.state}
@@ -177,39 +178,25 @@ const modal = "fixed inset-0 z-50 flex items-center justify-center bg-black/60 b
 const panel = "w-[34rem] max-w-[calc(100vw-2rem)] rounded-xl border border-line-strong bg-card p-5 shadow-2xl shadow-black/60";
 const ghost = "rounded-md border border-line-strong px-3 py-1.5 text-sm hover:bg-white/10";
 
-// Keeps Tab inside the dialog.
-function trapTab(e: KeyboardEvent<HTMLElement>) {
-  if (e.key !== "Tab") return;
-  const items = [...e.currentTarget.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], summary")];
-  if (!items.length) return;
-  const first = items[0];
-  const last = items[items.length - 1];
-  if (e.shiftKey && document.activeElement === first) {
-    e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && document.activeElement === last) {
-    e.preventDefault();
-    first.focus();
-  }
-}
-
 export function ShareDialog({ state, shares, onClose, onChanged, onStop }: { state: ShareDialogState; shares: Share[]; onClose: () => void; onChanged: () => void; onStop: (id: string) => void }) {
+  // While the address is being made it cannot be interrupted: Escape and a
+  // click outside wait for it.
+  const creating = useRef(false);
+  const leave = () => !creating.current && onClose();
+  const { box } = useModal(leave);
   return (
     <div
+      ref={box}
       className={modal}
       role="presentation"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-        trapTab(e);
-      }}
+      onMouseDown={(e) => e.target === e.currentTarget && leave()}
     >
-      {state.kind === "confirm" ? <Confirm facts={state.facts} shares={shares} onClose={onClose} onChanged={onChanged} onStop={onStop} /> : <Install cap={state.cap} onClose={onClose} />}
+      {state.kind === "confirm" ? <Confirm creating={creating} facts={state.facts} shares={shares} onClose={onClose} onChanged={onChanged} onStop={onStop} /> : <Install cap={state.cap} onClose={onClose} />}
     </div>
   );
 }
 
-function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFacts; shares: Share[]; onClose: () => void; onChanged: () => void; onStop: (id: string) => void }) {
+function Confirm({ creating, facts, shares, onClose, onChanged, onStop }: { creating: { current: boolean }; facts: ShareFacts; shares: Share[]; onClose: () => void; onChanged: () => void; onStop: (id: string) => void }) {
   const t = useT();
   const [phase, setPhase] = useState<"confirm" | "creating" | "result">("confirm");
   const [shareId, setShareId] = useState("");
@@ -221,6 +208,7 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
   }, [phase]);
 
   const create = async () => {
+    creating.current = true;
     setPhase("creating");
     try {
       const s = await Tunnels.Share(facts.root, facts.port, facts.token);
@@ -230,6 +218,7 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
       toastError(err);
       setPhase("confirm");
     } finally {
+      creating.current = false;
       onChanged();
     }
   };
@@ -303,7 +292,7 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
           type="button"
           disabled={busy}
           onClick={() => void create()}
-          className="flex items-center gap-1.5 rounded-md bg-red-500/90 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-60"
+          className="flex items-center gap-1.5 rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60"
         >
           {busy && <LoaderCircle className="size-3.5 animate-spin" />}
           {t("share.create")}

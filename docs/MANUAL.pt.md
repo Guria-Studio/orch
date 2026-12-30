@@ -217,9 +217,10 @@ recusa (um agente headless não pode responder um ask). `orch claude-permissions
 adiciona as que faltam depois de perguntar; uma regra deny ou ask é você quem
 remove. `init` e `start` nunca as escrevem sozinhos.
 
-Depois o `orch claude-permissions` oferece o resto do que falta, em grupos: ler
-e buscar arquivos e as ferramentas deste projeto (recomendados), páginas web,
-editar arquivos e os checks em outras formas (você decide), outros programas,
+Depois o `orch claude-permissions` oferece o resto do que falta, em grupos: listar
+e contar arquivos e as ferramentas deste projeto (recomendados), ler o conteúdo
+de arquivos (depois de recusado), páginas web, editar arquivos e os checks em
+outras formas (você decide), outros programas,
 apagar arquivos e sair do projeto (arriscados).
 Inclui o que foi recusado em execuções anteriores. `--recommended` adiciona os
 grupos recomendados sem perguntar. O que você concede chega à próxima tentativa

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "./api";
 import { setLanguage, t } from "./i18n";
 import "./i18n/runfeed";
-import { nextRun, problemText, readReview, runOptions } from "./nextRun";
+import { nextRun, notAsked, problemText, readReview, runOptions } from "./nextRun";
 
 const task = (id: string, more: Partial<Task> = {}): Task => ({
   id, phase: 1, title: id, description: "", model: "", status: "todo", dependencies: [], files: [], last_updated: "", ...more,
@@ -39,7 +39,7 @@ describe("problemText", () => {
     [problem("program_missing", "qwen"), "qwen: the program is not installed"],
     [problem("ocr_not_ready"), "OCR is not installed, too old or not approved (`orch approve ocr`): another AI will review and spend its quota"],
     [problem("review_model_not_listed", "", "verify.review_model: opencode does not list qwen/q3"), "The review model qwen/q3 is no longer listed: another AI may review"],
-    [problem("base_dirty"), "The work branch has uncommitted changes: joining tasks can fail"],
+    [problem("base_dirty"), "The work branch has uncommitted changes: joining tasks can fail. Commit them first"],
     // A newer orch's: its own words.
     [problem("something_new", "", "the disk is full"), "the disk is full"],
   ])("says %o", (p, words) => {
@@ -52,6 +52,38 @@ describe("problemText", () => {
   ] as const)("says it in %s", (lang, words) => {
     setLanguage(lang);
     expect(problemText(problem("program_missing", "qwen"), t)).toBe(words);
+  });
+});
+
+// #1062
+describe("claude's commands", () => {
+  afterEach(() => setLanguage("en"));
+  const gap = (code: string, commands: string[]) => ({ ...problem(code, "", "engine words"), commands });
+
+  it.each([
+    ["en", "claude_commands_missing", "Claude agents are not allowed to run pnpm test, pnpm build. Fix it in the project's permissions or with `orch claude-permissions`."],
+    ["es", "claude_commands_missing", "Los agentes claude no tienen permiso para ejecutar pnpm test, pnpm build. Se arregla en los permisos del proyecto o con `orch claude-permissions`."],
+    ["pt", "claude_commands_missing", "Os agentes claude não têm permissão para executar pnpm test, pnpm build. Resolva nas permissões do projeto ou com `orch claude-permissions`."],
+    ["en", "claude_commands_manual", "Claude agents are not allowed to run pnpm test, pnpm build, and orch adds no rule for that. Add it to .claude/settings.json and approve it, or change the check."],
+    ["es", "claude_commands_manual", "Los agentes claude no tienen permiso para ejecutar pnpm test, pnpm build, y orch no agrega una regla para eso. Agrégala en .claude/settings.json y apruébala, o cambia la comprobación."],
+    ["pt", "claude_commands_manual", "Os agentes claude não têm permissão para executar pnpm test, pnpm build, e o orch não cria regra para isso. Adicione em .claude/settings.json e aprove, ou mude a verificação."],
+    ["en", "claude_commands_refused", "Claude's deny or ask rules refuse pnpm test, pnpm build. Remove the rule or change the check."],
+    ["es", "claude_commands_refused", "Las reglas deny o ask de claude rechazan pnpm test, pnpm build. Quita la regla o cambia la comprobación."],
+    ["pt", "claude_commands_refused", "As regras deny ou ask do claude recusam pnpm test, pnpm build. Remova a regra ou mude a verificação."],
+  ] as const)("in %s says %s", (lang, code, words) => {
+    setLanguage(lang);
+    expect(problemText(gap(code, ["pnpm test", "pnpm build"]), t)).toBe(words);
+  });
+
+  it("shows hidden characters of a command", () => {
+    expect(problemText(gap("claude_commands_missing", ["pnpm\u202etest"]), t)).not.toContain("\u202e");
+  });
+
+  it("drops what the permissions card is about to ask, and nothing else", () => {
+    const both = [gap("claude_commands_missing", ["pnpm test", "pnpm build"]), gap("claude_commands_refused", ["pnpm lint"]), problem("base_dirty")];
+    expect(notAsked(both, [])).toEqual(both);
+    expect(notAsked(both, ["Bash(pnpm test)", "Bash(pnpm lint)"])).toEqual([gap("claude_commands_missing", ["pnpm build"]), both[1], both[2]]);
+    expect(notAsked(both, ["Bash(pnpm test)", "Bash(pnpm build)"])).toEqual([both[1], both[2]]);
   });
 });
 

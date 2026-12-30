@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { ScrollText } from "lucide-react";
+import { Hourglass, ScrollText } from "lucide-react";
 import { Events } from "@wailsio/runtime";
 import { Projects, Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { projectBase, type ProjectRef, type Task } from "../api";
@@ -7,6 +7,7 @@ import { causeOf, type CodeParams } from "../coded";
 import { hostLabel, hostOf } from "../hosts";
 import { nextRun, type NextRun, type RunOptions } from "../nextRun";
 import { startRun } from "../runStart";
+import { awaitingCI } from "../taskCard";
 import { adviceLines } from "../taskSize";
 import { codedToast, toasts } from "../toasts";
 import { fmt, t as tr, useLanguage, useT, type MessageKey } from "../i18n";
@@ -22,6 +23,7 @@ import { usePreRun } from "./perms/PreRun";
 import { RunFeed } from "./RunFeed";
 import { RunTrustPrompt, useRunTrust } from "./RunTrustPrompt";
 import { useRunData } from "./useRunData";
+import { STATE } from "../stateColors";
 
 // C12's run panel (FR-36..FR-38): start, stop and follow `orch run` of a
 // project, on its server or on this Mac. The state and the output rules live
@@ -47,7 +49,9 @@ import { useRunData } from "./useRunData";
 // left, tasks a provider's budget holds. Whether the run goes on, for the
 // header and the buttons alike, is the server's word (run.status), or the count
 // of tasks in progress without it (runs.ts); a run that is over and says how it
-// ended shows that, its detail below. While no run goes, a line under the
+// ended shows that, its detail below. A live run with no task in progress and
+// some waiting for their PR's checks says that instead, and takes the person
+// to the first one (onShowTask). While no run goes, a line under the
 // header counts the todo tasks a run would start from and names the ones with
 // advice (nextRun.ts); it only informs.
 
@@ -72,6 +76,7 @@ export function RunPanel({
   onOpenTask,
   tasks,
   onBoardStale,
+  onShowTask,
 }: {
   root: string;
   server: string;
@@ -82,6 +87,7 @@ export function RunPanel({
   onOpenTask?: (taskId: string) => void;
   tasks?: readonly Task[]; // the project's, for the line before a run
   onBoardStale?: () => void; // the run moved a task: read the tasks again now, not at the next poll
+  onShowTask?: (taskId: string) => void; // show the task's card
 }) {
   const t = useT();
   const lang = useLanguage();
@@ -232,6 +238,7 @@ export function RunPanel({
   const live = panel.running;
   const summary = summarize(data.now, data.estimate, events, live);
   const next = !live && tasks ? nextRun(tasks) : null;
+  const waiting = live && !panel.stopping && !tasks?.some((x) => x.status === "in-progress") ? (tasks?.filter(awaitingCI) ?? []) : [];
   // A run row read before this panel started a run says nothing of the new one.
   const said = run && run.run_id !== panel.replaced ? run : null;
   const reason = live ? undefined : said?.end_reason;
@@ -261,9 +268,11 @@ export function RunPanel({
           )}
         </h3>
         <span title={whereIs(root)} className="min-w-0 shrink-[3] truncate text-muted-fg @max-[600px]:hidden">{whereIs(root)}</span>
-        <span className={"shrink-0 whitespace-nowrap @max-[340px]:sr-only " + (end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg"))}>
-          {t(end?.key ?? (!live ? "remote.run.state.stopped" : panel.stopping ? "remote.run.stopping" : "remote.run.state.running"))}
-        </span>
+        {waiting.length === 0 && (
+          <span className={"shrink-0 whitespace-nowrap @max-[340px]:sr-only " + (end?.fg ?? (live && !panel.stopping ? STATE["in-progress"].text : "text-muted-fg"))}>
+            {t(end?.key ?? (!live ? "remote.run.state.stopped" : panel.stopping ? "remote.run.stopping" : "remote.run.state.running"))}
+          </span>
+        )}
         <span className="ml-auto flex shrink-0 gap-1">
           <button
             type="button"
@@ -287,6 +296,13 @@ export function RunPanel({
           {said.end_detail}
         </p>
       )}
+      {/* A line of its own: the header has no room for it in a narrow pane. */}
+      {waiting.length > 0 && (
+        <button type="button" onClick={() => onShowTask?.(waiting[0].id)} className="mt-1 flex cursor-pointer items-center gap-1.5 text-sky-300 underline underline-offset-2 hover:text-sky-200">
+          <Hourglass className="size-3" strokeWidth={1.75} aria-hidden />
+          {t("tasks.run.waiting_ci", { count: waiting.length })}
+        </button>
+      )}
       {next && <Next next={next} onOpenTask={onOpenTask} />}
       {project && reviewing === root && !live && (
         <Suspense fallback={<></>}>
@@ -297,6 +313,11 @@ export function RunPanel({
               void start(options);
             }}
             onCancel={() => setReviewing("")}
+            asked={preRun.asked}
+            onPermissions={() => {
+              setReviewing("");
+              preRun.show();
+            }}
           />
         </Suspense>
       )}

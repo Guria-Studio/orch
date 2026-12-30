@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { fmt, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
-import { problemText, readReview, runOptions, type Review, type RunOptions } from "../nextRun";
+import "../i18n/perms";
+import { notAsked, problemText, readReview, runOptions, type Review, type RunOptions } from "../nextRun";
 
 // The sheet *Start run* opens in the run panel: what the run would dispatch,
 // cost and take, each provider's quota, and what would stop it. It only warns:
@@ -10,7 +11,17 @@ import { problemText, readReview, runOptions, type Review, type RunOptions } fro
 const WINDOWS: Record<string, MessageKey> = { five_hour: "statusbar.quota.five_hour", seven_day: "statusbar.quota.week" };
 const LEVELS = new Set(["none", "low", "medium", "high"]);
 
-export default function RunReview({ base, onStart, onCancel }: { base: string; onStart: (options: RunOptions) => void; onCancel: () => void }) {
+type Props = {
+  base: string;
+  onStart: (options: RunOptions) => void;
+  onCancel: () => void;
+  /** Opens the project's permissions (perms/PreRun.tsx). */
+  onPermissions?: () => void;
+  /** The rules the permissions card will ask about after Start: not said here too. */
+  asked?: () => Promise<readonly string[]>;
+};
+
+export default function RunReview({ base, onStart, onCancel, onPermissions, asked }: Props) {
   const t = useT();
   const [small, setSmall] = useState(false);
   const [hours, setHours] = useState("");
@@ -19,10 +30,27 @@ export default function RunReview({ base, onStart, onCancel }: { base: string; o
   useEffect(() => {
     let stale = false;
     setReview(null);
-    void readReview(base, small).then((r) => !stale && setReview(r));
+    // The review never waits for what the permissions card will ask: until
+    // that is read, and when it cannot be, nothing is asked.
+    let read: Review | null = null;
+    let rules: readonly string[] = [];
+    const show = () => !stale && read && setReview({ ...read, problems: notAsked(read.problems, rules) });
+    void readReview(base, small).then((r) => {
+      read = r;
+      show();
+    });
+    void asked?.().then(
+      (r) => {
+        rules = r;
+        show();
+      },
+      () => {},
+    );
     return () => {
       stale = true;
     };
+    // asked is a new function at each render and reads the same project.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, small]);
 
   const startRef = useRef<HTMLButtonElement>(null);
@@ -73,6 +101,11 @@ export default function RunReview({ base, onStart, onCancel }: { base: string; o
           {problemText(p, t)}
         </p>
       ))}
+      {onPermissions && review?.problems.some((p) => p.code === "claude_commands_missing" || p.code === "claude_commands_manual") && (
+        <button type="button" onClick={onPermissions} className="self-start text-left text-sky-300 underline underline-offset-2 hover:text-sky-200">
+          {t("perms.optional.title")}
+        </button>
+      )}
       {review?.error && (
         <p role="alert" className="break-words text-red-400">
           {t("runfeed.pre.error", { error: review.error })}

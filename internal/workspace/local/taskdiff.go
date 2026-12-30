@@ -168,15 +168,21 @@ func (g *GitService) resolveTask(ctx context.Context, projectRoot, taskID string
 	if !validBaseRef(base) {
 		return noSource("git.bad_ref", base+" is not a valid branch name or commit", "ref", base), base
 	}
-	if wtRoot, err := LiveWorktree(ctx, g.roots, projectRoot, taskID); err == nil {
+	wtRoot, err := LiveWorktree(ctx, g.roots, projectRoot, taskID)
+	live := err == nil
+	if live && !sandboxedTask(wtRoot) {
 		// The branch as orch names it (orch/<id>), not spelled here.
 		return workspace.TaskSource{Kind: "worktree", Root: wtRoot, Ref: worktree.NewManager(projectRoot, false).BranchName(taskID)}, base
 	}
 	src = g.branchSource(ctx, projectRoot, taskID)
 	if src.ErrorCode == "git.task_no_source" {
 		if merged := g.mergedSource(ctx, projectRoot, taskID, base); merged.Kind != "" {
-			return merged, base
+			src = merged
 		}
+	}
+	// There is a folder, left out on purpose: it is not gone.
+	if live {
+		src.WorktreeGone, src.LiveOff = false, true
 	}
 	return src, base
 }

@@ -92,7 +92,7 @@ export function NewTabMenu({ root, defaultAgent = "", onPick }: { root: string; 
               onKeyDown={onKey}
               placeholder={t("shell.newtab.search")}
               aria-label={t("shell.newtab.search")}
-              className="w-full rounded bg-transparent px-2 py-1.5 text-[13px] outline-none placeholder:text-muted-fg"
+              className="w-full rounded bg-transparent px-2 py-1.5 text-[13px] outline-none placeholder:text-muted-fg focus-visible:bg-white/8"
             />
           </form>
           <div className="my-1 flex gap-1 border-y border-line px-1 py-1">

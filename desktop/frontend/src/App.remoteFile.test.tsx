@@ -67,7 +67,7 @@ async function pickServerFolder() {
   render(<App />);
   await screen.findByTitle("/srv/app"); // the sidebar's entry, under Homelab
   fireEvent.click(document.querySelector<HTMLElement>(`[data-row="checkout:${ROOT}"] button:not([data-row-toggle])`)!); // its checkout row picks the folder
-  return (await screen.findByTitle(ROOT)).closest("aside")!;
+  return (await screen.findByTitle(/: \/srv\/app$/)).closest("aside")!;
 }
 
 // The file tab is the active one and the editor shows that server file.

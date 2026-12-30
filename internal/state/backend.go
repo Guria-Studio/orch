@@ -465,6 +465,10 @@ func (b *SQLite) TransitionWith(ctx context.Context, id string, to model.Status,
 			// CI retry's or a send-back of review comments.
 			n.reset = i == 0 && to == model.StatusTodo && !n.KeepPR && n.Kind == "" &&
 				(n.Author == "operator" || n.Author == "orch-reset")
+			// Done work taken up again by someone else than orch taking
+			// back an agent's done, or the agent itself.
+			n.reopened = i == 0 && from == model.StatusDone && to == model.StatusTodo &&
+				n.Author != "" && n.Author != "orch" && n.Author != "agent"
 			if comments, err = appendComment(comments, n, to, at); err != nil {
 				return fmt.Errorf("append the note for %q: %w", id, err)
 			}
@@ -596,6 +600,9 @@ func appendComment(existing string, note Note, to model.Status, at string) (stri
 	}
 	if note.PR != "" {
 		fields["pr"] = note.PR
+	}
+	if note.reopened {
+		fields["reopened"] = true
 	}
 	if note.reset {
 		fields["reset"] = true

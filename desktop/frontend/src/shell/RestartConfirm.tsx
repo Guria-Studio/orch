@@ -168,7 +168,7 @@ function Question({ version, atQuit, working }: { version: string; atQuit: boole
           <button ref={later} type="button" onClick={updateStore.later} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("shell.restart.later")}
           </button>
-          <button type="button" disabled={waiting || working || (!impact && !unchecked)} onClick={() => void restart()} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-60">
+          <button type="button" disabled={waiting || working || (!impact && !unchecked)} onClick={() => void restart()} className="rounded-md bg-amber-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-60">
             {t(lost.length ? "shell.restart.confirm_lose" : "shell.restart.confirm")}
           </button>
         </div>

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -75,7 +74,8 @@ func (s *Scheduler) verifies() bool {
 // local) has the base merged into its worktree first when it moved and
 // merges cleanly, so what is verified is what would land (#522). skipReview
 // is the re-verify after the base moved again: the checks run, the LLM
-// review that already read the agent's diff does not.
+// review that already read the agent's diff does not, unless the merge holds
+// what it has not read (MergeResult.Unlike).
 func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out *Outcome, skipReview bool) {
 	if !out.Result.Success || out.NotCommitted != "" || !s.verifies() {
 		return
@@ -84,15 +84,19 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 	if out.NotCommitted = s.commitWork(ctx, d.Req.TaskID, d.Cwd); out.NotCommitted != "" {
 		return
 	}
-	baseMoved := s.Opts.LocalMerge && s.catchUpBase(ctx, d.Req.TaskID)
+	var baseMoved, unread bool
+	if s.Opts.LocalMerge {
+		baseMoved, unread = s.catchUpBase(ctx, d.Req.TaskID)
+	}
 	closesPackage, closesPhase := s.e2eMoment(d.Req.TaskID)
 	req := VerifyRequest{
 		TaskID: d.Req.TaskID, Attempt: attempt, Writer: d.Req.Route.Backend, WriterModel: d.Req.Route.CLIModel, Dir: d.Cwd, Env: d.Env,
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, d.Req.TaskID, attempt),
-		SkipReview:   skipReview,
+		SkipReview:   skipReview && !unread,
 		Withhold:     s.withholdSecrets(d),
 		BaseCommit:   s.reviewBase(ctx, d.Req.TaskID),
+		DepsCommit:   s.depsCommit(d.Req.TaskID), // restored by reviewBase above
 
 		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
 	}
@@ -162,19 +166,20 @@ func (s *Scheduler) baseMovedCleanly(ctx context.Context, taskID string) bool {
 }
 
 // catchUpBase merges a base that moved cleanly into the task's worktree, and
-// reports whether it did.
-func (s *Scheduler) catchUpBase(ctx context.Context, taskID string) bool {
+// reports whether it did, and whether the merge holds what orch's own would
+// not (worktree.MergeResult.Unlike).
+func (s *Scheduler) catchUpBase(ctx context.Context, taskID string) (moved, unread bool) {
 	if !s.baseMovedCleanly(ctx, taskID) {
-		return false
+		return false, false
 	}
 	res, err := s.Worktree.MergeBase(ctx, taskID, s.baseBranch())
 	if err != nil || len(res.Conflicts) > 0 {
 		s.logger().Warn("merging the moved base into the worktree failed; verifying the work as it is",
 			"task", taskID, "conflicts", res.Conflicts, "err", err)
-		return false
+		return false, false
 	}
 	s.logger().Info("the base moved while the task worked; merged it in before the verify", "task", taskID, "base", s.baseBranch())
-	return res.Moved
+	return res.Moved, res.Unlike
 }
 
 // reverifyBeforeLand catches a local land whose verify passed while the base
@@ -204,7 +209,8 @@ func (s *Scheduler) reverifyBeforeLand(ctx context.Context, c completion, entry 
 	reviewed := *out.Verify
 	go func() {
 		s.verifyOutcome(entry.Task, entry.Dispatch, entry.Attempt, &out, true)
-		if v := out.Verify; v != nil && v.Failure == "" {
+		// A re-verify that did review keeps what it found.
+		if v := out.Verify; v != nil && v.Failure == "" && v.Reviewer == "" && v.ReviewUnavailable == "" {
 			// The pass stands on the attempt's own review.
 			v.Reviewer, v.ReviewModel, v.ReviewUnavailable, v.Findings, v.ReviewDurationS =
 				reviewed.Reviewer, reviewed.ReviewModel, reviewed.ReviewUnavailable, reviewed.Findings, reviewed.ReviewDurationS
@@ -238,6 +244,9 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 		}
 	}
 	e2eExtra(extra, *res)
+	if res.Failure != "" {
+		s.noteRejected(ctx, id, extra)
+	}
 	if res.ScopeUnchecked != "" {
 		extra["scope_unchecked"] = res.ScopeUnchecked
 	}
@@ -445,7 +454,7 @@ func (s *Scheduler) sendBack(ctx context.Context, entry *InFlight, out Outcome) 
 	id := entry.Task.ID
 	s.verifyAttempts[id]++
 	s.keepRejection(id, out)
-	if err := writeFeedback(entry.Dispatch.Cwd, "Local verify failed — please fix", out.VerifyFailure); err != nil {
+	if err := writeFeedback(entry.Dispatch.Cwd, verifyFeedbackHeading, out.VerifyFailure); err != nil {
 		s.logger().Error("writing the verify feedback failed; the retry runs without it", "task", id, "err", err)
 	}
 	s.retryWorktree[id] = entry.Dispatch.Cwd
@@ -490,7 +499,7 @@ func verifyBlockReason(failure string) string {
 // under the file name the prompt's feedback block points at.
 func writeFeedback(workdir, heading, body string) error {
 	path := filepath.Join(workdir, CIFeedbackFile)
-	if err := os.WriteFile(path, []byte("# "+heading+"\n\n"+body), 0o600); err != nil {
+	if err := writeAfresh(path, "# "+heading+"\n\n"+body); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

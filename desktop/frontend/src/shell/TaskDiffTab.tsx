@@ -6,6 +6,7 @@ import { causeOf, codedText, errorText } from "../coded";
 import { useT } from "../i18n";
 import { canOpenFile, entryNotice, fileLabel, headerOf, listNotice, moveSelection, noticeOf, statusLabelKey, statusLetter } from "../taskDiffView";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { useOnReturn } from "../reread";
 
 // A task's changes against its base: the list of files, and the one chosen in
 // Monaco's diff editor. This module stays in the main bundle, so it reaches
@@ -38,6 +39,8 @@ export function TaskDiffTab({ root, task, onOpenFile }: { root: string; task: st
   // Bumped by Refresh (FR-27): Git.TaskDiff is asked again.
   const [loads, setLoads] = useState(0);
   const seq = useRef(0);
+  // Counts the reads of the list, so one asked before Refresh is dropped.
+  const listSeq = useRef(0);
   // Bumped by Retry so this owner renders again and picks up the fresh lazy editor.
   const [, setRetries] = useState(0);
 
@@ -47,6 +50,7 @@ export function TaskDiffTab({ root, task, onOpenFile }: { root: string; task: st
     setPicked(null);
     setCursor(-1);
     seq.current++;
+    listSeq.current++;
     let live = true;
     Git.TaskDiff(root, task).then(
       (l) => live && setList(l),
@@ -67,6 +71,39 @@ export function TaskDiffTab({ root, task, onOpenFile }: { root: string; task: st
   const optionId = (i: number) => `${ids}-file-${i}`;
 
   const refresh = () => setLoads((n) => n + 1);
+
+  // Back on the window: the list and the open file are read again, and only
+  // what differs is redrawn. A read that fails keeps what is shown, and one
+  // still on its way is left to answer.
+  const rereading = useRef(false);
+  const reread = async () => {
+    if (rereading.current || (!list && !error)) return;
+    rereading.current = true;
+    const n = ++listSeq.current;
+    const m = seq.current; // a file chosen meanwhile is left alone
+    try {
+      const next = await Git.TaskDiff(root, task);
+      if (n !== listSeq.current) return;
+      const files = next.files ?? [];
+      if (JSON.stringify(next) !== JSON.stringify(list)) {
+        setError("");
+        setList(next);
+        setCursor((c) => files.findIndex((f) => f.path === list?.files?.[c]?.path));
+      }
+      // One still being read answers for itself.
+      if (m !== seq.current || !picked || (!picked.sides && !picked.error)) return;
+      const entry = files.find((f) => f.path === picked.entry.path);
+      if (!entry) return setPicked(null);
+      const sides = await Git.TaskDiffFile(root, task, entry, next.mergeBase, next.head);
+      if (m !== seq.current || n !== listSeq.current) return;
+      if (JSON.stringify([entry, sides]) !== JSON.stringify([picked.entry, picked.sides])) setPicked({ entry, sides, error: "" });
+    } catch {
+      // Refresh says why, when asked.
+    } finally {
+      rereading.current = false;
+    }
+  };
+  useOnReturn(() => void reread());
 
   const choose = (entry: TaskDiffEntry) => {
     if (!list) return;
@@ -89,6 +126,7 @@ export function TaskDiffTab({ root, task, onOpenFile }: { root: string; task: st
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3 py-1.5 text-xs">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-muted-fg" data-testid="taskdiff-header">
           {header}
+          {list?.source.liveOff && <span className="text-amber-300">{t("taskdiff.live_off")}</span>}
         </div>
         {refreshButton}
       </div>

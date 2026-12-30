@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/project"
 )
 
@@ -163,6 +164,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	// #nosec G204 -- fixed git subcommands; the refs are one argument each.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.quotePath=false"}, args...)...)
 	cmd.Dir = dir
+	cmd.Env = guard.ReadOnly(nil)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

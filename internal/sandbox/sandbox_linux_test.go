@@ -19,8 +19,9 @@ const helperEnv = "ORCH_SANDBOX_TEST_HELPER"
 func TestMain(m *testing.M) {
 	if script := os.Getenv(helperEnv); script != "" {
 		p := Policy{
-			RW: filepath.SplitList(os.Getenv(helperEnv + "_RW")),
-			RO: filepath.SplitList(os.Getenv(helperEnv + "_RO")),
+			RW:     filepath.SplitList(os.Getenv(helperEnv + "_RW")),
+			RO:     filepath.SplitList(os.Getenv(helperEnv + "_RO")),
+			NoLink: filepath.SplitList(os.Getenv(helperEnv + "_NOLINK")),
 		}
 		err := Exec(p, []string{"/bin/sh", "-c", script})
 		fmt.Fprintln(os.Stderr, err)

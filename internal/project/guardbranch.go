@@ -23,7 +23,7 @@ const guardGitTimeout = time.Minute
 // a run's own check it reads each commit for secrets too, since a push
 // publishes them all. `orch task salvage --accept` and Accept are its callers.
 func GuardBranch(ctx context.Context, root, base, branch string, g config.Guard) (blocked, warned []string, err error) {
-	diff, err := guardRead(ctx, root, branch, "diff", "--no-color", "--no-ext-diff", "--no-textconv", base+"..."+branch)
+	diff, err := guardRead(ctx, root, branch, "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", base+"..."+branch)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -42,7 +42,7 @@ func ScanWithHistory(ctx context.Context, dir, diff string, g config.Guard, revs
 	if mode := g.Mode(guard.RuleSecrets); len(revs) == 0 || mode != "block" && mode != "warn" {
 		return found, nil
 	}
-	args := append([]string{"log", "--patch", "--cc", "--format=", "--no-color", "--no-ext-diff", "--no-textconv"}, revs...)
+	args := append([]string{"log", "--patch", "--cc", "--text", "--format=", "--no-color", "--no-ext-diff", "--no-textconv"}, revs...)
 	history, err := guardRead(ctx, dir, revs[0], args...)
 	if err != nil {
 		return nil, err
@@ -62,7 +62,7 @@ func guardRead(ctx context.Context, dir, what string, args ...string) (string, e
 	// #nosec G204 -- fixed git subcommands; the refs come from git or orch, one argument each.
 	cmd := exec.CommandContext(ctx, "git", append(slices.Clone(guard.GitAsStoredArgs), args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), guard.GitAsStored...)
+	cmd.Env = guard.ReadOnly(guard.NoMonitor(append(os.Environ(), guard.GitAsStored...)))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out, err := cmd.Output()
 	if err != nil {

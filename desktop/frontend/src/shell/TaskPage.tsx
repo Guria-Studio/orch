@@ -23,6 +23,7 @@ import type { TaskWorktree } from "../models";
 import { taskWorktree } from "../worktrees";
 import { useWorktrees } from "./Worktrees";
 import { denials } from "../taskCard";
+import { STATE } from "../stateColors";
 
 // A refused task's notice, in the chunk the board's cards load it from.
 const TaskRefusal = lazy(() => import("./perms/TaskRefusal"));
@@ -171,10 +172,10 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
           )}
 
           {reason && (
-            <div role="note" className="flex gap-2.5 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2.5">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-yellow-400" />
+            <div role="note" className={`flex gap-2.5 rounded-lg border px-3 py-2.5 ${STATE.blocked.box}`}>
+              <AlertTriangle className={`mt-0.5 size-4 shrink-0 ${STATE.blocked.text}`} />
               <div className="space-y-0.5">
-                <p className="font-medium text-yellow-400">{statusLabel("blocked")}</p>
+                <p className={`font-medium ${STATE.blocked.text}`}>{statusLabel("blocked")}</p>
                 <p className="whitespace-pre-wrap">{reason}</p>
               </div>
             </div>
@@ -283,7 +284,7 @@ function Steer({ project, task, onChanged, guard }: { project: ProjectRef; task:
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && note.trim()) void run(async () => (await postJSON(`${url}/note`, { note }), t("tasks.steer.note_added")));
         }}
-        className="block min-h-16 w-full resize-y rounded-md border border-line-strong bg-bg px-2.5 py-2 text-[13px] outline-none placeholder:text-muted-fg/60 focus:border-accent/60"
+        className="block min-h-16 w-full resize-y rounded-md border border-line-strong bg-bg px-2.5 py-2 text-[13px] outline-none placeholder:text-muted-fg/70 focus:border-accent"
       />
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-xs text-muted-fg">{t("tasks.steer.note_hint")}</p>
@@ -383,7 +384,7 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
             value={task.status}
             disabled={running}
             onChange={(e) => void move(e.target.value)}
-            className="h-[26px] min-w-0 flex-1 cursor-pointer rounded-md bg-transparent px-1 text-[13px] outline-none disabled:cursor-default"
+            className="h-[26px] min-w-0 flex-1 cursor-pointer rounded-md bg-transparent px-1 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent disabled:cursor-default"
           >
             {running && <option value={task.status}>{statusLabel("in-progress")}</option>}
             {MOVABLE.map((s) => (
@@ -404,7 +405,7 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
 
       <section className="flex flex-col gap-1.5 border-t border-line pt-4">
         <h3 className="text-xs font-medium text-muted-fg">{t("tasks.props.depends")}</h3>
-        {task.dependencies.length ? task.dependencies.map(ref) : <span className="px-2 text-xs text-muted-fg/60">{t("tasks.props.none")}</span>}
+        {task.dependencies.length ? task.dependencies.map(ref) : <span className="px-2 text-xs text-muted-fg/70">{t("tasks.props.none")}</span>}
         {blocks.length > 0 && (
           <>
             <h3 className="mt-2 text-xs font-medium text-muted-fg">{t("tasks.props.blocks")}</h3>
@@ -420,7 +421,7 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
             <a href={task.pr_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-muted">
               <GitPullRequest className="size-3.5 text-muted-fg" /> {t("tasks.props.pr")}
               {task.ci_status && (
-                <span className={`ml-auto text-xs ${task.ci_status === "failure" ? "text-red-400" : task.ci_status === "success" ? "text-emerald-400" : "text-sky-400"}`}>
+                <span className={`ml-auto text-xs ${task.ci_status === "failure" ? STATE.blocked.text : task.ci_status === "success" ? STATE.done.text : STATE.ci.text}`}>
                   {t("tasks.props.ci", { status: ciStatus(task.ci_status) })}
                 </span>
               )}
@@ -442,8 +443,8 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
 
       {running && (
         <section className="space-y-1 rounded-lg border border-line-strong bg-bg p-3">
-          <h3 className="flex items-center gap-1.5 text-xs font-medium text-emerald-400">
-            <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> {t("tasks.props.agent_working")}
+          <h3 className={`flex items-center gap-1.5 text-xs font-medium ${STATE["in-progress"].text}`}>
+            <span className={`size-1.5 animate-pulse rounded-full ${STATE["in-progress"].dot}`} /> {t("tasks.props.agent_working")}
           </h3>
           <ModelName task={task} className="font-mono text-xs text-muted-fg" />
         </section>
