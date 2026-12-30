@@ -14,7 +14,7 @@ import { ProjectActivity, TaskActivity } from "./TaskActivity";
 import { TaskChanges } from "./TaskChanges";
 import { TaskOverview } from "./TaskOverview";
 import { useT, type MessageKey } from "../i18n";
-import { hostLabel, hostOf } from "../hosts";
+import { hostLabel, hostOf, placeText } from "../hosts";
 import type { ServersState } from "../servers";
 import { HostBadge } from "./HostBadge";
 
@@ -137,7 +137,7 @@ export function RightSidebar({
         {tab === "files" ? (
           root ? (
             <>
-              <div className="truncate px-3 pt-2 text-xs font-semibold text-muted-fg/80" title={root}>
+              <div className="truncate px-3 pt-2 text-xs font-semibold text-muted-fg/80" title={placeText(root)}>
                 {rootName}
               </div>
               {servers && hostOf(root) !== "local" && (

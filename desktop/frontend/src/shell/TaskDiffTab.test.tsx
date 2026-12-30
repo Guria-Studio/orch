@@ -73,7 +73,7 @@ describe("TaskDiffTab", () => {
 
     render(<TaskDiffTab root="/r" task="T1" />);
 
-    await screen.findByText("the base branch main was not found, on origin or locally");
+    await screen.findByText("the base branch main was not found, on origin or locally: check the base branch in the project configuration");
     expect(screen.queryByText("the Go side's own text")).toBeNull();
   });
 
@@ -304,6 +304,6 @@ describe("TaskDiffTab", () => {
     await screen.findByText("La lista está recortada: cambiaron más archivos de los que se muestran");
     fireEvent.click(screen.getByText("big.txt"));
 
-    await screen.findByText("Este archivo es demasiado grande para compararlo acá");
+    await screen.findByText("Este archivo es demasiado grande para compararlo aquí");
   });
 });

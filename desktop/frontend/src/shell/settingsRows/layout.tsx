@@ -43,7 +43,7 @@ export function SettingsGroup({ title, action, children }: { title?: string; act
   return (
     <div className="space-y-2">
       {(title || action) && (
-        <div className="flex items-center gap-2 px-0.5">
+        <div className="flex flex-wrap items-center gap-2 px-0.5">
           {title && (
             <h3 id={id} className="flex-1 text-[13px] font-semibold text-fg/90">
               {title}
@@ -93,7 +93,7 @@ export function SettingsRow({
             {title}
           </div>
           {hint && (
-            <div id={hintId} className="mt-0.5 text-xs text-muted-fg">
+            <div id={hintId} className="mt-0.5 text-xs text-muted-fg [overflow-wrap:anywhere]">
               {hint}
             </div>
           )}

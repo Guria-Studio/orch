@@ -4,6 +4,7 @@ import { useT } from "../i18n";
 import { hostLabel, hostOf } from "../hosts";
 import type { ServersState } from "../servers";
 import { ContextMenu } from "./ContextMenu";
+import { STATE } from "../stateColors";
 
 // A tab dragged from one pane's strip onto another's carries its key as this type.
 export const TAB_DRAG = "application/x-orch-tab";
@@ -87,7 +88,7 @@ export function TabBar({
             }}
             onDragEnd={() => onDragEnd?.()}
             onKeyDown={(e) => e.key === "Enter" && onActivate(t.key)}
-            className={`group flex h-[calc(100%-6px)] max-w-52 min-w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border border-b-0 px-2.5 text-xs ${
+            className={`group flex h-[calc(100%-6px)] max-w-52 min-w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border border-b-0 px-2.5 text-xs focus-visible:-outline-offset-2 ${
               on ? "border-line bg-bg text-fg" : "border-transparent text-muted-fg hover:bg-white/5 hover:text-fg"
             }`}
             style={{ ["--wails-draggable" as string]: "no-drag" }}
@@ -99,7 +100,7 @@ export function TabBar({
                 {hostLabel(hostOf(t.root), servers.servers)}
               </span>
             )}
-            {t.busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
+            {t.busy && <span className={`size-1.5 shrink-0 animate-pulse rounded-full ${STATE["in-progress"].dot}`} />}
             {t.dirty && <span role="img" aria-label={tr("files.editor.unsaved")} title={tr("files.editor.unsaved")} className="size-1.5 shrink-0 rounded-full bg-fg/80" />}
             <button
               type="button"

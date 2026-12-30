@@ -204,3 +204,17 @@ describe("Rail", () => {
     expect(sep.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+// Of two colour classes on one element the stylesheet's order decides, not the
+// string's: each state says its own, once.
+describe("Rail colours", () => {
+  const colours = (e: Element) => e.getAttribute("class")!.split(/\s+/).filter((c) => /^text-(fg|muted-fg|white|accent(-soft)?)(\/\d+)?$/.test(c));
+
+  it("gives every button one text colour: white for the current one and the open panel, muted otherwise", () => {
+    mount({ view: "quality", panelShown: true });
+    for (const b of screen.getAllByRole("button")) {
+      const on = b.getAttribute("aria-current") === "page" || b.getAttribute("aria-pressed") === "true";
+      expect(colours(b), b.getAttribute("aria-label")!).toEqual([on ? "text-fg" : "text-muted-fg"]);
+    }
+  });
+});

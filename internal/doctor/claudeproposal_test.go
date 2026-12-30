@@ -434,7 +434,7 @@ func TestEveryProposedRuleHasItsID(t *testing.T) {
 	for _, g := range Proposal(root, config.Config{}, []string{"Bash(ffmpeg -i a)"}) {
 		got = append(got, g.Rules...)
 	}
-	got = append(got, ruleInfo("setting:x", nil))
+	got = append(got, ruleInfo("setting:x", nil, nil))
 	for _, r := range got {
 		if r.ID == "" || r.ID != grants.RuleID(r.Rule) {
 			t.Errorf("%q: id %q", r.Rule, r.ID)

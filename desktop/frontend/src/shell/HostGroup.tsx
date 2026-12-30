@@ -25,7 +25,7 @@ export function HostGroup({
   const when = group.since ? ago(group.since) : "";
   const note = t("projects.stale.note", { since: when });
   return (
-    <div className={`mb-1${group.stale ? " opacity-60" : ""}`} role="group" aria-label={group.label} data-stale={group.stale ? "" : undefined}>
+    <div className={`mb-1${group.stale ? " opacity-80" : ""}`} role="group" aria-label={group.label} data-stale={group.stale ? "" : undefined}>
       <div data-row={`host:${group.host}`} tabIndex={-1} aria-expanded={!folded} className="flex h-6 items-center gap-1.5 px-1 text-2xs font-semibold uppercase tracking-wide text-muted-fg/70">
         <button
           type="button"
@@ -35,7 +35,7 @@ export function HostGroup({
           aria-expanded={!folded}
           title={t(folded ? "shell.sidebar.unfold" : "shell.sidebar.fold", { name: group.label })}
           onClick={onToggle}
-          className="flex h-full items-center gap-1 rounded hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex h-full items-center gap-1 rounded hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           {folded ? <ChevronRight className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}
           <span className="truncate">{group.label}</span>
@@ -56,7 +56,7 @@ export function HostGroup({
   );
 }
 
-const HOST_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500/60" };
+const HOST_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500" };
 
 // A server's status dot beside its name. An offline one's dot is a button that
 // offers Connect; the other states only say themselves.

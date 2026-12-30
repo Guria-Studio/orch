@@ -1,5 +1,6 @@
 import type { AgentCounters } from "../agentsPanel";
 import { useT } from "../i18n";
+import { STATE } from "../stateColors";
 
 // One button: a filled circle and "N working", a triangle and "N waiting".
 // Shape plus text, never colour alone; a counter at zero is hidden.
@@ -14,7 +15,7 @@ export function AgentsPanel({ counters, onOpen }: { counters: AgentCounters; onO
         <>
           {working > 0 && (
             <span className="flex items-center gap-1">
-              <svg aria-hidden="true" viewBox="0 0 8 8" className="size-2 fill-current">
+              <svg aria-hidden="true" viewBox="0 0 8 8" className={`size-2 fill-current ${STATE["in-progress"].text}`}>
                 <circle cx="4" cy="4" r="4" />
               </svg>
               {t("agentsPanel.working", { count: working })}

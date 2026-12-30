@@ -24,6 +24,9 @@ export default function TaskDiffEditor({ path, sides, scope, labels }: { path: s
   // Set when Monaco reports it gave up on the diff (maxComputationTime).
   const [notice, setNotice] = useState<CodedNotice | null>(null);
 
+  // Where the person was, kept while the sides of one file are replaced.
+  const place = useRef<{ key: string; state: monaco.editor.IDiffEditorViewState | null }>(null);
+
   useEffect(() => {
     if (!host.current) return;
     const lang = languageFor(path, monaco.languages.getLanguages());
@@ -63,7 +66,10 @@ export default function TaskDiffEditor({ path, sides, scope, labels }: { path: s
     const widget = ed as unknown as { getDiffComputationResult?: () => { quitEarly: boolean } | null };
     const sub = ed.onDidUpdateDiff(() => setNotice(diffNotice(widget.getDiffComputationResult?.(), MAX_COMPUTATION_MS)));
     ed.setModel({ original, modified });
+    const key = JSON.stringify([scope, path]);
+    if (place.current?.key === key) ed.restoreViewState?.(place.current.state);
     return () => {
+      place.current = { key, state: ed.saveViewState?.() ?? null };
       sub.dispose();
       ed.setModel(null);
       ed.dispose();

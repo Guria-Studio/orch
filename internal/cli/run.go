@@ -499,6 +499,10 @@ func writePreflight(w io.Writer, problems []preflight.Problem) {
 		preflight.CodeOCRNotReady:          "until then another AI reviews and spends its quota, or nobody does",
 	}
 	for _, p := range problems {
+		// warnMissingToolchain says these, after this.
+		if len(p.Commands) > 0 {
+			continue
+		}
 		detail := p.Detail
 		if p.Route != "" {
 			detail = p.Route + ": " + detail

@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, Fold
 import { ChatService, Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Workspace } from "../api";
 import type { Conversation, Item } from "../chat";
-import { added, clock, composerPlaceholder, groupRuns, isNearBottom, running, sendBlockedReason, shouldEscStop, splitPath, turnStatus, turns, type FileChange } from "../chatView";
+import { added, clock, composerPlaceholder, groupRuns, isNearBottom, permissionLabel, running, sendBlockedReason, shouldEscStop, splitPath, turnStatus, turns, type FileChange } from "../chatView";
 import { Markdown } from "./Code";
 import { ChatCodeBlock } from "./CodeActions";
 import { ToolRun } from "./ToolRun";
@@ -43,7 +43,7 @@ import { AttachButton, ContextRing, ModelPill, ModeShield } from "./composerCont
 import { checkoutKind, type CheckoutInfo } from "../sessionOptions";
 import { canSend, pendingPermission } from "../chat";
 import type { ServerInfo, ServersState } from "../servers";
-import { hostLabel, parseRoot } from "../hosts";
+import { hostLabel, parseRoot, placeText } from "../hosts";
 import { canAct } from "../servers";
 import { ShowItem } from "./show/ShowItem";
 import { ShowActionsContext, type ShowActions } from "./show/actions";
@@ -308,9 +308,9 @@ function ItemView({ item, conversation, onOpenFile, onCode, hold }: { item: Item
     case "plan":
       return <PlanList entries={item.entries} />;
     case "note":
-      return <div className="text-xs break-words text-muted-fg">{item.text}</div>;
+      return <div className="text-xs break-words text-muted-fg">{placeText(item.text)}</div>;
     case "error":
-      return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs break-words text-red-300">{item.text}</div>;
+      return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs break-words text-red-300">{placeText(item.text)}</div>;
   }
 }
 
@@ -440,7 +440,7 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
   const style = (kind: string) =>
     kind.startsWith("allow") ? "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10" : "border-red-500/40 text-red-300 hover:bg-red-500/10";
   return (
-    <div className={`rounded-lg border p-3 ${item.done ? "border-line opacity-60" : "border-accent/50 bg-accent/5"}`}>
+    <div className={`rounded-lg border p-3 ${item.done ? "border-line" : "border-accent/50 bg-accent/5"}`}>
       <div className="mb-2 text-[13px] font-medium break-words">{item.title}</div>
       {replayedOn && <div className="mb-2 text-2xs text-muted-fg">{t("remote.chat.permission_replayed", { server: replayedOn })}</div>}
       <div className="flex flex-wrap gap-2">
@@ -451,9 +451,9 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
             disabled={item.done}
             title={o.kind === "allow_always" ? t("chat.permission.always_hint") : undefined}
             onClick={() => ChatService.Answer(conversation.id, item.id, o.optionId).catch((e) => toastError(e))}
-            className={`max-w-full rounded-md border px-3 py-1 text-xs font-medium break-words disabled:cursor-default ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
+            className={`max-w-full rounded-md border px-3 py-1 text-xs font-medium break-words disabled:cursor-default disabled:opacity-60 ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
           >
-            {o.name}
+            {permissionLabel(o)}
           </button>
         ))}
         {item.done && !item.choice && <span className="self-center text-2xs text-muted-fg">{t("chat.permission.cancelled")}</span>}
@@ -809,7 +809,7 @@ export function Composer({
           />
         ))}
       <div
-        className={`rounded-2xl border bg-card shadow-lg shadow-black/30 focus-within:border-accent/60 ${dragOver ? "border-accent" : "border-line-strong"}`}
+        className={`rounded-2xl border bg-card shadow-lg shadow-black/30 focus-within:border-accent ${dragOver ? "border-accent" : "border-line-strong"}`}
         data-file-drop-target
         data-composer-drop={root ?? ""}
         onDragOver={(e) => {
@@ -844,7 +844,7 @@ export function Composer({
             aria-autocomplete="list"
             aria-expanded={menuOpen}
             placeholder={busy && canQueue && !stopping ? t("chat.composer.queue_placeholder") : composerPlaceholder({ hasConversation: !!conversation, busy, stopping, noAgent })}
-            className={`relative block max-h-60 w-full resize-none break-words bg-transparent ${boxPad} outline-none placeholder:text-muted-fg/60`}
+            className={`relative block max-h-60 w-full resize-none break-words bg-transparent ${boxPad} outline-none placeholder:text-muted-fg/70`}
           />
         </div>
         {cmdHint && <div className="px-4 pb-1 font-mono text-2xs text-accent-soft">{t("chat.commands.input", { hint: cmdHint })}</div>}
@@ -938,20 +938,22 @@ function Footer({ conversation }: { conversation: Conversation }) {
   const folder = conversation.root.replace(/\/+$/, "").split("/").pop() || conversation.root;
   const kind = checkoutKind(checkout);
   return (
-    <div className="mt-1.5 flex items-center gap-4 px-2 text-2xs text-muted-fg select-text">
+    // Each item keeps what it needs and goes to the next line when it does not
+    // fit, so none is drawn over another and each shortens only on its own.
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-0.5 px-2 text-2xs text-muted-fg select-text">
       {machine && (
-        <span className="flex min-w-0 items-center gap-1">
+        <span className="flex max-w-full min-w-0 items-center gap-1" title={machine}>
           <Monitor className="size-3 shrink-0" />
           <span className="truncate">{machine}</span>
         </span>
       )}
-      <span className="flex min-w-0 items-center gap-1" title={conversation.root}>
+      <span className="flex max-w-full min-w-0 items-center gap-1" title={placeText(conversation.root)}>
         <FolderOpen className="size-3 shrink-0" />
         <span className="truncate">{folder}</span>
         {kind && <span className="shrink-0 rounded bg-muted/70 px-1 text-muted-fg">{t(kind === "worktree" ? "chat.footer.worktree" : "chat.footer.main")}</span>}
       </span>
       {checkout?.branch && (
-        <span className="flex min-w-0 items-center gap-1">
+        <span className="flex max-w-full min-w-0 items-center gap-1" title={checkout.branch}>
           <GitBranch className="size-3 shrink-0" />
           <span className="truncate">{checkout.branch}</span>
         </span>
@@ -1033,7 +1035,7 @@ export function NewThread({
 
   const header = (
     <div className="relative flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-2xs text-muted-fg">
-      <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none">
+      <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent">
         {!project && <option value={root}>{parseRoot(root).path.split("/").pop()}</option>}
         {workspaces.map((w) => (
           <option key={w.root} value={w.root}>
@@ -1049,7 +1051,7 @@ export function NewThread({
         disabled={!project}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={() => setChoosing((c) => !c)}
-        className="group/agent flex max-w-72 items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-fg outline-none hover:bg-muted disabled:opacity-50"
+        className="group/agent flex max-w-72 items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent hover:bg-muted disabled:opacity-50"
       >
         {agentId ? <AgentLogo id={agentId} className="size-3.5" /> : null}
         <span className="truncate">{agentId ? brandFor(agentId).name : agents === null ? "…" : t("chat.picker.choose")}</span>
@@ -1084,7 +1086,7 @@ export function NewThread({
     <div className="flex h-full flex-col justify-end">
       <div className="mx-auto mb-6 max-w-3xl px-6 text-center">
         <h2 className="text-2xl font-semibold tracking-tight">{t("chat.new.title")}</h2>
-        <p className="mt-1 text-sm text-muted-fg">{withPlace(t("chat.new.works_in"), project ? <span className="font-mono">{project.root}</span> : t("chat.new.the_project"))}</p>
+        <p className="mt-1 text-sm text-muted-fg">{withPlace(t("chat.new.works_in"), project ? <span className="font-mono">{placeText(project.root)}</span> : t("chat.new.the_project"))}</p>
       </div>
       <Composer
         busy={busy}

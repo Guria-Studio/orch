@@ -193,7 +193,7 @@ describe("in Spanish and Portuguese", () => {
     setLanguage("es");
     expect([1, 4].map((count) => t("scm.diff.unchanged", { count }))).toEqual(["1 línea sin cambios", "4 líneas sin cambios"]);
     setLanguage("pt");
-    expect([1, 4].map((count) => t("scm.ahead", { count }))).toEqual(["1 commit à frente do upstream", "4 commits à frente do upstream"]);
+    expect([1, 4].map((count) => t("scm.ahead", { count }))).toEqual(["1 commit à frente do branch remoto", "4 commits à frente do branch remoto"]);
   });
 
   const facts = (over: Partial<DiscardFacts>): DiscardFacts => ({ root: "/r", path: "a.go", status: "modified", summary: "Go text", summaryCode: "", added: 0, deleted: 0, token: "", expiresAt: "", ...over });
@@ -215,6 +215,6 @@ describe("in Spanish and Portuguese", () => {
     expect(statusErrorText(st({ error: "this folder is not a git repository", errorCode: "git.not_a_repo" }))).toBe("esta carpeta no es un repositorio git");
     setLanguage("pt");
     const thrown = Object.assign(new Error("a renamed file is staged as a whole, not by hunk"), { cause: { code: "git.whole_file_only", params: { status: "renamed" } } });
-    expect(gitErrorText(thrown)).toBe("um arquivo renomeado é preparado inteiro, não por hunk");
+    expect(gitErrorText(thrown)).toBe("um arquivo renomeado é preparado inteiro, não por bloco");
   });
 });

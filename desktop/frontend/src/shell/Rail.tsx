@@ -33,8 +33,10 @@ const COPY = {
 } as const satisfies Record<string, Copy>;
 
 const BUTTON =
-  "relative flex size-9 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
-const CURRENT = "bg-accent text-foreground";
+  "relative flex size-9 items-center justify-center rounded-md outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-accent";
+// One text colour per state: of two on one element the stylesheet's order wins.
+const IDLE = "text-muted-fg hover:text-fg";
+const CURRENT = "bg-accent text-fg";
 
 // The window's left edge: a drag cell for the macOS traffic lights, one button
 // per view (Projects toggles the panel beside it) and Settings at the bottom.
@@ -54,7 +56,7 @@ export function Rail(p: RailProps) {
             aria-describedby={tip["aria-describedby"]}
             aria-pressed={extra?.pressed}
             aria-current={extra?.current ? "page" : undefined}
-            className={`${BUTTON} ${extra?.current || extra?.pressed ? CURRENT : ""}`}
+            className={`${BUTTON} ${extra?.current || extra?.pressed ? CURRENT : IDLE}`}
             onPointerEnter={tip.onPointerEnter}
             onPointerLeave={tip.onPointerLeave}
             onPointerDown={tip.onPointerDown}

@@ -174,6 +174,19 @@ describe("a refused task's notice", () => {
   });
 
 
+  it("never has a rule for one file ticked, and asks before allowing it", async () => {
+    server.perms = view({ tasks: [refused([ffmpeg, rule("Read(src/a.ts)", "file", "decide")])] });
+    const card = await board();
+    await click(within(card).getByRole("button", { name: "Review and allow" }));
+    expect(h.files.AllowClaude).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog");
+    const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((b) => [b.name, b.checked])).toEqual([["Bash(ffmpeg:*)", true], ["Read(src/a.ts)", false]]);
+    await click(boxes[1]);
+    await click(within(dialog).getByRole("button", { name: "Allow the 2 ticked and try again" }));
+    expect(h.files.AllowClaude).toHaveBeenCalledWith(root, ["Bash(ffmpeg:*)", "Read(src/a.ts)"]);
+  });
+
   it("shows control and direction characters of a rule", async () => {
     server.perms = view({ tasks: [refused([rule("Bash(a\u202eb:*)", "other", "decide")])] });
     const card = await refusedPage();
@@ -835,7 +848,7 @@ describe("a refusal from something left out", () => {
 describe("a server whose part of the app is old", () => {
   it.each([
     ["en", "Update orch on the server", /^Allow and try again/],
-    ["es", "Actualizá orch en el servidor", /^Permitir y/],
+    ["es", "Actualiza orch en el servidor", /^Permitir y/],
     ["pt", "Atualize o orch no servidor", /^Permitir e/],
   ] as const)("says in %s to update it, and takes the button away", async (lang, words, button) => {
     setLanguage(lang);

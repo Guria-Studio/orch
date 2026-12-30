@@ -146,7 +146,7 @@ function InstalledGroup({ installed }: { installed: ReturnType<typeof useInstall
                 </span>
               }
             >
-              <span className="flex items-center gap-1.5">
+              <span className="flex flex-wrap items-center gap-1.5">
                 {a.chat ? (
                   <StatusBadge tone="ok">{t("settings.agents.chat")}</StatusBadge>
                 ) : (

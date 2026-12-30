@@ -34,6 +34,17 @@ func TestGrantClaudeRules(t *testing.T) {
 	}
 }
 
+// #1035: the rule proposed for a refused file can be granted.
+func TestGrantClaudeRulesAcceptsAFileRule(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := project(t, `{}`, 0o600)
+	rules := []string{"Edit(./.npmrc)", "Read(//srv/x.toml)"}
+	added, err := GrantClaudeRules(root, rules, "cli")
+	if err != nil || !slices.Equal(added, rules) {
+		t.Fatalf("added = %q, %v", added, err)
+	}
+}
+
 // A record that comes with the project grants nothing.
 func TestARecordInsideTheProjectIsIgnored(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

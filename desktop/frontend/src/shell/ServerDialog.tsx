@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { causeOf, errorText } from "../coded";
 import { toastError } from "../toasts";
 import { useT } from "../i18n";
+import { useModal } from "./useModal";
 
 // The add-a-server dialog (C12): an ssh target and an optional display name.
 // onAdd rejects with a coded error and the dialog stays open: a target that is
@@ -16,6 +17,8 @@ export function ServerDialog({ onAdd, onClose }: { onAdd: (target: string, name:
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
+  // Not while it is being added: that cannot be interrupted.
+  const { box } = useModal(() => !working && onClose());
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
@@ -33,17 +36,14 @@ export function ServerDialog({ onAdd, onClose }: { onAdd: (target: string, name:
     }
   };
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      onClose();
-    } else if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") {
+    if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") {
       void submit();
     }
   };
   const field = "rounded-md bg-white/5 px-2 py-1 text-[13px]";
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-labelledby="server-dialog-title" onKeyDown={onKey} className="w-[420px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && !working && onClose()}>
+      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="server-dialog-title" onKeyDown={onKey} className="w-[420px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
         <h2 id="server-dialog-title" className="text-sm font-semibold">
           {t("remote.servers.add_title")}
         </h2>

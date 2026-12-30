@@ -124,7 +124,7 @@ export function AwayCard({ absence, workspaces, onOpenTask, onDismiss }: Props) 
             );
           return (
             <div key={base}>
-              <h3 className="truncate font-medium">{name}</h3>
+              <h3 className="truncate font-medium" title={name}>{name}</h3>
               {line(t("home.away.done", { count: said.done.length }), said.done)}
               {line(t("home.away.handed"), said.handed)}
               {line(t("home.away.blocked"), said.blocked)}

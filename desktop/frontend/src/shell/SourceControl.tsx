@@ -201,7 +201,7 @@ export function SourceControl({
               askCommit();
             }
           }}
-          className="w-full resize-y rounded-md border border-line-strong bg-bg px-2 py-1.5 text-xs outline-none focus:border-accent/60"
+          className="w-full resize-y rounded-md border border-line-strong bg-bg px-2 py-1.5 text-xs outline-none focus:border-accent"
         />
         <button
           type="button"
@@ -312,8 +312,8 @@ function GroupView({
                   aria-label={dir ? t("scm.row_in", { name, status: statusName(c.status), dir }) : t("scm.row", { name, status: statusName(c.status) })}
                   className="flex min-w-0 flex-1 items-baseline gap-2 py-1 pl-6 pr-1 text-left"
                 >
-                  <span className="shrink-0 truncate">{name}</span>
-                  <span className="min-w-0 truncate text-3xs text-muted-fg/70">{from ? `${from} ${dir}`.trim() : dir}</span>
+                  <span className="min-w-0 truncate">{name}</span>
+                  <span className="min-w-0 shrink-[100] truncate text-3xs text-muted-fg/70">{from ? `${from} ${dir}`.trim() : dir}</span>
                 </button>
                 <span className="hidden shrink-0 items-center group-hover:flex group-focus-within:flex">
                   {id !== "conflicted" && (
@@ -415,7 +415,7 @@ function DiscardDialog({ facts, server, warning, onCancel, onConfirm }: { facts:
           <button ref={cancel} type="button" onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("common.cancel")}
           </button>
-          <button type="button" disabled={working} onClick={() => void go()} className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50">
+          <button type="button" disabled={working} onClick={() => void go()} className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50">
             {working ? t("scm.working") : untracked ? t("scm.discard_untracked") : t("scm.discard_go")}
           </button>
         </div>

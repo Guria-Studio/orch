@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check, ChevronRight, LoaderCircle, MessageSquare, Search, Settings, SquareTerminal } from "lucide-react";
 import { ChatService } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { brandFor } from "../agentBrand";
@@ -7,7 +7,7 @@ import { causeOf, errorText as codedErrorText } from "../coded";
 import { toastError } from "../toasts";
 import { parseRoot } from "../hosts";
 import { openHome } from "../remoteTerminals";
-import { defaultIndex, filterAgents, lastKnownOptions, OPEN_AGENT_SETTINGS_EVENT, pickerKey, specFor, usable, type Choice, type PickerAgent } from "../agentPicker";
+import { defaultIndex, filterAgents, lastKnownOptions, OPEN_AGENT_SETTINGS_EVENT, pickerKey, placeBeside, specFor, usable, type Choice, type PickerAgent } from "../agentPicker";
 
 
 // An agent's mark: its Simple Icons path in the text color (its brand color
@@ -182,11 +182,12 @@ export function AgentMenu({
                   className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
                   <AgentLogo id={a.id} colored={selected} />
-                  <span className="truncate font-medium">{a.name}</span>
-                  <span className="truncate text-2xs text-muted-fg" title={a.chatError || undefined}>
+                  {/* The name matters more than what follows it: the rest shortens first. */}
+                  <span className="max-w-full shrink-0 truncate font-medium">{a.name}</span>
+                  <span className="min-w-0 truncate text-2xs text-muted-fg" title={a.chatError || `ACP · ${a.via}`}>
                     {a.chatError ? t("chat.picker.terminal_only") : a.via === "acp.agents" ? "ACP · acp.agents" : `ACP · ${a.via}`}
                   </span>
-                  {a.id === defaultId && <span className="rounded border border-line-strong px-1 text-2xs text-muted-fg">{t("chat.picker.default")}</span>}
+                  {a.id === defaultId && <span title={t("chat.picker.default")} className="min-w-0 truncate rounded border border-line-strong px-1 text-2xs text-muted-fg">{t("chat.picker.default")}</span>}
                 </button>
                 {hasDetails && (
                   <button
@@ -221,7 +222,7 @@ export function AgentMenu({
               }}
               placeholder={t("chat.picker.prompt")}
               aria-label={t("chat.picker.prompt")}
-              className="block w-full resize-none rounded-md border border-line bg-bg/60 px-2 py-1.5 text-xs outline-none placeholder:text-muted-fg/70 focus:border-accent/60"
+              className="block w-full resize-none rounded-md border border-line bg-bg/60 px-2 py-1.5 text-xs outline-none placeholder:text-muted-fg/70 focus:border-accent"
             />
           )}
           {(p.model || p.effort) && (
@@ -229,14 +230,14 @@ export function AgentMenu({
               {[p.lastKnown?.models.find((m) => m.value === p.model)?.name || p.model, p.lastKnown?.efforts.find((m) => m.value === p.effort)?.name || p.effort].filter(Boolean).join(" · ")}
             </div>
           )}
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {onTerminal && (
               <button
                 type="button"
                 disabled={!agent.terminal}
                 title={agent.terminal ? `${t("chat.picker.start_terminal")} (⌘↵)` : t("chat.picker.no_terminal")}
                 onClick={terminal}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-line-strong px-2 py-1 text-xs hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-40"
+                className="flex flex-1 whitespace-nowrap items-center justify-center gap-1.5 rounded-md border border-line-strong px-2 py-1 text-xs hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-40"
               >
                 <SquareTerminal className="size-3.5" /> {t("chat.picker.start_terminal")}
               </button>
@@ -246,7 +247,7 @@ export function AgentMenu({
               disabled={!!agent.chatError}
               title={agent.chatError || `${chatLabel} (↵)`}
               onClick={chat}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent px-2 py-1 text-xs font-medium text-white hover:bg-accent/90 disabled:cursor-default disabled:bg-muted disabled:text-muted-fg"
+              className="flex flex-1 whitespace-nowrap items-center justify-center gap-1.5 rounded-md bg-accent px-2 py-1 text-xs font-medium text-white hover:bg-accent/90 disabled:cursor-default disabled:bg-muted disabled:text-muted-fg"
             >
               <MessageSquare className="size-3.5" /> {chatLabel}
             </button>
@@ -307,14 +308,29 @@ function Details({
   const t = useT();
   const [q, setQ] = useState("");
   const shown = models.filter((m) => `${m.name} ${m.value}`.toLowerCase().includes(q.trim().toLowerCase()));
+  // Fixed, so that the pane the menu opens in does not clip it; placed again
+  // whenever its size or the window's changes.
+  const box = useRef<HTMLDivElement>(null);
+  const [spot, setSpot] = useState<ReturnType<typeof placeBeside> | null>(null);
+  const place = useCallback(() => {
+    const el = box.current;
+    if (!el?.parentElement) return;
+    const next = placeBeside(el.parentElement.getBoundingClientRect(), { width: el.offsetWidth, height: el.scrollHeight + 2 }, { width: window.innerWidth, height: window.innerHeight }, side);
+    setSpot((was) => (was && was.left === next.left && was.top === next.top && was.maxHeight === next.maxHeight ? was : next));
+  }, [side]);
+  useLayoutEffect(place);
+  useEffect(() => {
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [place]);
   return (
-    <div className={`absolute top-0 z-10 w-64 rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/50 ${side === "right" ? "left-full ml-2" : "right-full mr-2"}`}>
+    <div ref={box} style={spot ?? undefined} className="fixed z-50 w-64 overflow-y-auto rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/50">
       {models.length > 0 && (
         <>
           {models.length > 6 && (
             <div className="flex items-center gap-1.5 px-2 py-1">
               <Search className="size-3.5 text-muted-fg" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`${t("chat.picker.search_models")} · ${name}`} aria-label={t("chat.picker.search_models")} className="w-full bg-transparent text-xs outline-none placeholder:text-muted-fg" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`${t("chat.picker.search_models")} · ${name}`} aria-label={t("chat.picker.search_models")} className="w-full rounded bg-transparent text-xs outline-none placeholder:text-muted-fg focus-visible:bg-white/8" />
             </div>
           )}
           <div className="px-2 pt-1 text-2xs text-muted-fg">{t("chat.picker.models")}</div>
@@ -405,10 +421,10 @@ export function AgentPicker({
     } else if (action === "terminal" && p.agent?.terminal) onTerminal?.(p.agent);
   };
   return (
-    <div ref={box} className={`z-50 w-80 rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/50 ${className}`}>
+    <div ref={box} className={`z-50 w-80 max-w-[calc(100%-1rem)] rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/50 ${className}`}>
       <div className="flex items-center gap-1.5 px-2 py-1">
         <Search className="size-3.5 text-muted-fg" />
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder={t("chat.picker.search")} aria-label={t("chat.picker.search")} className="w-full bg-transparent py-0.5 text-[13px] outline-none placeholder:text-muted-fg" />
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder={t("chat.picker.search")} aria-label={t("chat.picker.search")} className="w-full rounded bg-transparent py-0.5 text-[13px] outline-none placeholder:text-muted-fg focus-visible:bg-white/8" />
       </div>
       <div className="mt-1 border-t border-line pt-1">
         <AgentMenu

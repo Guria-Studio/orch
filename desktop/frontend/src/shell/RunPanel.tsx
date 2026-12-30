@@ -23,6 +23,7 @@ import { usePreRun } from "./perms/PreRun";
 import { RunFeed } from "./RunFeed";
 import { RunTrustPrompt, useRunTrust } from "./RunTrustPrompt";
 import { useRunData } from "./useRunData";
+import { STATE } from "../stateColors";
 
 // C12's run panel (FR-36..FR-38): start, stop and follow `orch run` of a
 // project, on its server or on this Mac. The state and the output rules live
@@ -268,7 +269,7 @@ export function RunPanel({
         </h3>
         <span title={whereIs(root)} className="min-w-0 shrink-[3] truncate text-muted-fg @max-[600px]:hidden">{whereIs(root)}</span>
         {waiting.length === 0 && (
-          <span className={"shrink-0 whitespace-nowrap @max-[340px]:sr-only " + (end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg"))}>
+          <span className={"shrink-0 whitespace-nowrap @max-[340px]:sr-only " + (end?.fg ?? (live && !panel.stopping ? STATE["in-progress"].text : "text-muted-fg"))}>
             {t(end?.key ?? (!live ? "remote.run.state.stopped" : panel.stopping ? "remote.run.stopping" : "remote.run.state.running"))}
           </span>
         )}
@@ -312,6 +313,11 @@ export function RunPanel({
               void start(options);
             }}
             onCancel={() => setReviewing("")}
+            asked={preRun.asked}
+            onPermissions={() => {
+              setReviewing("");
+              preRun.show();
+            }}
           />
         </Suspense>
       )}

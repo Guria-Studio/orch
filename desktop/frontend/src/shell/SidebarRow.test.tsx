@@ -130,7 +130,7 @@ describe("SidebarRow (checkout)", () => {
   it("marks an idle row by icon and dimming", () => {
     const { container } = mount({ row: { idle: true } });
     expect(screen.getByRole("img", { name: en["rows.idle"] })).toBeTruthy();
-    expect(container.querySelector("[data-row]")?.className).toContain("opacity-60");
+    expect(container.querySelector("[data-row]")?.className).toContain("opacity-70");
   });
 
   it("draws the idle marker without an svg, and only on idle rows", () => {

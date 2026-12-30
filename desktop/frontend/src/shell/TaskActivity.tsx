@@ -5,6 +5,7 @@ import { fmt, hasKey, t as tr, useT } from "../i18n";
 import type { Severity } from "../runFeed";
 import { NOTE_KINDS, taskComments } from "../taskOverview";
 import { taskBase } from "../taskApi";
+import { STATE } from "../stateColors";
 
 // A task's activity as the dashboard's task page draws it: orch's events and
 // the task's comments as one timeline, and the latest attempt's own log. The
@@ -191,8 +192,8 @@ export function TaskActivity({ project, task, compact = false }: { project: Proj
           ))}
         </div>
         {live && (
-          <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-emerald-400">
-            <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> {t("tasks.activity.live")}
+          <span className={`ml-auto inline-flex items-center gap-1.5 text-xs ${STATE["in-progress"].text}`}>
+            <span className={`size-1.5 animate-pulse rounded-full ${STATE["in-progress"].dot}`} /> {t("tasks.activity.live")}
           </span>
         )}
       </div>

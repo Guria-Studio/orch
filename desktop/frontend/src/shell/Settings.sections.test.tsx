@@ -2,10 +2,10 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ setPrefs: vi.fn(), cliUsage: vi.fn(), usageSpend: vi.fn() }));
+const h = vi.hoisted(() => ({ status: vi.fn(), setPrefs: vi.fn(), cliUsage: vi.fn(), usageSpend: vi.fn() }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} }, Browser: { OpenURL: vi.fn() } }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
-  Projects: { SetPrefs: h.setPrefs, CLIUsage: h.cliUsage, UsageSpend: h.usageSpend, SetLanguage: vi.fn() },
+  Projects: { Status: h.status, SetPrefs: h.setPrefs, CLIUsage: h.cliUsage, UsageSpend: h.usageSpend, SetLanguage: vi.fn() },
   Servers: {},
   ChatService: {},
 }));
@@ -28,6 +28,13 @@ function mount(section: Section) {
 }
 
 describe("Settings sections in groups and rows", () => {
+  it("says once what a folder can be", async () => {
+    h.status.mockResolvedValue({ paths: ["/code/demo"] });
+    mount("folders");
+    await screen.findByText("/code/demo");
+    expect(screen.getAllByText(/a code repository, or an orch project/)).toHaveLength(1);
+  });
+
   it("saves the shell from its row, named by the row's title", async () => {
     mount("terminal");
     const group = screen.getByRole("group", { name: "New terminals" });

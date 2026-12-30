@@ -4,7 +4,7 @@ import { useT } from "../i18n";
 import { warningText, type ProjectEntry } from "../sidebarModel";
 import { IconButton } from "./bits";
 
-const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 // A project's header row in the tree: avatar, name, the orch marker or the
 // warning badge, the fold chevron, and the hover / focus actions "New
@@ -62,7 +62,7 @@ export function ProjectRow({
           <TriangleAlert className="size-3.5" strokeWidth={1.75} aria-hidden />
         </button>
       )}
-      <span className="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 [&_button]:focus-visible:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-ring">
+      <span className="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 [&_button]:focus-visible:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-accent">
         {!project.orch && project.warning === null && (
           <IconButton label={t("tasks.set_up_here")} onClick={onInitOrch}>
             <Sparkles className="size-3.5" strokeWidth={1.75} />

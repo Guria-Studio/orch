@@ -6,6 +6,7 @@ import "../i18n/quit";
 import type { UnsavedFile } from "../models";
 import { quitStore, unsavedFiles, type QuitStore } from "../quit";
 import { tabKey } from "../tabs";
+import { placeText } from "../hosts";
 
 // The question before quitting (quit.ts): the files with unsaved changes,
 // apart those whose text has no copy on disk and would be lost, and the
@@ -33,7 +34,7 @@ function Files({ id, label, files, warn }: { id: string; label: string; files: U
           const parts = f.path.split("/");
           const name = parts.pop() ?? f.path;
           return (
-            <li key={tabKey({ kind: "file", root: f.root, path: f.path })} title={visible([f.root, ...parts].join("/"))} className="break-all">
+            <li key={tabKey({ kind: "file", root: f.root, path: f.path })} title={visible(placeText([f.root, ...parts].join("/")))} className="break-all">
               {visible(name)}
             </li>
           );
@@ -85,7 +86,7 @@ export function QuitDialog({ store = quitStore }: { store?: QuitStore }) {
   return (
     <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && store.answer(false)}>
       {/* tabIndex: a click on its text keeps the focus, and Escape, in here. */}
-      <div ref={box} role="alertdialog" tabIndex={-1} aria-modal="true" aria-labelledby="quit-title" aria-describedby="quit-body" onKeyDown={onKeyDown} className="w-[480px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl outline-none">
+      <div ref={box} data-above="" role="alertdialog" tabIndex={-1} aria-modal="true" aria-labelledby="quit-title" aria-describedby="quit-body" onKeyDown={onKeyDown} className="w-[480px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl outline-none">
         <h2 id="quit-title" className="text-sm font-semibold">
           {t("quit.title")}
         </h2>
@@ -100,7 +101,7 @@ export function QuitDialog({ store = quitStore }: { store?: QuitStore }) {
               <ul className="mt-1 space-y-0.5">
                 {chats.map((c, i) => (
                   <li key={i} className="break-all">
-                    <span className="font-medium">{visible(c.agent)}</span> <span className="font-mono text-[11px] text-muted-fg">{visible(c.folder)}</span>
+                    <span className="font-medium">{visible(c.agent)}</span> <span className="font-mono text-[11px] text-muted-fg">{visible(placeText(c.folder))}</span>
                   </li>
                 ))}
               </ul>
@@ -136,7 +137,7 @@ export function QuitDialog({ store = quitStore }: { store?: QuitStore }) {
               {t("quit.without_installing")}
             </button>
           ) : null}
-          <button type="button" onClick={() => store.answer(true)} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500">
+          <button type="button" onClick={() => store.answer(true)} className="rounded-md bg-amber-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800">
             {t(q.update ? "quit.and_install" : "quit.confirm")}
           </button>
         </div>

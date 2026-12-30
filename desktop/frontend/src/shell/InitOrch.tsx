@@ -1,3 +1,4 @@
+import { useModal } from "./useModal";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, LoaderCircle, Sparkles, X } from "lucide-react";
 import { ChatService, Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
@@ -6,6 +7,7 @@ import { useT, type MessageKey } from "../i18n";
 import { optionsFor, stateOf, type Choice, type ListState, type Recipe } from "../recipes";
 import { errorToast, toasts } from "../toasts";
 import { RecipePicker } from "./RecipePicker";
+import { placeText } from "../hosts";
 
 // What `orch init` writes, shown before it runs: it changes the person's
 // repository, so nothing is written without their yes.
@@ -95,14 +97,14 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
   };
 
   const busy = phase === "running";
+  const { box, first } = useModal(() => !busy && onClose());
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]"
       onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}
-      onKeyDown={(e) => e.key === "Escape" && !busy && onClose()}
       role="presentation"
     >
-      <div role="dialog" aria-modal="true" aria-labelledby="init-title" className="max-h-[90vh] w-[32rem] overflow-y-auto rounded-xl border border-line-strong bg-card p-5 shadow-2xl shadow-black/60">
+      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="init-title" className="max-h-[90vh] w-[32rem] overflow-y-auto rounded-xl border border-line-strong bg-card p-5 shadow-2xl shadow-black/60">
         <div className="mb-3 flex items-center gap-3">
           <div className="flex size-9 items-center justify-center rounded-lg bg-accent/15 text-accent-soft">
             {phase === "done" ? <Check className="size-5 text-emerald-400" /> : <Sparkles className="size-5" />}
@@ -111,10 +113,10 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
             <h2 id="init-title" className="text-base font-semibold tracking-tight">
               {t(phase === "done" ? "shell.init.done_title" : "shell.init.title", { name: workspace.name })}
             </h2>
-            <p className="truncate font-mono text-2xs text-muted-fg">{workspace.root}</p>
+            <p className="truncate font-mono text-2xs text-muted-fg" title={placeText(workspace.root)}>{placeText(workspace.root)}</p>
           </div>
           {!busy && (
-            <button type="button" aria-label={t("common.close")} title={t("common.close")} onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">
+            <button ref={first} type="button" aria-label={t("common.close")} title={t("common.close")} onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">
               <X className="size-4" />
             </button>
           )}
@@ -150,7 +152,7 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
                     )}
                   </span>
                   <span className={`w-52 shrink-0 font-mono text-2xs ${state === "todo" && busy ? "text-muted-fg" : "text-fg/90"}`}>{path}</span>
-                  <span className="truncate text-2xs text-muted-fg">{t(what)}</span>
+                  <span className="truncate text-2xs text-muted-fg" title={t(what)}>{t(what)}</span>
                 </li>
               );
             })}

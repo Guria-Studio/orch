@@ -30,6 +30,19 @@ export function hostLabel(host: HostId, servers: readonly ServerInfo[], local = 
   return servers.find((s) => s.id === host)?.name || host;
 }
 
+// The servers the window knows, for placeText's names where none are passed: a
+// message or a row deep in the tree has only the qualified root.
+let named: readonly ServerInfo[] = [];
+export function nameServers(servers: readonly ServerInfo[]) {
+  named = servers;
+}
+
+// What a person reads for a qualified root, alone or inside a message: a server
+// folder as "server: /path" (remote://<id> is never shown), a local one as is.
+export function placeText(text: string, servers: readonly ServerInfo[] = named): string {
+  return text.replace(/remote:\/\/([^/\s"'():,]+)(?=\/)/g, (_, id: string) => `${hostLabel(id, servers)}: `);
+}
+
 // A server folder this Mac added (desktop.json remoteFolders).
 export type RemoteFolder = { server: string; path: string };
 

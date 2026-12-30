@@ -6,7 +6,7 @@ import { useEffect, type RefObject } from "react";
 
 // A literal here so Tailwind sees it; the rows live in other components and
 // get the ring from the hook that makes them focusable.
-const FOCUS_RING = ["focus-visible:outline-none", "focus-visible:ring-2", "focus-visible:ring-ring", "focus-visible:ring-inset"];
+const FOCUS_RING = ["focus-visible:outline-none", "focus-visible:ring-2", "focus-visible:ring-accent", "focus-visible:ring-inset"];
 
 function rowsOf(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>("[data-row]"));

@@ -161,3 +161,19 @@ func TestWarnReviewer(t *testing.T) {
 		t.Errorf("out = %q, want nothing when codex reviews", out.String())
 	}
 }
+
+// #1062: the note does not say `orch claude-permissions` adds a rule it never
+// writes.
+func TestWarnMissingToolchainManual(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	fakeCLIs(t, "claude")
+	var out strings.Builder
+	cfg := config.Config{Verify: config.Verify{Commands: []string{"pnpm build", "npx playwright test", "bash x.sh"}}}
+	warnMissingToolchain(&out, t.TempDir(), cfg, []string{"claude"})
+	want := "note: claude agents cannot run the project's checks: Bash(pnpm build) not allowed; `orch claude-permissions` adds them.\n" +
+		"note: claude agents are not allowed to run `npx playwright test`, `bash x.sh`, and orch adds no rule for it (add it to .claude/settings.json and approve it, or change the check).\n"
+	if out.String() != want {
+		t.Errorf("out = %q, want %q", out.String(), want)
+	}
+}

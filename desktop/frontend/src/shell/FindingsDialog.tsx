@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Events } from "@wailsio/runtime";
 import { Findings } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { FindingNotice, FindingsEvent } from "../models";
 import { findingsQueue, onFindingsEvent, sentToast, type FindingsStore } from "../findings";
 import { useT } from "../i18n";
 import { toastError, toasts } from "../toasts";
+import { useModal } from "./useModal";
 
 // The question before an agent's report about orch is filed (findings.ts,
 // desktop/findings.go): the issue's title and body exactly as `orch findings`
@@ -21,12 +22,19 @@ export function FindingsDialog({ store = findingsQueue }: { store?: FindingsStor
   const queue = useSyncExternalStore(store.subscribe, store.snapshot);
   const [auto, setAuto] = useState(false);
   const [busy, setBusy] = useState<"" | "send" | "dismiss">("");
-  const later = useRef<HTMLButtonElement>(null);
   useEffect(() => Events.On("findings", (e: { data: FindingsEvent }) => onFindingsEvent(e.data, store)), [store]);
   const head = queue[0];
+  const { box, first: later } = useModal(
+    () => {
+      if (!busy && head) store.drop(head.key);
+    },
+    undefined,
+    !!head,
+  );
+  // The next report starts on Later too.
   useEffect(() => {
     if (head) later.current?.focus();
-  }, [head]);
+  }, [head, later]);
   if (!head) return null;
 
   const at = (n: FindingNotice) => [n.serverId ?? "", n.projectId, n.id] as const;
@@ -67,21 +75,15 @@ export function FindingsDialog({ store = findingsQueue }: { store?: FindingsStor
     }
     setBusy("");
   };
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      leave();
-    }
-  };
   const project = head.projectName || head.projectId;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && leave()}>
       <div
+        ref={box}
         role="dialog"
         aria-modal="true"
         aria-labelledby="finding-title"
         aria-describedby="finding-public"
-        onKeyDown={onKeyDown}
         className="flex max-h-[88vh] w-[620px] max-w-[94vw] flex-col rounded-xl border border-line-strong bg-card p-4 shadow-2xl"
       >
         <div className="flex items-baseline justify-between gap-3">

@@ -4,15 +4,11 @@ import type { Handover, TaskStatus } from "../api";
 import { statusLabel } from "../board";
 import { shownModel } from "../handover";
 import { useLanguage, useT } from "../i18n";
+import { STATE } from "../stateColors";
 
-// Status colours after Orca's sidebar: working yellow, done emerald,
-// blocked red, waiting grey.
-const dot: Record<TaskStatus, string> = {
-  "in-progress": "bg-yellow-500 animate-pulse motion-reduce:animate-none",
-  done: "bg-emerald-500",
-  blocked: "bg-red-500",
-  todo: "bg-neutral-500/60",
-  backlog: "border border-neutral-500/60",
+const dot = (status: TaskStatus) => {
+  const c = STATE[status] ?? STATE.todo;
+  return status === "in-progress" ? `${c.dot} animate-pulse motion-reduce:animate-none` : c.dot;
 };
 
 // named: nothing beside the dot says the status, so the dot does.
@@ -20,7 +16,7 @@ export function StatusDot({ status, named }: { status: TaskStatus; named?: boole
   useLanguage();
   return (
     <span className="flex size-3 shrink-0 items-center justify-center" title={statusLabel(status)} role={named ? "img" : undefined} aria-label={named ? statusLabel(status) : undefined}>
-      <span className={`size-2 rounded-full ${dot[status] ?? dot.todo}`} />
+      <span className={`size-2 rounded-full ${dot(status)}`} />
     </span>
   );
 }
