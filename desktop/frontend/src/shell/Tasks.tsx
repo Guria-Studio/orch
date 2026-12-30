@@ -341,8 +341,9 @@ function DeniedChip({ task }: { task: Task }) {
   const den = denials(task);
   if (!den) return null;
   return (
-    <span className={`${chip} border-amber-500/40 text-amber-300`} title={t("tasks.card.denied.hint", { backend: den.backend, count: den.calls.length, calls: den.calls.join(" · ") })}>
-      <TriangleAlert className="size-3" strokeWidth={1.75} /> {t("tasks.card.denied")}
+    // Not the other chips' one line: a narrow card takes it in two, whole.
+    <span className="inline-flex max-w-full items-center gap-1 rounded-lg border border-amber-500/40 px-1.5 py-px text-3xs text-amber-300" title={t("tasks.card.denied.hint", { backend: den.backend, count: den.calls.length, calls: den.calls.join(" · ") })}>
+      <TriangleAlert className="size-3 shrink-0" strokeWidth={1.75} /> <span className="min-w-0">{t("tasks.card.denied")}</span>
     </span>
   );
 }
