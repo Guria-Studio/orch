@@ -111,7 +111,7 @@ export function QuickOpen({
       <div
         role="dialog"
         aria-label={t("nav.quick_open.title")}
-        className="h-fit w-[560px] max-w-[90vw] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg"
+        className="h-fit w-[560px] max-w-[90vw] overflow-hidden rounded-lg border border-line-strong bg-card text-fg shadow-lg"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -140,30 +140,30 @@ export function QuickOpen({
           role="combobox"
           aria-expanded="true"
           aria-controls="quick-open-list"
-          className="w-full border-b bg-transparent px-3 py-2 text-sm outline-none"
+          className="w-full border-b border-line bg-transparent px-3 py-2 text-sm outline-none"
         />
-        {scope && <div className="truncate border-b px-3 py-1 text-xs text-muted-foreground">{t("nav.quick_open.scope", { name: scope })}</div>}
+        {scope && <div className="truncate border-b border-line px-3 py-1 text-xs text-muted-fg">{t("nav.quick_open.scope", { name: scope })}</div>}
         <ul id="quick-open-list" role="listbox" ref={listRef} className="max-h-[50vh] overflow-auto py-1 text-sm">
           {!root ? (
-            <li className="px-3 py-2 text-muted-foreground">{t("nav.quick_open.no_scope")}</li>
+            <li className="px-3 py-2 text-muted-fg">{t("nav.quick_open.no_scope")}</li>
           ) : refusal ? (
-            <li role="status" className="px-3 py-2 text-muted-foreground">
+            <li role="status" className="px-3 py-2 text-muted-fg">
               {refusalText(refusal)}
             </li>
           ) : (
             <>
               {!index ? (
                 !failed && <li
- className="px-3 py-2 text-muted-foreground">{t("nav.quick_open.loading")}</li>
+ className="px-3 py-2 text-muted-fg">{t("nav.quick_open.loading")}</li>
               ) : hits.length === 0 ? (
-                <li className="px-3 py-2 text-muted-foreground">{t("nav.quick_open.empty")}</li>
+                <li className="px-3 py-2 text-muted-fg">{t("nav.quick_open.empty")}</li>
               ) : (
                 hits.map((h, i) => (
                   <li key={h.path} role="option" aria-selected={i === current}>
                     <button
                       type="button"
                       tabIndex={-1}
-                      className={`w-full truncate px-3 py-1 text-left hover:bg-accent ${i === current ? "bg-accent text-accent-foreground" : ""}`}
+                      className={`w-full truncate px-3 py-1 text-left hover:bg-accent ${i === current ? "bg-accent text-white" : ""}`}
                       onMouseMove={() => i !== current && setSelected(i)}
                       onClick={() => pick(h.path)}
                     >
@@ -175,7 +175,7 @@ export function QuickOpen({
             </>
           )}
         </ul>
-        {index?.truncated && <div className="border-t px-3 py-1 text-xs text-muted-foreground">{t("nav.quick_open.truncated")}</div>}
+        {index?.truncated && <div className="border-t border-line px-3 py-1 text-xs text-muted-fg">{t("nav.quick_open.truncated")}</div>}
       </div>
     </div>
   );

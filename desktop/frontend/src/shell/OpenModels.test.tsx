@@ -62,7 +62,7 @@ describe("the open models panel", () => {
     const onSelect = await mount();
     expect(screen.getByRole("heading", { name: "Open models" })).toBeTruthy();
     expect(screen.getByText("Server answering")).toBeTruthy();
-    expect(screen.getByText("0 running · 2 waiting")).toBeTruthy();
+    expect(screen.getByText("0 in progress · 2 waiting")).toBeTruthy();
     expect(screen.getByText("The server has been unused for 15m. If you pay by the hour, turn it off")).toBeTruthy();
     expect(screen.getByText("T4 went from pi/small to claude/sonnet: checks kept failing")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /T4 went from/ }));
@@ -150,7 +150,7 @@ describe("does the open model pay off", () => {
     models = () => json(answer);
     await mount();
     expect(screen.getByRole("heading", { name: "Does the open model pay off?" })).toBeTruthy();
-    expect(screen.getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Model", "Cost per finished task", "Agent time per finished task", "Sent to a stronger model", "Finished", "Right the first time"]);
+    expect(screen.getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Model", "Cost per finished task", "Agent time per finished task", "Sent to a stronger model", "Done", "Right the first time"]);
     expect(cells()).toEqual(["pi/local/qwenOpen model", "$0.40$0.10 of it estimated", "1m 30s", "3", "12", "75%"]);
     expect(screen.getByText(/counts on the model it started on/)).toBeTruthy();
   });

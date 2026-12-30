@@ -23,12 +23,12 @@ export const es = {
   "quit.and_install": "Salir e instalar",
   "quit.without_installing": "Salir sin instalar",
   "quit.update": "orch {version} está lista para instalarse",
-  "quit.update_installs": "Al salir se instala. Abrí orch de nuevo para usarla.",
-  "quit.update_servers": "Las terminales y conversaciones de estos servidores siguen andando hasta que vuelvas a conectarte. Entonces {version} actualiza orch ahí, y eso las termina. orch te pregunta antes.",
+  "quit.update_installs": "Al salir se instala. Abre orch de nuevo para usarla.",
+  "quit.update_servers": "Las terminales y conversaciones de estos servidores siguen funcionando hasta que vuelvas a conectarte. Entonces {version} actualiza orch ahí, y eso las termina. orch te pregunta antes.",
   "quit.update_sessions": { one: "{name}: {count} sesión", other: "{name}: {count} sesiones" },
   "quit.files": "Cambios sin guardar, se conservan para la próxima vez:",
-  "quit.files_lost": "Estos cambios no se pudieron conservar. Guardalos antes o se van a perder:",
-  "quit.chats": "Trabajando ahora mismo. Salir detiene la respuesta; podés seguir la conversación la próxima vez:",
+  "quit.files_lost": "Estos cambios no se pudieron conservar. Guárdalos antes o se van a perder:",
+  "quit.chats": "Trabajando ahora mismo. Salir detiene la respuesta; puedes seguir la conversación la próxima vez:",
   "quit.more": { one: "y {count} más", other: "y {count} más" },
 } satisfies Shape<typeof en>;
 

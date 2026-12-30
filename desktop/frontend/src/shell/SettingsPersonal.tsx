@@ -4,10 +4,12 @@ import { Personal } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { PersonalHook, PersonalState } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { copyOrSay } from "../clipboard";
 import { fmt, useT } from "../i18n";
+import { useLatest, useOnReturn } from "../reread";
 import { errorText } from "../taskApi";
 import { Press, button } from "./Press";
 import { OCRSection } from "./SettingsOCR";
 import { Select, SettingsGroup, SettingsPage, SettingsRow, StatusBadge } from "./settingsRows";
+import { placeText } from "../hosts";
 
 // Settings > Review and hooks: the person's consent. An approval sends back
 // what is on screen, and the Go side refuses it if that is no longer there.
@@ -27,21 +29,22 @@ export function PersonalSettings({ folders, root, onTerminal }: { folders: { roo
   const [load, setLoad] = useState<Load>(EMPTY);
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState(false);
-  // The newest question asked: an older answer, of another project, is dropped.
-  const asked = useRef(0);
+  // An older answer, of another project or from before an approval, is dropped.
+  const latest = useLatest();
 
   const read = useCallback(async () => {
     if (!folder) return;
-    const n = ++asked.current;
+    latest.supersede();
+    const take = latest.ask();
     setLoad(EMPTY);
     setBusy(false);
     try {
       const state = await Personal.Read(folder);
-      if (n === asked.current) setLoad({ ...EMPTY, state, loading: false });
+      if (take()) setLoad({ ...EMPTY, state, loading: false });
     } catch (err) {
-      if (n === asked.current) setLoad({ ...EMPTY, loading: false, error: errorText(err) });
+      if (take()) setLoad({ ...EMPTY, loading: false, error: errorText(err) });
     }
-  }, [folder]);
+  }, [folder, latest]);
   useEffect(() => void read(), [read]);
   useEffect(() => {
     setSettled(false);
@@ -49,20 +52,37 @@ export function PersonalSettings({ folders, root, onTerminal }: { folders: { roo
     return () => clearTimeout(timer);
   }, [load.state]);
 
+  // Back on the window: the same answer touches nothing, and a new one holds
+  // the Approve buttons as any change does.
+  const shown = useRef(load);
+  shown.current = load;
+  useOnReturn(() => {
+    if (!folder || busy) return;
+    const take = latest.ask();
+    void Personal.Read(folder).then(
+      (state) => {
+        if (!take() || JSON.stringify(state) === JSON.stringify(shown.current.state)) return;
+        setSettled(false);
+        setLoad((l) => ({ ...EMPTY, state, loading: false, notice: l.notice }));
+      },
+      () => {},
+    );
+  });
+
   const approve = async (ask: () => Promise<{ state: PersonalState; changed: boolean }>) => {
-    const n = ++asked.current;
+    latest.supersede();
+    const take = latest.ask();
     setBusy(true);
     setSettled(false);
     try {
       const answer = await ask();
-      if (n === asked.current) setLoad({ ...EMPTY, state: answer.state, loading: false, notice: answer.changed ? "changed" : null });
+      if (take()) (setBusy(false), setLoad({ ...EMPTY, state: answer.state, loading: false, notice: answer.changed ? "changed" : null }));
     } catch (err) {
-      if (n === asked.current) {
+      if (take()) {
+        setBusy(false);
         setLoad((l) => ({ ...l, notice: { failed: errorText(err) } }));
         setSettled(true);
       }
-    } finally {
-      if (n === asked.current) setBusy(false);
     }
   };
   const held = busy || !settled;
@@ -74,7 +94,7 @@ export function PersonalSettings({ folders, root, onTerminal }: { folders: { roo
         <p className="text-sm text-muted-fg">{t("personal.no_project")}</p>
       ) : (
         <SettingsGroup>
-          <SettingsRow title={t("personal.project")} hint={<span className="font-mono break-all select-text">{folder}</span>}>
+          <SettingsRow title={t("personal.project")} hint={<span className="font-mono break-all select-text">{placeText(folder)}</span>}>
             <Select value={folder} options={folders.map((f) => ({ value: f.root, label: f.name }))} onChange={setPicked} />
             <button type="button" onClick={() => void read()} className={button}>
               {t("common.refresh")}

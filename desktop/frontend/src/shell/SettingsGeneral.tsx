@@ -7,6 +7,7 @@ import { toastError } from "../toasts";
 import { TelemetryGroup } from "./SettingsTelemetry";
 import { UpdatesGroup } from "./SettingsUpdates";
 import { useAbout } from "./useAbout";
+import { useLatest, useOnReturn } from "../reread";
 import { Segmented, SettingsGroup, SettingsPage, SettingsRow, StatusBadge, Switch } from "./settingsRows";
 
 // Settings → General, after Orca's: the confirmations the person may turn
@@ -77,11 +78,20 @@ function AgentSkillsRow() {
   const [agents, setAgents] = useState<InstalledAgent[] | null>(null);
   const [states, setStates] = useState<AgentSkills[] | null>(null);
   const [installing, setInstalling] = useState(false);
-  const check = useCallback(() => {
-    void ChatService.InstalledAgents().then((l) => setAgents(l ?? []), () => setAgents([]));
-    void Skills.OrchSkills().then((l) => setStates(l ?? []), () => setStates([]));
-  }, []);
-  useEffect(check, [check]);
+  const latestAgents = useLatest();
+  const latestStates = useLatest();
+  // quiet: a read nobody asked for. Its failure keeps what is shown.
+  const check = useCallback(
+    (quiet = false) => {
+      const takeAgents = latestAgents.ask();
+      const takeStates = latestStates.ask();
+      void ChatService.InstalledAgents().then((l) => takeAgents() && setAgents(l ?? []), () => !quiet && takeAgents() && setAgents([]));
+      void Skills.OrchSkills().then((l) => takeStates() && setStates(l ?? []), () => !quiet && takeStates() && setStates([]));
+    },
+    [latestAgents, latestStates],
+  );
+  useEffect(() => check(), [check]);
+  useOnReturn(() => check(true));
 
   const rows = (states ?? []).flatMap((s) => {
     const agent = (agents ?? []).find((a) => a.cli === s.target);
@@ -91,7 +101,9 @@ function AgentSkillsRow() {
   const install = async () => {
     setInstalling(true);
     try {
-      setStates((await Skills.InstallOrchSkills(missing.map((r) => r.target))) ?? []);
+      const installed = (await Skills.InstallOrchSkills(missing.map((r) => r.target))) ?? [];
+      latestStates.supersede(); // a read asked before the install says what was there
+      setStates(installed);
     } catch (err) {
       toastError(err);
     }
@@ -132,7 +144,7 @@ function AgentSkillsRow() {
           {installing ? t("settings.cli.installing") : t("settings.cli.install", { count: missing.length })}
         </button>
       )}
-      <button type="button" onClick={check} className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-fg hover:bg-white/5 hover:text-fg">
+      <button type="button" onClick={() => check()} className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-fg hover:bg-white/5 hover:text-fg">
         <RefreshCw aria-hidden="true" className="size-3" /> {t("settings.cli.recheck")}
       </button>
     </SettingsRow>

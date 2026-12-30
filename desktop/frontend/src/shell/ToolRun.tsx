@@ -52,7 +52,7 @@ export function ToolRun({ items, busy, children }: { items: Item[]; busy: boolea
             {t("chat.run.failed", { count: s.failed })}
           </span>
         )}
-        {s.awaiting > 0 && <span className="shrink-0 text-2xs text-accent">{t("chat.run.awaiting")}</span>}
+        {s.awaiting > 0 && <span className="shrink-0 text-2xs text-accent-soft">{t("chat.run.awaiting")}</span>}
         <ChevronRight aria-hidden="true" className={`size-3 shrink-0 opacity-60 transition-transform group-hover:opacity-100 ${open ? "rotate-90" : ""}`} />
       </button>
       {open ? (

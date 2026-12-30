@@ -4,7 +4,7 @@ import { useT } from "../../i18n";
 import type { CanvasApi } from "./canvasApi";
 
 const BTN =
-  "h-6 min-w-6 rounded border border-border bg-surface px-1 text-xs text-fg disabled:opacity-40 enabled:hover:bg-surface-2";
+  "h-6 min-w-6 rounded border border-line-strong bg-card px-1 text-xs text-fg disabled:opacity-40 enabled:hover:bg-muted";
 
 // The zoom controls (+, −, Fit, 100 %), the zoom level and, on a canvas that
 // waits for a click before it takes the wheel, the hint saying so (FR-9).
@@ -64,17 +64,17 @@ export function CanvasControls({ api }: { api: CanvasApi }) {
           −
         </button>
         <button type="button" className={BTN} aria-label={t("canvas.fit")} onClick={() => api.setView(fitView(api.world, api.port()), { settle: true })}>
-          Fit
+          {t("canvas.fit_short")}
         </button>
         <button type="button" className={BTN} aria-label={t("canvas.actual")} onClick={() => api.setView(actualSize(api.view(), api.port()), { settle: true })}>
           100 %
         </button>
-        <span role="status" aria-live="polite" className="px-1 text-xs text-muted tabular-nums">
+        <span role="status" aria-live="polite" className="px-1 text-xs text-muted-fg tabular-nums">
           {percent} %
         </span>
       </div>
       {api.wheel === "after-activate" && !active && (
-        <div data-canvas-ui="" className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded bg-surface-2 px-2 py-1 text-xs text-muted">
+        <div data-canvas-ui="" className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded bg-muted px-2 py-1 text-xs text-muted-fg">
           {t("canvas.wheel_hint")}
         </div>
       )}

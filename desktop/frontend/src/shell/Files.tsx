@@ -1,3 +1,4 @@
+import { useModal } from "./useModal";
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Clipboard, Events } from "@wailsio/runtime";
 import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, RefreshCw, Search, X } from "lucide-react";
@@ -12,7 +13,7 @@ import { Code, Markdown } from "./Code";
 import { ContextMenu } from "./ContextMenu";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { absPath, baseOf, buildMenu, dirOf, importSummary, menuScope, nameProblem, trashConfirm, type Caps, type Target } from "./fileMenu";
-import { hostOf } from "../hosts";
+import { hostOf, parseRoot } from "../hosts";
 import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
 import { errorText as codedErrorText } from "../coded";
@@ -456,7 +457,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, serve
         case "paste":
           return await paste(into);
         case "copy-path":
-          return tg && (await copyText(absPath(root, tg.path)), flash(t("files.path_copied")));
+          return tg && (await copyText(absPath(parseRoot(root).path, tg.path)), flash(t("files.path_copied")));
         case "copy-rel":
           return tg && (await copyText(tg.path), flash(t("files.rel_path_copied")));
         case "duplicate":
@@ -582,7 +583,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, serve
         </div>
       )}
       <div className="sticky top-0 z-10 flex items-center gap-1 bg-card px-2 pt-1 pb-1.5">
-        <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 focus-within:border-accent/60">
+        <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 focus-within:border-accent">
           <Search className="size-3.5 shrink-0 text-muted-fg" />
           <input
             value={query}
@@ -689,21 +690,17 @@ export function ConfirmDiscard({ name, onConfirm, onCancel }: { name: string; on
 // A destructive action's confirmation: Cancel has the focus, Esc cancels.
 function ConfirmDialog({ title, body, action, onConfirm, onCancel }: { title: string; body: string; action: string; onConfirm: () => void; onCancel: () => void }) {
   const t = useT();
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onCancel]);
+  const { box, first } = useModal(onCancel);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onMouseDown={onCancel}>
-      <div role="alertdialog" aria-modal="true" aria-label={action} onMouseDown={(e) => e.stopPropagation()} className="w-80 rounded-lg border border-line-strong bg-sidebar p-4 shadow-xl shadow-black/50">
+      <div ref={box} role="alertdialog" aria-modal="true" aria-label={action} onMouseDown={(e) => e.stopPropagation()} className="w-80 rounded-lg border border-line-strong bg-sidebar p-4 shadow-xl shadow-black/50">
         <div className="text-sm font-medium">{title}</div>
         <p className="mt-1 text-xs text-muted-fg">{body}</p>
         <div className="mt-4 flex justify-end gap-2 text-xs">
-          <button type="button" autoFocus onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1 hover:bg-white/5">
+          <button ref={first} type="button" onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1 hover:bg-white/5">
             {t("common.cancel")}
           </button>
-          <button type="button" onClick={onConfirm} className="rounded-md bg-red-500/90 px-3 py-1 text-white hover:bg-red-500">
+          <button type="button" onClick={onConfirm} className="rounded-md bg-red-600 px-3 py-1 text-white hover:bg-red-700">
             {action}
           </button>
         </div>
@@ -804,7 +801,7 @@ function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; 
           data-cut={cut(e.path) ? "true" : undefined}
           tabIndex={focus === e.path || (!focus && depth === 0 && i === 0) ? 0 : -1}
           onFocus={(ev) => ev.target === ev.currentTarget && setFocus(e.path)}
-          className={`outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 ${cut(e.path) ? "opacity-50" : ""}`}
+          className={`outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${cut(e.path) ? "opacity-50" : ""}`}
         >
           <button
             type="button"
@@ -859,7 +856,7 @@ function Dir({ entry, root, depth, selected, onOpen, dropped, siblings, first }:
         data-cut={cut(entry.path) ? "true" : undefined}
         tabIndex={focus === entry.path || (!focus && first) ? 0 : -1}
         onFocus={(ev) => ev.target === ev.currentTarget && setFocus(entry.path)}
-        className={`outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 ${over ? "bg-accent/25 outline outline-1 -outline-offset-1 outline-accent" : ""} ${cut(entry.path) ? "opacity-50" : ""}`}
+        className={`outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${over ? "bg-accent/25 outline outline-1 -outline-offset-1 outline-accent" : ""} ${cut(entry.path) ? "opacity-50" : ""}`}
       >
         <button
           type="button"

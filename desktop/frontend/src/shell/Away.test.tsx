@@ -53,7 +53,7 @@ describe("the card of what happened while away", () => {
     const region = await card();
     await flush();
     const text = region.textContent!;
-    for (const words of ["Finished: 1", "Blocked:", "Handed over:", "The run ended: stopped", "Model server not available: http://a:1", "Model server was not available for a while: http://b:1"]) expect(text).toContain(words);
+    for (const words of ["Done: 1", "Blocked:", "Handed over:", "The run ended: stopped", "Model server not available: http://a:1", "Model server was not available for a while: http://b:1"]) expect(text).toContain(words);
     expect(screen.getByRole("button", { name: "T1" }).getAttribute("title")).toBe("Sign in");
     fireEvent.click(screen.getByRole("button", { name: "W1" })); // not in the project's tasks any more
     expect(open).toHaveBeenCalledWith("/p/web", "W1");

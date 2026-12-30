@@ -60,7 +60,7 @@ describe("Usage, folded with every provider", () => {
     const dialog = screen.getByRole("dialog", { name: "CLI usage" });
     const rows = within(dialog).getAllByRole("listitem");
     expect(rows.map((r) => r.dataset.cli)).toEqual(["codex", "kimi", "claude", "muse", "opencode", "gemini", "agy", "pi"]);
-    expect(rows.map((r) => classes(r).includes("opacity-50"))).toEqual([false, false, false, false, true, true, true, true]);
+    expect(rows.map((r) => classes(r).includes("opacity-70"))).toEqual([false, false, false, false, true, true, true, true]);
     expect(rows[0].textContent).toContain("82%");
     expect(document.activeElement).toBe(dialog);
   });

@@ -150,7 +150,7 @@ export const es = {
   "usage.budget.max": "Como máximo {max}.",
 
   "code.usage.during_run": "Informa sus límites solo mientras se ejecuta; aparecen aquí cuando orch le haya despachado algo.",
-  "code.usage.no_limits": "Conectado. No expone límites de uso en esta máquina.",
+  "code.usage.no_limits": "Conectado. No expone límites de uso en este Mac.",
   "code.usage.codex_no_session": "Todavía no hay una sesión reciente de Codex con límites de uso.",
   "code.usage.spend.logs_unreadable": "no se pudieron leer sus logs",
   "code.usage.spend.db_unreadable": "no se pudo leer su base de datos",
@@ -227,7 +227,7 @@ export const pt = {
   "usage.budget.max": "No máximo {max}.",
 
   "code.usage.during_run": "Informa os limites só enquanto roda; eles aparecem aqui depois que o orch despachar algo para ele.",
-  "code.usage.no_limits": "Conectado. Não expõe limites de uso nesta máquina.",
+  "code.usage.no_limits": "Conectado. Não expõe limites de uso neste Mac.",
   "code.usage.codex_no_session": "Ainda não há uma sessão recente do Codex com limites de uso.",
   "code.usage.spend.logs_unreadable": "os logs dele não puderam ser lidos",
   "code.usage.spend.db_unreadable": "o banco de dados dele não pôde ser lido",

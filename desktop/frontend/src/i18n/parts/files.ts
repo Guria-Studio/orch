@@ -252,19 +252,19 @@ export const es = {
   "files.conflict.replace": "Reemplazar",
   "files.conflict.skip": "Omitir",
   "files.conflict.apply_all": "Aplicar a todos",
-  "files.drop.hint": "Soltá para mover a {name}",
-  "files.drop.hint_copy": "Soltá para copiar a {name}",
+  "files.drop.hint": "Suelta para mover a {name}",
+  "files.drop.hint_copy": "Suelta para copiar a {name}",
   "files.reconcile.moved": "Se reconectó: “{name}” se movió",
   "files.reconcile.not_moved": "Se reconectó: “{name}” no se movió",
   "files.reconcile.unknown": "Se reconectó: no se pudo saber si “{name}” se movió",
   "files.row.selected": "{name} seleccionado",
 
-  "files.drafts.moved_aside": "orch no pudo leer su copia de tus archivos sin guardar. No se borró: está en {path}. Si la reparás, volvé a ponerla en su lugar con orch cerrado",
+  "files.drafts.moved_aside": "orch no pudo leer su copia de tus archivos sin guardar. No se borró: está en {path}. Si la reparas, vuelve a ponerla en su lugar con orch cerrado",
   "files.drafts.not_read": "orch no pudo leer su copia de tus archivos sin guardar, así que no se recuperó lo que quedó sin guardar la última vez. El archivo quedó como estaba: {reason}",
-  "code.drafts.too_large": "{path} es demasiado grande para guardar una copia de seguridad de sus cambios sin guardar. Guardalo antes de salir",
-  "code.drafts.full": "No queda espacio para guardar una copia de seguridad de los cambios sin guardar de {path}. Guardalo antes de salir",
-  "code.drafts.write_failed": "orch no pudo guardar una copia de seguridad de los cambios sin guardar de {path}. Guardalo antes de salir",
-  "code.drafts.secret": "{path} puede tener claves, así que orch no guarda una copia de sus cambios sin guardar. Guardalo antes de salir",
+  "code.drafts.too_large": "{path} es demasiado grande para guardar una copia de seguridad de sus cambios sin guardar. Guárdalo antes de salir",
+  "code.drafts.full": "No queda espacio para guardar una copia de seguridad de los cambios sin guardar de {path}. Guárdalo antes de salir",
+  "code.drafts.write_failed": "orch no pudo guardar una copia de seguridad de los cambios sin guardar de {path}. Guárdalo antes de salir",
+  "code.drafts.secret": "{path} puede tener claves, así que orch no guarda una copia de sus cambios sin guardar. Guárdalo antes de salir",
 } satisfies Shape<typeof en>;
 
 export const pt = {

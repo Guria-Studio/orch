@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useState } from "react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { useT } from "../i18n";
 import { toast, toastError } from "../toasts";
 import { isHeld } from "./perms/rows";
+import { useModal } from "./useModal";
 
 const SETTINGS = ".claude/settings.json";
 
@@ -20,7 +21,7 @@ export function AllowClaudeDialog({ root, taskId, calls, onAllowed, onClose }: {
   const [rules, setRules] = useState<string[] | null>(null);
   const [off, setOff] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
-  const cancel = useRef<HTMLButtonElement>(null);
+  const { box, first: cancel } = useModal(() => !busy && onClose());
 
   useEffect(() => {
     let live = true;
@@ -42,7 +43,6 @@ export function AllowClaudeDialog({ root, taskId, calls, onAllowed, onClose }: {
     // The calls are the card's; a new card opens a new dialog.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => cancel.current?.focus(), []);
 
   const chosen = (rules ?? []).filter((r) => !off.has(r));
   const leave = () => {
@@ -66,20 +66,14 @@ export function AllowClaudeDialog({ root, taskId, calls, onAllowed, onClose }: {
       setBusy(false);
     }
   };
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      leave();
-    }
-  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && leave()}>
       <div
+        ref={box}
         role="dialog"
         aria-modal="true"
         aria-labelledby="allow-title"
-        onKeyDown={onKeyDown}
         className="flex max-h-[88vh] w-[560px] max-w-[94vw] flex-col rounded-xl border border-line-strong bg-card p-4 text-left shadow-2xl"
       >
         <h2 id="allow-title" className="text-sm font-semibold">

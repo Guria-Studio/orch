@@ -37,7 +37,7 @@ describe("HostGroup, stale", () => {
   it("a stale group is dimmed, with the Last known note and accessible text", () => {
     mount(group({ stale: true, since: new Date(Date.now() - 2 * 3600_000).toISOString() }));
     const container = screen.getByRole("group", { name: "devbox" });
-    expect(container.className).toContain("opacity-60");
+    expect(container.className).toContain("opacity-80");
     expect(container.hasAttribute("data-stale")).toBe(true);
     expect(screen.getByText(/^Last known · 2h$/)).toBeTruthy();
     expect(screen.getByText(/the rows of devbox are not current/)).toBeTruthy();
@@ -46,7 +46,7 @@ describe("HostGroup, stale", () => {
   it("a live group has neither", () => {
     mount(group());
     const container = screen.getByRole("group", { name: "devbox" });
-    expect(container.className).not.toContain("opacity-60");
+    expect(container.className).not.toContain("opacity-80");
     expect(container.hasAttribute("data-stale")).toBe(false);
     expect(screen.queryByText(/Last known/)).toBeNull();
     expect(screen.queryByText(/not current/)).toBeNull();

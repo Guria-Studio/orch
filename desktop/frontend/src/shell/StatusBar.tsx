@@ -6,6 +6,7 @@ import type { ServerInfo } from "../servers";
 import { usageStore, type UsageStore } from "../usageStore";
 import type { Section } from "./prefs";
 import { PortsButton } from "./ProjectPanels";
+import { NoticesItem } from "./Toaster";
 import { UpdateNotice, UpdateReady } from "./UpdateNotice";
 import { AgentsItem } from "./statusbar/AgentsItem";
 import { useFooterData } from "./statusbar/data";
@@ -16,6 +17,7 @@ import { RefreshButton } from "./statusbar/RefreshButton";
 import { ServerItem } from "./statusbar/ServerItem";
 import { SpendItem } from "./statusbar/SpendItem";
 import { TerminalsItem } from "./statusbar/TerminalsItem";
+import { STATE } from "../stateColors";
 
 // Where the footer's items take the user (App builds them).
 export type FooterActions = {
@@ -70,7 +72,7 @@ export function StatusBar({
           running: on("tasks") && (
             <>
               <span className="flex items-center gap-1.5">
-                <span className={`size-1.5 rounded-full ${running ? "bg-yellow-500" : "bg-neutral-500/50"}`} />
+                <span className={`size-1.5 rounded-full ${running ? STATE["in-progress"].dot : STATE.todo.dot}`} />
                 {t("shell.status.running", { count: running })}
               </span>
               {blocked > 0 && <span className="text-red-400">{t("shell.status.blocked", { count: blocked })}</span>}
@@ -89,8 +91,9 @@ export function StatusBar({
           projects: on("projects") && <span>{t("shell.status.projects", { count: projects.length })}</span>,
         }}
       />
-      {/* Outside FitRow: a ready update never folds into More. */}
+      {/* Outside FitRow: a ready update and the notices never fold into More. */}
       <UpdateReady />
+      <NoticesItem />
     </footer>
   );
 }

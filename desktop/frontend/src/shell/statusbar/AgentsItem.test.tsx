@@ -15,10 +15,13 @@ const actions = () => ({ openSettings: vi.fn() }) as unknown as FooterActions & 
 describe("AgentsItem", () => {
   const agents = { found: ["claude", "codex"], missing: ["agy", "opencode", "gemini", "muse", "pi"] };
 
-  it("draws a named logo per found CLI and counts the missing, naming them in the tooltip", () => {
+  it("draws a logo or, where there is none, the name per found CLI, and counts the missing in words", () => {
     render(<AgentsItem agents={agents} actions={actions()} />);
-    expect(screen.getAllByRole("img").map((i) => i.getAttribute("aria-label"))).toEqual(["Claude", "Codex"]);
-    expect(screen.getByText("5 not found")).toBeTruthy();
+    expect(screen.getAllByRole("img").map((i) => i.getAttribute("aria-label"))).toEqual(["Claude"]);
+    expect(screen.getByText("Codex")).toBeTruthy();
+    expect(screen.queryByText("Cx")).toBeNull();
+    // The separator keeps the count from reading as "Codex 5".
+    expect(screen.getByRole("button").textContent).toContain("Codex· 5 agents not found");
     const tip = screen.getByRole("button").getAttribute("title") ?? "";
     expect(tip.split("\n")).toEqual(["Agy not found", "OpenCode not found", "Gemini not found", "Muse not found", "Pi not found"]);
   });

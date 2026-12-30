@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Git } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { codedText } from "./coded";
 import { codedToast, type ToastInput } from "./toasts";
-import { GIT_CHANGED_EVENT, gitErrorText, tidyStatus, type ScmStatus } from "./scm";
+import { GIT_CHANGED_EVENT, GIT_STATUS_EVENT, gitErrorText, tidyStatus, type ScmStatus } from "./scm";
 import { remoteGuard, type Guard, type ServersState } from "./servers";
 
 const POLL_MS = 15_000;
@@ -59,8 +59,10 @@ export function useGitStatus(root: string, active: boolean, servers: ServersStat
     try {
       const s = await Git.Status(root);
       if (n === seq.current) {
-        setStatus(tidyStatus(s));
+        const next = tidyStatus(s);
+        setStatus(next);
         setError("");
+        window.dispatchEvent(new CustomEvent(GIT_STATUS_EVENT, { detail: { root, status: next } }));
       }
     } catch (err) {
       if (n === seq.current) setError(gitErrorText(err));
